@@ -1,5 +1,10 @@
 # LiwanOS vendor admin (`apps/vendor-admin`)
 
+This is the transition console. The [approved staff experience](../../docs/operations/liwan-infrastructure.md)
+uses one company workspace with role-based access and server-enforced grants. Retain this console until each
+replacement passes with its intended role and the team operates for seven actual days without using it.
+The independent app described below remains subject to VA1 throughout the transition.
+
 The staff console of the LiwanOS vendor: customers (every client, with its subscription and workspace), plans, add-ons, catalog, invoices, operations, audit and
 the team that may use them. It is a separate Nuxt 4 application from the customer app (`apps/web`) and is served on its own
 `admin` host. Arabic is the default locale and the UI is RTL-first. Design rules: [DESIGN.md](../../DESIGN.md).

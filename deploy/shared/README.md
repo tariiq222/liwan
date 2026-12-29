@@ -1,5 +1,16 @@
 # Shared isolation boundary — implementation foundation, not release approval
 
+Host allocation follows the [2026-12-29 target](../../docs/operations/environment-bringup.md#liwan-topology): customer
+workloads/executor on production x86, company and primary CP on separately protected ARM services, isolated staging
+control/test/acceptance services on demand. The full public demo is separately planned beside the website at OVH in
+isolated services under the topology's cost, privacy/transfer, resource, purge and logging gates. The guard's network isolation remains required. Existing local runtime paths and registry
+publication/effect commands below are co-located implementation details; they do not implement a cross-host CP/executor
+transport. Keep vendor payload out of customer images and do not expose CP DB or Docker credentials to bridge the split. Standalone
+demo packaging/admission selection is not implemented here: one destination admits new visitors; original sessions drain
+in place. Stable scoped CRM/API delivery into Saudi Arabia sends only registration email/mobile and demo source; the
+current broader mechanism needs narrowing/verification. Never clone/migrate demo DBs or fall back into customers. Paid
+conversion creates a clean new Saudi workspace with no demo content.
+
 > Historical checkpoint: the commands, results, branch and unmerged status below
 > describe the execution stage recorded here. Shared packages 1–7 were subsequently
 > integrated into `main` through `7ffee66e` and `3fd76c38`. For the consolidated
@@ -751,6 +762,11 @@ by a real shared deployment.
 
 
 ## Public pages on the commercial host
+
+The demo routes below describe the current co-located implementation. The approved public target is a standalone full
+visitor service beside the website at OVH, not a dependency on the commercial CP or staging uptime. Hosting/session
+routing and the registration-only CRM payload are still implementation gates. Only registration email/mobile and demo
+source go to ARM CRM; no content, activity, quotes or free text. Paid conversion creates a clean Saudi workspace.
 
 There is no self sign-up and no public price list: the team creates every customer. Add `deploy/stack/compose.yml` after the shared overlay to
 serve the few public pages on the prospect host: the "find my workspace" page (`/find-workspace`, with the widget settings it reads at

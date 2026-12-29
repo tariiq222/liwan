@@ -1,5 +1,7 @@
 # 24-hour disposable demo: design
 
+> **Topology amendment, 2026-12-29, revised owner decision.** The whole public 24-hour demo is a separate service, initially selected on OVH alongside the public Liwan website but isolated from it. Placement remains portable under section 2.3. Jeddah x86 staging runs on demand for tests and isolated simulations; it is not the permanent public-demo host. This supersedes the earlier staging-host assumption. The [topology owner](../../operations/environment-bringup.md#liwan-topology) and [diagram](../../operations/liwan-infrastructure.md) define the wider allocation.
+
 > **Owner amendment, 2026-12-28.** D2, D7 and D9 now require both email and SMS. The dated status below describes the earlier planning checkpoint. The current public wire contract is `packages/commercial-contracts/src/demo.ts`.
 
 > **Status, 2026-12-22:**
@@ -17,10 +19,10 @@ All rows are owner decisions, except the two sentences of D15 that begin with "D
 
 | # | Decision | Source |
 | --- | --- | --- |
-| D1 | The public funnel is the site's demo page. Every demo request that passes the human check and the intake's business-email rule is a lead in Liwan's CRM. A quote request from the demo or from the site's expired page updates the same lead | Owner, 2026-12-21 |
+| D1 | The public entry stays stable. Only registration mobile and email become a sales lead in Saudi CRM marked with demo source; no quote, behavior or lifecycle is transferred | Owner, 2026-12-29 final clarification, replaces broader 2026-12-21 CRM delivery |
 | D2 | The visitor gives name, company, business email and mobile. The CRM intake refuses free-mail domains. After the human check the visitor enters a code from email, then an independent SMS code for the same request. Both proofs are mandatory before entry. | Owner, 2026-12-28, supersedes email-only verification |
 | D3 | Registration data is kept and demo data is wiped at 24 hours. There are no public prices. The owner activates a customer after a demo | Owner, 2026-12-19 |
-| D4 | The engine is in the control plane. Nothing goes into `apps/vendor-admin`, and the control plane gets no leads or demos screen. The Liwan instance never calls the control plane | Owner, 2026-12-21 |
+| D4 | The public demo journey belongs to a separate service. Existing `apps/control-plane/src/demo/` modules are the reuse boundary, not proof of an implemented extraction. No foreign commercial service, customer-production control authority or vendor-admin demo screen is granted | Owner, 2026-12-21; service boundary amended 2026-12-29 |
 | D5 | The demo is separate from the founding period and from a single-application trial | Owner, 2026-12-21 |
 | D6 | At most 10 live demos at once (`LIWAN_DEMO_MAX_CONCURRENT`, 10). When the pool is full, the visitor is a lead and sees a busy screen with a quote button | Owner, 2026-12-21 |
 | D7 | Cooldown of 30 days per email (`LIWAN_DEMO_COOLDOWN_DAYS`, 30). Re-entry requires the original email and mobile and fresh proofs of both. It reuses the same workspace and expiry. | Owner, 2026-12-21 and 2026-12-28 |
@@ -28,23 +30,23 @@ All rows are owner decisions, except the two sentences of D15 that begin with "D
 | D9 | After both codes on the site, a 5-minute single-use link opens `/demo/enter`. The 24 hours start at allocation. Nothing is sent from inside a demo. | Owner, 2026-12-28 |
 | D10 | Automatic deletion at 24 hours is an exemption written into the hosting contract (lifecycle item 5) and the status log, which landed in PR #1220. Demo databases are never backed up | Owner, 2026-12-21 |
 | D11 | The in-demo banner is fixed: time left, sample data that will be deleted, do not type real data | Owner, 2026-12-21 |
-| D12 | A demo never becomes a customer workspace. No code path converts it | Owner, 2026-12-21 |
-| D13 | Demos run on the shared Odoo service, in databases `liwan_demo_<12hex>`. The choice is revisited when customers share that pool under load | Owner, 2026-12-21 |
+| D12 | A paid workspace always starts clean. No demo data, quote, behavior, setting, record, file or database migrates at conversion | Owner, 2026-12-21; clarified 2026-12-29 |
+| D13 | One separate demo service covers form, verification, provisioning, per-trial database/files, 24-hour expiry and purge. Initial target: OVH alongside, but isolated from, the public website. Other external or isolated domestic targets remain approved design options subject to operational gates. One selected target admits new demos; existing sessions finish where they began | Owner, 2026-12-29, supersedes staging-host placement |
 | D14 | AI in a demo is capped: 5 assistant and 5 assist messages and 50,000 cost units | Owner, 2026-12-21 |
-| D15 | All applications are open with seeded data. The four that work only through an external channel (Inbox, Telephony, Payments, Integrations) are shown read-only: the visitor opens their pages and sample records, and nothing in them can be created, changed, connected or sent. Nothing leaves the demo: the fences of section 6 are unchanged. Design of the depth: every list, record and settings page of the four opens read-only, and their `/new` and `/edit` pages show the locked page. Design of the sample state: the seeded WhatsApp channel and its connection show as not connected, and Payments lists the stock gateways as available and not enabled, with no sample transactions, so nothing false is shown as connected. The quote button appears in the demo and on the site's expired page, and updates the same lead | Owner, 2026-12-21 (outward channels closed); Owner, 2026-12-22 (the four applications are shown read-only) |
-| D16 | The lead is created at form submit, after the human check and before the code is confirmed. If the CRM cannot be reached, no code is sent and the request is kept to become a lead by retry. A refusal by a mail limit after the intake call keeps the lead | Owner, 2026-12-21 |
+| D15 | All applications are open with seeded data. The four that work only through an external channel (Inbox, Telephony, Payments, Integrations) are shown read-only: the visitor opens their pages and sample records, and nothing in them can be created, changed, connected or sent. Nothing leaves the demo: the fences of section 6 are unchanged. Design of the depth: every list, record and settings page of the four opens read-only, and their `/new` and `/edit` pages show the locked page. Design of the sample state: the seeded WhatsApp channel and its connection show as not connected, and Payments lists the stock gateways as available and not enabled, with no sample transactions, so nothing false is shown as connected. The quote button behavior was recorded in the earlier design; transfer of its quote content is superseded by the contact-only boundary of section 2.3 | Owner, 2026-12-21 (outward channels closed); Owner, 2026-12-22 (the four applications are shown read-only) |
+| D16 | Existing intake timing: form submission after the human check, before verification, with no code sent if intake is unreachable and bounded intake retry. Final transfer content is mobile, email and demo source only; the broader source payload is not approved | Owner, 2026-12-21 timing; 2026-12-29 final content boundary |
 | D17 | Governance: `commercial_mode` stays `saas \| non_saas`. No new `sudo()`. No change to `tools/arch_layers.json` or `tools/arch_baseline.json`. No business overlay. Demo databases are never backed up, upgraded or counted in tenant health | Owner, 2026-12-21 |
 | D18 | One rule for everyone: the web rule that opens an application's list, record and settings pages for reading is general, not a demo condition. A paying customer whose feature is readable and not writable (the application left the subscription) also sees those pages for reading. This reverses the behaviour recorded in the comment at `apps/web/app/modules/payments/manifest.ts:3-6`, and part DG4d removes that comment's old statement with the change | Owner, 2026-12-22 |
 
 ## 2. Flow and the owner of the entry
 
-### 2.1 The flow
+### 2.1 Existing source flow (broader CRM delivery superseded by section 2.3)
 
 ```mermaid
 flowchart LR
   V["Visitor on the site /demo"] -->|"form + Turnstile token, CORS POST"| BFF["apps/web relay on the prospect host"]
-  BFF -->|"service signature + visitor address"| CP["Control plane src/demo"]
-  CP -->|"integration key: create or match the lead"| CRM["liwan_crm intake in Liwan's workspace"]
+  BFF -->|"service signature + visitor address"| CP["Existing control-plane demo modules"]
+  CP -->|"integration key: create or match the lead"| CRM["Liwan company CRM, Saudi ARM"]
   CP -->|"mail-adapter: 6-digit code"| M["Visitor mailbox"]
   V -->|"email code"| BFF
   CP -->|"SMS after verified email"| SMS["Submitted mobile"]
@@ -62,7 +64,7 @@ Steps:
 
 1. The site's `/demo` page collects name, company, business email, mobile, the Turnstile token and the language, and posts them cross-origin to `https://<prospect host>/api/commercial/demo/start`. The page URL, with its UTM query string, travels as `page_url`.
 2. The relay checks `Origin` against `NUXT_MARKETING_SITE_ORIGINS` (the list the contact relay uses, `apps/web/server/utils/customer-commercial.ts:307-314`), strips cookies, signs the body and the visitor address, and forwards to `POST /v1/customer/demo/start`.
-3. The control plane runs `start`, cheapest check first: signature and nonce, the per-address start limit (5 in 10 minutes), shape (including the mobile format), Turnstile (fails closed), the CRM intake call, then the mail budget reservation and the code mail. A 422 on the field `email` from the intake (the control plane has already checked the shape) shows the visitor `business_email_required`. A bad mobile shape shows `invalid_mobile` before any call. After the intake call succeeds, the lead id is stored on the request row and a reference `{state: pending}` is queued. A mail budget refusal (per email, per address or global) comes after the intake call and keeps the lead. A per-email refusal sends nothing and gives the same answer as a send, so the answer does not reveal that the email asked recently, and the earlier code stays valid until it expires. A per-address or global refusal answers `rate_limited` ("try again shortly"). The answer is `{challenge_id, resend_after_seconds}` and is the same whether or not the email is in cooldown.
+3. The demo engine runs `start`, cheapest check first: signature and nonce, the per-address start limit (5 in 10 minutes), shape (including the mobile format), Turnstile (fails closed), the CRM intake call, then the mail budget reservation and the code mail. A 422 on the field `email` from the intake (the control plane has already checked the shape) shows the visitor `business_email_required`. A bad mobile shape shows `invalid_mobile` before any call. After the intake call succeeds, the lead id is stored on the request row and a reference `{state: pending}` is queued. A mail budget refusal (per email, per address or global) comes after the intake call and keeps the lead. A per-email refusal sends nothing and gives the same answer as a send, so the answer does not reveal that the email asked recently, and the earlier code stays valid until it expires. A per-address or global refusal answers `rate_limited` ("try again shortly"). The answer is `{challenge_id, resend_after_seconds}` and is the same whether or not the email is in cooldown.
 4. `resend {challenge_id, channel}` accepts only the current step. SMS delivery is impossible before email verification. A failed resend does not replace an existing proof.
 5. `verify {challenge_id, channel, code}` charges the attempt before the response. A wrong code gives 422 `invalid_code`. Successful email verification consumes that code and returns `{outcome: "sms_required", challenge_id, resend_after_seconds, sent}`. If delivery failed, stay on the SMS step and offer a bounded resend. Only verification of the SMS for this request takes the allocation lock and proceeds in this order:
    1. A live session for this email (provisioning or active, not expired): a `reenter` handoff, no new slot, outcome `preparing`.
@@ -76,9 +78,9 @@ Steps:
 10. At `expires_at` Odoo locks the workspace (`demo_expired`). The 60-second job marks the session `dropping`, unpublishes the host, runs `demo_effect drop`, marks it `dropped`, queues `{state: ended}` and clears the visitor's fields on the request row.
 11. A later visit to the dead host gets a redirect to the site's `/demo-expired`, which carries the site's normal quote form. That form posts to the CRM intake like the contact form (decision G of the integration contract), and the email match lands on the same lead.
 
-### 2.2 Who owns the entry
+### 2.2 Existing entry and retry contract (CRM content narrowed by section 2.3)
 
-The control plane owns the public demo endpoints. After the human check it creates or matches the lead through the CRM intake with an integration key, and it reports the demo on the lead with a second scope.
+In the existing implementation, control-plane demo modules own these endpoints. After the human check they create or match a lead through the broader CRM intake and write demo references. Section 2.3 replaces both the placement and CRM-transfer requirements; the separate service is not yet an implemented extraction.
 
 - The visitor waits on a synchronous answer four times: code sent, code accepted, busy or cooldown, ready. The code check, the mail budget, the concurrency lock and the status secret need one transactional owner.
 - A lead exists after every outcome that follows the intake call (code sent, mail limit, `busy`, `cooldown`, `failed`), because the intake call is the first effect of `start` after the human check.
@@ -88,13 +90,25 @@ The control plane owns the public demo endpoints. After the human check it creat
 - The event receiver core C0 has no demo handler. Only the demo handler that an earlier plan draft gave C0 was dropped. The receiver core never depended on the demo.
 - P1b has no demo dependency. Its delivery job checks `_liwan_may_act_outward()` like every outward cron, which also fences it in a demo.
 
-If the CRM cannot be reached, `start` fails closed: no code is sent, the visitor sees "try again shortly", the request row is kept, and an outbox job retries the intake for 24 hours so the request still becomes a lead. At launch the Liwan workspace and the demos share one Odoo service (D13), so a CRM outage is a demo outage anyway. After `start`, nothing waits on the CRM: reference writes are queued and retried, and the last write wins by `reported_at`.
+If the CRM cannot be reached, `start` fails closed: no code is sent, the visitor sees "try again shortly", the request row is kept, and an outbox job retries the intake for 24 hours so the request still becomes a lead. The company CRM is on Saudi ARM and does not share the demo Odoo service. After `start`, nothing waits on the CRM: reference writes are queued and retried, and the last write wins by `reported_at`.
 
-## 3. What the demo uses from the CRM contract
+### 2.3 Whole-service placement and approved CRM boundary
+
+The owner selected OVH alongside the public Liwan website as the initial target for the whole visitor journey, isolated from the website's services, storage, credentials and resources. Form collection, human/email/SMS verification, allocation, Odoo/Nuxt, per-trial database and files, 24-hour expiry and purge belong to that demo service. Placement stays portable: other approved options may include economical external hosting outside Saudi Arabia or isolated domestic capacity, including separate resource-limited services on a production host only after future approval. The public entry and Saudi CRM endpoint stay stable.
+
+Operator-controlled configuration selects one approved target for new demos. Existing sessions finish on their recorded target without interruption, automatic migration or silent fallback. If the selected target fails, new allocation fails clearly. Protect the current staging trial until expiry. Jeddah x86 staging runs on demand for tests and isolated simulations, not as the permanent public-demo host.
+
+The final owner clarification limits transfer to Saudi CRM to the registration mobile and email as a sales lead marked with the demo source. No names, company details, quotes, lifecycle/behavior, settings, demo records, files or database are transferred. CRM remains in the Liwan company on Saudi ARM; customer workloads, primary control and permanent backups also remain in Saudi Arabia. The paid workspace always starts clean. No demo data migrates at conversion, and there is no optional content-transfer gate left open.
+
+This is narrower than the existing source contract. `http.ts` calls `createRequest()` and `submitIntake()` after the human check and before `mailCode()`, so the current intake is before verification. [`crm-client.ts`](../../../apps/control-plane/src/demo/crm-client.ts) currently sends a broader form and can write references; [`lead-delivery.ts`](../../../apps/control-plane/src/demo/lead-delivery.ts) retries intake, lifecycle references and quote delivery. Those are implementation observations, not approval to continue the broader transfer. The older flow, field tables, reference jobs and CRM acceptance below are historical source descriptions wherever they conflict with this final boundary; implementing the narrower API needs a separate product change and evidence. No database/file clone belongs in either flow.
+
+Before activating any target, record privacy/provider assessment, cross-border processing/transfer decisions where applicable, explicit resource purchase and deployment approval, isolation from the website and commercial services, and end-to-end expiry/purge evidence. OVH is the initial design destination; this document implements no service and authorizes no purchase, live migration, deployment or foreign commercial service.
+
+## 3. Existing broader CRM contract (superseded target)
 
 The contract is the merged integration contract (`2026-12-21-integration-keys-and-events-contract.md`, sections 8, 9 and 12). The demo adds only what is listed under "Additions" here, and part P5 and part DG3 implement them. Until DG3 edits the integration contract, this document overrides that contract's draft notes on the event `crm.lead.created`, the scope `crm.leads.reference.write` and the lead reference shape.
 
-### 3.1 Calls the control plane makes
+### 3.1 Calls the demo service makes
 
 | Call | Shape |
 | --- | --- |
@@ -134,7 +148,9 @@ The site's own quote form (the expired page and the normal quote form) posts bro
 - On a dedup match the intake's tags are added to the lead, and no other field is overwritten. The quote intake relies on this to mark the lead.
 - The reference write, its table and its card are part DG3. Part P5 owns the intake and the stored intakes of a lead.
 
-## 4. Placement of pages and relay
+## 4. Source ownership of pages and relay
+
+The table identifies existing source locations. The target places all visitor stages, including the form and verification, in the separate demo runtime; repository ownership does not split its runtime across Saudi and external hosts.
 
 | Piece | Home | Why |
 | --- | --- | --- |
@@ -294,15 +310,19 @@ Seeding meetings and appointments creates `calendar.attendee` rows with a stored
 
 ### 9.3 Host checks and release
 
+The 2026-12-29 requirement below supersedes the earlier destructive `drop_ephemeral_demos()` release design. Earlier PR/unit-test statements record that implementation checkpoint; they do not prove session-preserving release behavior.
+
 - `deploy/host_checks.py` reads an optional `LIWAN_DEMO_REGISTRY_PATH` (declared in `deploy/control-plane/host-checks.env.example`). Validated demo names join `registered_databases()` (`:482`) only, never `registered_tenants()` (`:473`). An active demo raises no `unbound_database_granted` alert, an orphan `liwan_demo_*` database does, also when its drop stopped after closing it and revoking its grants, and demos never raise a paid-tenant queue, cron, checkout or backup alert. `is_template_build()` and `worst_case_seconds()` recognize `liwan_demo_template_*_build` with `DEMO_BUILD_WORST_CASE_SECONDS`.
 - `deploy/release/release.py`:
-  1. `drop_ephemeral_demos(run, checkout)` runs wherever the database role check would otherwise refuse a live demo, always with the worker stopped: in `quiesce`, after `drain_worker()` and before the tenant inventory; in the restore step of `roll_back`, once the services are stopped and the database is up, before any database is swapped; in `emergency-restore`, before the role assertion that can still refuse it; and at every database start, a resumed `opening` and a resumed committed release included. It runs `control-admin demo-drain` best effort, resets `demo-registry/registry.json` to the empty snapshot, and drops every `liwan_demo_<12hex>` database and stray `liwan_demo_template_*_build` database with their filestores and classifications. It never drops a sealed `liwan_demo_template_*`. A session dropped by a drain has its cooldown claim revoked.
+  1. Release admission/drain protects every active demo: its database, filestore, registry binding, session credentials and original expiry remain valid. Close new allocation before maintenance when needed, then either prove the active sessions continue safely or wait for them to expire and be removed by the normal expiry path before changing incompatible services. A resumed release or rollback rechecks active sessions rather than emptying the registry or dropping their databases. If this safety cannot be established, the release stays blocked. Emergency recovery needs its own explicit decision and is not a routine release-drain exemption.
   2. `build_demo_template(run)` runs best effort in `prepare_commit(run)` right after `build_tenant_template(run)`. A failure logs a warning and never fails a committed release.
   3. `prune_demo_templates(run, keep)` runs best effort in `prune(run)` next to `prune_tenant_templates(run, keep)`, before the image prune.
-- The rollback budget of `demo_effect` (drop 90 seconds, filestore 300 seconds) exceeds the gate's `KILL_GRACE` (60, `effect_gate.py:48`). A SIGKILL can leave an orphan database. The release drain and the host check above remove or report it.
+- The recorded rollback budget of `demo_effect` (drop 90 seconds, filestore 300 seconds) exceeds the gate's `KILL_GRACE` (60, `effect_gate.py:48`). A SIGKILL can leave an orphan database. Host checks must report it; cleanup must prove it is expired or unbound and must never treat a live registered session as disposable release debris.
 - Template build lock: section 8.3. `deploy/test_host_init.py` and `deploy/release/test_demo_template.py` cover it.
 
-## 10. Control plane (DG4a)
+## 10. Existing demo engine modules (DG4a)
+
+The paths and schema below describe existing source. Separate hosting must isolate demo state and permissions from the primary commercial/control database; extraction and target selection are not implemented by this documentation. Existing CRM fields/jobs that exceed section 2.3 must be replaced before target acceptance.
 
 ### 10.1 Schema
 
@@ -353,12 +373,12 @@ All under `apps/control-plane/src/demo/`:
 
 - A fast pass for pending sessions and handoffs, gated by `ReleaseAdmission` and the runtime gate, one demo effect at a time.
 - `demo-expiry` every 60 seconds: mark `dropping`, unpublish the host, `demo_effect drop`, mark `dropped`, queue `{state: ended}`, scrub the handoff boxes, clear the visitor fields of requests past their purge age, purge old requests and deliveries.
-- Reconcile, in the same job: when the database of an `active` session is missing (for example after a release drain whose `demo-drain` step failed), the worker marks the session `dropped`, revokes its claim, queues `{state: ended}` and never republishes its host. A `provisioning` session has no database until its clone finishes, so it is never reconciled this way and stays with the clone path (clone again, or `failed` with the claim revoked).
+- Reconcile, in the same job: when the database of an `active` session is unexpectedly missing, the worker marks the session `dropped`, revokes its claim, queues `{state: ended}` and never republishes its host. This is failure recovery, not permission for a release to delete an active session. A `provisioning` session has no database until its clone finishes, so it is never reconciled this way and stays with the clone path (clone again, or `failed` with the claim revoked).
 - `demo-lead-outbox`: intake retries and reference writes, with last write wins by `reported_at`.
 
 ### 10.5 Operator CLI (D8)
 
-`control-admin demo-list` (slug, request id, state, expiry), `demo-extend <slug> --hours <1..24> --reason <text>`, `demo-drop <slug> --reason <text> [--clear-cooldown]` and `demo-drain`. Each writes an audit row with the slug, the hours and the reason only. At milestone M5 the platform center adds extend and drop through the C5 read models and the `operations.manage` capability.
+`control-admin demo-list` (slug, request id, state, expiry), `demo-extend <slug> --hours <1..24> --reason <text>`, `demo-drop <slug> --reason <text> [--clear-cooldown]` and an admission-drain operation that closes new allocation and waits for active sessions without dropping them. The earlier destructive `demo-drain` behavior is not a safe release action. Each writes an audit row with the slug, the hours and the reason only. At milestone M5 the platform center adds extend and drop through the C5 read models and the `operations.manage` capability.
 
 ## 11. Sign-in and link delivery
 
@@ -378,7 +398,7 @@ All under `apps/control-plane/src/demo/`:
 - Locale files: `apps/web/i18n/locales/{ar,en}/demo.json` with strict `ar` and `en` parity, and error keys in `common.json` (`errors.codes.demo_expired`, `errors.codes.demo_external_disabled`, and `auth.demoExpired`, which DG2a adds).
 - Read-only applications (D15, D18, part DG4d): the list, record and settings pages of Inbox, Telephony, Payments and Integrations open from `platform.readable_features`; write actions are offered only from `platform.writable_features`; their `/new` and `/edit` pages show `SubscriptionLockedApplication` with the cause `demo` (no plans button, a link to `/demo/quote`). The banner adds one sentence on these routes: the application is shown for reading because its outside channel is not connected in a demo. The rule that opens these pages is general (D18): a paying customer whose application left the subscription sees the same pages for reading. This reverses the behaviour recorded in the comment at `apps/web/app/modules/payments/manifest.ts:3-6`, and DG4d removes that comment's old statement with the change.
 
-## 13. The lead in CRM
+## 13. Existing broader lead behavior (historical; target is section 2.3)
 
 - The source of the lead is the intake's own source. The control plane never names a source.
 - The reference card on the lead page shows the title «تجربة النظام», the state, the detail, the expiry and the link when there is one. States: `pending` (waiting for the code, or preparing), `active`, `ended`, `failed`, `refused` (capacity).
@@ -391,7 +411,7 @@ All under `apps/control-plane/src/demo/`:
 - Expiry follows step 10 of section 2.1: Odoo locks the workspace at `expires_at`, the 60-second job unpublishes the host before it drops the database, and the visitor's fields are cleared.
 - The hosting contract allows the deletion by an explicit exemption in lifecycle item 5 of `liwan-shared-saas-and-sovereign-deployment.md`, with its status-log row (PR #1220). The exemption covers only a database that carries `is_demo` and is named `liwan_demo_<12hex>`, and the drop path refuses any other.
 - A demo database is never backed up and never upgraded. Registration data stays in the CRM lead, and demo data is wiped.
-- A release drain drops live demos and revokes their cooldown claims (section 9.3).
+- A release closes new admission and preserves active demos and their cooldown claims; it waits for normal expiry when continued service cannot be proven (section 9.3). A routine release never deletes an active demo.
 
 ## 15. Phases mapped to parts
 
@@ -406,7 +426,9 @@ Part DG3 also removes the unused event. The files are `packages/contracts/src/in
 
 ## 16. Acceptance criteria
 
-Every criterion needs fresh automated test evidence in its part's PR. A separate staging live-stack proof is required before the owner authorizes `LIWAN_DEMO_ENABLED=true` in production ([hosting and acceptance contract](liwan-shared-saas-and-sovereign-deployment.md)).
+The final section 2.3 boundary applies to every criterion: existing broader CRM behavior is evidence of work to replace, not a permitted target. AC-DEMO-09 verifies the narrowed transfer and clean paid workspace.
+
+Every criterion needs fresh automated test evidence in its part's PR. An isolated on-demand staging proof and a live proof on the selected approved demo target are required before public enablement; staging tests do not authorize that target ([hosting and acceptance contract](liwan-shared-saas-and-sovereign-deployment.md)).
 
 1. **AC-DEMO-01, verification and abuse budget.** A free-mail address is refused by the CRM intake and gets no code. An unreachable or failed human check stops before any CRM call, mail budget or mail. The per-email, per-address and daily mail limits hold, and a refusal by one of them after the intake call keeps the lead. A per-email refusal gives the same answer as a send. A failed send keeps the previous code valid. Failed attempts are committed. The mobile number is stored on the lead and used for nothing else.
 2. **AC-DEMO-02, concurrency, re-entry, cooldown.** At the limit a verified visitor gets `busy`, the lead's reference reads `refused` and no claim is made. The same verified email and mobile during a live demo enter the same workspace through `rotate_credentials` with no new slot. A second demo for the same email inside the cooldown answers `cooldown`, unless an operator ran `demo-drop --clear-cooldown`.
@@ -415,10 +437,10 @@ Every criterion needs fresh automated test evidence in its part's PR. A separate
 5. **AC-DEMO-05, zero outward communication and paid-tenant parity.** In a demo database no SMTP socket, OCI mail call, SMS call, Meta, WhatsApp, TikTok or Twilio call, PBX call, ZATCA submission, gateway call or signed outbound event (P1b) can run, and the external endpoints of the applications that stay on (mail domain, ZATCA, AI) answer `403 demo_external_disabled`. The four read-only applications answer `403 feature_not_included` from the feature gate first, and their fences are tested at the model level and on read routes that reach an outward call. A 15% VAT invoice posts with no `account.edi.document` row. `list_cron_dbs` omits `liwan_demo_*`. `payment_suspended` and `expired` paid tenants still send login codes and password resets.
 6. **AC-DEMO-06, capped AI and ai-service isolation.** An active demo runs the platform assistant within 5 and 5 messages, 50,000 cost units, 5 tool calls per run and 1024 output tokens per run, with `ai.knowledge=false`. Own-key and external-send writes answer `403 demo_external_disabled`. `apps/ai-service` resolves `demo_<12hex>` fail closed from `LIWAN_DEMO_REGISTRY_PATH`, clash-checked against the main registry, and `databases()` stays tenants only.
 7. **AC-DEMO-07, template, seeder, effect.** `deploy/demo/seed_demo.py` seeds every open application on a real Odoo 19 scratch database, removes `group_vendor_support` from `base.user_admin`, leaves no queued `mail.mail`, no `account.edi.document` and no secret parameter, prints `LIWAN_DEMO_SEED:ok`, and passes `tenant_template.build_check_script(modules)` with `calendar.attendee.access_token` regenerated on clone. `demo_effect` rejects a database outside `^liwan_demo_[a-f0-9]{12}$`, verifies `is_demo = true` as the `odoo` role before a drop, respects `runtime-gate`, and drops the database, filestore and classification.
-8. **AC-DEMO-08, release and host checks.** `release.py` runs `drop_ephemeral_demos()` at the places of section 9.3, builds the template best effort in `prepare_commit()` and prunes in `prune()`. `host_checks.py` adds active demo databases to `registered_databases()` and not to `registered_tenants()`, so an orphan `liwan_demo_*` database still alerts. The template build lock is a path created by host init with a fixed owner and group, and an account outside that group cannot hold it.
-9. **AC-DEMO-09, funnel and seller view.** Every accepted form is a lead in Liwan's CRM with the demo source. Each demo outcome reaches the lead's reference, by retry when the CRM was unreachable. A quote request from the banner or from the site's expired page lands on the same lead with the quote tag. An active demo shows the fixed banner and hides `/subscription*`. `control-admin demo-extend` and `demo-drop` write audit rows without personal data. No vendor-admin or control-plane screen exists.
+8. **AC-DEMO-08, release and host checks.** Start two live demos, then attempt a release, interruption/resume and rollback. Their sessions, files, registry bindings and expiry survive; incompatible release work waits after new allocation closes. No active database is dropped, no registry is reset and no cooldown claim is revoked to proceed. Template preparation/pruning must preserve every image/template needed by those sessions. Host checks count demo databases separately from customer tenants and report orphan databases. The template build lock is created by host init with a fixed owner and group; an account outside that group cannot hold it.
+9. **AC-DEMO-09, minimal Saudi lead and clean conversion.** Capture the authenticated API payload and Saudi CRM result: only registration mobile, email and demo source arrive. No name, company, quote content, lifecycle/behavior, settings, sample or visitor-authored records, files or database arrive. Existing broader form/reference/quote delivery must be absent from the accepted target. Confirm a paid workspace starts clean and no conversion transfers demo data. Public entry and CRM endpoint stay stable; no vendor-admin or primary control authority is introduced.
 10. **AC-DEMO-10, static and governance gates.** Every part passes `tools/arch_policy.py --base origin/main` (no growth of `commercial.allowed`), `tools/sudo_gate.py --base origin/main` (no new `sudo()`), `tools/ui_policy.py` (no `<UModal>` business overlay, `ar` and `en` parity), `tools/docs_policy.py`, `tools/forbidden_terms.py`, `tools/secret_guard.py`, `deploy/stack/test_golden.py` and `deploy/control-plane/test_production_compose.py`.
-11. **AC-DEMO-11, staging proof.** A real Turnstile, a real mail code, a separate SMS code, the template build and clone, the 24-hour expiry and drop, a release drain, the device token skipping the code step at entry, and the lead with its reference visible in a staging CRM, all before any production enablement. Simulated checks stay separate from this proof.
+11. **AC-DEMO-11, staging proof.** A real Turnstile, a real mail code, a separate SMS code, the template build and clone, the 24-hour expiry and drop, a session-preserving release admission/drain with interruption and resume, the device token skipping the code step at entry, and the contact-only demo-source sales lead visible through the authenticated API in Saudi CRM, all on the selected approved demo target before public enablement. On-demand staging tests and isolated simulations stay separate from this proof.
 12. **AC-DEMO-12, registration data.** After the drop the control plane holds no visitor name, company, email or mobile for that session, and 24 hours after the request it holds none for a request that never had a session or a lead. Outbox payloads hold only the request id. The cooldown key is an HMAC of the lowercase email with any `+tag` removed from the local part.
 13. **AC-DEMO-13, the four outward applications are read-only.** In a demo database the read routes of Inbox, Telephony, Payments and Integrations answer for the demo administrator and return the sample rows. Every session write route of the four, and the payer start and telephony event write routes, answer `403 feature_not_included`, including assign, reply, IVR and queue edits, payment link and provider changes, and connection create, test and OAuth. The four ungated public payment and integration routes change nothing in a demo, and DG2c tests each: `gateway_callback` and `provider_callback` refuse an unknown or badly signed call; `moyasar_webhook` and `moyasar_return_from_checkout` acknowledge and change nothing, because the demo holds no checkout transaction, no enabled provider and no secret, and the payer start routes are closed by the feature gate. No mutating route of the four addons declares `operation='read'` except the rule dry run and the two inbound hooks, and a hook call to the seeded channel is refused. The web offers no write action on their pages, and a paying customer whose application left the subscription sees the same pages for reading (D18). The zero-outward guarantee of AC-DEMO-05 holds.
 

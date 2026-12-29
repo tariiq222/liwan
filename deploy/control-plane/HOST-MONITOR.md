@@ -1,5 +1,11 @@
 # Host monitoring database grants
 
+Run grants only against databases owned by the selected [host role](../../docs/operations/environment-bringup.md#liwan-topology).
+Primary CP monitoring belongs to ARM's protected CP services; customer database probes belong to production x86 and test
+probes to isolated staging. A monitor receives only its role's scoped credentials, never cross-host administrative access.
+Host health alone does not prove encrypted Riyadh backups or recovery of DB/files/config; record artifact freshness and
+restore evidence separately. These grants do not implement the approved control/executor split.
+
 `host_monitor_grants.py` is an operator action for the existing dedicated
 `liwan_host_monitor` login on PostgreSQL 16. It supports the fixed probes in
 `deploy/alerts.py` without changing them. It never provisions a login or password,

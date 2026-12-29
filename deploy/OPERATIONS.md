@@ -1,5 +1,19 @@
 # Isolated checks and manual backup
 
+Host placement is owned by the [approved 2026-12-29 topology](../docs/operations/environment-bringup.md#liwan-topology):
+ARM Jeddah company Odoo/web plus separately protected primary CP and unified staff UI; production x86 Jeddah customer
+workloads and a scoped local executor; on-demand isolated staging x86 test CP/acceptance. The complete public 24-hour demo is planned beside the website
+at OVH in isolated services, gated on cost/provider, privacy/transfer, resources, purge and logging; temporary trial DB/files
+are excluded from permanent backups. DB/files/config from the
+three Saudi host roles require encrypted off-host backups in existing Riyadh storage, independently recoverable keys and restore evidence.
+The wrappers below do not implement this split or prove storage readiness. The one-stack/local-network descriptions apply
+to the current co-located implementation. Do not turn them into a remote CP/Docker connection or place vendor payload in
+customer images. Keep sessions in their original destination, including protected staging trials, until expiry/cleanup; no drain or idle
+stop before clearance. One destination admits new visitors. Stable scoped API delivery into ARM CRM carries registration
+email/mobile and demo source only; current broader intake/lifecycle behavior is not this target. Never clone/migrate demo
+DBs or fall back into customers. Paid conversion creates a clean new Saudi workspace with no demo content. Company,
+commercial, customer and primary-CP data and permanent backups stay Saudi-only.
+
 These tools are operator wrappers. They do not start, stop, restore, schedule,
 or delete services. Local success is not production assurance.
 
@@ -1527,7 +1541,7 @@ Both write the candidate to `failed.json`, so the next `run` answers `nothing to
    provisioned right now. A database that appears in the registry later is no longer reported.
    A `liwan_demo_<12 hex>` or `liwan_demo_template_*_build` database is what a killed demo effect or template build left behind. It
    holds sample data only, and the next release drops it with its files ("24-hour demos" in the release README).
-   The old database of a workspace moved by `tenant-hosting --to dedicated` is its rollback copy: keep it until the keeping period chosen for the move ends, 30 days by default ([keeping and retiring the old copy](../docs/operations/environment-bringup.md#e6-keeping-and-retiring-the-old-copy)); revoke its `CONNECT` instead.
+   The old database of a workspace moved by `tenant-hosting --to dedicated` is its rollback copy: keep it protected and read-only for the retention explicitly recorded before an authorized move; removal needs a separate owner-approved scope ([transition safety gates](../docs/operations/environment-bringup.md#e2-safe-stop-and-rollback-boundaries)). The console's seven operating-day gate is not permission to delete this data. Revoke its `CONNECT` instead.
 3. Remove it, through the tenant drop effect when it belongs to a tenant that was removed, or by hand as the admin role
    (`DROP DATABASE "<name>"`) after step 2. Do not grant it, bind it in the registry or add it to a list to make the
    release or the alert pass: it would then be served and run cron like a tenant.
@@ -1562,14 +1576,18 @@ recorded as `shared_managed`, and nothing an operator can run takes it out of th
 
 Leave the workspace as `shared_managed` and report it to engineering.
 
-## Error reporting (owner decision 2026-11-18)
+## Error reporting (historical 2026-11-18 deployment decision)
 
-Odoo, `apps/web` and `apps/ai-service` can report errors to a self-hosted Sentry. It runs as an Openship project on the Contabo
-tooling host, outside Saudi Arabia, so this is a deliberate exception to in-Kingdom hosting, limited to the data below.
+The Contabo/Sentry deployment below was cancelled (see [tooling server history](../docs/operations/tooling-server.md)).
+Its former foreign-host exception is not current authorization: the 2026-12-29 target limits the foreign placement option
+to the isolated public demo. Company/commercial/customer/primary-CP error and recovery data stays in Saudi Arabia.
+The DSN/scrubbing behavior described here remains source implementation, with reporting disabled by default; it proves no
+active collector. Verify and approve a Saudi destination before enabling reporting for those workloads. Demo logs have
+their own privacy/purge safeguards and cannot carry business data or be forwarded through a broader CRM payload.
 
 | Item | Decision |
 | --- | --- |
-| Host | `https://sentry.liwanos.com`, on the Contabo host (TLS ends at the Openship edge there) |
+| Former host | Cancelled Contabo/Sentry service; no active error-collector destination is established by this document |
 | Projects | `liwan-odoo`, `liwan-web`, `liwan-ai-service`, one DSN each |
 | Retention | 30 days |
 | Scope | Errors only. No tracing, profiling, session replay or source maps. |
