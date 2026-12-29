@@ -260,34 +260,6 @@ it('offers no channel to connect for templates or forms while WhatsApp, the kind
   }
 })
 
-it('offers only the saved first-response alert while automation is retained off, as the server takes no other', async () => {
-  const card = (retained: string[], writable: boolean, featuresOff: string[]) => renderGated({
-    file: 'components/inbox/InboxPolicyCard.vue', retained, featuresOff, props: { canEdit: writable, settings: {
-      visibility_policy: 'all', auto_close_hours: 0, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 15,
-      report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep',
-    } },
-    hooks: {
-      useSettingsForm: () => ({ draft: Vue.ref({ first_response_alert_minutes: 15 }), state: Vue.ref({}), save: () => {}, revert: () => {}, reload: () => {} }),
-      useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
-    },
-  }, writable)
-  const shown = async (writable: boolean, retained: string[] = [], featuresOff: string[] = []) => {
-    const screen = await card(retained, writable, featuresOff)
-    return [
-      screen.control('inbox.settings.policy.firstResponse').map(found => found.attrs.help),
-      screen.control('inbox-first-response').map(found => (found.attrs.items as Array<{ value: number }> | undefined)?.map(item => item.value)),
-    ]
-  }
-  const normal = [['inbox.settings.policy.firstResponseHint'], [undefined]]
-  const limited = [['inbox.settings.policy.automationLocked'], [[0, 15]]]
-  expect(await shown(true)).toEqual(normal)
-  expect(await shown(true, ['inbox.automation'])).toEqual(limited)
-  expect(await shown(true, [], ['inbox.automation'])).toEqual(limited)
-  // A read-only tenant keeps its modules; one that never held the module is still told so.
-  expect(await shown(false)).toEqual(normal)
-  expect(await shown(false, [], ['inbox.automation'])).toEqual(limited)
-})
-
 describe('the Meta account of a Twilio channel while WhatsApp is off', () => {
   const account = { id: 7, provider: 'meta', state: 'connected', app_id: '1', label: 'Shop' }
   const channelPage = (linked: boolean) => {

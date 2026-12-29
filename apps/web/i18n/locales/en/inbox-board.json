@@ -18,8 +18,8 @@
         "condition": "Every new message on the chosen channel."
       },
       "tiktok": {
-        "title": "TikTok questions",
-        "condition": "Shown to the customer in TikTok before they write."
+        "title": "TikTok",
+        "condition": "What TikTok shows when a chat opens."
       },
       "opportunity": {
         "title": "Sales opportunity",
@@ -157,6 +157,24 @@
         "keep": "Conversations stay assigned to them until they return (default).",
         "release": "They are unassigned and assigned again when the customer's next message arrives."
       }
+    },
+    "alert": {
+      "label": "First-response alert (minutes)",
+      "hint": "The assignee is notified when a customer has waited this long without a reply. 0 turns the alert off.",
+      "after": "After {value} minutes without a reply",
+      "off": "The alert is off"
+    },
+    "autoclose": {
+      "label": "Close automatically after (hours)",
+      "hint": "0 means never close automatically.",
+      "after": "After {value} idle hours",
+      "never": "Conversations never close by themselves"
+    },
+    "tiktok": {
+      "welcomeTitle": "What TikTok shows when the chat opens",
+      "welcomeHint": "A welcome message TikTok shows itself. Text only, up to 250 characters; TikTok may review it first.",
+      "welcomeLocked": "You may not view the welcome message.",
+      "shortcutsLocked": "You may not view the suggested questions and chat prompts."
     }
   }
 }

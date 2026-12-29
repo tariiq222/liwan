@@ -303,7 +303,7 @@ const READ_PAGES = [
 ]
 const SETTINGS_PAGES = [
     '/settings/apps/inbox', CHANNEL, `${CHANNEL}/health`,
-    `${CHANNEL}/profile`, `${CHANNEL}/shortcuts`, `${CHANNEL}/import`,
+    `${CHANNEL}/profile`, `${CHANNEL}/import`,
 ]
 const WRITE_PAGES = [
     '/inbox/campaigns/new', '/inbox/campaigns/audiences/new', `${TEMPLATES}/new`, '/inbox/flows/channels/4/new', '/inbox/canned-replies/new',

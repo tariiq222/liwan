@@ -11,6 +11,7 @@ import {
   type InboxTikTokShortcutPatch,
 } from '@liwan/contracts'
 import { shortcutPollDelay } from './inboxTikTokShortcuts'
+import { inboxSettingsKeys } from './useInboxSettings'
 
 // The TikTok channel's own surface: the refusal reasons its routes answer with. Every
 // reason becomes one translated line in the inbox namespace, so a failed reply or settings save never shows the
@@ -108,8 +109,11 @@ export function useEnableInboxTikTokShortcuts(channelId: MaybeRefOrGetter<number
     mutationFn: (body: InboxTikTokShortcutEnable) => $api(`${shortcutsPath(id.value)}/enable`, {
       method: 'POST', body, schema: InboxTikTokShortcutEnableResultSchema,
     }),
-    // The answer carries the switch state too; the list query keeps only its items.
-    onSuccess: answer => qc.setQueryData(inboxTikTokKeys.shortcuts(id.value), { items: answer.items, total: answer.total }),
+    // The answer carries the switch state too: the channel holds it, and the list query keeps only its items.
+    onSuccess: (answer) => {
+      qc.setQueryData(inboxTikTokKeys.shortcuts(id.value), { items: answer.items, total: answer.total })
+      return qc.invalidateQueries({ queryKey: inboxSettingsKeys.channel(id.value) })
+    },
   })
 }
 

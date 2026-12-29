@@ -110,7 +110,7 @@ const manifest: AppManifest = {
     { pattern: /^\/inbox\/rules$/, capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage', 'inbox.channels.manage'], match: 'any', capabilityFeature: 'inbox.enabled' },
     { pattern: /^\/inbox(?:\/|$)/, capability: 'inbox.conversations.read' },
     // The pages of one channel kind follow its module: the TikTok ones, then the WhatsApp ones.
-    { pattern: /^\/settings\/apps\/inbox\/channels\/[^/]+\/(?:shortcuts|import)$/, capability: 'inbox.channels.manage', feature: 'inbox.tiktok' },
+    { pattern: /^\/settings\/apps\/inbox\/channels\/[^/]+\/import$/, capability: 'inbox.channels.manage', feature: 'inbox.tiktok' },
     { pattern: /^\/settings\/apps\/inbox\/channels\/[^/]+\/(?:health|profile)$/, capability: 'inbox.channels.manage', feature: 'inbox.whatsapp' },
     // A channel of either kind is created here: the page offers the kinds whose module is on and refuses when none is,
     // and the server checks the chosen kind's feature, so the route itself needs the capability only.

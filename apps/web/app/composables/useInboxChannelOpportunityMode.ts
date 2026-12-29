@@ -1,18 +1,11 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { InboxChannelCrmSettingsSchema, type ConversationOpportunityMode } from '@liwan/contracts'
-import { hasFeature } from '../modules/registry'
 
 // Whether a new conversation of a channel opens a CRM opportunity by itself (the inbox bridge to CRM). The server answers
-// only a user who manages both the channel and the CRM settings, and only while the tenant has CRM.
+// only a user who manages both the channel and the CRM settings, and only while the tenant has CRM; the board asks only then.
 
 const modeKey = (channelId: number) => ['inbox', 'channel-opportunity-mode', channelId] as const
-
-export function useChannelOpportunityModeAccess() {
-  const { can } = useAccess()
-  const { me } = useMe()
-  return computed(() => hasFeature(me.value, 'crm.enabled') && can('inbox.channels.manage') && can('crm.settings.manage'))
-}
 
 export function useChannelOpportunityMode(channelId: MaybeRefOrGetter<number>, enabled: MaybeRefOrGetter<boolean>) {
   const { $api } = useApi()

@@ -10,8 +10,9 @@ import {
 // The suggested questions (up to 3) and chat prompts (up to 6) LiwanOS mirrors to TikTok (D10). Each kind has its own
 // switch: turning one on makes TikTok recreate every stored item, so the server's answer replaces the list. Items are
 // created and edited in place, never in a dialog; TikTok's review locks an item (no edit until it settles) and the
-// lengths are TikTok's.
+// lengths are TikTok's. An item being typed is a draft the board asks about before dropping it.
 const props = defineProps<{ channelId: number; questionsEnabled: boolean; promptsEnabled: boolean; readonly?: boolean }>()
+const emit = defineEmits<{ 'update:dirty': [dirty: boolean] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
@@ -40,6 +41,9 @@ const editingId = ref<number | null>(null)
 const draft = ref<ShortcutDraft>(emptyShortcutDraft('question'))
 const attempted = ref(false)
 const confirmId = ref<number | null>(null)
+const initial = ref('')
+const dirty = computed(() => formKind.value !== null && JSON.stringify(draft.value) !== initial.value)
+watch(dirty, value => emit('update:dirty', value), { flush: 'sync' })
 const off = computed(() => !hydrated.value || saving.value || removing.value || props.readonly)
 const invalid = computed(() => attempted.value && !buildShortcut(draft.value))
 
@@ -59,6 +63,7 @@ function startEdit(shortcut: InboxTikTokShortcut) {
   formKind.value = shortcut.kind
   editingId.value = shortcut.id
   draft.value = shortcutToDraft(shortcut)
+  initial.value = JSON.stringify(draft.value)
   attempted.value = false
   confirmId.value = null
 }
@@ -107,6 +112,7 @@ function nextSequence() {
 function create(kind: InboxTikTokShortcutKind) {
   startCreate(kind)
   draft.value = { ...draft.value, sequence: nextSequence() }
+  initial.value = JSON.stringify(draft.value)
 }
 </script>
 

@@ -85,7 +85,7 @@ const components: Check[] = [
   { file: 'components/inbox/InboxChannelFailedDeliveries.vue', readerProps: { readonly: true }, props: { channelId: 4 }, data: { useInboxChannelEvents: listed({ id: 1, state: 'failed', attempts: 1, created_at: at, error: null }) }, offered: ['inbox-health-delivery-retry-1'] },
   { file: 'components/inbox/InboxTikTokImport.vue', readerProps: { readonly: true }, props: { channelId: 4 }, data: { useInboxTikTokSync: { job: null } }, offered: ['inbox-tiktok-import-start'] },
   {
-    file: 'components/inbox/InboxTikTokShortcuts.vue', readerProps: { readonly: true }, props: { channelId: 4, questionsEnabled: true, promptsEnabled: true },
+    file: 'components/inbox/board/InboxBoardTiktokShortcuts.vue', readerProps: { readonly: true }, props: { channelId: 4, questionsEnabled: true, promptsEnabled: true },
     data: { useInboxTikTokShortcuts: listed({ id: 1, kind: 'question', sequence: 1, question: 'q', answer: 'a', audit: 'approved', sync_error: null }) },
     offered: ['inbox-tiktok-question-add', 'inbox-tiktok-prompt-add', 'inbox-tiktok-edit-1', 'inbox-tiktok-delete-1'],
     switched: ['inbox-tiktok-question-enabled'],
@@ -99,6 +99,23 @@ const components: Check[] = [
   {
     file: 'components/inbox/board/panels/Survey.vue', readerProps: { readonly: true }, props: { channelId: 4, readonly: false }, real: ['InboxBoardPanelFrame'],
     data: { useInboxAutomationChannels: automated, useInboxChannelAutomation: automation }, saves: ['inbox-board-panel-save'], switched: ['inbox-csat-enabled'],
+  },
+  {
+    file: 'components/inbox/board/panels/Alert.vue', readerProps: { readonly: true }, props: { readonly: false }, real: ['InboxBoardNumberSetting', 'InboxBoardPanelFrame'],
+    data: { useInboxSettings: policies }, saves: ['inbox-board-panel-save'], switched: ['inbox-alert-minutes'],
+  },
+  {
+    file: 'components/inbox/board/panels/Autoclose.vue', readerProps: { readonly: true }, props: { readonly: false }, real: ['InboxBoardNumberSetting', 'InboxBoardPanelFrame'],
+    data: { useInboxSettings: policies }, saves: ['inbox-board-panel-save'], switched: ['inbox-autoclose-hours'],
+  },
+  {
+    file: 'components/inbox/board/panels/Opportunity.vue', readerProps: { readonly: true }, props: { channelId: 4, readonly: false }, real: ['InboxBoardPanelFrame'],
+    data: { useChannelOpportunityMode: { channel_id: 4, opportunity_mode: 'manual' } }, saves: ['inbox-board-panel-save'], switched: ['inbox-opportunity-mode'],
+  },
+  {
+    file: 'components/inbox/board/panels/Tiktok.vue', readerProps: { readonly: true }, props: { channelId: 4, readonly: false }, real: ['InboxBoardPanelFrame'],
+    data: { useInboxChannelAutomation: automation, useInboxChannel: channel('tiktok') }, saves: ['inbox-board-panel-save'], switched: ['inbox-welcome-enabled'],
+    forms: ['InboxBoardTiktokShortcuts'],
   },
   {
     file: 'components/inbox/board/panels/Rule.vue', readerProps: { readonly: true }, props: { stop: 'rule-1.when', channelId: null, readonly: false }, real: ['InboxBoardPanelFrame'],
@@ -155,7 +172,6 @@ const pages: Check[] = [
   { file: 'pages/inbox/templates/channels/[id]/index.vue', params: { id: '4' }, data: { useInboxChannelRef: { name: 'Support' } }, offered: ['inbox-templates-sync'] },
   { file: 'pages/inbox/reports/templates/index.vue', data: { useInboxReportChannels: [{ id: 4, name: 'Support' }], useInboxTemplateAnalytics: empty, useInboxChannel: channel('whatsapp') }, passed: [['UAlert', 'actions']] },
   { file: 'pages/settings/apps/inbox/channels/[id]/import.vue', params: { id: '4' }, data: { useInboxChannel: channel('tiktok') }, forms: ['InboxTikTokImport'] },
-  { file: 'pages/settings/apps/inbox/channels/[id]/shortcuts.vue', params: { id: '4' }, data: { useInboxChannel: channel('tiktok') }, forms: ['InboxTikTokShortcuts'] },
   { file: 'pages/settings/apps/inbox/channels/[id]/profile.vue', params: { id: '4' }, data: { ...oneChannel, useInboxBusinessProfile: {} }, forms: ['InboxBusinessProfileForm'] },
   {
     file: 'pages/settings/apps/inbox/channels/[id]/health.vue', params: { id: '4' }, data: { ...oneChannel, useInboxChannelSending: sending },
@@ -275,7 +291,7 @@ it.each([
 })
 
 it.each([
-  ['shortcuts', 'inbox.tiktok'], ['import', 'inbox.tiktok'], ['health', 'inbox.whatsapp'],
+  ['import', 'inbox.tiktok'], ['health', 'inbox.whatsapp'],
 ])('the %s page of a kind retained off is read only', async (name, feature) => {
   const page = pages.find(check => check.file === `pages/settings/apps/inbox/channels/[id]/${name}.vue`)!
   const screen = await renderGated({ ...page, retained: [feature] }, true)

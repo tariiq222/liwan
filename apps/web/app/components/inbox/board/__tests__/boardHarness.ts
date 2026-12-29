@@ -5,8 +5,9 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import * as VueRouter from 'vue-router'
+import * as contracts from '@liwan/contracts'
 import { afterEach, vi } from 'vitest'
-import type { InboxAgentShifts, InboxChannelAutomation, InboxDepartment, InboxRule, InboxSettings, InboxWorkingHours } from '@liwan/contracts'
+import type { InboxAgentShifts, InboxChannelAutomation, InboxDepartment, InboxRule, InboxSettings, InboxTikTokShortcut, InboxWorkingHours } from '@liwan/contracts'
 import { DEFAULT_STUBS, pageStateStub } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, findNode, findNodes, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
 import { canReach } from '../../../../utils/accessPolicy'
@@ -39,7 +40,7 @@ const APP = resolve(import.meta.dirname, '../../../..')
 const SHARED = resolve(APP, '../../../packages/ui/app/components/shared')
 const HERE = '../../../../'
 const sources = import.meta.glob([
-  '../../../../composables/inbox/*.ts', '../../../../composables/settings/useApprovalSettingsLock.ts', '../../../../utils/{accessPolicy,formFeedback,listFormat,routeParams,routeQuery}.ts',
+  '../../../../composables/inbox/*.ts', '../../../../composables/useInboxChannelOpportunityMode.ts', '../../../../composables/settings/useApprovalSettingsLock.ts', '../../../../utils/{accessPolicy,formFeedback,listFormat,routeParams,routeQuery}.ts',
   '../../../../modules/registry.ts', '../../../../modules/inbox/companyHours.ts',
 ], { eager: true })
 /** Editors with tests of their own, drawn as an element that keeps what they are given. */
@@ -92,6 +93,11 @@ export const SETTINGS: InboxSettings = {
   report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep',
 }
 
+export const SHORTCUTS: InboxTikTokShortcut[] = [
+  { id: 1, kind: 'question', sequence: 0, question: 'Where?', answer: 'Riyadh', title: null, content: null, audit: 'approved', sync_error: null },
+  { id: 2, kind: 'prompt', sequence: 1, question: null, answer: null, title: 'Book', content: 'Book a visit', audit: 'approved', sync_error: null },
+] as InboxTikTokShortcut[]
+
 export interface Request { method?: string; body?: Record<string, any> }
 export type Refusal = Error | boolean | undefined
 
@@ -107,6 +113,9 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
     rules,
     nodes: [{ key: 'hours', rule_id: null, x: 5, y: 7 }] as { key: string | null; rule_id: number | null; x: number; y: number }[],
     tags: [{ id: 1, name: 'tag 1' }],
+    shortcuts: structuredClone(SHORTCUTS),
+    shortcutsEnabled: { question: true, prompt: false },
+    opportunity: 'manual',
     tried: { inside_hours: true, auto_message: null, rules: [] } as { inside_hours: boolean; auto_message: string | null; rules: { id: number; name: string }[] },
   }
   const requests: [method: string, path: string, body?: any][] = []
@@ -118,6 +127,24 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
     const refusal = refuse?.(path, request)
     if (refusal) throw refusal === true ? new Error('the server said no') : refusal
     const id = Number(path.split('/')[2])
+    const shortcut = /^\/channels\/(\d+)\/tiktok\/shortcuts(?:\/(\w+))?$/.exec(path)
+    if (shortcut) {
+      const [, , item] = shortcut
+      if (item === 'enable') {
+        server.shortcutsEnabled[body!.kind as 'question' | 'prompt'] = body!.enabled
+        return { kind: body!.kind, enabled: body!.enabled, ...list(server.shortcuts) }
+      }
+      if (method === 'GET') return list(server.shortcuts)
+      if (method === 'DELETE') return void (server.shortcuts = server.shortcuts.filter(stored => stored.id !== Number(item)))
+      const before = server.shortcuts.find(stored => stored.id === Number(item)) ?? { id: 90 + server.shortcuts.length, sequence: 0, audit: 'draft' as const, sync_error: null }
+      const saved = { ...before, ...body } as InboxTikTokShortcut
+      server.shortcuts = [...server.shortcuts.filter(stored => stored.id !== saved.id), saved]
+      return saved
+    }
+    if (/^\/channels\/\d+\/crm-settings$/.test(path)) {
+      if (method === 'PATCH') server.opportunity = body!.opportunity_mode
+      return { channel_id: id, opportunity_mode: server.opportunity }
+    }
     if (/^\/channels\/\d+\/automation$/.test(path)) {
       return method === 'PATCH' ? (server.automation[id] = { ...server.automation[id]!, ...body }) : server.automation[id]
     }
@@ -129,6 +156,10 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
     if (path === '/api/v1/settings/inbox') return method === 'PATCH' ? (server.settings = { ...server.settings, ...body }) : server.settings
     if (path === '/working-hours') return method === 'PUT' ? (server.hours = body as InboxWorkingHours) : server.hours
     switch (`${method} ${path.replace(/\/\d+$/, '/id')}`) {
+      case 'GET /channels/id': {
+        const channel = server.channels.find(item => item.id === id)!
+        return { ...channel, tiktok_questions_enabled: server.shortcutsEnabled.question, tiktok_prompts_enabled: server.shortcutsEnabled.prompt }
+      }
       case 'GET /channels':
       case 'GET /channels/work': return list(server.channels.map(channel => ({ ...channel })))
       case 'GET /automation/channels': return list(server.channels.map(({ department: _department, ...channel }) => channel))
@@ -188,6 +219,8 @@ afterEach(() => {
 })
 
 const element = (tag: string) => Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h(tag, attrs, slots.default?.()) })
+/** A section draws what stands in its header too. */
+const section = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h('SharedRecordSection', attrs, [slots.actions?.(), slots.default?.()]) })
 const confirm = Vue.defineComponent({
   emits: ['confirm', 'cancel'],
   setup: (_, { emit }) => () => Vue.h('div', { 'data-testid': 'inline-confirm' }, [Vue.h('button', { 'data-testid': 'inline-confirm-action', 'onClick': () => emit('confirm') })]),
@@ -203,6 +236,8 @@ export interface BoardOptions {
   support?: boolean
   /** Modules switched off. */
   off?: readonly string[]
+  /** Features held on top of the usual ones. */
+  extra?: readonly string[]
   rules?: InboxRule[]
   /** An error, or true for a plain one, instead of the answer. */
   refuse?: (path: string, request: Request) => Refusal
@@ -212,8 +247,8 @@ export interface BoardOptions {
   parts?: Parts
 }
 
-export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE, writable = true, demo = false, support = false, off = [], rules = [rule(1), rule(2), rule(3, 2)], refuse, prepare, parts }: BoardOptions = {}) {
-  const features = FEATURES.filter(feature => !off.includes(feature))
+export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE, writable = true, demo = false, support = false, off = [], extra = [], rules = [rule(1), rule(2), rule(3, 2)], refuse, prepare, parts }: BoardOptions = {}) {
+  const features = [...FEATURES, ...extra].filter(feature => !off.includes(feature))
   me.value = { capabilities, company: { id: 1, name: 'Root' }, platform: { readable_features: features, writable_features: writable ? features : [], is_demo: demo }, can_change_approval_settings: !support }
   const { server, requests } = serve(rules, refuse)
   prepare?.(server)
@@ -243,7 +278,7 @@ export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE,
 
   const router = VueRouter.createRouter({ history: VueRouter.createMemoryHistory(), routes: [{ path: '/inbox/rules', component: { render: () => Vue.h(Vue.resolveComponent('Board')) } }] })
   const globals: Record<string, unknown> = {
-    ...Object.fromEntries(['ref', 'computed', 'watch', 'nextTick', 'useTemplateRef', 'onMounted', 'onBeforeUnmount'].map(name => [name, Vue[name as 'ref']])),
+    ...Object.fromEntries(['ref', 'reactive', 'computed', 'watch', 'nextTick', 'useTemplateRef', 'onMounted', 'onBeforeUnmount'].map(name => [name, Vue[name as 'ref']])),
     useI18n: () => ({ t, locale: Vue.ref('ar') }), useHydrated: () => Vue.ref(true), useToast: () => ({ add: toast }),
     useRoute: VueRouter.useRoute, useRouter: VueRouter.useRouter, useMe: () => ({ me }), navigateTo: (to: string) => router.push(to),
     useAccess: () => ({ can: (capability: string) => canReach(me.value, capability) }),
@@ -260,6 +295,7 @@ export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE,
     const require = (name: string) => {
       if (name === 'vue') return Vue
       if (name === 'vue-router') return VueRouter
+      if (name === '@liwan/contracts') return contracts
       if (name.endsWith('/boardParts')) return parts ?? realParts
       if (name.endsWith('/useNavigationFocus')) return { takeNavigationFocus: () => null }
       const marked = MARKED.find(component => name.endsWith(`/${component}.vue`))
@@ -285,8 +321,8 @@ export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE,
   app.config.globalProperties.$t = t as never
   const UModal = Vue.defineComponent({ props: ['open'], setup: (props, { slots }) => () => (props.open ? Vue.h('div', { 'data-testid': 'question' }, slots.footer?.()) : null) })
   const components: Record<string, Vue.Component> = {
-    ...DEFAULT_STUBS, SharedFlowBoard, UModal, SharedPageState: pageStateStub, SharedInlineConfirm: confirm,
-    ...Object.fromEntries(['UFormField', 'UInput', 'UInputTags', 'UTextarea', 'USelect', 'USelectMenu', 'USwitch', 'SharedDateField', 'SharedTimeSelect', 'SharedPersonPicker', 'UInputNumber', 'SharedRecordSection', 'SharedSegmentedControl', 'SharedSubCard', 'SharedOptionCards', 'SharedPersonAvatar', 'SharedSettingRow'].map(name => [name, element(name)])),
+    ...DEFAULT_STUBS, SharedFlowBoard, UModal, SharedRecordSection: section, SharedPageState: pageStateStub, SharedInlineConfirm: confirm,
+    ...Object.fromEntries(['UFormField', 'UInput', 'UInputTags', 'UTextarea', 'USelect', 'USelectMenu', 'USwitch', 'SharedDateField', 'SharedTimeSelect', 'SharedPersonPicker', 'UInputNumber', 'SharedSegmentedControl', 'SharedSubCard', 'SharedOptionCards', 'SharedPersonAvatar', 'SharedSettingRow'].map(name => [name, element(name)])),
     SharedUnsavedChanges: load(resolve(SHARED, 'form/UnsavedChanges.vue')),
     Board: load(resolve(APP, 'components/inbox/board/InboxBoard.vue')),
   }

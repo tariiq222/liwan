@@ -14,7 +14,7 @@ const identity = (features: string[] = [], capabilities = CAPABILITIES) => {
 const HOURS = '/inbox/rules?node=hours'
 const MODULES = [
   ['inbox.whatsapp', '/inbox/templates', 'inbox.templates.manage'],
-  ['inbox.tiktok', '/settings/apps/inbox/channels/1/shortcuts', 'inbox.channels.manage'],
+  ['inbox.tiktok', '/settings/apps/inbox/channels/1/import', 'inbox.channels.manage'],
   ['inbox.campaigns', '/inbox/campaigns', 'inbox.campaigns.manage'],
   ['inbox.catalog', '/inbox/catalog', 'inbox.catalog.manage'],
   ['inbox.flows', '/inbox/flows', 'inbox.flows.manage'],
@@ -35,9 +35,7 @@ describe('customer messages base and independent modules', () => {
       expect(canReachPath(identity(['inbox.whatsapp']), `/settings/apps/inbox/channels/1/${page}`), page).toBe(true)
       expect(canReachPath(identity(['inbox.tiktok']), `/settings/apps/inbox/channels/1/${page}`), page).toBe(false)
     }
-    for (const page of ['shortcuts', 'import']) {
-      expect(canReachPath(identity(['inbox.whatsapp']), `/settings/apps/inbox/channels/1/${page}`), page).toBe(false)
-    }
+    expect(canReachPath(identity(['inbox.whatsapp']), '/settings/apps/inbox/channels/1/import')).toBe(false)
   })
 
   it('keeps the base with every module off', () => {

@@ -86,6 +86,16 @@ describe('TikTok automatic messages', () => {
   }
   const draft = () => automationToDraft(stored)
 
+  it('keeps the welcome a text of up to 250 characters', () => {
+    expect(automationBlockWrite(draft(), 'welcome', 'tiktok')).toMatchObject({ welcome: { content: { body: 'أهلًا بك' } } })
+    const tooLong = draft()
+    tooLong.welcome.content = { ...emptyAutoContentDraft(), body: 'س'.repeat(251) }
+    expect(automationBlockWrite(tooLong, 'welcome', 'tiktok')).toBeNull()
+    const interactive = draft()
+    interactive.welcome.content = { ...emptyAutoContentDraft(), mode: 'interactive', interactive: { ...emptyInteractiveDraft(), body: 'اختر', buttons: ['حجز'] } }
+    expect(automationBlockWrite(interactive, 'welcome', 'tiktok')).toBeNull()
+  })
+
   it('sends the away message as a button card', () => {
     const away = draft()
     away.away.enabled = true

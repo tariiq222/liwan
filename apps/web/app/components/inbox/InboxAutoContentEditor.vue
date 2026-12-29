@@ -9,14 +9,14 @@ import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
 // the composer uses (reply buttons, a list or a link). The button and row ids the builder generates are the option
 // ids a rule can match when the customer answers. With the catalog feature it can also send products from the channel's
 // catalog; `channelId` (null for a rule on all channels) says which catalog the products come from. `allowed` narrows
-// the modes to what a channel carries.
+// the modes to what a channel carries and `textMax` its text limit: TikTok's welcome is a text of up to 250 characters.
 const draft = defineModel<AutoContentDraft>({ required: true })
-const props = withDefaults(defineProps<{ label: string; channelId?: number | null; kind?: InboxChannelKind; allowed?: readonly AutoContentMode[]; twilio?: TwilioAutoContentOptions }>(), {
-  kind: 'whatsapp', allowed: () => ['text', 'interactive', 'commerce'],
+const props = withDefaults(defineProps<{ label: string; channelId?: number | null; kind?: InboxChannelKind; allowed?: readonly AutoContentMode[]; textMax?: number; twilio?: TwilioAutoContentOptions }>(), {
+  kind: 'whatsapp', allowed: () => ['text', 'interactive', 'commerce'], textMax: 4096,
 })
 const { t } = useI18n()
 const hydrated = useHydrated()
-const maxText = computed(() => props.twilio ? TWILIO_TEXT_MAX : 4096)
+const maxText = computed(() => props.twilio ? TWILIO_TEXT_MAX : props.textMax)
 const textLength = computed(() => props.twilio ? Array.from(draft.value.body.trim()).length : draft.value.body.length)
 const textError = computed(() => props.twilio && textLength.value > maxText.value
   ? t('inbox.automation.content.twilioBodyLimit', { max: maxText.value })

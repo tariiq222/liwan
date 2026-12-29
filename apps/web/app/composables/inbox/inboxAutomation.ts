@@ -8,8 +8,11 @@ import { TIKTOK_INTERACTIVE_LIMITS, buildInteractive, emptyInteractiveDraft, int
 
 // Pure helpers of the inbox automation screens: the weekly hours grid, the text-or-interactive content of an
 // automatic message, and a rule form. Each editor works on a draft; the contract schemas decide what may be saved.
-// A TikTok channel narrows the content to what TikTok carries (D3, D10): an automatic message is a text or a button card.
+// A TikTok channel narrows the content to what TikTok carries (D3, D10): its welcome is a text of up to 250 characters
+// it shows itself, and every other automatic message is a text or a button card.
 
+/** The longest TikTok welcome text: TikTok's own WELCOME_MESSAGE limit. */
+export const TIKTOK_WELCOME_MAX = 250
 /** TikTok's survey goes out as a button card, so its question is that card's title (40 characters). */
 export const TIKTOK_SURVEY_QUESTION_MAX = TIKTOK_INTERACTIVE_LIMITS.body
 export const TWILIO_TEXT_MAX = 1600
@@ -122,8 +125,13 @@ export function buildAutoContent(draft: AutoContentDraft, kind: InboxChannelKind
   return parsed.success ? parsed.data : null
 }
 
-/** One automatic message's content: TikTok carries no products in one, every other message follows the channel. */
-function autoMessageContent(content: AutoContentDraft, kind: InboxChannelKind, twilio?: TwilioAutoContentOptions): InboxAutoContent | null {
+/** One automatic message's content: TikTok's welcome is its plain text only and TikTok carries no products in an
+ * automatic message; every other message follows the channel. */
+function autoMessageContent(content: AutoContentDraft, kind: InboxChannelKind, welcome: boolean, twilio?: TwilioAutoContentOptions): InboxAutoContent | null {
+  if (kind === 'tiktok' && welcome) {
+    const body = content.mode === 'text' ? content.body.trim() : ''
+    return body && body.length <= TIKTOK_WELCOME_MAX ? { body } : null
+  }
   return kind === 'tiktok' && content.mode === 'commerce' ? null : buildAutoContent(content, kind, twilio)
 }
 
@@ -293,7 +301,7 @@ export type AutomationBlock = keyof ChannelAutomationDraft
  */
 export function automationBlockWrite(draft: ChannelAutomationDraft, block: AutomationBlock, kind: InboxChannelKind = 'whatsapp', twilio?: TwilioAutoContentOptions): Partial<InboxChannelAutomationWrite> | null {
   const message = (name: 'welcome' | 'away') => ({
-    enabled: draft[name].enabled, content: autoMessageContent(draft[name].content, kind, draft[name].enabled ? twilio : undefined),
+    enabled: draft[name].enabled, content: autoMessageContent(draft[name].content, kind, name === 'welcome', draft[name].enabled ? twilio : undefined),
   })
   const value = block === 'csat'
     ? { enabled: draft.csat.enabled, question: draft.csat.question.trim(), good: draft.csat.good.trim(), neutral: draft.csat.neutral.trim(), bad: draft.csat.bad.trim() }

@@ -72,6 +72,9 @@ function stateOf(ctx: InboxBoardGate, readable: boolean, modules: readonly strin
 /** What was edited on a settings page, which a demo tenant may not change (`demoPageRestricted`). */
 const formerSettings = (ctx: Pick<InboxBoardContext, 'demo'>, state: InboxBoardState): InboxBoardState => (ctx.demo && state === 'open' ? 'readonly' : state)
 
+/** A step edited on a settings page before: a demo tenant reads its panel and still moves it. */
+const settingsStep = (ctx: InboxBoardContext, state: InboxBoardState) => ({ state: formerSettings(ctx, state), fixed: state !== 'open' })
+
 const ruleState = (ctx: InboxBoardGate) => stateOf(ctx, ctx.can(AUTOMATION), ['inbox.automation'])
 
 /** Who may read each channel list: a capability counts while its module is readable, as the server scopes the lists. */
@@ -130,6 +133,14 @@ function hoursUnit(ctx: InboxBoardContext): InboxBoardUnit {
   })
 }
 
+/** The welcome TikTok shows is a message of automation; its questions and prompts belong to the channel. */
+function tiktokUnit(ctx: InboxBoardContext): InboxBoardUnit {
+  const channels = ctx.can(CHANNELS)
+  const welcome = inboxModuleOpen(ctx.features, 'inbox.automation') && ctx.can(AUTOMATION)
+  const modules = [...(channels ? ['inbox.tiktok'] : []), ...(welcome ? ['inbox.automation'] : [])]
+  return unit(ctx, { id: 'tiktok', icon: 'i-liwan-tiktok', component: 'Tiktok', ...settingsStep(ctx, stateOf(ctx, channels || welcome, modules)) })
+}
+
 function ruleUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
   const state = ruleState(ctx)
   // Without the right to read them nobody can say how many there are, only that they run here.
@@ -169,11 +180,10 @@ export function boardUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
 
   const start = formerSettings(ctx, stateOf(ctx, boardChannelSource(ctx) !== null))
   units.push(unit(ctx, { id: 'start', icon: 'i-lucide-message-square-plus', component: 'Start', state: start === 'open' && !ctx.can(CHANNELS) ? 'readonly' : start }))
-  if (ctx.channel?.kind === 'tiktok' && inboxModuleOpen(ctx.features, 'inbox.tiktok')) {
-    units.push(unit(ctx, { id: 'tiktok', icon: 'i-liwan-tiktok', component: 'Tiktok', state: stateOf(ctx, ctx.can(CHANNELS), ['inbox.tiktok']) }))
-  }
+  if (ctx.channel?.kind === 'tiktok' && inboxModuleOpen(ctx.features, 'inbox.tiktok')) units.push(tiktokUnit(ctx))
   if (ctx.channel && inboxModuleOpen(ctx.features, 'crm.enabled')) {
-    units.push(unit(ctx, { id: 'opportunity', icon: 'i-lucide-handshake', component: 'Opportunity', state: stateOf(ctx, ctx.can(CHANNELS) && ctx.can('crm.settings.manage'), ['crm.enabled']) }))
+    const state = stateOf(ctx, ctx.can(CHANNELS) && ctx.can('crm.settings.manage'), ['crm.enabled'])
+    units.push(unit(ctx, { id: 'opportunity', icon: 'i-lucide-handshake', component: 'Opportunity', ...settingsStep(ctx, state) }))
   }
   if (INBOX_COMPANY_HOURS_FEATURES.some(key => inboxModuleOpen(ctx.features, key))) units.push(hoursUnit(ctx))
   if (automation) units.push(...ruleUnits(ctx))
@@ -181,8 +191,8 @@ export function boardUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
   units.push(generalUnit(ctx, teams))
   // A rule dropped on the first step after the rules becomes the last one.
   if (automation) units.find(({ id }) => id === (teams ? 'distribution' : 'general'))!.target = ruleState(ctx) === 'open'
-  if (automation) units.push(unit(ctx, { id: 'alert', icon: 'i-lucide-bell-ring', component: 'Alert', state: stateOf(ctx, settings, ['inbox.automation']) }))
-  units.push(unit(ctx, { id: 'autoclose', icon: 'i-lucide-archive', component: 'Autoclose', state: stateOf(ctx, settings) }))
+  if (automation) units.push(unit(ctx, { id: 'alert', icon: 'i-lucide-bell-ring', component: 'Alert', ...settingsStep(ctx, stateOf(ctx, settings, ['inbox.automation'])) }))
+  units.push(unit(ctx, { id: 'autoclose', icon: 'i-lucide-archive', component: 'Autoclose', ...settingsStep(ctx, stateOf(ctx, settings)) }))
   if (automation && ctx.channel) units.push(unit(ctx, { id: 'survey', icon: 'i-lucide-smile', component: 'Survey', state: formerSettings(ctx, ruleState(ctx)) }))
   return units
 }

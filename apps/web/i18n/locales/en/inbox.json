@@ -53,7 +53,6 @@
       "health": "Health",
       "profile": "Business profile",
       "templates": "Templates",
-      "shortcuts": "Questions and chat",
       "import": "Import"
     },
     "health": {
@@ -454,7 +453,7 @@
       "delete": "Delete",
       "policy": {
         "title": "General policy",
-        "hint": "Who sees conversations, when they close and when they are deleted.",
+        "hint": "Who sees conversations and when they are deleted.",
         "visibilityLabel": "Who sees conversations",
         "visibilityDescription": "Anyone with the assign permission always sees every conversation.",
         "visibility": {
@@ -467,14 +466,8 @@
           "department": "Staff see their own conversations, their department's, and unassigned ones without a department.",
           "all": "Everyone with the read permission sees every conversation."
         },
-        "autoClose": "Close automatically after (hours)",
-        "autoCloseHint": "0 means never close automatically.",
         "retention": "Retention (months)",
         "retentionHint": "Conversations older than this are deleted with their attachments.",
-        "firstResponse": "First-response alert (minutes)",
-        "automationLocked": "Your plan does not include message automation, so this setting has no effect. You can only turn it off or keep its current value.",
-        "firstResponseHint": "The assignee is notified when a customer has waited this long without a reply. 0 turns the alert off.",
-        "firstResponseOff": "Off",
         "reportRetention": "Report history retention (months)",
         "reportRetentionHint": "How long the daily performance rows behind the reports are kept. It does not affect conversations."
       },
@@ -2367,7 +2360,8 @@
         "finishedAt": "Finished at",
         "notStarted": "Not started",
         "notFinished": "Not finished"
-      }
+      },
+      "boardLink": "Welcome and questions"
     },
     "tickets": {
       "title": "Tickets",

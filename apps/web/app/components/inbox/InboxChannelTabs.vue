@@ -4,10 +4,9 @@ import { channelTabPath, channelTabs, visibleChannelTabs } from '@/composables/i
 import { useInboxTikTokEnabled, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 
 // The sections of one channel in channel administration: a WhatsApp number's number health, business profile and
-// templates, or a TikTok account's suggested questions and chat prompts, and history import. The list
-// follows the kind; the templates and flows pages of a channel are reached from its details actions, as before.
-// A section is offered only when its capability and its module are both open: the number health, profile and templates
-// follow WhatsApp, the suggested questions and history import follow TikTok.
+// templates, or a TikTok account's history import. The list follows the kind; the templates and flows pages of a channel
+// are reached from its details actions, as before. A section is offered only when its capability and its module are both
+// open: the number health, profile and templates follow WhatsApp, the history import follows TikTok.
 const props = defineProps<{ channelId: number; kind: InboxChannelKind }>()
 const route = useRoute()
 const { t } = useI18n()

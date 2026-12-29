@@ -14,8 +14,8 @@ describe('channel tabs', () => {
     expect(channelTabs('whatsapp')).toEqual(['details', 'health', 'profile', 'templates'])
   })
 
-  it('gives a TikTok channel its shortcuts and import tabs instead', () => {
-    expect(channelTabs('tiktok')).toEqual(['details', 'shortcuts', 'import'])
+  it('gives a TikTok channel its import tab instead', () => {
+    expect(channelTabs('tiktok')).toEqual(['details', 'import'])
     for (const tab of ['health', 'profile', 'templates'] as const) {
       expect(channelTabs('tiktok')).not.toContain(tab)
     }
@@ -30,7 +30,7 @@ describe('channel tabs', () => {
   it('offers a section only when its module and its capability are both open', () => {
     const open = { whatsapp: true, tiktok: true, canTemplates: true, canChannels: true }
     expect(visibleChannelTabs('whatsapp', open)).toEqual(['details', 'health', 'profile', 'templates'])
-    expect(visibleChannelTabs('tiktok', open)).toEqual(['details', 'shortcuts', 'import'])
+    expect(visibleChannelTabs('tiktok', open)).toEqual(['details', 'import'])
     expect(visibleChannelTabs('whatsapp', { ...open, whatsapp: false })).toEqual(['details'])
     expect(visibleChannelTabs('tiktok', { ...open, tiktok: false })).toEqual(['details'])
     // A templates manager who is not a channel administrator keeps the templates tab, never the admin-only tabs.
