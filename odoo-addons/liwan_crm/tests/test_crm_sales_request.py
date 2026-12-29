@@ -319,3 +319,14 @@ class TestCrmSalesRequest(LiwanCrmCase):
                 env['crm.lead'].browse(lead_id).unlink()
                 env['crm.lead.intake'].browse(intake_id).unlink()
                 cr.commit()
+
+    def test_restarting_a_hot_manager_opportunity_keeps_its_immediate_followup(self):
+        self.enable()
+        lead = self.make_lead(self.agent, phone=self.identity['phone'], email_from=self.identity['email'], liwan_needs_manager=True)
+        self.assertEqual(self.submit().status_code, 202)
+        due = fields.Datetime.now() - timedelta(hours=1)
+        lead.liwan_next_call_at = due
+        lead._liwan_restart()
+        self.assertTrue(lead.liwan_sales_hot)
+        self.assertEqual(lead.liwan_next_call_at, due)
+        self.assertFalse(lead.liwan_needs_manager)

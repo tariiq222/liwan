@@ -5,7 +5,7 @@ import CustomerConflictStep from '@/components/customers/CustomerConflictStep.vu
 import { relativeTime } from '@/utils/crmOpportunity'
 import { callOutcomesFor } from '@/utils/crmOrderGate'
 
-// The agent's calls that are due now, oldest first as the server sends them: the name opens the record, the phone is a tel: link,
+// Calls due now, oldest first: normal leads expose a phone link; hot requests open the record for the chosen contact.
 // and «record the result» opens the call form in the row. One form is open at a time; while it holds text no other row opens.
 // `total` is how many are due, so the list can say it shows only the first few. `failure` is the text of a refusal the form could
 // not settle, shown under the open row with a link to the record. `candidates` are the customers sharing the phone of a sold call
@@ -52,7 +52,8 @@ function toggle(id: number) {
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <UButton :href="`tel:${item.phone}`" color="neutral" variant="outline" size="sm" class="max-sm:min-h-11" icon="i-lucide-phone" :aria-label="t('crm.dashboard.agent.call', { name: item.contact_name })" data-testid="crm-due-phone"><bdi>{{ item.phone }}</bdi></UButton>
+          <UButton v-if="item.sales_hot" :to="`/crm/opportunities/${item.id}`" color="neutral" variant="outline" size="sm" class="max-sm:min-h-11" icon="i-lucide-contact" :label="t('crm.salesRequest.openContact')" data-testid="crm-due-contact" />
+          <UButton v-else :href="`tel:${item.phone}`" color="neutral" variant="outline" size="sm" class="max-sm:min-h-11" icon="i-lucide-phone" :aria-label="t('crm.dashboard.agent.call', { name: item.contact_name })" data-testid="crm-due-phone"><bdi>{{ item.phone }}</bdi></UButton>
           <UButton
             v-if="canRecord"
             color="neutral"

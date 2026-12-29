@@ -730,7 +730,8 @@
       "history": "Quote requests",
       "active": "Awaiting follow-up",
       "past": "Past request",
-      "contactUnavailable": "This request contact is no longer available. Review the customer details before calling."
+      "contactUnavailable": "This request contact is no longer available. Review the customer details before calling.",
+      "openContact": "Open request contact"
     }
   },
   "errors": {

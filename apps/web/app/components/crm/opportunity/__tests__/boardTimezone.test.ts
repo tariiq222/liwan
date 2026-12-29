@@ -91,3 +91,9 @@ it('draws placeholder columns while loading, never an empty board, and fades the
   expect(loaded).toContain('liwan-soft-in')
   expect(loaded).not.toContain('crm-board-loading')
 })
+
+it('routes hot cards to contact detail without a quick phone call', async () => {
+  const html = await boardHtml('UTC', 'Asia/Riyadh', { items: [{ ...owned, sales_hot: true, sales_requests: [] }] })
+  expect(html).not.toContain('>Call</button>')
+  expect(html).toContain('crm.salesRequest.openContact')
+})
