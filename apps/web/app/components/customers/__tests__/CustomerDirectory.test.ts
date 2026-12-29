@@ -11,7 +11,7 @@ import * as ownerName from '../../../composables/customers/useCustomerOwnerName'
 
 const cleanups: (() => void)[] = []
 afterEach(() => { cleanups.splice(0).forEach(cleanup => cleanup()); vi.unstubAllGlobals() })
-function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
+function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: Error) => void; const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail }); return { promise, resolve, reject } }
 const person = (id: number, name: string): PersonRef => ({ id, name, user_id: id })
 const firstPage = Array.from({ length: 50 }, (_, index) => person(index + 1, `Person ${index + 1}`))
 const slots = Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', Object.values(slots).flatMap(slot => slot?.())) })
@@ -78,6 +78,36 @@ describe('customer directory selected owner', () => {
     expect(view.pickerNode()?.props['data-search']).toBe('new search')
   })
 
+  it('preserves the picker and search during an ordinary refetch of the same visible owner', async () => {
+    const result = deferred<PersonRef[]>()
+    let first = true
+    const view = await mount('70', async () => { if (first) { first = false; return [person(70, 'Selected owner')] }; return result.promise })
+    await expect.poll(view.label).toBe('Selected owner')
+    const picker = view.pickerNode()
+    const search = picker?.props.onSearch as (value: string) => void
+    search('keep this search'); await Vue.nextTick()
+    const refetch = view.client.refetchQueries({ queryKey: ['customers', 'owner-name'] })
+    await expect.poll(() => view.$api.mock.calls.filter(([, options]) => options.query.user_id === 70).length).toBe(2)
+    expect(view.pickerNode()).toBe(picker)
+    expect(view.label()).toBe('Selected owner')
+    expect(view.pickerNode()?.props['data-search']).toBe('keep this search')
+    result.resolve([person(70, 'Selected owner')]); await refetch; await Vue.nextTick()
+    expect(view.pickerNode()).toBe(picker)
+    expect(view.pickerNode()?.props['data-search']).toBe('keep this search')
+  })
+
+  it.each(['excluded', 'denied'] as const)('forgets a previously resolved owner when a refetch is %s', async (outcome) => {
+    const result = deferred<PersonRef[]>()
+    let first = true
+    const view = await mount('70', async () => { if (first) { first = false; return [person(70, 'Selected owner')] }; return result.promise })
+    await expect.poll(view.label).toBe('Selected owner')
+    const refetch = view.client.refetchQueries({ queryKey: ['customers', 'owner-name'] })
+    if (outcome === 'excluded') result.resolve([])
+    else result.reject(new Error('403 forbidden'))
+    await refetch
+    await expect.poll(view.label).toBe('#70')
+  })
+
   it.each([undefined, 'none'])('does not resolve an owner for the %s filter', async (owner) => {
     const view = await mount(owner, async () => { throw new Error('no selected user') })
     await expect.poll(() => view.$api.mock.calls.length).toBe(1)
@@ -104,6 +134,24 @@ describe('customer directory selected owner', () => {
     visible = false; view.filter.value = { owner_id: '70' }
     await expect.poll(view.label).toBe('#70')
     await expect.poll(() => view.$api.mock.calls.filter(([, options]) => options.query.user_id === 70).length).toBe(2)
+    expect(view.label()).toBe('#70')
+  })
+
+  it('does not expose an earlier cached selection while its new visibility check is pending', async () => {
+    const result = deferred<PersonRef[]>()
+    let revisiting = false
+    const view = await mount('70', async id => revisiting ? result.promise : [person(id, `Owner ${id}`)])
+    await expect.poll(view.label).toBe('Owner 70')
+    const oldKey = view.client.getQueryCache().find({ queryKey: ['customers', 'owner-name'], exact: false })!.queryKey
+    view.filter.value = { owner_id: '71' }
+    await expect.poll(view.label).toBe('Owner 71')
+    // An inactive cache may still exist when navigation revisits its selection.
+    view.client.setQueryData(oldKey, [person(70, 'Cached owner 70')])
+    revisiting = true; view.filter.value = { owner_id: '70' }
+    await expect.poll(() => view.$api.mock.calls.filter(([, options]) => options.query.user_id === 70).length).toBe(2)
+    expect(view.label()).toBe('#70')
+    result.resolve([])
+    await expect.poll(() => view.client.isFetching({ queryKey: ['customers', 'owner-name'] })).toBe(0)
     expect(view.label()).toBe('#70')
   })
 
