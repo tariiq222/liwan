@@ -215,16 +215,20 @@ class LiwanInboxChannel(models.Model):
             self._liwan_tiktok_push_welcome()
 
     def _liwan_tiktok_push_welcome(self):
-        """Push the welcome record to TikTok's own WELCOME_MESSAGE (D10); LiwanOS never sends that message itself."""
+        """Push the welcome record to TikTok's own WELCOME_MESSAGE (D10); LiwanOS never sends that message itself.
+
+        While the TikTok module is off the credentials are refused, and the change with them: TikTok would keep sending a
+        welcome that LiwanOS shows as switched off.
+        """
         self.ensure_one()
-        entitlement = self.env['liwan.entitlement.service']
-        if not (entitlement._liwan_external_comms_allowed() and entitlement._liwan_feature_write(TIKTOK_FEATURE)):
-            return  # A demo or a tenant without TikTok keeps the welcome row only: plain writes push it and must not fail.
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return  # A demo keeps the welcome row only: plain writes push it and must not fail.
+        if not self.welcome_enabled and not self.tiktok_welcome_id:
+            return  # TikTok holds no welcome to switch off.
         credentials = self._liwan_credentials()
         try:
             if not self.welcome_enabled:
-                if self.tiktok_welcome_id:
-                    tiktok.set_auto_message_status(credentials, 'WELCOME_MESSAGE', False)
+                tiktok.set_auto_message_status(credentials, 'WELCOME_MESSAGE', False)
                 return
             welcome = self._liwan_auto_message('welcome')
             if not welcome:

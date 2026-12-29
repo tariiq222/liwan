@@ -358,6 +358,7 @@ class LiwanInboxMessage(models.Model):
 
     @api.model
     def _liwan_require_sendable(self, conversation):
+        conversation.channel_id._liwan_require_kind(conversation.channel_id.kind)
         if conversation.state == 'closed':
             raise LiwanAccessRule(
                 INVALID, self.env._('The conversation is closed; reopen it first.'), details={'reason': 'inbox_conversation_closed'},
@@ -597,6 +598,8 @@ class LiwanInboxMessage(models.Model):
     def _liwan_request_read_receipt(self):
         """Queue the read receipt of this inbound message unless one was already queued or sent."""
         channel = self.conversation_id.channel_id
+        if channel.kind not in channel._liwan_open_kinds():
+            return
         # Twilio only marks the message as read when a typing indicator is sent.
         if channel.kind == 'whatsapp' and (channel._liwan_is_twilio() or not channel._liwan_route().send):
             return

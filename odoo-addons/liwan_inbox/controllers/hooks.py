@@ -8,6 +8,8 @@ integrations service, which hold the only elevation. An unknown phone number id,
 malformed body all answer the same 403, so the route reveals nothing about which tenants or
 numbers exist. A template or form change (the account-level webhook fields) carries the business account id
 instead of a phone number id, so it reaches the channels of that account.
+The gate reads the tenant's current policy: a tenant that is only unpaid or expired still receives, a switched-off
+module refuses even while its key stays readable (`_liwan_require_kind`).
 """
 import hmac
 import json
@@ -98,6 +100,7 @@ class WhatsAppHookController(http.Controller):
     @api_handler
     @requires_feature(WHATSAPP_FEATURE, operation='read')
     def verify(self, **_):
+        request.env['liwan.inbox.channel']._liwan_require_kind('whatsapp')
         args = request.httprequest.args
         # A handshake without Meta's parameters is a malformed request, refused before any channel is read.
         missing = next((name for name in HANDSHAKE_PARAMS if not args.get(name)), None)
@@ -122,6 +125,7 @@ class WhatsAppHookController(http.Controller):
     @api_handler
     @requires_feature(WHATSAPP_FEATURE, operation='read')
     def receive(self, **_):
+        request.env['liwan.inbox.channel']._liwan_require_kind('whatsapp')
         raw = read_body()
         if request.httprequest.mimetype == 'application/x-www-form-urlencoded':
             return self._receive_twilio()

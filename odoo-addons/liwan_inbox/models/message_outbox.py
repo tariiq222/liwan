@@ -11,6 +11,7 @@ from .abstract_interactive import COMMERCE_TYPES
 from .batch import attempt, process_each
 from .constants import (
     BACKOFF_MINUTES,
+    CAMPAIGNS_FEATURE,
     HOOK_PATHS,
     MAX_ATTEMPTS,
     OUTBOX_BATCH,
@@ -30,17 +31,24 @@ class LiwanInboxMessageOutbox(models.Model):
     _inherit = 'liwan.inbox.message'
 
     @api.model
+    def _liwan_open_channel_domain(self):
+        """The messages of the channel kinds whose module is on. The others wait unchanged, and never fill a batch."""
+        return [('conversation_id.channel_id.kind', 'in', self.env['liwan.inbox.channel']._liwan_open_kinds())]
+
+    @api.model
     def _liwan_run_outbox(self):
         # Queued replies and campaign messages wait while the tenant is not paid up and go out after payment.
-        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+        entitlement = self.env['liwan.entitlement.service']
+        if not entitlement._liwan_may_act_outward():
             return
         self._liwan_settle_interrupted_sends()
         # Agent and automation messages always leave before campaign messages; a full batch asks for another run at once.
         # `answered` remembers, within this run, which messages the provider already took (see `_liwan_unexpected_failure`).
         answered = {}
         full = False
-        for campaign in (False, True):
+        for campaign in (False, True) if entitlement._liwan_feature_included(CAMPAIGNS_FEATURE) else (False,):
             due = self.search([
+                *self._liwan_open_channel_domain(),
                 ('direction', '=', 'out'), ('delivery_state', '=', 'queued'), ('send_token', '=', False),
                 ('next_attempt_at', '<=', fields.Datetime.now()),
                 *([('campaign_recipient_ids.campaign_id.state', '=', 'running')] if campaign else [('campaign_recipient_ids', '=', False)]),
@@ -57,6 +65,7 @@ class LiwanInboxMessageOutbox(models.Model):
                 return
         now = fields.Datetime.now()
         reactions = self.search([
+            *self._liwan_open_channel_domain(),
             ('agent_reaction_pending', '=', True), '|', ('reaction_next_attempt_at', '=', False), ('reaction_next_attempt_at', '<=', now),
         ], limit=OUTBOX_BATCH)
         process_each(
@@ -64,6 +73,7 @@ class LiwanInboxMessageOutbox(models.Model):
             lambda message, _error: message._liwan_reaction_failed(retryable=True),
         )
         receipts = self.search([
+            *self._liwan_open_channel_domain(),
             ('read_receipt', '=', 'pending'), '|', ('receipt_next_attempt_at', '=', False), ('receipt_next_attempt_at', '<=', now),
         ], limit=OUTBOX_BATCH)
         process_each(
@@ -173,7 +183,10 @@ class LiwanInboxMessageOutbox(models.Model):
     def _liwan_deliver(self, answered=None):
         if not self.exists():
             return
-        if self.campaign_recipient_ids and not self._liwan_claim_campaign_send():
+        channel = self.conversation_id.channel_id
+        # The module can be switched off while a batch runs: the rest of the batch waits, it does not fail.
+        held = channel.kind not in channel._liwan_open_kinds()
+        if held or (self.campaign_recipient_ids and not self._liwan_claim_campaign_send()):
             # Nothing is sent, so the prepared marker must not read as an interrupted send on the next run.
             self._liwan_clear_send_marker()
             return

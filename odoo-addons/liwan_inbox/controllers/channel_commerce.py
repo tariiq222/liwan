@@ -31,12 +31,13 @@ class ChannelCommerceController(http.Controller):
     def read_commerce(self, channel_id, **_):
         """The channel's catalog and Meta's cart and catalog button settings (refreshed by a catalog manager when stale).
 
-        A demo asks Meta nothing and shows the stored mirror.
+        A demo, or a tenant whose WhatsApp module is off, asks Meta nothing and shows the stored mirror.
         """
         channel = whatsapp_channel(channel_id, REPLY, CATALOG_MANAGE)
         if (
             channel._liwan_catalog() and holds(CATALOG_MANAGE, channel.owner_company_id)
             and channel.env['liwan.entitlement.service']._liwan_external_comms_allowed()
+            and channel.kind in channel._liwan_open_kinds()
         ):
             try:
                 channel._liwan_read_commerce()

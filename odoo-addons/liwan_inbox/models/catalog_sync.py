@@ -3,7 +3,7 @@
 from odoo import api, fields, models
 
 from .catalog_item import ERROR_TEXT_LENGTH
-from .constants import REVIEW_REFRESH, SYNC_TIMEOUT
+from .constants import REVIEW_REFRESH, SYNC_TIMEOUT, WHATSAPP_FEATURE
 from odoo.addons.liwan_inbox.adapters import meta_catalog
 from odoo.addons.liwan_inbox.adapters.errors import ProviderError
 from odoo.addons.liwan_inbox.models.batch import process_each
@@ -17,7 +17,9 @@ class LiwanInboxCatalogSync(models.Model):
     @api.model
     def _liwan_run_sync(self):
         """Sync every catalog: a provider failure is recorded on the catalog and retried by the next run."""
-        if not self._liwan_enabled() or not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+        entitlement = self.env['liwan.entitlement.service']
+        # A catalog reaches Meta through a WhatsApp channel: without that module it waits and records no error.
+        if not (self._liwan_enabled() and entitlement._liwan_feature_write(WHATSAPP_FEATURE) and entitlement._liwan_may_act_outward()):
             return
         process_each(self.search([]), lambda catalog: catalog._liwan_sync(), self._liwan_unexpected_failure)
 

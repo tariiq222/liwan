@@ -11,6 +11,8 @@ from odoo.tests import tagged
 from odoo.tools import mute_logger
 
 from .catalog_common import BASE_URL, CATALOG_ID, LiwanCatalogCase
+from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_inbox.models.constants import WHATSAPP_FEATURE
 from odoo.addons.liwan_inbox.models.order import OrderLocked
 from odoo.addons.liwan_inbox.models.privacy_hooks import ERASED_CONTACT
 from odoo.addons.liwan_inbox.serializers.order import dump_order
@@ -200,6 +202,15 @@ class TestCheckout(OrderCase):
         self.assertEqual(second['order']['reference'], first['order']['reference'])
         self.assertNotEqual(second['message_id'], first['message_id'])
         self.assertEqual(self.env['sale.order'].sudo().search_count([('name', '=', first['order']['reference'])]), 1)
+
+    def test_a_checkout_while_whatsapp_is_off_places_nothing(self):
+        order = self.deliver_cart([cart_line('SHIRT-1')])
+        before = self.env['sale.order'].sudo().search_count([])
+        set_probe_feature(self, key=WHATSAPP_FEATURE, enabled=False, retained=True)
+        response = self.checkout(order)
+        self.assertError(response, 403, 'feature_not_included')
+        self.assertEqual(response.json()['details']['feature'], WHATSAPP_FEATURE)
+        self.assertEqual((self.reload(order).state, self.env['sale.order'].sudo().search_count([])), ('cart', before))
 
     def test_a_checkout_the_row_lock_refuses_places_nothing(self):
         order = self.deliver_cart([cart_line('SHIRT-1')])

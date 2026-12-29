@@ -1,8 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""A channel kind whose module is off: its routes, webhook and crons stop, and what it stored stays."""
-import json
+"""A channel kind whose module is off: its routes and crons stop, and what it stored stays (messages: test_channel_module_off)."""
 import os
-import time
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
@@ -11,7 +9,6 @@ import requests
 from odoo import fields
 from odoo.tests import tagged
 
-from . import tiktok_payloads as tt
 from .campaign_common import CampaignCase
 from .common import PASSWORD
 from odoo.addons.liwan_api.tests.common import set_probe_feature
@@ -23,13 +20,7 @@ from odoo.addons.liwan_inbox.models.constants import (
     WHATSAPP_FEATURE,
 )
 
-HOOK = '/api/v1/inbox/hooks/tiktok'
 RELAY = {'LIWAN_TIKTOK_RELAY_URL': 'http://tiktok-relay:8090', 'LIWAN_TIKTOK_RELAY_TOKEN': 'test-only-relay-token'}
-APP = {
-    'LIWAN_TIKTOK_CLIENT_KEY': tt.CLIENT_KEY,
-    'LIWAN_TIKTOK_CLIENT_SECRET': tt.CLIENT_SECRET,
-    'LIWAN_TIKTOK_REDIRECT_URI': 'https://liwan.test/api/v1/inbox/tiktok/callback',
-}
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -65,19 +56,6 @@ class TestTikTokModuleGate(CampaignCase):
         self.assertError(response, 403, 'feature_not_included')
         self.assertFalse(self.env['liwan.inbox.channel'].search([('kind', '=', 'tiktok')]))
 
-    def test_the_tiktok_webhook_refuses(self):
-        self.make_tiktok_channel(business_id=tt.BUSINESS_ID)
-        self.off(TIKTOK_FEATURE)
-        before = self.env['liwan.inbox.event'].search_count([])
-        raw = json.dumps(tt.receive_text()).encode()
-        with patch.dict(os.environ, APP):
-            response = self.url_open(HOOK, data=raw, headers={
-                'Content-Type': 'application/json',
-                'Tiktok-Signature': tt.signed(raw, tt.CLIENT_SECRET, int(time.time())),
-            }, method='POST')
-        self.assertError(response, 403, 'feature_not_included')
-        self.assertEqual(self.env['liwan.inbox.event'].search_count([]), before)
-
     def test_tiktok_crons_skip(self):
         channel = self.make_tiktok_channel()
         job = channel._liwan_tiktok_queue_sync()
@@ -93,14 +71,6 @@ class TestTikTokModuleGate(CampaignCase):
             call.assert_not_called()
         self.assertEqual((job.state, job.started_at), ('queued', False))
         self.assertEqual((shortcut.audit, shortcut.provider_id, shortcut.sync_error), ('draft', False, False))
-
-    def test_the_welcome_is_not_pushed(self):
-        channel = self.make_tiktok_channel()
-        channel.write({'welcome_enabled': True, 'tiktok_welcome_id': 'am-welcome'})
-        self.off(TIKTOK_FEATURE)
-        with patch.object(tiktok, 'set_auto_message_status') as status:
-            channel.write({'welcome_enabled': False})
-        status.assert_not_called()
 
     def test_relay_binding_skips_but_removal_still_runs(self):
         channel = self.make_tiktok_channel()

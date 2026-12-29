@@ -157,10 +157,13 @@ class LiwanInboxAutomation(models.AbstractModel):
     @api.model
     def _liwan_send(self, conversation, message, auto_message, note):
         """Queue `auto_message` as an automated reply to `message` and note why. False when a guard or the limit skipped it."""
+        channel = conversation.channel_id
+        if channel.kind not in channel._liwan_open_kinds():
+            return False
         Message = self.env['liwan.inbox.message']
         values = auto_message._liwan_message_values()
         flow = self.env['liwan.inbox.flow'].browse(values.get('flow_id'))
-        if values.get('interactive_type') == 'flow' and not flow._liwan_sendable_in(conversation.channel_id):
+        if values.get('interactive_type') == 'flow' and not flow._liwan_sendable_in(channel):
             Message._liwan_post_system_note(conversation, NOTE_FLOW_UNAVAILABLE % (flow.name or ''))
             return False
         recent = Message.search_count([
@@ -178,7 +181,7 @@ class LiwanInboxAutomation(models.AbstractModel):
         except ValidationError as error:
             if auto_message.interactive_type in COMMERCE_TYPES:
                 Message._liwan_post_system_note(conversation, NOTE_NO_CATALOG)
-            elif conversation.channel_id._liwan_is_twilio():
+            elif channel._liwan_is_twilio():
                 Message._liwan_post_system_note(
                     conversation, self.env._('Twilio did not queue the automatic reply: %s', str(error)),
                 )
