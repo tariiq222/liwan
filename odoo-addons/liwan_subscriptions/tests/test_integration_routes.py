@@ -9,6 +9,7 @@ from odoo.tests import tagged
 
 from .common import SubscriptionEventsCase
 from .logo_images import SVG, damage, opened, picture, stored
+from .test_founding_execution_wire import binding
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_integrations_sa.models.constants import INTEGRATION_USER
 from odoo.addons.liwan_subscriptions.models.subscription_workspace import LOGO_MAX_BYTES
@@ -532,17 +533,49 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
             row.model_id.model: (row.perm_read, row.perm_write, row.perm_create, row.perm_unlink)
             for row in rows if row.model_id.model.startswith('liwan.subscription')
         }
-        self.assertEqual(granted.get('liwan.subscription'), (True, True, False, False))
-        self.assertEqual(granted.get('liwan.subscription.line'), (True, True, False, False))
-        self.assertEqual(granted.get('liwan.subscription.log'), (False, False, True, False))
         self.assertEqual(
-            set(granted), {'liwan.subscription', 'liwan.subscription.line', 'liwan.subscription.log'},
+            granted, {
+                'liwan.subscription': (True, True, False, False),
+                'liwan.subscription.line': (True, True, False, False),
+                'liwan.subscription.log': (False, False, True, False),
+                'liwan.subscription.founding.execution': (True, True, True, False),
+            },
             'no charge, notice or settings row',
         )
         self.assertFalse(rows.filtered('perm_unlink'), 'the machine identity unlinks nothing anywhere')
         self.assertFalse(rows.filtered(lambda row: row.model_id.model in {
             'res.users', 'res.groups', 'ir.config_parameter', 'ir.attachment', 'mail.mail',
         } and (row.perm_write or row.perm_create)))
+
+    def test_the_machine_identity_cannot_mutate_or_read_foreign_execution_rows(self):
+        subscription = self.make()
+        _key, value = self.machine_key('subscriptions.founding.execute')
+        bound = {**binding(), 'subscription_id': subscription.id, 'source_revision': subscription.revision}
+        response = self.key_call(
+            f'{BASE}/{subscription.id}/founding-execution', value, method='POST',
+            body={'action': 'issue', 'binding': bound},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['ok'], response.text)
+        model = 'liwan.subscription.founding.execution'
+        executions = self.machine_env()[model]
+        row = executions.search([('subscription_id', '=', subscription.id)])
+        self.assertEqual(row.state, 'issued')
+        for name, attempt in {
+            'create': lambda: executions.create({**bound, **response.json()['grant']}),
+            'transition': lambda: row.write({'state': 'consumed'}),
+            'binding': lambda: row.write({'host': 'other.example.sa'}),
+            'unlink': row.unlink,
+            'copy': row.copy,
+        }.items():
+            with self.subTest(name):
+                self.refused(attempt, 403, 'forbidden')
+        foreign = self.machine_env(self.other_company)[model]
+        self.assertFalse(foreign.search([('id', '=', row.id)]))
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            foreign.browse(row.id).read(['state'])
+        row.invalidate_recordset()
+        self.assertEqual(row.state, 'issued')
 
     def test_the_machine_identity_reads_what_the_snapshot_needs_and_nothing_more(self):
         subscription = self.make()
