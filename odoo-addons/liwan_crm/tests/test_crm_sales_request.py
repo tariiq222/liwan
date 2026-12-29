@@ -330,3 +330,12 @@ class TestCrmSalesRequest(LiwanCrmCase):
         self.assertTrue(lead.liwan_sales_hot)
         self.assertEqual(lead.liwan_next_call_at, due)
         self.assertFalse(lead.liwan_needs_manager)
+
+    def test_recorded_hot_call_consumes_urgent_due_when_future_followups_are_disabled(self):
+        self.enable()
+        self.set_settings(followup_attempts=0)
+        lead = self.env['crm.lead'].browse(self.submit().json()['lead_id'])
+        outcome = self.env['liwan.crm.call.outcome'].search([('effect', '=', 'follow_up')], limit=1)
+        self.env['liwan.crm.followup']._liwan_record_call(lead, outcome)
+        self.assertFalse(lead.liwan_sales_hot)
+        self.assertFalse(lead.liwan_next_call_at)
