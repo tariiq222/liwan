@@ -25,7 +25,7 @@ class LiwanInboxBoardNode(models.Model):
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade',
                                  default=lambda self: self.env.company)
     key = fields.Char()
-    rule_id = fields.Many2one('liwan.inbox.rule', index=True, ondelete='cascade')
+    rule_id = fields.Many2one('liwan.inbox.rule', ondelete='cascade')  # indexed by _rule_unique
     # Offset of the node's centre from the board axis (positive toward the inline end), and its top edge.
     x = fields.Integer(required=True)
     y = fields.Integer(required=True)

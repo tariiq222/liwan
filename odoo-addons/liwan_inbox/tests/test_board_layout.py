@@ -4,12 +4,13 @@ from uuid import uuid4
 
 from psycopg2.errors import UniqueViolation
 
-from odoo import SUPERUSER_ID, api
-from odoo.exceptions import ConcurrencyError, ValidationError
-from odoo.tests import TransactionCase, tagged
+from odoo import SUPERUSER_ID, Command, api
+from odoo.exceptions import AccessError, ConcurrencyError, ValidationError
+from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.tools import mute_logger
 
 from .automation_common import BASE, AutomationCase
+from .common import PASSWORD
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_inbox.models.board_node import MAX_KEYED_NODES
 from odoo.addons.liwan_inbox.models.constants import INBOX_FEATURE
@@ -147,6 +148,32 @@ class TestBoardLayout(AutomationCase):
         self.login(self.automation_user)
         self.assertEqual(self.layout(), {'items': [fixed('hours')], 'total': 1})
 
+    def test_a_grant_in_a_branch_never_opens_the_layout_of_the_working_company(self):
+        branch = self.env['res.company'].create({'name': 'Board branch', 'parent_id': self.env.company.id})
+        user = new_test_user(
+            self.env, login='inbox_board_branch', password=PASSWORD, name='Board branch', groups='liwan_core.group_employee',
+        )
+        user.company_ids = [Command.link(branch.id)]
+        # A built-in role belongs to no company, so it is assignable in the branch.
+        role = self.env['liwan.access.role'].create({
+            'key': 'inbox_board_branch', 'name_ar': 'x', 'name_en': 'x', 'type': 'built_in',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', 'in', ('inbox.automation.manage', 'inbox.settings.manage', 'inbox.channels.manage')),
+            ]).ids)],
+        })
+        self.env['liwan.access.assignment'].create({'user_id': user.id, 'role_id': role.id, 'company_id': branch.id})
+        self.assertPlaced(self.place(fixed('hours', 1, 2)), fixed('hours', 1, 2))
+        self.login(user)
+        for method, payload in (('GET', None), ('PATCH', {'nodes': [fixed('hours', 5, 5)]}), ('DELETE', None)):
+            with self.subTest(method=method):
+                self.assertError(self.api(method, LAYOUT, payload), 403, 'forbidden')
+        # Control: the same user works on the branch's own layout once the session is in the branch.
+        user.company_id = branch
+        self.login(user)
+        self.assertPlaced(self.place(fixed('hours', 5, 5)), fixed('hours', 5, 5))
+        self.login(self.automation_user)
+        self.assertEqual(self.layout(), {'items': [fixed('hours', 1, 2)], 'total': 1})
+
     def test_each_manage_capability_may_write(self):
         for user in (self.automation_user, self.settings_user, self.channels_user):
             with self.subTest(user=user.login):
@@ -187,6 +214,29 @@ class TestBoardLayout(AutomationCase):
                 self.assertError(self.api(method, LAYOUT, payload), 403, 'feature_not_included')
         set_probe_feature(self, key=INBOX_FEATURE)
         self.assertEqual(self.layout(), {'items': [fixed('hours')], 'total': 1})
+
+    def test_the_record_rule_hides_the_rows_of_another_company(self):
+        Node = self.env['liwan.inbox.board.node']
+        own, foreign = Node.create([
+            {'company_id': company.id, 'key': 'hours', 'x': 1, 'y': 2} for company in (self.env.company, self.other_company)
+        ])
+        as_user = Node.with_user(self.automation_user)
+        self.assertEqual(as_user.search([('id', 'in', (own.id, foreign.id))]), own)
+        hidden = foreign.with_user(self.automation_user)
+        self.env.invalidate_all()
+        with self.assertRaises(AccessError):
+            hidden.read(['x'])
+        with self.assertRaises(AccessError):
+            hidden.write({'x': 9})
+        with self.assertRaises(AccessError):
+            hidden.unlink()
+        with self.assertRaises(AccessError):
+            as_user.create({'company_id': self.other_company.id, 'key': 'welcome', 'x': 0, 'y': 0})
+        # liwan_core's company fence refuses the same calls, so the addon's own record rule is also checked without it.
+        rules = self.env['ir.rule'].with_user(self.automation_user)
+        for mode in ('read', 'write', 'create', 'unlink'):
+            with self.subTest(mode=mode):
+                self.assertEqual((own | foreign).filtered_domain(rules._liwan_native_domain(Node._name, mode)), own)
 
     def test_a_position_belongs_to_the_company_of_its_rule(self):
         with self.assertRaises(ValidationError):
