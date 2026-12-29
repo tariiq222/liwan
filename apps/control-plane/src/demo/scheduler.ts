@@ -92,6 +92,7 @@ async function sweep(pool: Pool, enabled: boolean): Promise<void> {
   await expireIntakes(pool)
   await clearOldVisitors(pool)
   await endUnconfirmedForms(pool)
+  await settleObsoleteReferences(pool)
   await deleteOldRows(pool)
 }
 
@@ -150,7 +151,7 @@ async function clearOldVisitors(pool: Pool): Promise<void> {
 }
 
 /**
- * Tells the lead that a form was never confirmed, once its fields are gone: from then on no code can confirm it. Nothing is said over what
+ * Records locally that a form was never confirmed, once its fields are gone: from then on no code can confirm it. Nothing is said over what
  * another form of that lead reported later, nor over an unfinished demo of it; a confirmation that reported nothing does not count. A newer
  * form that can still be confirmed is waited for, also when the CRM received it first. A form in its last day before deletion is left alone,
  * because an older form that outweighed it may be deleted already.
@@ -168,6 +169,13 @@ async function endUnconfirmedForms(pool: Pool): Promise<void> {
         ORDER BY r.id`, [SESSION_RETENTION_DAYS, INTAKE_WINDOW_HOURS])
     for (const { id } of rows) await setReference(client, id, 'ended')
   })
+}
+
+/** Old external lifecycle jobs are retired without sending them or recording a successful delivery, also while demos are off. */
+async function settleObsoleteReferences(pool: Pool): Promise<void> {
+  await pool.query(
+    `UPDATE commercial_outbox SET status='failed', processed_at=now(), payload=payload || jsonb_build_object('error', 'delivery_disabled')
+       WHERE kind=$1 AND status='pending'`, [DEMO_REFERENCE_KIND])
 }
 
 async function deleteOldRows(pool: Pool): Promise<void> {

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { DemoEffectFailure } from '../scheduler.js'
 import {
-  claimOf, engineOf, handoffRows, openDemoDatabase, pretendHost, queuedReferences, resetDemo, retryNow, runUntilIdle, sessionRow, startDemo, url, type PretendHost,
+  claimOf, engineOf, handoffRows, openDemoDatabase, pretendHost, localReference, queuedReferences, resetDemo, retryNow, runUntilIdle, sessionRow, startDemo, url, type PretendHost,
 } from './support-engine.js'
 
 describe.skipIf(!url)('a running demo whose database may be gone', { timeout: 60_000 }, () => {
@@ -42,7 +42,8 @@ describe.skipIf(!url)('a running demo whose database may be gone', { timeout: 60
     expect(await sessionRow(pool, demo.sessionId)).toMatchObject({ state: 'dropped', end_reason: 'database_missing' })
     expect(await claimOf(pool, demo.sessionId)).toBe('revoked')
     expect(await handoffRows(pool, demo.sessionId)).toMatchObject([{ state: 'expired', boxes: 0 }])
-    expect(await queuedReferences(pool, demo.requestId)).toEqual(['active', 'ended'])
+    expect(await localReference(pool, demo.requestId)).toEqual('ended')
+    expect(await queuedReferences(pool, demo.requestId)).toEqual([])
   })
 
   describe('while the worker runs, before its next look for missing databases', () => {
@@ -119,7 +120,8 @@ describe.skipIf(!url)('a running demo whose database may be gone', { timeout: 60
     expect(session).toMatchObject({ state: 'active', registry_published: true })
     expect(session.expires_at).toEqual(demo.session.expires_at)
     expect(await handoffRows(pool, demo.sessionId)).toMatchObject([{ state: 'ready', boxes: 2 }])
-    expect(await queuedReferences(pool, demo.requestId)).toEqual(['active'])
+    expect(await localReference(pool, demo.requestId)).toEqual('active')
+    expect(await queuedReferences(pool, demo.requestId)).toEqual([])
   })
 
   it('stays unpublished while the probe cannot answer', async () => {

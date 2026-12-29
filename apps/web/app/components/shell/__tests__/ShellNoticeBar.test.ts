@@ -10,7 +10,7 @@ import en from '../../../../i18n/locales/en/demo.json'
 
 const demo: ShellNotice = {
   key: 'demo_active', severity: 'info', messageKey: 'demo.notice.active', params: { time: '23:45' },
-  action: { labelKey: 'demo.notice.requestQuote', to: '/demo/quote' }, dismissible: false,
+  action: { labelKey: 'demo.notice.requestCall', to: '/demo/quote' }, dismissible: false,
 }
 function mountNotice(notice: ShellNotice = demo, locale: 'ar' | 'en' = 'ar') {
   const messages = Object.fromEntries(Object.entries((locale === 'ar' ? ar : en).demo.notice).map(([key, value]) => [`demo.notice.${key}`, value]))
@@ -43,7 +43,7 @@ describe('ShellNoticeBar demo', () => {
     expect(byId('demo-notice-time')?.props.dir).toBe('ltr')
     expect(byId('demo-notice-action')?.props.href).toBe('/demo/quote')
     expect(byId('demo-notice-action')?.props.color).toBe('primary')
-    expect(visibleText(byId('demo-notice-action'))).toBe(words.requestQuote)
+    expect(visibleText(byId('demo-notice-action'))).toBe(words.requestCall)
     expect(findNode(host, node => node.props.role === 'status' || node.props.role === 'alert')).toBeUndefined()
     expect(byId('demo-notice-read-only')).toBeUndefined()
     expect(byId('demo-notice-ending')).toBeUndefined()

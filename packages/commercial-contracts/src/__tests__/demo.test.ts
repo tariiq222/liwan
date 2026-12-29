@@ -42,13 +42,17 @@ describe('demo contracts', () => {
     expect(demoStatusAnswerSchema.safeParse({ status: 'preparing' }).success).toBe(true)
     expect(demoStatusAnswerSchema.safeParse({ status: 'failed', enter_url: 'https://demo-0123456789ab.example.com' }).success).toBe(false)
   })
-  it('bounds a quote message', () => {
-    expect(demoQuoteSchema.safeParse({}).success).toBe(true)
-    expect(demoQuoteSchema.safeParse({ message: 'x'.repeat(2001) }).success).toBe(false)
+  it('accepts only an empty callback request, with no visitor text, contact, metadata or forged state', () => {
+    expect(demoQuoteSchema.parse({})).toEqual({})
+    for (const value of [
+      { message: '' }, { message: 'Call me' }, { message: null },
+      { phone: '+966500000099' }, { mobile: '+966500000099' }, { email: 'other@example.test' },
+      { name: 'Other visitor' }, { metadata: {} }, { status: 'received' }, { tenant_id: 'other' }, { extra: true },
+      [], null, '',
+    ]) expect(demoQuoteSchema.safeParse(value).success, JSON.stringify(value)).toBe(false)
   })
   it('takes and refuses in a text exactly what the lead intake does, before it trims', () => {
     const takes = {
-      message: (text: string) => demoQuoteSchema.safeParse({ message: text }).success,
       name: (text: string) => demoStartSchema.safeParse({ ...start, name: text }).success,
       company: (text: string) => demoStartSchema.safeParse({ ...start, company: text }).success,
       page_url: (text: string) => demoStartSchema.safeParse({ ...start, page_url: `https://www.example.com/${text}` }).success,
@@ -58,12 +62,10 @@ describe('demo contracts', () => {
     const control = [...Array(0x20).keys(), ...Array.from({ length: 0x21 }, (_, n) => 0x7f + n), 0xd800, 0xdfff]
     const lineOnly = [0x2028, 0x2029, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]
     for (const code of [...control, ...lineOnly]) {
-      const inMessage = lineOnly.includes(code) || [0x09, 0x0a, 0x0d].includes(code)
       for (const field of fields) for (const text of [`a${String.fromCharCode(code)}b`, `ab${String.fromCharCode(code)}`])
-        expect(takes[field](text), `${field} U+${code.toString(16)}`).toBe(field === 'message' && inMessage)
+        expect(takes[field](text), `${field} U+${code.toString(16)}`).toBe(false)
     }
     for (const field of fields) for (const text of ['نص عربي', 'a\u00a0b', '\u200fab', '\u{1f600}']) expect(takes[field](text), `${field} ${JSON.stringify(text)}`).toBe(true)
-    expect(demoQuoteSchema.parse({ message: ' one\r\n\ttwo ' }).message).toBe('one\r\n\ttwo')
   })
   it('signs the action, the visitor address and the tenant with the body', () => {
     expect(demoSignedBody('redeem', '203.0.113.7', 'demo_0123456789ab', '{}')).toBe('liwan-demo:redeem:203.0.113.7:demo_0123456789ab\n{}')
