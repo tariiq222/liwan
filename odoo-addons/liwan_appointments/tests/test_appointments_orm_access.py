@@ -113,3 +113,68 @@ class TestAppointmentsOrmAccess(LiwanAppointmentsCase):
         _other, _type, foreign_combination, _booking = self._foreign_company_records()
         with self.assertRaises(ValidationError):
             self.booking_type.write({'combination_rel_ids': [(0, 0, {'combination_id': foreign_combination.id})]})
+
+    def test_a_type_cannot_use_another_companys_calendar(self):
+        other = self.env['res.company'].create({'name': 'Other calendar company'})
+        foreign_calendar = self.env['resource.calendar'].create({'name': 'Foreign calendar', 'company_id': other.id})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.env['resource.booking.type'].create({'name': 'Cross-company calendar', 'resource_calendar_id': foreign_calendar.id})
+        with self.assertRaises(ValidationError) as caught, self.env.cr.savepoint():
+            self._as(self.manager, 'resource.booking.type').create({
+                'name': 'Manager cross-company calendar', 'resource_calendar_id': foreign_calendar.id,
+            })
+        self.assertNotIn(other.name, str(caught.exception))
+        self.assertNotIn(foreign_calendar.name, str(caught.exception))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.env['resource.booking.type'].create({'name': 'Default own calendar for other company', 'company_id': other.id})
+
+    def test_a_type_cannot_use_a_company_less_calendar(self):
+        shared_calendar = self.env['resource.calendar'].create({'name': 'Company-less calendar', 'company_id': False})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.env['resource.booking.type'].create({'name': 'Shared calendar type', 'resource_calendar_id': shared_calendar.id})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.booking_type.write({'resource_calendar_id': shared_calendar.id})
+
+    def test_a_type_cannot_switch_calendar_or_company_into_a_mismatch(self):
+        other = self.env['res.company'].create({'name': 'Switch calendar company'})
+        foreign_calendar = self.env['resource.calendar'].create({'name': 'Switch foreign calendar', 'company_id': other.id})
+        bare_type = self.env['resource.booking.type'].create({'name': 'Bare type'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            bare_type.write({'resource_calendar_id': foreign_calendar.id})
+        with self.assertRaises(ValidationError) as caught, self.env.cr.savepoint():
+            bare_type.with_user(self.manager).write({'resource_calendar_id': foreign_calendar.id})
+        self.assertNotIn(other.name, str(caught.exception))
+        self.assertNotIn(foreign_calendar.name, str(caught.exception))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            bare_type.write({'company_id': other.id})
+        bare_type.write({'company_id': other.id, 'resource_calendar_id': foreign_calendar.id})
+        self.assertEqual((bare_type.company_id, bare_type.resource_calendar_id), (other, foreign_calendar))
+
+    def test_a_calendar_used_by_a_type_cannot_change_company(self):
+        other = self.env['res.company'].create({'name': 'Calendar move target company'})
+        active_calendar = self.env['resource.calendar'].create({'name': 'Active type calendar', 'company_id': self.env.company.id})
+        self.env['resource.booking.type'].create({'name': 'Active type', 'resource_calendar_id': active_calendar.id})
+        archived_calendar = self.env['resource.calendar'].create({'name': 'Archived type calendar', 'company_id': self.env.company.id})
+        self.env['resource.booking.type'].create({
+            'name': 'Archived type', 'resource_calendar_id': archived_calendar.id, 'active': False,
+        })
+        unused_calendar = self.env['resource.calendar'].create({'name': 'Unused calendar', 'company_id': self.env.company.id})
+        for calendar in (active_calendar, archived_calendar):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                calendar.write({'company_id': other.id})
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                calendar.write({'company_id': False})
+        unused_calendar.write({'company_id': other.id})
+        self.assertEqual(unused_calendar.company_id, other)
+        unused_calendar.write({'company_id': False})
+        self.assertFalse(unused_calendar.company_id)
+
+    def test_a_type_accepts_a_calendar_of_its_own_company(self):
+        own_calendar = self.env['resource.calendar'].create({'name': 'Own extra calendar', 'company_id': self.env.company.id})
+        created = self._as(self.manager, 'resource.booking.type').create({
+            'name': 'Own calendar type', 'resource_calendar_id': own_calendar.id,
+        })
+        self.assertEqual((created.company_id, created.resource_calendar_id), (self.env.company, own_calendar))
+        another_own = self.env['resource.calendar'].create({'name': 'Second own calendar', 'company_id': self.env.company.id})
+        created.write({'resource_calendar_id': another_own.id})
+        self.assertEqual(created.resource_calendar_id, another_own)

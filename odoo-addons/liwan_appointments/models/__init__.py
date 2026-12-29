@@ -16,6 +16,7 @@ from . import (
     resource_booking_combination,
     resource_booking_type,
     resource_booking_type_combination_rel,
+    resource_calendar,
     resource_guard,
     tenant_export,
 )
