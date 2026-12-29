@@ -152,7 +152,10 @@
         </xpath>
         <xpath expr="//td[@name='td_price_unit']/span" position="replace">
             <t t-if="liwan_sa_invoice">
-                <span t-if="not hide_prices" class="text-nowrap" t-out="liwan_sa_line_values[line.id]['price_unit_excluded']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/>
+                <span t-if="not hide_prices" class="liwan-unit-price" dir="ltr">
+                    <span class="liwan-unit-price-value" t-out="liwan_sa_line_values[line.id]['price_unit_excluded']" t-options="{'widget': 'float', 'precision': liwan_sa_line_values[line.id]['unit_price_digits']}"/>
+                    <small class="d-block text-muted" t-out="o.currency_id.name"/>
+                </span>
             </t>
             <t t-else="">$0</t>
         </xpath>
@@ -209,6 +212,8 @@
                 .liwan-sa-invoice table[name="invoice_line_table"] td:not([name="account_invoice_line_name"]) { font-size: 11px; }
                 .liwan-sa-invoice #right-elements { margin-top: 23px !important; margin-left: 6mm !important; width: 61%; }
                 .liwan-sa-invoice #total { margin: 0; }
+                .liwan-sa-invoice .liwan-unit-price { display: block; white-space: normal !important; word-wrap: break-word; }
+                .liwan-sa-invoice .liwan-unit-price-value { white-space: normal !important; word-break: break-all; }
                 .liwan-sa-invoice .o_total_table { font-size: 12px; margin-bottom: 10px; }
                 .liwan-sa-invoice .o_total_table td { padding: 10px 12px !important; border-bottom: 1px solid #e2e6ec; }
                 .liwan-sa-invoice .o_total_table td:first-child { width: 72%; }

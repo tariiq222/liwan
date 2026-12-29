@@ -10,6 +10,7 @@ import re
 from lxml import etree
 
 from odoo import api, fields, models
+from odoo.tools import float_round
 
 from odoo.addons.liwan_finance.serializers.zatca import zatca_document
 
@@ -21,6 +22,8 @@ MAX_QR_VALUE_BYTES = 255
 # type and the certificate template are not here: a cut one would be wrong, so stock still refuses them.
 CSR_TEXT_KEYS = ('org_unit_name', 'org_name', 'common_name', 'state_name', 'locality_name', 'location', 'industry')
 MAX_CSR_VALUE_BYTES = 64
+# ZATCA's native UBL PriceAmount uses ten decimal places (BR-KSA-EN16931-11).
+UNIT_PRICE_MAX_DIGITS = 10
 COMMERCIAL_REGISTRATION_SCHEME = 'CRN'
 # What continues a word: the letters and digits, and the Arabic vowel marks, which a word class leaves out.
 WORD_CHARACTER = r'[\w\u064b-\u0652\u0670]'
@@ -101,7 +104,7 @@ class AccountMove(models.Model):
             discounted = self._prepare_product_base_line_for_taxes_computation(line)
             gross = {**discounted, 'discount': 0.0}
             unit = {**gross, 'quantity': 1.0}
-            projections.extend((discounted, gross, unit))
+            projections.extend((discounted, gross))
             by_line[line] = discounted, gross, unit
         account_tax._add_tax_details_in_base_lines(projections, self.company_id)
 
@@ -110,13 +113,29 @@ class AccountMove(models.Model):
         reasons_en = dict(reason_field._description_selection(self.with_context(lang='en_US').env))
         values = {}
         for line, (discounted, gross, unit) in by_line.items():
+            # Per-line rounding would turn 0.01 VAT-inclusive into a 0.01 VAT-exclusive unit. Keep native rounding on
+            # original-quantity projections, but obtain the unrounded unit independently, using the native API.
+            account_tax._add_tax_details_in_base_line(unit, self.company_id, rounding_method='round_globally')
+            price_unit = round(unit['tax_details']['raw_total_excluded_currency'], UNIT_PRICE_MAX_DIGITS)
+            unit_price_digits = UNIT_PRICE_MAX_DIGITS
+            for digits in range(max(2, self.currency_id.decimal_places), UNIT_PRICE_MAX_DIGITS + 1):
+                extended = float_round(price_unit, precision_digits=digits) * line.quantity
+                if (
+                    self.currency_id.compare_amounts(extended, gross['tax_details']['raw_total_excluded_currency']) == 0
+                    and self.currency_id.compare_amounts(
+                        extended * (1 - line.discount / 100), discounted['tax_details']['raw_total_excluded_currency'],
+                    ) == 0
+                ):
+                    unit_price_digits = digits
+                    break
             reasons = []
             for tax in line.tax_ids.flatten_taxes_hierarchy():
                 code = tax.l10n_sa_exemption_reason_code
                 if tax.amount == 0 and code and code not in {reason[0] for reason in reasons}:
                     reasons.append((code, reasons_ar[code], reasons_en[code]))
             values[line.id] = {
-                'price_unit_excluded': unit['tax_details']['raw_total_excluded_currency'],
+                'price_unit_excluded': price_unit,
+                'unit_price_digits': unit_price_digits,
                 'discount_amount_excluded': account_tax._get_discount_amount_without_tax(
                     discounted, self.company_id, gross['tax_details']['raw_total_excluded_currency'],
                     precision_digits=self.currency_id.decimal_places,

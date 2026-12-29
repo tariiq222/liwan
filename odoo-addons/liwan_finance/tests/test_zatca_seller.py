@@ -269,6 +269,20 @@ class TestZatcaSeller(ZatcaSellerCase):
                         self.assertEqual(len(qr), 1)
                         self.assertTrue(qr[0].get('src').startswith('data:image/png;base64,'))
 
+    def test_the_print_keeps_enough_vat_excluded_unit_precision_to_explain_the_subtotal(self):
+        self.phase_one()
+        tax = self.sale_vat.copy({'price_include_override': 'tax_included'})
+        body = self.invoice_body(
+            partner_id=self.b2c_buyer.id, invoice_date=self.today(),
+            lines=[{'name': 'Small inclusive unit', 'quantity': 100, 'price_unit': 0.01, 'tax_ids': tax.ids}],
+        )
+        move = self.move(self.posted_invoice(body))
+        page = self.printed_page(move)
+        unit = page.xpath("//span[@class='liwan-unit-price-value']")[0].text_content().strip()
+        self.assertNotEqual(unit, '0.01')
+        self.assertAlmostEqual(round(float(unit) * 100, 2), move.amount_untaxed, places=2)
+        self.assertIn(move.currency_id.name, page.xpath("//span[@class='liwan-unit-price']")[0].text_content())
+
     def test_the_saudi_invoice_uses_an_uploaded_logo_without_the_default_placeholder(self):
         self.phase_one()
         move = self.move(self.sale_invoice(self.b2c_buyer))

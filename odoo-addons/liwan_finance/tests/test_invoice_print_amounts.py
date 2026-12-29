@@ -1,5 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Saudi report projections use native tax treatment without changing accounting values."""
+from lxml import html
+
 from odoo import Command
 from odoo.exceptions import AccessError
 from odoo.tests import tagged
@@ -10,18 +12,19 @@ from .common import LiwanFinanceCase
 @tagged('liwan', 'post_install', '-at_install')
 class InvoicePrintAmountsCase(LiwanFinanceCase):
 
-    def invoice_with_tax(self, *, included=False, discount=0, quantity=3, rate=15, reason=False):
+    def invoice_with_tax(self, *, included=False, discount=0, quantity=3, rate=15, reason=False, price_unit=None):
         tax = self.env['account.tax'].search([
             ('company_id', '=', self.company.id), ('type_tax_use', '=', 'sale'),
             ('amount_type', '=', 'percent'), ('amount', '=', 15),
         ], limit=1).copy({
-            'name': f'Print VAT {included}/{discount}/{quantity}/{rate}/{reason}', 'amount': rate,
+            'name': f'Print VAT {included}/{discount}/{quantity}/{rate}/{reason}/{price_unit}/{self.company.tax_calculation_rounding_method}',
+            'amount': rate,
             'price_include_override': 'tax_included' if included else 'tax_excluded',
             'l10n_sa_exemption_reason_code': reason,
         })
         invoice = self._draft_sale_invoice(self.company, self.partner)
         invoice.invoice_line_ids.write({
-            'quantity': quantity, 'price_unit': 115 if included else 100,
+            'quantity': quantity, 'price_unit': price_unit if price_unit is not None else (115 if included else 100),
             'discount': discount, 'tax_ids': [Command.set(tax.ids)],
         })
         return invoice
@@ -34,9 +37,45 @@ class InvoicePrintAmountsCase(LiwanFinanceCase):
                     line = invoice.invoice_line_ids
                     projection = invoice._liwan_sa_invoice_print_values()[line.id]
                     self.assertAlmostEqual(projection['price_unit_excluded'], 100, places=6)
+                    self.assertEqual(projection['unit_price_digits'], 2)
                     self.assertAlmostEqual(projection['discount_amount_excluded'], 3 * discount, places=2)
                     self.assertAlmostEqual(line.price_subtotal, 300 - 3 * discount, places=2)
                     self.assertEqual(projection['tax_reasons'], [])
+
+    def test_rendered_repeating_inclusive_unit_preserves_extended_amounts(self):
+        self.env['res.lang']._activate_lang('ar_001')
+        reports = self.env['ir.actions.report'].with_user(self.manager).with_context(allowed_company_ids=self.company.ids)
+        for rounding in ('round_per_line', 'round_globally'):
+            self.company.tax_calculation_rounding_method = rounding
+            for price, quantity, discount, expected, digits in (
+                (250, 6, 0, '217.391', 3),
+                (250, 6, 10, '217.391', 3),
+                (250, 6, 100, '217.391', 3),
+                (0.01, 100, 0, '0.0087', 4),
+                (0.01, 100, 10, '0.0087', 4),
+            ):
+                with self.subTest(rounding=rounding, price=price, quantity=quantity, discount=discount):
+                    invoice = self.invoice_with_tax(
+                        included=True, price_unit=price, quantity=quantity, discount=discount,
+                    )
+                    line = invoice.invoice_line_ids
+                    projection = invoice._liwan_sa_invoice_print_values()[line.id]
+                    self.assertEqual(projection['unit_price_digits'], digits)
+                    content, _type = reports._render_qweb_html('account.account_invoices', invoice.ids)
+                    page = html.fromstring(content)
+                    cell = page.xpath("//td[@name='td_price_unit']")[0]
+                    # Assert the actual template's printed numeric token, not merely the Python projection.
+                    self.assertIn(expected, cell.text_content())
+                    self.assertIn(invoice.currency_id.name, cell.text_content())
+                    shown = float(expected)
+                    self.assertEqual(
+                        invoice.currency_id.compare_amounts(shown * quantity * (1 - discount / 100), line.price_subtotal),
+                        0,
+                    )
+                    if digits > 2:
+                        self.assertNotEqual(
+                            invoice.currency_id.compare_amounts(round(shown, 2) * quantity, price * quantity / 1.15), 0,
+                        )
 
     def test_zero_quantity_keeps_tax_excluded_unit_price(self):
         invoice = self.invoice_with_tax(included=True, discount=100, quantity=0)
