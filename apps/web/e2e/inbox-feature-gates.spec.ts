@@ -23,24 +23,34 @@ test('with the features on, the automation editor and templates entry are offere
   await expect(page.getByTestId('inbox-channel-templates')).toBeVisible()
 })
 
-test('automation off: its settings pages and entries disappear', async ({ page }) => {
+test('automation off: its entries disappear and company hours stay for the other modules', async ({ page }) => {
   await signIn(page, 'inbox.automation')
-  await open(page, '/settings/apps/inbox')
-  await expect(page.getByTestId('inbox-settings')).toBeVisible()
-  // The automation area registers its own pages: with the sub-feature off they are neither in the sidebar nor offered.
-  await expect(page.getByRole('link', { name: 'ساعات العمل' })).toHaveCount(0)
+  await open(page, '/settings/apps/inbox?tab=replies')
+  // Company working hours are base data while campaigns or the team module reads them.
+  await expect(page.getByTestId('inbox-working-hours-row')).toBeVisible()
   await expect(page.getByRole('link', { name: 'الرسائل الآلية' })).toHaveCount(0)
   await open(page, '/inbox')
   await expect(page.getByRole('link', { name: 'قواعد الرد الآلي' })).toHaveCount(0)
+  await open(page, '/settings/apps/inbox/working-hours')
+  await expect(page.getByTestId('inbox-hours-form')).toBeVisible()
+})
+
+test('automation, campaigns and team off: company hours are closed', async ({ page }) => {
+  await signIn(page, 'inbox.automation,inbox.campaigns,inbox.team')
+  await open(page, '/settings/apps/inbox?tab=replies')
+  await expect(page.getByTestId('inbox-settings')).toBeVisible()
+  await expect(page.getByTestId('inbox-working-hours-row')).toHaveCount(0)
   // The route guard closes the page itself with the locked-application page, instead of rendering an editor the server would refuse.
   await page.goto('/settings/apps/inbox/working-hours', { waitUntil: 'domcontentloaded' })
   await expect(page.getByRole('heading', { name: 'هذا التطبيق غير مشمول في باقتك' })).toBeVisible({ timeout: 30_000 })
 })
 
-test('templates off: the channel offers no templates entry or tab', async ({ page }) => {
-  await signIn(page, 'inbox.templates')
+test('WhatsApp off: no templates entry or tab', async ({ page }) => {
+  await signIn(page, 'inbox.whatsapp')
   await open(page, '/settings/apps/inbox/channels/1')
-  await expect(page.getByTestId('inbox-channel-test')).toBeVisible()
+  // The channel stays open for its name and department; its module being off, it offers no connection test.
+  await expect(page.getByTestId('inbox-channel-edit-name')).toBeVisible()
+  await expect(page.getByTestId('inbox-channel-test')).toHaveCount(0)
   await expect(page.getByTestId('inbox-channel-templates')).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'القوالب' })).toHaveCount(0)
 })
@@ -57,6 +67,14 @@ test('WhatsApp off: the new channel form offers TikTok only, with no number fiel
   await open(page, '/settings/apps/inbox/channels/new')
   await expect(page.getByTestId('inbox-tiktok-notice')).toBeVisible()
   await expect(page.getByTestId('inbox-channel-phone-id')).toHaveCount(0)
+})
+
+test('TikTok off: the new channel form offers WhatsApp only', async ({ page }) => {
+  await signIn(page, 'inbox.tiktok')
+  await open(page, '/settings/apps/inbox/channels/new')
+  await expect(page.getByTestId('inbox-channel-phone-id')).toBeVisible()
+  await expect(page.getByTestId('inbox-channel-kind')).toBeDisabled()
+  await expect(page.getByTestId('inbox-tiktok-notice')).toHaveCount(0)
 })
 
 test('with WhatsApp on, the new channel form offers both kinds', async ({ page }) => {

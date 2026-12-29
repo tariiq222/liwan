@@ -15,7 +15,6 @@ DEFAULT_CLAIM_APPROVAL = 'manager'
 DEFAULT_RECEIPT_REQUIRED = 'always'
 DEFAULT_CUSTODY = 'off'
 FINANCE_FEATURE = 'finance.enabled'
-CUSTODY_FEATURE = 'hr.custody'
 POLICY_FIELDS = (
     'claim_approval', 'claim_threshold', 'process_id', 'receipt_required', 'receipt_threshold', 'custody',
     'custody_limit_per_employee',
@@ -144,7 +143,6 @@ class LiwanHrExpenseSettings(models.Model):
         was_on = bool(row) and row.custody == 'on'
         if vals['custody'] == 'on' and not was_on:
             service = self.env['liwan.entitlement.service']
-            service.require(CUSTODY_FEATURE)
             if not service._liwan_feature_write(FINANCE_FEATURE):
                 raise ApiError(422, 'finance_required', 'custody needs the finance application', field='custody')
         if vals['custody'] == 'off' and was_on and self.env['liwan.hr.custody']._liwan_exists_in(company, OPEN_STATES):

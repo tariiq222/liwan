@@ -18,6 +18,7 @@ from odoo.addons.liwan_inbox.models.constants import (
     AUTOMATION_FEATURE,
     INBOX_FEATURE,
     TIKTOK_ECHO_SETTLE,
+    TIKTOK_FEATURE,
 )
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
@@ -478,7 +479,7 @@ class TestTikTokSync(LiwanInboxCase):
         set_probe_feature(self, key=INBOX_FEATURE, enabled=False)
         self.assertError(self.api('POST', self.path()), 403, 'feature_not_included')
         self.assertError(self.api('GET', self.path()), 403, 'feature_not_included')
-        set_probe_feature(self, key=INBOX_FEATURE, enabled=True)
+        set_probe_feature(self, key=TIKTOK_FEATURE, enabled=True)
         self.assertError(self.api('GET', self.path(self.channel)), 404, 'not_found')
         other = self.env['res.company'].create({'name': 'Other tenant'})
         channel = self.make_tiktok_channel('other-business-open-id', owner_company_id=other.id, name='Other TikTok')

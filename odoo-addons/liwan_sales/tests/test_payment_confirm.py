@@ -21,6 +21,7 @@ from odoo.addons.liwan_payments.tests.receipt_common import (
     Row,
 )
 from odoo.addons.liwan_sales.models.sale_order import ConfirmationHeld
+from odoo.addons.sale.models.sale_order import SaleOrder as StockSaleOrder
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -162,6 +163,44 @@ class TestConfirmByPayment(ReceiptMoves, SalesPaymentsCase):
         order = self.online_order()
         self.pay(order, order.amount_total)
         self.assertEqual(order.state, 'sale')
+
+    def test_an_online_order_pdf_omits_the_paid_deposit_but_keeps_its_invoice(self):
+        order = self.online_order(prepayment_percent=0.3)
+        self.assertFalse(order.liwan_staff_document)
+        product = order.order_line
+        self.assertEqual(len(product), 1)
+        order.order_line = [
+            Command.create({'display_type': 'line_section', 'name': 'Visible sale section', 'sequence': 0}),
+            Command.create({'display_type': 'line_note', 'name': 'Visible sale note', 'sequence': 20}),
+            Command.create({
+                'display_type': 'line_section', 'name': 'Collapsed sale section', 'sequence': 30, 'collapse_composition': True,
+            }),
+            Command.create({'display_type': 'line_note', 'name': 'Hidden composition note', 'sequence': 40}),
+        ]
+        self.pay(order, 34.5)
+        invoice = order.invoice_ids
+        self.assertEqual((order.state, len(invoice), invoice.state, invoice.amount_total), ('sale', 1, 'posted', 34.5))
+        down = order.order_line.filtered('is_downpayment')
+        self.assertEqual(sorted(down.mapped('display_type'), key=str), [False, 'line_section'])
+        self.assertEqual(invoice.invoice_line_ids.filtered('is_downpayment').sale_line_ids, down.filtered(lambda line: not line.display_type))
+        # Stock hides draft deposits itself. A posted deposit must really reach its report before our filter is tested.
+        stock = StockSaleOrder._get_order_lines_to_report(order)
+        self.assertEqual(stock.filtered('is_downpayment'), down)
+        expected = product | order.order_line.filtered(lambda line: line.name in (
+            'Visible sale section', 'Visible sale note', 'Collapsed sale section',
+        ))
+        self.assertEqual(set(stock.ids), set((expected | down).ids))
+        self.assertEqual(set(order._get_order_lines_to_report().ids), set(expected.ids))
+        down.filtered('display_type').name = 'Deposit section must not print'
+        down.filtered(lambda line: not line.display_type).name = 'Deposit line must not print'
+        html = self.env['ir.actions.report']._render_qweb_html('sale.action_report_saleorder', order.ids)[0]
+        for line in expected:
+            self.assertIn(line.name.encode(), html)
+        for name in ('Deposit section must not print', 'Deposit line must not print', 'Hidden composition note'):
+            self.assertNotIn(name.encode(), html)
+        self.assertEqual(order.invoice_ids, invoice)
+        self.assertEqual((invoice.state, invoice.amount_total), ('posted', 34.5))
+        self.assertEqual(invoice.invoice_line_ids.filtered('is_downpayment').sale_line_ids, down.filtered(lambda line: not line.display_type))
 
     def test_a_declined_quotation_stays_cancelled_when_paid_later(self):
         order = self.payable('full')

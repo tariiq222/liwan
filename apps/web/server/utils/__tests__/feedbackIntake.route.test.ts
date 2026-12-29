@@ -142,6 +142,13 @@ const noLeak = (value: unknown) => {
 }
 
 describe('feedback config', () => {
+  it('offers no vendor intake and sends nothing for a trusted demo profile', async () => {
+    sessions['session_id=sara'] = { status: 200, me: { ...ME, platform: { schema_version: 1, policy_revision: 1, is_demo: true, demo_expires_at: '2026-12-30T10:00:00Z', state: 'active', valid_until: null, read_only: false, readable_features: [], writable_features: [] } } }
+    expect((await getConfig()).body).toEqual({ configured: false })
+    expect((await post()).status).toBe(404)
+    expect(intakeCalls).toEqual([])
+  })
+
   it('needs a session, and says nothing of the intake without one', async () => {
     for (const change of [{}, { feedbackIntakeUrl: '' }, { customerCommercialTenantId: 'tenant-without-key' }]) {
       config = { ...config, ...change }

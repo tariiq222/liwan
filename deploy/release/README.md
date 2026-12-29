@@ -1,5 +1,32 @@
 # Release command
 
+## Approved host roles and current command boundary
+
+The [2026-12-29 topology](../../docs/operations/environment-bringup.md#liwan-topology) assigns the Jeddah ARM host to company
+Odoo/web, unified staff UI and primary CP with separate DB/services/credentials; production x86 to customer workloads and
+a scoped local executor; staging x86 to on-demand isolated test CP/acceptance only. The complete public 24-hour demo is
+planned beside the public website at OVH in isolated services, with movable hosting under concrete provider/cost,
+privacy/transfer, resource, purge and logging gates. Existing Riyadh storage holds encrypted off-host DB/files/config and
+CP recovery backups of the three Saudi roles only after configuration and recovery have actually been verified.
+Company/commercial/customer/primary-CP data and permanent backups stay Saudi-only; disposable demo DB/files are excluded.
+Customer/vendor image separation, database-per-tenant and the release-proof gates remain required.
+
+This command still implements a **co-located** stack, CP and host-local worker/effect gate. Host-role names or environment
+files do not implement a secure cross-host control/executor split. Do not deploy CP to customer production, expose its
+local ports/Docker socket across hosts or copy broad CP credentials to make the command fit the target. A reviewed
+implementation, staging acceptance and separately authorized operational window are prerequisites. Existing halt, fence,
+rollback and ownership-checked stop instructions below remain the safe path for their matching runtime.
+
+Staging is on-demand for tests/acceptance and may simulate demos with isolated synthetic data. Existing protected staging
+trials must remain in place until actual expiry/cleanup and pending work are confirmed; no drain, release interruption or
+idle stop before clearance. The current command drops demos and does not implement standalone OVH hosting or admission
+routing. A destination's active sessions drain there before deletion; exactly one destination admits new visitors. Keep a
+stable entry and scoped CRM/API delivery into ARM for registration email/mobile plus demo source only. Existing broader
+intake/lifecycle behavior still needs narrowing and verification. Never clone/migrate trial DBs or fall back into customers;
+paid conversion creates a clean new Saudi workspace with no demo content. No resource, transfer or production action is
+authorized here. The old console remains protected until role
+acceptance and seven actual operating days of the unified interface, followed by a separately authorized retirement.
+
 `release.py` applies one commit to one LiwanOS server. An Openship job runs it, and nothing else starts a release (no timer, no
 polling); the one timer of the command runs `prune-snapshots` ("The hourly prune"). The same file runs on staging and production.
 
@@ -53,7 +80,7 @@ amd64-only release (`document_invalid`). Use one release tag per commit: the ima
 architecture. The carriers published before the build moved to amd64 are arm64-only and cannot be read this way. The command never reuses a local copy: it pulls the document fresh for the
 candidate commit on every run and removes the image afterwards.
 
-- staging: waits for the build that the release tag starts; the workflow's hook starts the job after it. The x86 staging host is stopped when unused (row A6.7 of the bring-up guide), so start it through OCI and wait until it answers before the release tag is pushed, because the hook calls it. The hook calls the deployment panel, which runs on the production host, so the production host must be up as well; if it is not, the publish job `notify-staging` fails within about two minutes with a message, and the staging job is started by hand.
+- staging: waits for the build that the release tag starts; the workflow's hook starts the job after it. Preserve any existing protected staging trials before either action: close their admissions, wait for actual expiry and verify cleanup/pending work. After clearance, staging remains on-demand and is not required to stay on for public visitors. If the staging host is already stopped, an authorized operator starts it and verifies it answers before pushing the release tag. Verify the actual hook/panel owner is reachable too; its older recorded placement on customer production is not the approved primary-CP allocation. A failed hook requires inspection and an authorized manual job start, not a second release tag.
 - production: only the owner starts the job from Openship, with the tag named in the command. There is no hook.
 
 ## Candidate and release document
@@ -63,8 +90,7 @@ candidate commit on every run and removes the image afterwards.
 | `LIWAN_RELEASE_TAG_POLICY=highest` (staging) | the commit of the highest `release/19.0.X.Y.Z` tag (compared by version, not by text) |
 | `LIWAN_RELEASE_TAG_POLICY=explicit` (production) | the commit of the one tag given with `--tag release/19.0.X.Y.Z`; it never picks the highest tag itself |
 
-Every environment shares every rule below; its name and its tag policy come from its config file and shared env file, not from code. Staging and every customer pool run on x86_64 (owner decision 2026-12-17); the Liwan host may run on arm64 (owner decision
-2026-12-22).
+Every environment in the current implementation shares every rule below; its name and its tag policy come from its config file and shared env file, not from code. Staging and every customer pool run on x86_64 (owner decision 2026-12-17); the dedicated company and primary-CP host is ARM in the approved target (owner decision 2026-12-29).
 
 The production job command is `release.py run --environment production --tag <tag>`. Without `--tag` an `explicit` environment refuses
 with `RESULT: refused tag_required`; a tag that does not match `release/19.0.X.Y.Z` is refused as
@@ -862,6 +888,20 @@ not know it: its template is built by the first provision instead.
 
 ## 24-hour demos
 
+The approved target is a complete standalone public service beside the Liwan website at OVH in isolated services:
+signup, verification, per-trial temporary DB/files, 24-hour expiry and cleanup. Hosting remains movable; a separately limited
+domestic destination, including production, requires future explicit approval and fail-closed limits. No implicit fallback
+enters customer workloads. Provider/service and cost approval, privacy/transfer assessment, resource limits, purge and log
+safeguards precede deployment. Only registration email/mobile and demo-source identification go to ARM CRM over a stable
+scoped API; no other profile, files, activity, quotes or free text. The broader intake/lifecycle mechanism currently in code
+is not the approved payload. Conversion creates a brand-new clean paid Saudi workspace and transfers no demo content.
+
+The destructive behavior below is the **current co-located implementation**, not standalone packaging or a hosting selector.
+Staging is on-demand isolated acceptance only, and can simulate the service with synthetic data. Existing protected staging
+trials and sessions on any old destination finish in place until actual expiry and cleanup are confirmed. Close admissions
+there before a destination switch, keep one destination for new admissions and verify the old drain before deletion. Do not
+use these release paths or idle-stop snapshots to interrupt active trials or clone/auto-migrate their databases.
+
 A demo is a disposable database `liwan_demo_<12 hex>`, cloned from a golden template by the control plane's worker
 ([design](../../docs/superpowers/specs/2026-12-21-disposable-24h-demo-design.md)). It is no tenant: the tenant registry does not
 bind it, and it is never captured, snapshotted or upgraded. While one is alive the runtime role holds `CONNECT` on it, which the
@@ -1194,7 +1234,7 @@ to confirm.
 
 ## arm64 vendor host (owner decision 2026-12-22)
 
-The Liwan host may run `linux/arm64` (an Oracle Arm host). Every customer pool stays `linux/amd64`.
+The implementation allows the Liwan vendor pool to run `linux/arm64` or `linux/amd64`; the approved 2026-12-29 placement selects the dedicated Jeddah ARM host for company and primary CP services, with separate DB/services/credentials. Every customer pool stays `linux/amd64`. This image-platform support does not implement the cross-host executor split.
 
 - A pool on a host platform its image set does not allow is refused before anything is fetched, as `pool_platform_refused`:
   the `customer` set allows `linux/amd64` only, the `vendor` set (the Liwan host) allows `linux/amd64` and `linux/arm64`.
@@ -1238,6 +1278,10 @@ digest from the document, and the host takes the `linux/arm64` one.
 (`<LIWAN_TENANT_REGISTRY_DIR>/registry.json`, where `LIWAN_TENANT_REGISTRY_DIR` is the shared env file's key of that name) is
 required too: the tenant capture reads the database and filestore binding from it. Other keys in the file reach the backup
 pipeline through its environment.
+
+The bring-up item `backup-destination` checks the canonical Riyadh OCI endpoint, region and bucket name for hosted
+backup configuration. Local drill stores do not provide hosted storage evidence. Verify bucket placement, access and a
+successful isolated restore independently as described in [A4.4d](../../docs/operations/environment-bringup.md#a44d-backup-bucket-policy).
 
 `LIWAN_RELEASE_CANARY_TENANT` is the one optional key that becomes required: with two or more tenants it names the
 `tenantId` that is upgraded and probed first ("The canary tenant"); below that it may stay unset.

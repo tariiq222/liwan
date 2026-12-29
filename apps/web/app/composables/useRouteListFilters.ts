@@ -1,4 +1,5 @@
 import { refDebounced } from '@vueuse/core'
+import { onBeforeUnmount, onMounted } from 'vue'
 
 import { liveHash } from './nav/settingsScroll'
 
@@ -72,14 +73,49 @@ export function useRouteListFilters(options: { background?: () => boolean | unde
   const page = computed(() => listPageNumber(filterQuery.value.page))
   const committedSearch = computed(() => typeof filterQuery.value.q === 'string' ? filterQuery.value.q : '')
   const search = ref(committedSearch.value)
-  watch(committedSearch, value => { search.value = value })
+  // The searches this box wrote and the URL has not shown yet: their arrival never replaces what was typed since.
+  const written = new Set<string>()
+  watch(committedSearch, value => { if (!written.delete(value.trim())) search.value = value })
   async function update(values: Record<string, string | undefined>) {
     if (!hydrated.value) return
     // The hash of the address bar: a settings page's scroll-spy rewrites it without telling the router.
     const navigate = options.history === 'push' ? router.push : router.replace
     await navigate.call(router, { path: route.path, query: { ...route.query, ...values }, hash: liveHash(route.hash, import.meta.client ? location.hash : undefined) })
   }
+  // A write started while another navigation is pending would cancel it (a row just clicked), so it waits for the outcome.
+  let pending: unknown = null
+  let held = false
+  const searchOf = (location: { query: Query }) => singleQueryValue(location.query.q).trim()
+  function writeSearch(current: string) {
+    const value = search.value.trim()
+    if (!hydrated.value || value === current) return
+    written.add(value)
+    void update({ q: value || undefined, page: undefined })
+  }
   const debounced = refDebounced(search, SEARCH_DEBOUNCE_MS)
-  watch(debounced, value => { if (value.trim() !== committedSearch.value.trim()) void update({ q: value.trim() || undefined, page: undefined }) })
+  watch(debounced, value => {
+    if (pending) held = true
+    else if (value.trim() !== committedSearch.value.trim()) writeSearch(committedSearch.value.trim())
+  })
+  const stops: Array<() => void> = []
+  onMounted(() => {
+    stops.push(
+      useNuxtApp().hook('liwan:navigation:start', to => { pending = to }),
+      router.afterEach((to, from, failure) => {
+        // A superseded navigation fails while its successor is still pending.
+        if (failure && to !== pending) return
+        pending = null
+        const resume = held
+        held = false
+        if (!resume) return
+        // Leaving the list drops the draft, a navigation that brought its own search wins over it, and a refused write is not repeated.
+        const own = written.has(searchOf(to))
+        if (failure ? own && to.path === from.path : to.path !== from.path || (!own && searchOf(to) !== searchOf(from))) return
+        writeSearch(searchOf(router.currentRoute.value))
+      }),
+      router.onError(() => { pending = null }),
+    )
+  })
+  onBeforeUnmount(() => { for (const stop of stops) stop() })
   return { hydrated, filterQuery, page, search, committedSearch, update }
 }

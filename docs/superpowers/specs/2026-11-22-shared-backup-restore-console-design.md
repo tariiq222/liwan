@@ -1,5 +1,7 @@
 # Backup and restore of a shared-mode workspace from the vendor console
 
+> **Scope update, 2026-12-29.** The console flows and evidence below describe the 2026-11-22 implementation. The target operator surface is now the platform center in the Liwan company's ARM deployment; legacy-console retirement waits for seven actual operating days and role/support/recovery gates in the [runs-on-itself plan](../plans/2026-12-21-liwan-runs-on-itself.md). The [topology owner](../../operations/environment-bringup.md#liwan-topology) places customer execution on production x86 and encrypted backups in existing Riyadh storage, isolated by environment/customer. Restore tests must cover the Liwan company/control, customer production and persistent staging test data separately; ephemeral public-demo data is excluded. This note proves no migration, backup or restore.
+
 > Design for plan task T43 of [the audit fixes plan](../plans/2026-11-21-vendor-console-audit-fixes.md). Status:
 > the owner took the decisions of section 4 on 2026-11-22; all 8 control-plane and console tasks in section 6 are
 > implemented on `main` (unit and integration tested), with only the live-stack walkthrough

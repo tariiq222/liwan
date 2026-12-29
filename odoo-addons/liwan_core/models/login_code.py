@@ -11,7 +11,12 @@ from odoo.exceptions import LockError
 from odoo.tools import SQL, escape_psql
 
 from .account_fence import ALL_FIELDS
-from .sms_gateway import SmsDeliveryError
+from .sms_gateway import (
+    _SIGNIN_DELIVERY,
+    _SIGNIN_ISSUER,
+    SmsDeliveryError,
+    _SigninDeliveryScope,
+)
 
 # Every limit of the sign-in code lives here, in one place, so no route repeats a number:
 # six digits, five minutes, five attempts, a 60-second resend cooldown, and three send caps: hourly and
@@ -128,6 +133,8 @@ class LiwanLoginCode(models.Model):
             return IssueOutcome(self.browse(), channel, '', 0, 'channel_unavailable')
         user.lock_for_update(allow_referencing=True)
         gateway = self.env['liwan.sms.gateway']
+        if not gateway._liwan_code_delivery_allowed(purpose):
+            return IssueOutcome(self.browse(), channel, '', 0, 'channel_unavailable')
         if channel == 'email':
             destination = user._liwan_account_address()
         else:
@@ -158,6 +165,10 @@ class LiwanLoginCode(models.Model):
             'expires_at': now + CODE_TTL,
             'cooldown_until': now + RESEND_COOLDOWN,
         })
+        scope = _SigninDeliveryScope(
+            _SIGNIN_ISSUER, self.env.cr.dbname, record.id, user.id, channel, destination, record.code_hash,
+        ) if purpose == 'signin' else None
+        delivery_token = _SIGNIN_DELIVERY.set(scope)
         try:
             gateway._liwan_send(channel, destination, raw)
         except SmsDeliveryError:
@@ -165,6 +176,8 @@ class LiwanLoginCode(models.Model):
             # resend cooldown, or the user could not switch to email at once.
             record.revoked_at = now
             return IssueOutcome(record, channel, '', 0, 'channel_unavailable')
+        finally:
+            _SIGNIN_DELIVERY.reset(delivery_token)
         return IssueOutcome(record, channel, mask_destination(destination), int(RESEND_COOLDOWN.total_seconds()), '')
 
     @api.model

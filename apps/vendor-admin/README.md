@@ -1,5 +1,10 @@
 # LiwanOS vendor admin (`apps/vendor-admin`)
 
+This is the transition console. The [approved staff experience](../../docs/operations/liwan-infrastructure.md)
+uses one company workspace with role-based access and server-enforced grants. Retain this console until each
+replacement passes with its intended role and the team operates for seven actual days without using it.
+The independent app described below remains subject to VA1 throughout the transition.
+
 The staff console of the LiwanOS vendor: customers (every client, with its subscription and workspace), plans, add-ons, catalog, invoices, operations, audit and
 the team that may use them. It is a separate Nuxt 4 application from the customer app (`apps/web`) and is served on its own
 `admin` host. Arabic is the default locale and the UI is RTL-first. Design rules: [DESIGN.md](../../DESIGN.md).
@@ -12,6 +17,16 @@ the team that may use them. It is a separate Nuxt 4 application from the custome
 - There is no `/vendor` page prefix: pages are `/overview`, `/customers` (`/customers/new`, `/customers/{id}?tab=` and, for a workspace that has no commercial record, `/tenants/{id}`), `/operations`, `/catalog` (the applications of the current published version, with read-only imported releases at `/catalog/releases`), `/addons`, `/plans`,
   `/invoices`, `/audit`, `/team`, `/login` and `/enroll`. The API prefix `/api/vendor/v1/**` names the upstream
   control plane surface, not a page.
+
+### Demo operations
+
+The **منصة التجارب** section on `/operations` is available to owner and operations staff through `vendor.operations.run`.
+`GET /api/vendor/v1/demos?page=1` lists bounded operational data only; visitor details, CRM references and entry handles stay private.
+`POST /api/vendor/v1/demos/{slug}/drop` requires fresh step-up and the strict body `{confirm_slug, reason}` (the slug must match; reason 3–1000 characters).
+The BFF signs these session-authenticated calls to `/v1/demos*`; it never exposes the platform-signature demo routes.
+The server rechecks the staff grant in the transaction and audits its trusted `account:<id>` actor. Ending is idempotent and preserves cooldown.
+Entry handoffs are cancelled immediately; the existing worker subsequently unpublishes the host and deletes its database and files.
+The panel reports pending, retrying and completed cleanup without raw errors. Refresh follows the server state; an in-flight operation or a stopped worker can delay cleanup.
 
 ## How the BFF relates to the control plane
 

@@ -161,19 +161,20 @@ describe('routing page return link', () => {
     const { safeReturnTo } = await import('@liwan/ui/app/utils/safeReturnTo')
     const filename = new URL('../routing.vue', import.meta.url).pathname
     const code = ts.transpileModule(compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'routing-page', inlineTemplate: true }).content, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText
-    for (const [returnTo, expected] of [['/calls?direction=in&queueId=8&offset=25', '/calls?direction=in&queueId=8&offset=25'], [undefined, '/calls'], ['https://example.com', '/calls']] as const) {
+    for (const [returnTo, expected, demo = false] of [['/calls?direction=in&queueId=8&offset=25', '/calls?direction=in&queueId=8&offset=25', false], [undefined, '/calls', false], ['https://example.com', '/calls', false], [undefined, '/calls', true]] as const) {
       const exports: { default?: Vue.Component } = {}
-      new Function('require', 'exports', 'computed', 'useI18n', 'useAccess', 'useRoute', code)((name: string) => {
+      new Function('require', 'exports', 'computed', 'useI18n', 'useAccess', 'useRoute', 'useMe', code)((name: string) => {
         if (name === 'vue') return Vue
         if (name === '@liwan/ui/app/utils/safeReturnTo') return { safeReturnTo }
-        if (name === '@/components/telephony/TelephonyMyRoutingCard.vue') return { default: Vue.defineComponent({ render: () => Vue.h('div') }) }
+        if (name === '@/components/telephony/TelephonyMyRoutingCard.vue') return { __esModule: true, default: Vue.defineComponent({ props: ['canEdit'], setup: props => () => Vue.h('div', { 'data-testid': 'routing-card', 'data-can-edit': props.canEdit }) }) }
         throw new Error(`Unexpected ${name}`)
-      }, exports, Vue.computed, () => ({ t: (key: string) => key }), () => ({ can: () => true }), () => ({ query: { returnTo } }))
+      }, exports, Vue.computed, () => ({ t: (key: string) => key }), () => ({ can: () => true }), () => ({ query: { returnTo } }), () => ({ me: Vue.ref({ platform: { is_demo: demo } }) }))
       const app = renderer.createApp(exports.default!)
       app.component('SharedSettingsPage', Vue.defineComponent({ setup(_, { slots }) { return () => Vue.h('div', null, slots.default?.()) } }))
       app.component('SharedPageHeader', Vue.defineComponent({ props: ['backTo'], setup(props) { return () => Vue.h('a', { 'data-testid': 'back', href: props.backTo }) } }))
       const root = node(); app.mount(root)
       expect(field(root, 'back').props.href).toBe(expected)
+      expect(field(root, 'routing-card').props['data-can-edit']).toBe(!demo)
       app.unmount()
     }
   })

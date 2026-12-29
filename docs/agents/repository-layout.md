@@ -110,6 +110,11 @@ Unmerged branches and local lanes are not tracked here; check live state with
   key `products.enabled`. CRM (packages), customer messages (Meta catalog items) and appointments (a booking type's
   product) pick and price products through it and hold no product write of their own. Its contract is
   `odoo-addons/liwan_products/README.md`. Plan: `docs/superpowers/plans/2026-11-13-liwan-products.md`.
+- `odoo-addons/liwan_payments_products` (rank 5) connects purchase links with the product picker. It checks
+  access to the service product, its variant and its company before a customer can order. The payments service
+  owns the link and the order. The product service remains the owner of the product definition.
+- `odoo-addons/liwan_payments_customers` (rank 5) resolves the eligible commercial customer for a purchase
+  link, including shared customers visible to the company. It also owns payment data in customer privacy requests.
 - `odoo-addons/liwan_products_account` (bridge, rank 5, `auto_install` on `liwan_products` and stock `account`)
   adds a product's sale taxes (`taxes`, `/api/v1/products/taxes`) and the tax part of the price function, following
   the establishment's tax choice of `liwan_api_account`. It holds the one elevated read of the establishment's taxes
@@ -163,19 +168,27 @@ Unmerged branches and local lanes are not tracked here; check live state with
   Editing the current calendar changes that calendar for employees already using it.
   Changing the default for new employees via `/api/v1/hr/work-schedule/default` preserves
   existing assignments. The optional shifts module manages additional calendars and rosters.
-  Leave routes check the leave module (`hr.leave`) and the acting user's rights, review notifications link to the HR
+  Leave is part of base HR. Each leave route checks `hr.enabled` and the acting user's rights.
+  Payroll, shifts, warnings, expenses and custody, assets, recruitment, onboarding, offboarding
+  and medical insurance are nine independent choices. Each module requires the HR application
+  and can be enabled with all eight other modules off. The presets select payroll for small
+  teams, add shifts, warnings, expenses and assets for medium teams, and select all nine
+  modules for large teams. Users still need the capabilities and record access for each action.
+  Review notifications link to the HR
   leave record when the recipient can read it, archiving the published leave process stops new requests
   entering it, open requests retain their submitted stage snapshots, and HR settings reuse the process
   form to edit and republish the process. Submitting a leave whose stage uses the HR leave officers
   resolver and finds no officer holding the leave approval capability answers 422 `no_reviewer` naming
   the permission HR must grant; any other stage that resolves no reviewer keeps the engine's generic
   stage message.
-  It also owns the expenses and custody section (`/api/v1/hr/expenses`, features `hr.expenses` and `hr.custody`,
+  It also owns the expenses and custody section (`/api/v1/hr/expenses`, feature `hr.expenses`,
   capabilities `hr.expenses.submit|approve|post|config` and `hr.custody.manage`, role `expense_officer`):
   expense categories, expense claims with receipts that follow the company receipt policy, approval of a
   claim through the claim approval process of `liwan_approval_service`, and employee custody (draft, edit,
   cancel). It is native: no stock `hr_expense` and no OCA `hr-expense` are used. Claim and custody settings
   are tenant settings (approval mode and threshold, receipt policy, custody option and limit per employee).
+  Custody is off by default. Enabling it still requires Finance and does not grant a user
+  permission to manage custody.
 - `odoo-addons/liwan_crm` (application, rank 4) owns the CRM: opportunities, calls and follow-up over stock
   `crm` and OCA `crm_phonecall`, the `/api/v1/crm` routes, their serializers, `crm.enabled`, the `crm.*`
   capabilities and their groups, and the opportunity custom-field definition of the current company. It knows
@@ -227,6 +240,16 @@ Unmerged branches and local lanes are not tracked here; check live state with
   `/api/v1/healthcare/practitioners`: any healthcare capability reads them and `healthcare.settings.manage` writes them,
   the grades only from the root company. It has no clinical model yet (a practitioner is not patient data), and
   `/healthcare` in `apps/web` is an empty page.
+- `odoo-addons/liwan_queue` (application, rank 4) owns walk-in queues: `queue.enabled` with the sub-features
+  `queue.kiosk`, `queue.display` and `queue.mobile`, the five `queue.*` capabilities with their groups and dependencies,
+  and the built-in roles `queue_agent` and `queue_manager`. It depends on the foundation `liwan_api` and the shared
+  service `liwan_notify`, and on no application. Its models hold the branch settings, services, service points,
+  priority categories, issuing hours, tickets, their steps and links, number counters and paired devices;
+  `liwan.queue.service` is the only writer of tickets, and the call order, board and reports are computed on read. Staff
+  routes are under `/api/v1/queue`, and device and visitor routes under `/api/v1/public/queue`, where the guest service
+  `liwan.queue.guest` holds the addon's one `sudo()`. A cron (`data/queue_cron.xml`) does the day end, the closing
+  policy and the long-wait bell. Its AI agent has one read tool over the board, it declares its tenant export datasets,
+  and `/queue` in `apps/web` is an empty page. Design: `docs/superpowers/specs/2026-12-28-liwan-queue-design.md`.
 - `odoo-addons/liwan_chat` (application, rank 4) owns member-private chat over the native `discuss.channel`:
   conversations, messages, reactions and the `/api/v1/chat` routes, `chat.enabled` and the `chat.*` capabilities.
 - `odoo-addons/liwan_telephony` (Telephony, `/api/v1/telephony`, rank 4) depends on the foundation `liwan_api`,
@@ -362,7 +385,11 @@ Unmerged branches and local lanes are not tracked here; check live state with
   public product image route Meta fetches from, a minimal editor of catalog-made products, the implementations of
   the neutral commerce hooks, and the carts that become online orders of `liwan.payments.service` (checkout, pay
   link, paid and cancelled notes). Feature `inbox.catalog`; capabilities `inbox.catalog.manage` and
-  `inbox.orders.manage`.
+  `inbox.orders.manage`. It is a base (`inbox.enabled`, which offers the starting packages `reply`, `service`,
+  `selling` and `full`) plus per-tenant modules: `inbox.whatsapp` (with templates), `inbox.tiktok`, `inbox.team`
+  (departments, availability and shifts, automatic distribution), `inbox.automation`, `inbox.campaigns`,
+  `inbox.catalog`, `inbox.flows` and `inbox.reports`. Company answering hours are base data, open with automation,
+  campaigns or team. A channel kind whose module is off neither receives nor sends; its history stays readable.
 - `odoo-addons/liwan_inventory` (Inventory, `/api/v1/inventory`, rank 4) depends on the foundation `liwan_api`,
   the shared service `liwan_products` and stock `stock`/`sale_stock` (delivery of a sale is switched off by default).
   It owns the inventory application over stock's engine: warehouses, locations (archive/restore), stock on hand,
@@ -469,9 +496,9 @@ Unmerged branches and local lanes are not tracked here; check live state with
   `app/components/shared/{data,form}` keeps only those that need app data; commercial UI lives in `packages/commercial-ui`.
 - `vendor/` is the vendor layer (rank 7, the top of the dependency order; root declared in the `vendor` block of
   `tools/arch_layers.json`). `vendor/odoo-addons/` holds vendor addons and `vendor/web-layer` the vendor web layer. It is
-  the only place allowed to use the control-plane client, it is excluded from customer images, and nothing outside it
-  imports or extends it. The web layer is added to it by a later part of the plan
-  `docs/superpowers/plans/2026-12-21-liwan-runs-on-itself.md`.
+  the only layer besides the transition console allowed to use the vendor control-plane client under R5.
+  Customer images exclude it and nothing outside the layer imports or extends it. Its unified company interface and
+  service boundaries are shown in the [deployment diagram](../operations/liwan-infrastructure.md).
   - `vendor/odoo-addons/liwan_platform_center` (rank 7) owns the `platform_center.enabled` feature, the eleven
     `platform_center.*` capabilities, the `platform_center_admin` role and `/api/v1/platform-center/capabilities`. Its
     tests run on a database of their own (`deploy/ci/odoo.sh`). It depends on `liwan_subscriptions` and overrides

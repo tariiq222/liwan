@@ -6,6 +6,7 @@ import { useApplicationNavigation } from '@/composables/useApplicationNavigation
 import { useCoreApps } from '@/composables/useCoreApps'
 import { useShellModel } from '@/composables/useShellModel'
 import SettingsSearch from '@/components/settings/SettingsSearch.vue'
+import { canReachPath } from '@/utils/accessPolicy'
 
 // The one sidebar. Under the brand, in both modes, the organisation card and the icon row of the core applications
 // (يومي، أعمالي، المحادثات), each opening its own page. Global mode (the day page, the start pages, search,
@@ -48,7 +49,8 @@ const onAppsPage = computed(() => route.path === '/apps' || route.path.startsWit
 const link = (id: string, label: string, icon: string, to: string, active: boolean, app?: string): ShellNavigationLink =>
   ({ id, label, icon, to, active, app, testId: `navigation-app-${id}` })
 const pinnedRows = computed<ShellNavigationLink[]>(() => shell.pinned.value.map(item => link(item.id, t(item.labelKey), item.icon, item.to, shell.activeModule.value === item.id, item.id)))
-const settings = computed(() => shell.rail.value.utility[0])
+// The injected rail may retain an earlier profile: the footer checks its destination against this live identity too.
+const settings = computed(() => shell.rail.value.utility.find(item => item.id === 'settings' && canReachPath(me.value, item.to)))
 // The base applications (documents, operations): the section above «تطبيقاتي», and in app mode the switcher's rows.
 const baseRows = computed<ShellNavigationLink[]>(() =>
   shell.rail.value.base.map(item => link(item.id, t(item.labelKey), item.icon, item.to, shell.activeModule.value === item.id, item.id)),

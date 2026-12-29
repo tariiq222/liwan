@@ -52,7 +52,7 @@ describe('policy derivation from the release catalog', () => {
     const policy = deriveSharedPolicy(release, 'core')
     const entries = Object.entries(policy.features)
     expect(entries.filter(([, value]) => value === true).map(([key]) => key).sort()).toEqual([
-      'ai.enabled', 'ai.knowledge', 'chat.enabled', 'integrations.enabled', 'meetings.enabled', 'payments.enabled', 'tasks.enabled',
+      'ai.enabled', 'ai.knowledge', 'chat.enabled', 'integrations.enabled', 'meetings.enabled', 'payments.buy_links', 'payments.enabled', 'tasks.enabled',
     ])
     expect(entries.filter(([, value]) => value === null).map(([key]) => key).sort()).toEqual([
       'ai.messages.monthly', 'ai.output_tokens.per_run', 'ai.tokens.monthly', 'ai.tool_calls.per_run', 'storage.limit_mb', 'users.limit',
@@ -64,13 +64,14 @@ describe('policy derivation from the release catalog', () => {
     // Everything the catalog names and the core tier does not open is closed, boolean or limit alike.
     expect(entries.filter(([, value]) => value === false).map(([key]) => key)).toContain('hr.payroll')
     expect(entries.filter(([, value]) => value === false).map(([key]) => key)).toContain('helpdesk.enabled')
-    expect(entries.length).toBe(66)
+    expect(entries.length).toBe(70)
   })
   it('opens exactly the bought application over the whole release module list', () => {
     const policy = deriveSharedPolicy(release, 'people')
-    expect(policy.modules).toHaveLength(24)
+    expect(policy.modules).toHaveLength(25)
     expect(policy.features['branches.extra_limit']).toBe(0)
-    expect(policy.features['hr.leave']).toBe(true)
+    expect(policy.features).not.toHaveProperty(['hr.leave'])
+    expect(policy.features).not.toHaveProperty(['hr.custody'])
     expect(policy.features['hr.payroll']).toBe(true)
     expect(policy.features['pmo.enabled']).toBe(false)
     expect(policy.features['crm.import']).toBe(false)

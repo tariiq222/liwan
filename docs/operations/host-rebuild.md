@@ -1,7 +1,28 @@
 # Host rebuild: from a new VM to a serving host
 
-What to do when a LiwanOS host (staging or production) is lost and a new VM takes its place. The data comes back from the
-Riyadh backup bucket and the keys come back from the recovery bundle. This page orders the steps; each step names the
+## Select the lost role before using a command
+
+The [2026-12-29 topology](environment-bringup.md#liwan-topology) separates recovery responsibilities:
+
+| Lost role | Recovery boundary |
+| --- | --- |
+| ARM company/primary CP | Restore CP DB and its keys/config separately from company DB/files/config; keep administrative mutations fenced until reconciliation and privilege checks pass. Customer x86 workloads keep ordinary work at their last authorized state. |
+| Production x86 customers/executor | Restore the affected customer DB/filestore and required runtime config under original identities; restore only the executor's scoped material. Do not deploy primary CP or company data to this host. |
+| Staging x86 test/acceptance | Restore isolated test control/runtime configuration with synthetic data on demand. Protect existing staging trials in place until actual expiry and cleanup; no production customer data is copied here. |
+
+The separate public demo planned alongside the website at OVH is not recovered by cloning trial DBs or importing
+customer/company backups. Keep sessions at their original destination until expiry and cleanup. Temporary DB/files are
+excluded from permanent backups; paid conversion creates a new clean Saudi workspace with no demo content. Only registration
+email/mobile and demo source may go to ARM CRM, with the current broader mechanism still requiring narrowing/verification.
+
+All three Saudi roles require encrypted off-host artifacts in existing Riyadh storage, independent recovery keys and a recorded
+restore drill. Storage readiness, complete configuration backup and an achieved RPO/RTO are unverified until measured.
+The two-call sequence below is the **existing co-located rebuild path**, not a split-host implementation. In particular,
+steps that restore both CP and every tenant on one host, rebuild local registry paths or start a shared worker cannot be
+applied unchanged to the target. A reviewed role-specific recovery procedure and an authorized window must precede such
+operations. Preserve the stop/halt/rollback checks below; do not work around them or introduce a second writer.
+
+The existing procedure for loss of a co-located LiwanOS environment is retained below. It expects the relevant encrypted artifacts in Riyadh storage and an independently held recovery bundle; neither availability is asserted here. This page orders the steps; each step names the
 command or the document row that defines it. It repeats no procedure that another page owns.
 
 Status: not drilled. No host has been rebuilt from these steps, so nothing here has a measured time against the 4 hour RTO.
@@ -26,10 +47,10 @@ Related pages: [environment-bringup.md](environment-bringup.md) (row numbers suc
 - The release tag the lost host served, for `--tag` in steps 4 and 10. The highest tag is not necessarily the one the lost
   host served. The "Rebuild" section of [deploy/release/README.md](../../deploy/release/README.md) names where to find it: the
   newest `release-...` catalog version in the restored control database and staging's job history. The control database is
-  restored only in step 5, so the first call needs the tag from staging's job history. That source works when production is
-  the lost host: the history lives in the Openship panel on the staging host, which is still up. When staging is the lost
-  host the panel is lost with it and no source for the tag is documented (gap 7). The host must run that release when
-  tenants are restored (gap 1).
+  restored only in step 5, so the first call needs an independently preserved served-tag record or an owner-named tag.
+  Do not assume staging job history survives or that the panel is on staging: the actual owner and its off-host configuration
+  recovery must be recorded (gaps 7 and 8). The host must run the artifact's compatible release when tenants are restored
+  (gap 1).
 
 ## Recovery mode
 
@@ -237,12 +258,12 @@ step 10 has ended `committed` and step 11 has installed the timers:
 4. The compose health checks (`docker ps`) show every container of the stack healthy. No tenant readiness route is
    documented (gap 3).
 
-### 13. Edge route and DNS
+### 13. Edge route and DNS (existing implementation)
 
 Named manual actions, last so that no customer reaches a half-restored host: A2 (Openship credential and edge route, rows
 A2.1 to A2.7) and A1 (point the host and wildcard names at the new address, rows A1.1 and A1.2). On production, with the stack's own Caddy (C2),
 A2 does not apply: step 13 is DNS only, and the certificate is issued after DNS. Step 14 holds the checks
-that need the public name. When the lost host is staging, the panel and its edge do not exist yet (gap 8).
+that need the public name. Recover the actual recorded panel/edge owner before routing; do not infer placement from the old staging diagram (gaps 7 and 8).
 
 ### 14. Verify through the public names
 
@@ -291,15 +312,10 @@ first RTO measurement.
 6. `restore-keys`, `restore-original` and the registry recovery are tested offline only, and `release.py rebuild` itself has
    not been drilled on a host (its steps are covered by fake-command tests, `deploy/release/test_rebuild.py`). This page has
    never been run.
-7. When staging is the lost host, no source for `--tag` is documented before the control database is restored. The staging
-   job history is in the Openship panel on the lost host (environment-bringup.md, "How it fits together" and B1), and no backup
-   of the Openship panel on staging is documented. The newest catalog version in the control
+7. The older recovery sequence lacks an independently escrowed served-tag record available before CP recovery. Do not assume the panel or its job history is on the lost host: its actual owner and a protected off-host configuration backup must be recorded. The newest catalog version in the control
    database is readable only after step 5, which needs the first call. B7 says staging follows the highest release tag, but
    the README says the highest tag is not necessarily the one the host served. The owner has to name the tag.
-8. When staging is the lost host, step 13 cannot start from A2: that section assumes the Openship panel and its edge already
-   run on the host, and no row in environment-bringup.md installs the panel (tooling-server.md records only that it was
-   freshly installed, Openship 1.0.1, compose mode). The job `liwan-staging-release` (A7.1) and the server record of
-   `liwanos-prod` also live only in that panel.
+8. Panel, edge, server records and release-job recovery require their own protected configuration artifacts and verified owner placement. A2 assumes a reachable panel and does not install or restore it. The historical panel placement is not the new target allocation.
 9. A restored control database can hold an onboarding in stage `activating` with an enabled binding. Then `registry-recover`
    refuses the whole host with `shared_onboarding_forbidden` (deploy/shared/README.md, "Recovery on an empty or rebuilt
    host"), and that page's remedy is to start the shared worker and wait. The worker unit starts only when

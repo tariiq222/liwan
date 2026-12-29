@@ -17,6 +17,7 @@ from .constants import (
     CSAT_SCORES,
     MAX_AUTOMATED_PER_HOUR,
     REPLY_WINDOWS,
+    TEAM_FEATURE,
 )
 from .rule import TEXT_KINDS
 from .settings import MANUAL_ASSIGNMENT
@@ -69,15 +70,22 @@ class LiwanInboxAutomation(models.AbstractModel):
 
     @api.model
     def _liwan_run(self, conversation, message):
-        """Welcome or away message, then the rules in order, then the auto-assignment, for one inbound message."""
+        """Welcome or away message and the rules (automation module), then the auto-assignment (team module), for one inbound message."""
         if message.automation_done:
             return
         message.automation_done = True
-        if not self.env['liwan.entitlement.service']._liwan_feature_write(AUTOMATION_FEATURE):
-            return
         if fields.Datetime.now() - message.date > REPLY_WINDOWS[conversation.channel_id.kind]:
             return  # an old message (a late delivery) is never answered
         settings = self.env['liwan.inbox.settings']._get_for_company(conversation.company_id)
+        entitlement = self.env['liwan.entitlement.service']
+        if entitlement._liwan_feature_write(AUTOMATION_FEATURE):
+            self._liwan_answer(conversation, message, settings)
+        if entitlement._liwan_feature_write(TEAM_FEATURE):
+            self._liwan_auto_assign(conversation, settings)
+
+    @api.model
+    def _liwan_answer(self, conversation, message, settings):
+        """Send the welcome or away message, then apply the triggered rules in order."""
         inside = settings._liwan_is_open(message.date, conversation.department_id)
         if message.kind != 'flow_response':
             self._liwan_greet(conversation, message, inside)
@@ -91,7 +99,6 @@ class LiwanInboxAutomation(models.AbstractModel):
         agent_active = self._liwan_agent_active(conversation, message.date)
         for rule in rules:
             self._liwan_apply_rule(conversation, message, rule, agent_active)
-        self._liwan_auto_assign(conversation, settings)
 
     @api.model
     def _liwan_dry_run(self, channel, text, option_id, at, flow_id=None, flow_answers=None):
@@ -150,10 +157,13 @@ class LiwanInboxAutomation(models.AbstractModel):
     @api.model
     def _liwan_send(self, conversation, message, auto_message, note):
         """Queue `auto_message` as an automated reply to `message` and note why. False when a guard or the limit skipped it."""
+        channel = conversation.channel_id
+        if channel.kind not in channel._liwan_open_kinds():
+            return False
         Message = self.env['liwan.inbox.message']
         values = auto_message._liwan_message_values()
         flow = self.env['liwan.inbox.flow'].browse(values.get('flow_id'))
-        if values.get('interactive_type') == 'flow' and not flow._liwan_sendable_in(conversation.channel_id):
+        if values.get('interactive_type') == 'flow' and not flow._liwan_sendable_in(channel):
             Message._liwan_post_system_note(conversation, NOTE_FLOW_UNAVAILABLE % (flow.name or ''))
             return False
         recent = Message.search_count([
@@ -171,7 +181,7 @@ class LiwanInboxAutomation(models.AbstractModel):
         except ValidationError as error:
             if auto_message.interactive_type in COMMERCE_TYPES:
                 Message._liwan_post_system_note(conversation, NOTE_NO_CATALOG)
-            elif conversation.channel_id._liwan_is_twilio():
+            elif channel._liwan_is_twilio():
                 Message._liwan_post_system_note(
                     conversation, self.env._('Twilio did not queue the automatic reply: %s', str(error)),
                 )

@@ -85,7 +85,7 @@ class LiwanAppointmentsCase(LiwanApiCase):
     def _foreign_company_records(cls):
         """A second company with its own type, combination and booking."""
         other = cls.env['res.company'].create({'name': 'Other appointments company'})
-        booking_type = cls.env['resource.booking.type'].create({'name': 'Foreign', 'company_id': other.id})
+        booking_type = cls.env['resource.booking.type'].with_company(other).create({'name': 'Foreign'})
         combination = cls._create_combination(other, 'Foreign room')
         return other, booking_type, combination, cls._create_booking(booking_type, combination)
 

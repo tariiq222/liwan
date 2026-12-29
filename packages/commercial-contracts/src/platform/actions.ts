@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { tenantDeletionStateSchema, tenantDeletionStepRowSchema } from '../index.js'
+import { tenantDeletionStateSchema, tenantDeletionStepRowSchema } from '../commercial/tenant-deletion.js'
 import { platformInstantSchema } from './read/common.js'
 
 /** The reason a person types for an action; it is written to the audit log. */

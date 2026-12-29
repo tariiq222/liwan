@@ -3,6 +3,16 @@ import { activeManifests } from '../../modules/manifests'
 import { appRootFallback, canReach, canReachPath, hasCapability, firstAllowedPath, isNavPathActive, mayDecide, requiredCapabilityForPath, requiredFeatureForPath, postLoginPath, planDenialCode } from '../accessPolicy'
 
 describe('access policy navigation', () => {
+  it('closes administrative and identity pages in a demo while preserving business pages', () => {
+    const identity = { capabilities: ['settings.branding.manage', 'access.users.read', 'pmo.settings.manage', 'pmo.projects.read', 'pmo.projects.create'], platform: { is_demo: true, readable_features: ['pmo.enabled'], writable_features: ['pmo.enabled'] } }
+    for (const path of ['/settings', '/settings/company', '/settings/team/users', '/settings/apps/projects', '/account/settings', '/account/mobile', '/SETTINGS/team/users/', '/ACCOUNT/Settings?next=1']) {
+      expect(canReachPath(identity, path), path).toBe(false)
+    }
+    for (const path of ['/', '/account', '/projects', '/projects/new']) expect(canReachPath(identity, path), path).toBe(true)
+    expect(canReach(identity, 'pmo.settings.manage', '/settings/apps/projects')).toBe(false)
+    expect(canReachPath({ ...identity, platform: { ...identity.platform, is_demo: false } }, '/settings/apps/projects')).toBe(true)
+  })
+
   it('keeps SaaS settings access bound to each identity when requests interleave', async () => {
     const saas = { capabilities: ['mail.domain.manage'], customerCommercialEnabled: true, commercial: { mode: 'saas' as const } }
     const dedicated = { ...saas, customerCommercialEnabled: false }
@@ -245,7 +255,7 @@ describe('personal and HR management route boundaries', () => {
     expect(firstAllowedPath({ capabilities: ['hr.leave.read'] })).toBe('/account')
   })
   it('retains administrative read access in a read-only tenant without enabling a new own request', () => {
-    const identity = { capabilities: ['hr.employees.read', 'hr.leave.read', 'hr.leave.manage', 'hr.leave.request'], platform: { readable_features: ['hr.enabled', 'hr.leave'], writable_features: [] } }
+    const identity = { capabilities: ['hr.employees.read', 'hr.leave.read', 'hr.leave.manage', 'hr.leave.request'], platform: { readable_features: ['hr.enabled'], writable_features: [] } }
     expect(canReachPath(identity, '/hr/leave')).toBe(true)
     expect(canReachPath(identity, '/account/leave/new')).toBe(false)
   })
@@ -273,7 +283,7 @@ describe('why a closed page is closed', () => {
     expect(planDenialCode(off, '/hr')).toBe('feature_not_included')
   })
   it('names a read-only tenant when only the write page is closed', () => {
-    const readOnly = { capabilities: hr, platform: { readable_features: ['hr.enabled', 'hr.leave'], writable_features: [], read_only: true } }
+    const readOnly = { capabilities: hr, platform: { readable_features: ['hr.enabled'], writable_features: [], read_only: true } }
     expect(canReachPath(readOnly, '/account/leave/new')).toBe(false)
     expect(planDenialCode(readOnly, '/account/leave/new')).toBe('tenant_read_only')
   })
@@ -311,15 +321,15 @@ describe('why a closed page is closed', () => {
   })
   it('names the plan when an application settings page is opened while its feature is only readable', () => {
     const settingsPath = activeManifests().find(manifest => manifest.id === 'hr')!.settings!.to
-    const readOnlyApp = { capabilities: ['hr.employees.read', 'hr.leave.config'], platform: { readable_features: ['hr.enabled', 'hr.leave'], writable_features: [] } }
-    const writableApp = { ...readOnlyApp, platform: { readable_features: ['hr.enabled', 'hr.leave'], writable_features: ['hr.enabled', 'hr.leave'] } }
+    const readOnlyApp = { capabilities: ['hr.employees.read', 'hr.leave.config'], platform: { readable_features: ['hr.enabled'], writable_features: [] } }
+    const writableApp = { ...readOnlyApp, platform: { readable_features: ['hr.enabled'], writable_features: ['hr.enabled'] } }
     expect(canReachPath(readOnlyApp, settingsPath)).toBe(false)
     expect(planDenialCode(readOnlyApp, settingsPath)).toBe('feature_not_included')
     expect(canReachPath(readOnlyApp, '/hr')).toBe(true)
     expect(canReachPath(writableApp, settingsPath)).toBe(true)
   })
   it('stays silent when the user simply lacks the permission', () => {
-    const on = { capabilities: ['hr.employees.read'], platform: { readable_features: ['hr.enabled', 'hr.leave'], writable_features: ['hr.enabled', 'hr.leave'] } }
+    const on = { capabilities: ['hr.employees.read'], platform: { readable_features: ['hr.enabled'], writable_features: ['hr.enabled'] } }
     expect(canReachPath(on, '/hr/leave')).toBe(false)
     expect(planDenialCode(on, '/hr/leave')).toBeNull()
   })
@@ -327,7 +337,7 @@ describe('why a closed page is closed', () => {
 
 describe('personal pages follow the home company', () => {
   const HR = ['hr.employees.read', 'hr.leave.read', 'hr.leave.request']
-  const platform = { readable_features: ['hr.enabled', 'hr.leave', 'hr.payroll'], writable_features: ['hr.enabled', 'hr.leave', 'hr.payroll'] }
+  const platform = { readable_features: ['hr.enabled', 'hr.payroll'], writable_features: ['hr.enabled', 'hr.payroll'] }
   const switched = { capabilities: ['liwan.reader'], home_capabilities: HR, platform }
   it('opens the personal routes on the home capabilities, by direct link and refresh alike', () => {
     expect(canReachPath(switched, '/account/leave')).toBe(true)
@@ -365,7 +375,7 @@ describe('personal pages follow the home company', () => {
     expect(canReachPath({ ...homeOnly, capabilities: ['liwan.reader'] }, '/account/settings')).toBe(true)
   })
   it('opens scoped personal documents and the base library without a commercial flag', () => {
-    const features = ['hr.enabled', 'hr.leave']
+    const features = ['hr.enabled']
     const account = {
       capabilities: ['documents.items.read'],
       home_capabilities: ['documents.items.read', 'hr.employees.read'],
@@ -388,7 +398,7 @@ describe('personal pages follow the home company', () => {
     expect(canReachPath({ platform, capabilities: [] }, '/operations')).toBe(false)
   })
   it('follows the home company for every HR personal route and the personal documents', () => {
-    const features = ['hr.enabled', 'hr.leave', 'hr.payroll', 'hr.assets', 'hr.shifts', 'hr.warnings', 'hr.insurance', 'hr.onboarding']
+    const features = ['hr.enabled', 'hr.payroll', 'hr.assets', 'hr.shifts', 'hr.warnings', 'hr.insurance', 'hr.onboarding']
     const home = { capabilities: [], home_capabilities: ['hr.employees.read', 'hr.leave.read', 'hr.leave.request', 'documents.items.read'], platform: { readable_features: features, writable_features: features } }
     for (const path of ['/account/profile', '/account/leave', '/account/leave/new', '/account/leave/7', '/account/pay', '/account/pay/7', '/account/assets', '/account/schedule', '/account/warnings', '/account/insurance', '/account/onboarding', '/account/documents', '/account/documents/7']) {
       expect(canReachPath(home, path), path).toBe(true)

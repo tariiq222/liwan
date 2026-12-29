@@ -40,12 +40,8 @@ const { title: domainTitle, description: domainDescription, icon: domainIcon, ti
 const { parts, shows, activeTab, tabItems, inTab } = useSettingsPage('hr')
 const readPart = useVisitedSettingsParts(parts, inTab)
 const { me } = useMe()
-// A tenant missing any module named in the full HR description reads a neutral description; the time tab still narrows for leave-only or shifts-only.
+// A tenant missing any module named in the full HR description reads a neutral description.
 const textKeys = computed(() => hrSettingsTextKeys(me.value))
-const tabs = computed(() => {
-  const timeTab = textKeys.value?.timeTab
-  return timeTab ? tabItems.value.map(tab => tab.key === 'settings-tab-leave' ? { ...tab, label: t(timeTab) } : tab) : tabItems.value
-})
 const payrollJumpItems = computed(() => {
   const query = { ...route.query, tab: 'payroll' }
   return [
@@ -241,7 +237,7 @@ function retry() {
     />
     <SharedForbiddenState v-if="!parts.length" :description="t('errors.forbidden')" />
     <template v-else>
-      <SharedRouteTabs :items="tabs" :ariaLabel="t('hr.settingsGroups.label')" />
+      <SharedRouteTabs :items="tabItems" :ariaLabel="t('hr.settingsGroups.label')" />
 
       <!-- Tab 1: Leave & Shifts -->
       <section v-if="readPart('work-week')" v-show="inTab('work-week')" id="work-week" class="liwan-settings-anchor">

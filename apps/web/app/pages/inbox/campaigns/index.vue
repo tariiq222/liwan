@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InboxChannelOffNotice from '@/components/inbox/InboxChannelOffNotice.vue'
 import InboxCampaignList from '@/components/inbox/campaigns/InboxCampaignList.vue'
 import { parseCampaignListRoute } from '@/utils/inboxCampaignRoute'
 import { useInboxCampaignKpis } from '@/composables/inbox/useInboxKpis'
@@ -26,6 +27,7 @@ const kpis = useInboxCampaignKpis(
     <template #actions>
       <UButton to="/inbox/campaigns/audiences" color="neutral" variant="outline" icon="i-lucide-users-round" :label="t('inbox.campaigns.audiences.title')" data-testid="inbox-campaign-audiences-link" />
     </template>
+    <InboxChannelOffNotice kind="whatsapp" :description="t('inbox.channelOff.campaigns')" />
     <InboxCampaignList />
   </SharedListPage>
 </template>

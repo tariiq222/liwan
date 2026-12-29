@@ -1,10 +1,27 @@
 # Control plane deployment
 
-The control plane is where customer creation, billing, renewals, customer notices, owner alerts and tenant suspension run. This runbook defines how it and the vendor console run in production. Files: `deploy/control-plane/compose.production.yml`, `compose.host-link.yml`, `Dockerfile`, `env.production.example`, `shared-worker.env.example`, `Caddyfile.snippet`, `Caddyfile.platform.snippet`, `liwan-shared-worker.service`, and `deploy/vendor-admin/{env.example,Caddyfile.snippet}`.
+## Approved placement and implementation boundary
+
+The [2026-12-29 host topology](environment-bringup.md#liwan-topology) places the **primary CP on the Jeddah ARM company host**,
+with Liwan Odoo/web and the unified staff interface in separately protected services. CP and company databases, credentials
+and backup scopes stay separate. Production Jeddah x86 serves customer workloads and a local executor only; staging Jeddah
+x86 has on-demand isolated test/acceptance control only and can simulate demos with synthetic data. The complete public
+24-hour visitor service is planned beside the website at OVH in isolated services, with the topology's cost, privacy/transfer,
+resource, purge and logging gates. No new resource, foreign transfer or live move is authorized here.
+
+The compose projects, process table, networks and commands below describe the **current co-located implementation**.
+The shared worker currently combines the commercial scheduler with host-local effects. It is not a ready cross-host
+executor transport. Never deploy this whole CP stack to customer production to satisfy the target, expose its database or
+Docker socket remotely, or copy CP secrets into the company Odoo/web or customer images. A reviewed split must preserve
+request authorization, bounded effects, replay safety, release fencing and reconciliation before an authorized transition.
+The unified interface requires role-specific acceptance and seven actual operating days before the protected old console
+can be proposed for retirement; elapsed time alone and this document do not authorize disabling it.
+
+The control plane is where customer creation, billing, renewals, customer notices, owner alerts and tenant suspension run. The commands below define the current co-located CP/vendor-console runtime; the approved production placement is the protected ARM role above. Files: `deploy/control-plane/compose.production.yml`, `compose.host-link.yml`, `Dockerfile`, `env.production.example`, `shared-worker.env.example`, `Caddyfile.snippet`, `Caddyfile.platform.snippet`, `liwan-shared-worker.service`, and `deploy/vendor-admin/{env.example,Caddyfile.snippet}`.
 
 Status (2026-12-06): the definition is written and checked statically (`python3 -B -m unittest deploy/control-plane/test_production_compose.py`, and `docker compose config` renders it). The evidence recorded on this page is that static check and one staging measurement (27 seconds on staging on 2026-12-03, under "New workspace creation"). Beyond it, two statements exist and neither is a check recorded here: the owner stated on 2026-12-05 that production serves release `19.0.1.0.16` or newer and that payroll is in live use there, and the release flow record in `docs/agents/integration-rules.md` ("From task branch to each environment") says the hosts `liwanos-staging` and `liwanos-prod` were registered in the Openship panel on 2026-11-21. Not verified for this status line: that this compose definition is what production runs, which image tag and certificate it runs with, whether an image is published, and which items under "What the owner must provide" are closed. Nothing here is deployment authorization.
 
-## Processes
+## Current co-located processes
 
 | Process | Entry point | Runs as | Instances |
 | --- | --- | --- | --- |
@@ -15,9 +32,9 @@ Status (2026-12-06): the definition is written and checked statically (`python3 
 | Admin CLI | `src/admin.ts` | Compose `control-admin`, profile `admin` | One-shot. |
 | Vendor console | `apps/vendor-admin` (Nuxt server, port 3100) | Compose `vendor-console` | One. |
 
-Why the shared worker stays a systemd unit: it runs `tools/shared_saas_lifecycle` effects through a Docker client and reads and writes the shared stack's host files. A container for it would need the Docker socket, which no container in this design gets. The unit was already the chosen mechanism (`saas-commercial-runbook.md`, "Running the shared worker"); the compose file does not duplicate it, and a test fails if it does.
+Why the existing shared worker stays a systemd unit: it runs `tools/shared_saas_lifecycle` effects through a Docker client and reads and writes the shared stack's host files. A container for it would need the Docker socket, which no container in this design gets. The unit was already the chosen mechanism (`saas-commercial-runbook.md`, "Running the shared worker"); the compose file does not duplicate it, and a test fails if it does.
 
-## Topology
+## Current co-located network topology
 
 ```
 Internet
@@ -61,7 +78,7 @@ All networks except `control_egress` are `internal: true`. Only the API has a ro
 
 `shared-runtime.json` names absolute host paths (`composeFile`, `envFile`, `stateDir`). The API loads it and must see the same paths, so `compose.production.yml` mounts them at identical paths: the config directory read-only, the state directory and the registry directory read-write (the API publishes registry mutations and restore routes). The compose file and env file of the shared stack are only checked for existence by the API, so an empty placeholder is mounted at those two paths; the shared stack's real env file, which holds its secrets, never enters the API container. The API and the host worker run under the same uid and gid (`LIWAN_CONTROL_UID`, `LIWAN_CONTROL_GID`, the `liwan-worker` account) so both can write those directories. The registry directory must also be traversable by the reading containers (mode `0755`), because the guard, web, tiktok-relay and ai read `registry.json` as other users.
 
-## First deployment
+## First deployment of the current co-located implementation
 
 On a host run by `deploy/release/release.py` (staging, production), do steps 1 and 2 and install the unit before the first release; the release run then migrates the control database and starts `control-api` (steps 3 to 5 and 7, which stay as the manual form for a host without it) and starts the shared worker (step 8) once it has written the worker permit at its `committed` step. Steps 6 and 9 to 11 come after the first run. The order for a whole environment is in [environment-bringup.md](environment-bringup.md) section A.
 

@@ -3,7 +3,6 @@ import { renderToString } from '@vue/server-renderer'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
-import * as registry from '../../../modules/registry'
 import * as expenses from '../../../utils/hrExpenses'
 import * as dates from '@liwan/ui/app/utils/formatDate'
 import * as api from '../../../composables/useApi'
@@ -23,11 +22,7 @@ const layout = Vue.defineComponent({ inheritAttrs: false, setup: (_, { slots }) 
 const unused = { __esModule: true, default: Vue.defineComponent({ render: () => null }) }
 const query = <T>(data: T) => ({ data: Vue.ref(data), error: Vue.ref<unknown>(null), isLoading: Vue.ref(false), refetch: vi.fn() })
 
-function editor(file: 'new' | '[claimId]', options: { feature?: boolean; company?: 'on' | 'off'; legacy?: boolean; editable?: boolean } = {}) {
-  const features = ['hr.enabled', 'hr.expenses', ...(options.feature ? ['hr.custody'] : [])]
-  const me = Vue.ref<registry.TenantIdentity>(options.legacy
-    ? { capabilities: ['hr.expenses.submit'] }
-    : { capabilities: ['hr.expenses.submit'], platform: { readable_features: features, writable_features: features } })
+function editor(file: 'new' | '[claimId]', options: { company?: 'on' | 'off'; editable?: boolean } = {}) {
   const settings = query({ custody: options.company ?? 'on', currency: 'SAR' })
   const categories = query({ items: [category], total: 1 })
   const custodies = query({ items: [custody], total: 1 })
@@ -51,7 +46,7 @@ function editor(file: 'new' | '[claimId]', options: { feature?: boolean; company
       useRoute: () => ({ path: '/hr/expenses/3', params: { claimId: '3' }, query: { edit: '1' }, hash: '' }),
       useRouter: () => ({ resolve: () => ({ fullPath: '/hr/expenses' }), replace: vi.fn() }),
       useRecordListPaths: () => Vue.ref(['/hr/expenses']),
-      useAccess: () => ({ can: () => true }), useMe: () => ({ me }),
+      useAccess: () => ({ can: () => true }),
       useHrExpenseSettings: () => settings, useHrExpenseCategories: () => categories,
       useHrExpenseClaim: () => record,
       useHrCustodyList: (input: unknown, enabled: Vue.MaybeRefOrGetter<boolean>) => {
@@ -66,7 +61,7 @@ function editor(file: 'new' | '[claimId]', options: { feature?: boolean; company
     modules: {
       '@/components/hr/expenses/ExpenseClaimForm.vue': { __esModule: true, default: form },
       ...Object.fromEntries(['ExpenseApprovalCard', 'ExpenseClaimActions', 'ExpenseJournalConfirm', 'ExpenseLineReceipts', 'ExpensePostingPreview'].map(name => [`@/components/hr/expenses/${name}.vue`, unused])),
-      '@/modules/registry': registry, '@/utils/recordListOrigin': origin, '@/utils/routeParams': params,
+      '@/utils/recordListOrigin': origin, '@/utils/routeParams': params,
       '@/composables/useApi': api, '@/utils/hrExpenses': expenses,
       '@liwan/ui/app/utils/formatDate': dates, '@liwan/ui/app/utils/pageHeaderTag': tags,
     },
@@ -112,8 +107,8 @@ function editor(file: 'new' | '[claimId]', options: { feature?: boolean; company
 }
 
 describe.each(['new', '[claimId]'] as const)('%s expense editor custody availability', (page) => {
-  it('opens out-of-pocket claims without requesting a disabled custody feature', async () => {
-    const subject = editor(page)
+  it('opens out-of-pocket claims without requesting custody when the company switch is off', async () => {
+    const subject = editor(page, { company: 'off' })
     const html = await subject.render()
     expect(html).toContain('data-testid="editor"')
     if (page === 'new') expect(html).not.toContain('hr-expense-funding')
@@ -121,7 +116,7 @@ describe.each(['new', '[claimId]'] as const)('%s expense editor custody availabi
   })
 
   it.each(['error', 'loading'] as const)('ignores stale custody %s and skips its retry when unavailable', async (state) => {
-    const subject = editor(page)
+    const subject = editor(page, { company: 'off' })
     subject.custodies.error.value = state === 'error' ? new Error('Custody disabled') : null
     subject.custodies.isLoading.value = state === 'loading'
     expect(await subject.render()).toContain('data-testid="editor"')
@@ -131,15 +126,8 @@ describe.each(['new', '[claimId]'] as const)('%s expense editor custody availabi
     expect(subject.custodies.refetch).not.toHaveBeenCalled()
   })
 
-  it('also ignores stale custody errors when the company switch is off', async () => {
-    const subject = editor(page, { feature: true, company: 'off' })
-    subject.custodies.error.value = new Error('Earlier custody failure')
-    expect(await subject.render()).toContain('data-testid="editor"')
-    expect(subject.custodyRequests).not.toHaveBeenCalled()
-  })
-
   it('keeps enabled custody requests, options, loading, errors and retry functional', async () => {
-    const subject = editor(page, { feature: true })
+    const subject = editor(page)
     const html = await subject.render()
     expect(html).toContain('hr-expense-funding')
     if (page === '[claimId]') expect(html).toContain('Travel advance')
@@ -152,16 +140,10 @@ describe.each(['new', '[claimId]'] as const)('%s expense editor custody availabi
     subject.retry()
     expect(subject.custodies.refetch).toHaveBeenCalledOnce()
   })
-
-  it('retains the established ungated feature semantics for legacy identities', async () => {
-    const subject = editor(page, { legacy: true })
-    await subject.render()
-    expect(subject.custodyRequests).toHaveBeenCalledOnce()
-  })
 })
 
 it('keeps saved custody funding and its id when editing with custody unavailable', async () => {
-  const subject = editor('[claimId]')
+  const subject = editor('[claimId]', { company: 'off' })
   await subject.render()
   expect(subject.formState()).toMatchObject({ funding: 'custody', custodyId: '7' })
   await subject.submit()
@@ -169,7 +151,7 @@ it('keeps saved custody funding and its id when editing with custody unavailable
 })
 
 it('creates an out-of-pocket claim with custody unavailable', async () => {
-  const subject = editor('new')
+  const subject = editor('new', { company: 'off' })
   await subject.render()
   Object.assign(subject.formState()!.lines[0]!, { categoryId: '2', amount: '20', description: 'Taxi' })
   await subject.submit()
@@ -190,7 +172,7 @@ it('preserves the hydration guard on the claim save', async () => {
 })
 
 it('preserves the edit permission gate without requesting custody on the record view', async () => {
-  const subject = editor('[claimId]', { feature: true, editable: false })
+  const subject = editor('[claimId]', { editable: false })
   expect(await subject.render()).not.toContain('data-testid="editor"')
   expect(subject.custodyRequests).not.toHaveBeenCalled()
 })

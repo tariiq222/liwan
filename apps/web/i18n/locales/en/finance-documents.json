@@ -538,6 +538,16 @@
       "pendingFailed": "The taxes of this line could not be resolved, so the bill cannot be saved yet.",
       "pendingRetry": "Try again",
       "pendingIncomplete": "Complete the lines of the bill first: the server resolves this line's taxes once they are valid."
+    },
+    "print": {
+      "current": "Print · {paper}",
+      "choose": "Choose print paper",
+      "paper": {
+        "a4": "Office A4",
+        "80": "Receipt 80 mm",
+        "58": "Receipt 58 mm"
+      },
+      "hint": "Choose your printer and matching paper size in the print dialog. The last size is saved only in this browser."
     }
   }
 }

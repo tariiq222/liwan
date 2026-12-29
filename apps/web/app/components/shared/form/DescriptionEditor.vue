@@ -154,7 +154,7 @@ function applyLink() {
       <EditorContent :editor="editor" />
     </div>
     <template #fallback>
-      <USkeleton class="h-28 w-full" />
+      <div class="flex h-28 w-full items-center justify-center"><SharedSaduLoader /></div>
     </template>
   </ClientOnly>
 </template>

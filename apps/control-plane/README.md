@@ -1,5 +1,14 @@
 # LiwanOS control service
 
+The [approved deployment](../../docs/operations/environment-bringup.md#liwan-topology) puts primary control on the
+company ARM host, with its own PostgreSQL database. Customer production runs local workload execution.
+Staging is on demand for isolated tests. The public 24-hour demo belongs at a separately configurable destination
+alongside the website at OVH, isolated from the website and the Saudi production control service. Only the registered
+phone and email go to the designated Saudi CRM intake. Existing broader integrations are not cleared for this route.
+The local effect channel, worker and
+release commands below still assume co-location. Do not expose the control database or share its credentials
+to connect a remote executor. Check the [transition gates](../../docs/operations/liwan-infrastructure.md) first.
+
 This headless PostgreSQL service holds vendor grants, tenant registration, catalog state, operations and audit separately from the vendor company's Odoo database and all customer databases. Only a trusted same-origin BFF may call `/v1/*`. `GET /healthz` checks database liveness and exposes no tenant data.
 
 Node 22+ and PostgreSQL are required. Configure `CONTROL_DATABASE_URL` for a dedicated database, `CONTROL_INSTALLATION_ID` to the installation identifier the vendor console sends as its assertion issuer (the console holds the same value in `NUXT_INSTALLATION_ID`), `CONTROL_SERVICE_KEY` to a random secret of at least 32 bytes, `LIWAN_CLI_INVENTORY` to the private version-2 operator inventory, `LIWAN_CLI_STATE_DIR` to its private state directory, and `LIWAN_REPOSITORY_ROOT` to this checkout. Optional `CONTROL_HOST`/`CONTROL_PORT` default to `127.0.0.1:4179`. Non-loopback binding requires `CONTROL_TLS_KEY` and `CONTROL_TLS_CERT`. `LIWAN_CLI_PYTHON` selects the trusted Python executable. Every service launch also requires `PAYMENT_TOKEN_KEYS` (`id:secret,id:secret`, distinct secrets of at least 32 bytes) and `PAYMENT_TOKEN_KEY_ID` (the active ID). Use the same dedicated ring for the API, workers and migrations; see the [deployment guide](../../docs/operations/control-plane-deployment.md#sealing-and-rotating-saved-payment-tokens) for rotation.

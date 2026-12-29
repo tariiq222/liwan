@@ -4,10 +4,11 @@ import TelephonyMyRoutingCard from '@/components/telephony/TelephonyMyRoutingCar
 
 const { t } = useI18n()
 const { can } = useAccess()
+const { me } = useMe()
 const route = useRoute()
 // A call-log link carries its current filters and page through this personal settings page.
 const backTo = computed(() => safeReturnTo(route.query.returnTo, '/calls', ['/calls']))
-const canEdit = computed(() => can('telephony.use'))
+const canEdit = computed(() => !me.value?.platform?.is_demo && can('telephony.use'))
 </script>
 
 <template>

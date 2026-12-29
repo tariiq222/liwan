@@ -334,10 +334,14 @@ class SmsGatewayCase(TransactionCase):
                 self.assertEqual(kwargs['timeout'], (1, 2))
                 self.assertNotIn('verify', kwargs, 'TLS certificate validation stays enabled')
 
-    def test_only_a_confirmed_number_at_or_below_zero_is_an_empty_balance(self):
+    def test_only_a_confirmed_finite_balance_at_or_below_zero_is_an_empty_balance(self):
         self.configure()
         self.configure_backup()
-        for balance in (0, 0.0, -1, -0.5):
+        exhausted_balances = (
+            0, 0.0, -1, -0.5, -(10 ** 400),
+            '0', '0.0', '0.0000', '-0', '-0.000', '-1', '-21934.50', '-0.' + '0' * 400 + '1',
+        )
+        for balance in exhausted_balances:
             with self.subTest(balance=balance):
                 with mock_post(side_effect=[response(401), twilio_response()]) as post, mock_get(return_value=balance_response(balance)):
                     self.gateway._liwan_send('sms', MOBILE, '012345')
@@ -347,8 +351,33 @@ class SmsGatewayCase(TransactionCase):
         unproven = {
             'positive': balance_response(21934),
             'fraction': balance_response(0.5),
+            'large positive': balance_response(10 ** 400),
+            'positive text': balance_response('21934'),
+            'positive decimal text': balance_response('21934.50'),
+            'positive fraction text': balance_response('0.5'),
+            'tiny positive text': balance_response('0.' + '0' * 400 + '1'),
             'boolean': balance_response(False),
-            'string': balance_response('0'),
+            'true boolean': balance_response(True),
+            'nan': balance_response(float('nan')),
+            'infinity': balance_response(float('inf')),
+            'negative infinity': balance_response(float('-inf')),
+            'empty text': balance_response(''),
+            'non-numeric text': balance_response('zero'),
+            'plus sign': balance_response('+0'),
+            'leading zero': balance_response('00'),
+            'leading decimal zero': balance_response('-00.0'),
+            'leading whitespace': balance_response(' 0'),
+            'trailing whitespace': balance_response('0\n'),
+            'separator': balance_response('0,0'),
+            'underscore': balance_response('0_0'),
+            'exponent': balance_response('0e0'),
+            'negative exponent': balance_response('-1e-400'),
+            'no integer part': balance_response('-.5'),
+            'no fractional part': balance_response('0.'),
+            'double sign': balance_response('--0'),
+            'unicode digits': balance_response('٠'),
+            'nan text': balance_response('NaN'),
+            'infinity text': balance_response('-Infinity'),
             'null': balance_response(None),
             'success false': balance_response(0, success=False),
             'success not boolean': balance_response(0, success=1),
@@ -371,6 +400,49 @@ class SmsGatewayCase(TransactionCase):
                         self.gateway._liwan_send('sms', MOBILE, '012345')
                 post.assert_called_once()
                 get.assert_called_once()
+
+    def test_raw_balance_json_must_be_unambiguous_and_preserve_exact_numbers(self):
+        self.configure()
+        self.configure_backup()
+        cases = (
+            ('duplicate balance', b'{"success":true,"data":{"balance":"21934.50","balance":"0"}}', False),
+            ('duplicate success', b'{"success":false,"success":true,"data":{"balance":"0"}}', False),
+            ('duplicate data', b'{"success":true,"data":{"balance":4},"data":{"balance":"0"}}', False),
+            ('identical duplicates', b'{"success":true,"data":{"balance":0,"balance":0}}', False),
+            ('escaped duplicate', b'{"success":true,"data":{"balance":4,"balan\\u0063e":0}}', False),
+            ('nested duplicate', b'{"success":true,"data":{"balance":0},"extra":{"x":1,"x":2}}', False),
+            ('underflow positive', b'{"success":true,"data":{"balance":1e-400}}', False),
+            ('large positive', b'{"success":true,"data":{"balance":1e400}}', False),
+            ('unsupported exponent', b'{"success":true,"data":{"balance":-1e9999999999999999999999999}}', False),
+            ('positive', b'{"success":true,"data":{"balance":0.5}}', False),
+            ('nan', b'{"success":true,"data":{"balance":NaN}}', False),
+            ('infinity', b'{"success":true,"data":{"balance":Infinity}}', False),
+            ('negative infinity', b'{"success":true,"data":{"balance":-Infinity}}', False),
+            ('nonfinite elsewhere', b'{"success":true,"data":{"balance":0},"extra":NaN}', False),
+            ('malformed', b'{"success":true,"data":{"balance":0}', False),
+            ('zero', b'{"success":true,"data":{"balance":0}}', True),
+            ('decimal zero', b'{"success":true,"data":{"balance":0.00}}', True),
+            ('negative zero', b'{"success":true,"data":{"balance":-0.0}}', True),
+            ('text zero', b'{"success":true,"data":{"balance":"0"}}', True),
+            ('tiny negative', b'{"success":true,"data":{"balance":-1e-400}}', True),
+            ('large negative', b'{"success":true,"data":{"balance":-1e400}}', True),
+        )
+        for label, raw_body, backup_expected in cases:
+            with self.subTest(label):
+                answer = response()
+                answer._content = raw_body
+                answer.close = MagicMock()
+                with mock_get(return_value=answer) as get, mock_post(side_effect=[response(401), twilio_response()]) as post:
+                    if backup_expected:
+                        self.gateway._liwan_send('sms', MOBILE, '012345')
+                    else:
+                        with self.assertRaises(sms_gateway.SmsDeliveryError):
+                            self.gateway._liwan_send('sms', MOBILE, '012345')
+                self.assertEqual(post.call_count, 2 if backup_expected else 1)
+                if backup_expected:
+                    self.assertEqual(post.call_args.kwargs['data']['CustomCode'], '012345')
+                get.assert_called_once()
+                answer.close.assert_called_once()
 
     def test_an_outage_and_a_missing_backup_never_read_the_balance(self):
         self.configure()

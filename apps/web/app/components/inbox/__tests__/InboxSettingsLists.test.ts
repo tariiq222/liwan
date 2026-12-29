@@ -136,6 +136,7 @@ describe('InboxDepartmentsSection and InboxCannedRepliesSection', () => {
       returnToQuery,
       saveErrorMessage,
       useRoute: () => ({ fullPath: '/settings/apps/inbox?tab=basics#departments' }),
+      useInboxTeamWritable: () => Vue.ref(true),
       useInboxDepartments: () => ({ data: Vue.ref({ items: [department, customDepartment, matchingDepartment], total: 3 }), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
       useDeleteInboxDepartment: () => ({ mutateAsync: removeDept, isPending: Vue.ref(false) }),
     }, { companyPolicy: 'manual' })
@@ -201,7 +202,6 @@ describe('InboxDepartmentForm and InboxCannedReplyForm', () => {
     const { state, emitted, stop } = mountScript(departmentFormFile, {
       InboxDepartmentWriteSchema,
       saveErrorMessage,
-      useInboxAutomationEnabled: () => Vue.ref(true),
       useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
       useSaveInboxDepartment: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
     }, {})
@@ -237,8 +237,7 @@ describe('InboxDepartmentForm and InboxCannedReplyForm', () => {
       const { state, stop } = mountScript(departmentFormFile, {
         InboxDepartmentWriteSchema,
         saveErrorMessage,
-        useInboxAutomationEnabled: () => Vue.ref(true),
-        useApprovalSettingsLock: () => ({ locked: Vue.ref(locked), reason: Vue.ref(undefined) }),
+          useApprovalSettingsLock: () => ({ locked: Vue.ref(locked), reason: Vue.ref(undefined) }),
         useSaveInboxDepartment: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
       }, props)
       state.name = 'الاستقبال'
@@ -252,24 +251,20 @@ describe('InboxDepartmentForm and InboxCannedReplyForm', () => {
     expect(await saved(true, {})).toEqual([[{ id: undefined, body: { name: 'الاستقبال', member_ids: [], assignment_policy: null } }]])
   })
 
-  it('InboxDepartmentForm gates automatic assignment policies when inbox automation is disabled', () => {
-    const existing: InboxDepartment = { id: 8, name: 'المواعيد', members: [], assignment_policy: 'round_robin' }
+  it('InboxDepartmentForm offers every assignment policy without asking about automation', () => {
     const { state, stop } = mountScript(departmentFormFile, {
       InboxDepartmentWriteSchema,
       saveErrorMessage,
-      useInboxAutomationEnabled: () => Vue.ref(false),
       useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
       useSaveInboxDepartment: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
-    }, { department: existing })
+    }, {})
 
     try {
-      expect(state.automationLimited).toBe(true)
-      expect(state.automationReason).toBe('inbox.settings.policy.automationLocked')
-      expect(state.policyItems.map((item: { value: string; disabled: boolean }) => [item.value, item.disabled])).toEqual([
+      expect(state.policyItems.map((item: { value: string; disabled?: boolean }) => [item.value, item.disabled ?? false])).toEqual([
         ['inherit', false],
         ['manual', false],
         ['round_robin', false],
-        ['least_open', true],
+        ['least_open', false],
       ])
     } finally {
       stop()

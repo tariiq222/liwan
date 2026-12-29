@@ -2,6 +2,7 @@
 import type { Customer, CustomerOwnerFilter } from '@liwan/contracts'
 import { CUSTOMER_LIST_KEYS, CUSTOMER_PAGE_SIZE, CUSTOMERS_LIST_PATH, NO_OWNER, parseCustomerListQuery } from '@/composables/customers/customerListParams'
 import { useCustomers } from '@/composables/customers/useCustomers'
+import { useCustomerOwnerName } from '@/composables/customers/useCustomerOwnerName'
 import { listLocation, safeListReturnTo, useLastPageClamp, useRouteListFilters } from '@/composables/useRouteListFilters'
 import CustomerTable from './CustomerTable.vue'
 
@@ -35,7 +36,8 @@ const scopes = computed(() => [
 function setScope(value: string | number) { void update({ archived: value === 'archived' ? '1' : undefined, page: undefined }) }
 // One filter with two controls: an employee, or "nobody responsible"; choosing one replaces the other.
 const ownerId = computed(() => (typeof state.value.owner === 'number' ? state.value.owner : null))
-const knownOwners = computed(() => items.value.flatMap(customer => (customer.owner ? [{ id: customer.owner.user_id, name: customer.owner.name }] : [])))
+const knownOwners = computed(() => query.isPlaceholderData.value ? [] : items.value.flatMap(customer => (customer.owner ? [{ id: customer.owner.user_id, name: customer.owner.name }] : [])))
+const { owners, pickerKey: ownerPickerKey } = useCustomerOwnerName(ownerId, knownOwners, () => can('customers.read'))
 function setOwner(value: CustomerOwnerFilter | number[] | null) {
   const owner = typeof value === 'number' || value === NO_OWNER ? String(value) : undefined
   void update({ owner_id: owner, page: undefined })
@@ -55,7 +57,7 @@ const emptyText = computed(() => t(activeCount.value ? 'app.noResults' : state.v
               <UInput v-model="search" class="w-full" icon="i-lucide-search" :placeholder="t('customers.search')" :aria-label="t('customers.search')" :disabled="!hydrated" data-testid="customers-search" />
             </form>
           </template>
-          <SharedPersonPicker class="w-full md:w-48" :model-value="ownerId" value-key="user_id" :known="knownOwners" :placeholder="t('customers.anyOwner')" :aria-label="t('customers.owner')" :disabled="!hydrated" data-testid="customers-owner-filter" @update:model-value="setOwner" />
+          <SharedPersonPicker :key="ownerPickerKey" class="w-full md:w-48" :model-value="ownerId" value-key="user_id" :known="owners" :placeholder="t('customers.anyOwner')" :aria-label="t('customers.owner')" :disabled="!hydrated" data-testid="customers-owner-filter" @update:model-value="setOwner" />
           <USwitch :model-value="state.owner === NO_OWNER" :label="t('customers.noOwner')" :disabled="!hydrated" data-testid="customers-no-owner-filter" @update:model-value="on => setOwner(on ? NO_OWNER : null)" />
           <template #view>
             <SharedSegmentedControl data-testid="customers-scope" :label="t('customers.columns.status')" :items="scopes" :model-value="state.archived ? 'archived' : 'active'" @update:model-value="setScope" />

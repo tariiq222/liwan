@@ -38,8 +38,8 @@ describe('compileRelease with the modules chosen on the lines', () => {
   const hrOf = (features: Record<string, unknown>) => Object.fromEntries(Object.entries(features).filter(([key]) => key.startsWith('hr.')))
   /** The whole HR part of a release: the root open, the given modules open and every other one named closed. */
   const hr = (open: string[]) => ({ 'hr.enabled': true, ...Object.fromEntries(modules.map(key => [key, open.includes(key)])) })
-  const faultOf = async (lines: Line[], applied?: ReleaseEntitlement) => {
-    const error = await compileLines(solution, lines, applied).then(() => undefined, (reason: unknown) => reason)
+  const faultOf = async (lines: Line[], applied?: ReleaseEntitlement, catalog = solution) => {
+    const error = await compileLines(catalog, lines, applied).then(() => undefined, (reason: unknown) => reason)
     if (!(error instanceof ModuleChoiceError)) throw error ?? new Error('compiled')
     return { code: error.code, ...error.fault }
   }
@@ -55,9 +55,16 @@ describe('compileRelease with the modules chosen on the lines', () => {
     expect(hrOf((await compileLines(solution, [line('APP-PEOPLE', [])])).features)).toEqual(hr([]))
   })
 
+  it.each(['hr.payroll', 'hr.shifts', 'hr.warnings', 'hr.expenses', 'hr.assets', 'hr.recruitment', 'hr.onboarding', 'hr.offboarding', 'hr.insurance'])('grants %s alone without another HR module', async (key) => {
+    const { features } = await compileLines(solution, [line('APP-PEOPLE', [key])])
+    expect(hrOf(features)).toEqual(hr([key]))
+    expect(features).not.toHaveProperty(['hr.leave'])
+    expect(features).not.toHaveProperty(['hr.custody'])
+  })
+
   it('grants exactly the chosen modules and touches no other application', async () => {
-    const { features } = await compileLines(solution, [line('APP-PEOPLE', ['hr.leave', 'hr.payroll']), line('APP-CRM')])
-    expect(hrOf(features)).toEqual(hr(['hr.leave', 'hr.payroll']))
+    const { features } = await compileLines(solution, [line('APP-PEOPLE', ['hr.warnings', 'hr.payroll']), line('APP-CRM')])
+    expect(hrOf(features)).toEqual(hr(['hr.warnings', 'hr.payroll']))
     expect(features).toMatchObject({ 'crm.enabled': true, 'crm.import': true, 'crm.export': true })
   })
 
@@ -66,12 +73,12 @@ describe('compileRelease with the modules chosen on the lines', () => {
   })
 
   it('grants the union of the options of two lines of one application', async () => {
-    const { features } = await compileLines(solution, [line('APP-PEOPLE', ['hr.payroll']), line('APP-PEOPLE', ['hr.leave', 'hr.shifts'])])
-    expect(hrOf(features)).toEqual(hr(['hr.leave', 'hr.payroll', 'hr.shifts']))
+    const { features } = await compileLines(solution, [line('APP-PEOPLE', ['hr.payroll']), line('APP-PEOPLE', ['hr.warnings', 'hr.shifts'])])
+    expect(hrOf(features)).toEqual(hr(['hr.warnings', 'hr.payroll', 'hr.shifts']))
   })
 
   it('refuses two lines of one application when only one carries options, in either order', async () => {
-    for (const lines of [[line('APP-PEOPLE', ['hr.leave']), line('APP-PEOPLE')], [line('APP-PEOPLE'), line('APP-PEOPLE', [])]])
+    for (const lines of [[line('APP-PEOPLE', ['hr.warnings']), line('APP-PEOPLE')], [line('APP-PEOPLE'), line('APP-PEOPLE', [])]])
       expect(await faultOf(lines)).toEqual({ code: 'module_choice_mixed', app: 'people' })
   })
 
@@ -80,33 +87,43 @@ describe('compileRelease with the modules chosen on the lines', () => {
     expect(await faultOf([line('APP-PEOPLE', ['crm.import']), line('APP-CRM')])).toEqual({ code: 'module_of_other_app', app: 'people', feature: 'crm.import' })
     expect(await faultOf([line('APP-PEOPLE', ['crm.enabled']), line('APP-CRM')])).toEqual({ code: 'module_of_other_app', app: 'people', feature: 'crm.enabled' })
     expect(await faultOf([line('APP-INBOX', ['inbox.channels'])])).toEqual({ code: 'feature_not_module', app: 'inbox', feature: 'inbox.channels' })
-    expect(await faultOf([line('APP-PEOPLE', ['hr.payroll'])])).toEqual({ code: 'module_requirement_missing', app: 'people', feature: 'hr.payroll', needs: 'hr.leave' })
+  })
+
+  it.each(['hr.leave', 'hr.custody'])('refuses the retired module option %s instead of granting it', async (feature) => {
+    expect(await faultOf([line('APP-PEOPLE', [feature])])).toEqual({ code: 'module_unknown', app: 'people', feature })
+  })
+
+  it('refuses a missing module requirement declared by a synthetic catalog', async () => {
+    const requiring = structuredClone(solution)
+    requiring.tiers.find((tier: { id: string }) => tier.id === 'people').feature_modules['hr.payroll'].requires = ['hr.warnings']
+    expect(await faultOf([line('APP-PEOPLE', ['hr.payroll'])], undefined, requiring))
+      .toEqual({ code: 'module_requirement_missing', app: 'people', feature: 'hr.payroll', needs: 'hr.warnings' })
   })
 
   it('accepts the root and a base feature of the application with no effect', async () => {
-    expect(await compileLines(solution, [line('APP-PEOPLE', ['hr.enabled', 'hr.leave'])])).toEqual(await compileLines(solution, [line('APP-PEOPLE', ['hr.leave'])]))
+    expect(await compileLines(solution, [line('APP-PEOPLE', ['hr.enabled'])])).toEqual(await compileLines(solution, [line('APP-PEOPLE', [])]))
     expect(await compileLines(solution, [line('APP-FINANCE', ['purchase.enabled'])])).toEqual(await compileLines(solution, [line('APP-FINANCE', [])]))
   })
 
   describe('a line without options after a delivered choice', () => {
     it('is refused, naming a module the applied release closed, and only for the application that had the choice', async () => {
-      const applied = await compileLines(solution, [line('APP-PEOPLE', ['hr.leave']), line('APP-CRM')])
+      const applied = await compileLines(solution, [line('APP-PEOPLE', ['hr.warnings']), line('APP-CRM')])
       const fault = await faultOf([line('APP-PEOPLE'), line('APP-CRM')], applied)
       expect(fault).toEqual({ code: 'module_choice_withdrawn', app: 'people', feature: expect.stringMatching(/^hr\./) })
       expect(applied.features[fault.feature!]).toBe(false)
-      expect(hrOf((await compileLines(solution, [line('APP-PEOPLE', ['hr.leave']), line('APP-CRM')], applied)).features)).toEqual(hr(['hr.leave']))
+      expect(hrOf((await compileLines(solution, [line('APP-PEOPLE', ['hr.warnings']), line('APP-CRM')], applied)).features)).toEqual(hr(['hr.warnings']))
     })
 
     it('is refused when the parent of the closed module is itself a closed module', async () => {
       const nested = structuredClone(solution)
-      nested.tiers.find((tier: { id: string }) => tier.id === 'people').feature_modules['hr.payroll'].parent = 'hr.leave'
-      const others = modules.filter(key => key !== 'hr.leave' && key !== 'hr.payroll')
+      nested.tiers.find((tier: { id: string }) => tier.id === 'people').feature_modules['hr.payroll'].parent = 'hr.warnings'
+      const others = modules.filter(key => key !== 'hr.warnings' && key !== 'hr.payroll')
       const applied = await compileLines(nested, [line('APP-PEOPLE', others)])
-      await expect(compileLines(nested, [line('APP-PEOPLE')], applied)).rejects.toMatchObject({ code: 'module_choice_withdrawn', fault: { app: 'people', feature: 'hr.leave' } })
+      await expect(compileLines(nested, [line('APP-PEOPLE')], applied)).rejects.toMatchObject({ code: 'module_choice_withdrawn', fault: { app: 'people', feature: 'hr.warnings' } })
     })
 
     it('does not stop a new choice, wider or narrower, nor a line that is gone', async () => {
-      const applied = await compileLines(solution, [line('APP-PEOPLE', ['hr.leave'])])
+      const applied = await compileLines(solution, [line('APP-PEOPLE', ['hr.warnings'])])
       expect(hrOf((await compileLines(solution, [line('APP-PEOPLE', modules)], applied)).features)).toEqual(hr(modules))
       expect(hrOf((await compileLines(solution, [line('APP-PEOPLE', [])], applied)).features)).toEqual(hr([]))
       const gone = await compileLines(solution, [line('APP-CRM')], applied)
@@ -127,16 +144,16 @@ describe('compileRelease with the modules chosen on the lines', () => {
   })
 
   it('refuses options on a line that buys no application, and accepts an empty list there', async () => {
-    expect(await faultOf([line('APP-PEOPLE', []), line('USERS-EXTRA', ['hr.leave'])])).toEqual({ code: 'module_choice_without_app', feature: 'hr.leave' })
+    expect(await faultOf([line('APP-PEOPLE', []), line('USERS-EXTRA', ['hr.warnings'])])).toEqual({ code: 'module_choice_without_app', feature: 'hr.warnings' })
     expect((await compileLines(solution, [line('USERS-EXTRA', [])])).features['users.limit']).toBe(4)
   })
 
   it('is never opened further at sending: a consistent choice is sent as compiled, and one a later catalog makes incomplete is refused', async () => {
     const later = structuredClone(solution)
-    later.tiers.find((tier: { id: string }) => tier.id === 'people').feature_modules['hr.shifts'].requires = ['hr.leave']
+    later.tiers.find((tier: { id: string }) => tier.id === 'people').feature_modules['hr.shifts'].requires = ['hr.warnings']
     const { features } = await compileLines(solution, [line('APP-PEOPLE', ['hr.shifts'])])
     expect(completeRequiredFeatures(features, catalogApplicationsFromSolution(solution, 'v1'))).toEqual(features)
     expect(() => completeRequiredFeatures(features, catalogApplicationsFromSolution(later, 'v2'))).toThrow('features_invalid')
-    expect(features['hr.leave']).toBe(false)
+    expect(features['hr.warnings']).toBe(false)
   })
 })

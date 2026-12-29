@@ -179,13 +179,13 @@ describe('HR settings domain (Domain #8)', () => {
     expect(settings.domain).toBe('hr')
     expect(settings.tint).toBe('coral')
     expect(settings.groups).toEqual([
-      { id: 'leave', labelKey: 'settings.domains.hr.tabs.leave', parts: ['work-week', 'leave', 'shifts'] },
+      { id: 'leave', labelKey: 'hr.workWeek.timeTab', parts: ['work-week', 'leave', 'shifts'] },
       { id: 'payroll', labelKey: 'settings.domains.hr.tabs.payroll', parts: ['payroll', 'insurance', 'expenses'] },
       { id: 'settings', labelKey: 'settings.domains.hr.tabs.settings', parts: ['warnings', 'branch-access', 'audit'] },
     ])
     expect(settings.parts.map(part => [part.id, part.capability, part.to, part.feature])).toEqual([
       ['work-week', 'hr.employees.manage', undefined, undefined],
-      ['leave', 'hr.leave.config', undefined, 'hr.leave'],
+      ['leave', 'hr.leave.config', undefined, undefined],
       ['payroll', 'hr.payroll.read', undefined, undefined],
       ['audit', 'hr.payroll.audit.read', '/settings/apps/hr/audit', undefined],
       ['shifts', 'hr.shifts.manage', undefined, undefined],
@@ -235,19 +235,19 @@ describe('HR settings domain (Domain #8)', () => {
     expect(html).not.toContain('hr-payroll-sections-nav')
   })
 
-  it('shows the full header description only with all four named modules, and the neutral description otherwise', async () => {
-    const allFour = ['hr.leave', 'hr.shifts', 'hr.payroll', 'hr.insurance'] as const
+  it('shows the full header description only with all three named modules, and the neutral description otherwise', async () => {
+    const allThree = ['hr.shifts', 'hr.payroll', 'hr.insurance'] as const
     const tenant = (features: readonly string[]): TenantIdentity => ({
       platform: { readable_features: ['hr.enabled', ...features], writable_features: ['hr.enabled', ...features] },
     })
 
-    const fullHtml = await renderHrSettings({ visibleParts: ['branch-access'], me: tenant(allFour) })
+    const fullHtml = await renderHrSettings({ visibleParts: ['branch-access'], me: tenant(allThree) })
     expect(fullHtml).toContain('description="settings.domains.hr.description"')
 
-    for (const missing of allFour) {
+    for (const missing of allThree) {
       const partialHtml = await renderHrSettings({
         visibleParts: ['branch-access'],
-        me: tenant(allFour.filter(feature => feature !== missing)),
+        me: tenant(allThree.filter(feature => feature !== missing)),
       })
       expect(partialHtml, `missing ${missing}`).toContain('description="settings.domains.hr.descriptionNeutral"')
     }

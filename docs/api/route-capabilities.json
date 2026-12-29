@@ -370,8 +370,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "archive_process",
       "no_capability_reason": null
@@ -449,6 +448,22 @@
         "inbox.campaigns"
       ],
       "handler": "delete_audience",
+      "no_capability_reason": null
+    },
+    "DELETE /api/v1/inbox/board/layout": {
+      "addon": "liwan_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.automation.manage",
+        "inbox.settings.manage",
+        "inbox.channels.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled"
+      ],
+      "handler": "delete_layout",
       "no_capability_reason": null
     },
     "DELETE /api/v1/inbox/campaigns/{campaign_id}": {
@@ -533,7 +548,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.tiktok"
       ],
       "handler": "delete_shortcut",
       "no_capability_reason": null
@@ -563,7 +579,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.team"
       ],
       "handler": "delete_department",
       "no_capability_reason": null
@@ -622,7 +639,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.templates"
+        "inbox.whatsapp"
       ],
       "handler": "delete_template",
       "no_capability_reason": null
@@ -878,6 +895,34 @@
         "pmo.enabled"
       ],
       "handler": "delete_stakeholder",
+      "no_capability_reason": null
+    },
+    "DELETE /api/v1/queue/devices/{device_id}": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "delete_device",
+      "no_capability_reason": null
+    },
+    "DELETE /api/v1/queue/hours/{hours_id}": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "delete_hours",
       "no_capability_reason": null
     },
     "DELETE /api/v1/sales/orders/{order_id}/subscription": {
@@ -4350,8 +4395,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "hr.enabled",
-        "hr.expenses",
-        "hr.custody"
+        "hr.expenses"
       ],
       "handler": "list_custody",
       "no_capability_reason": null
@@ -4369,8 +4413,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "hr.enabled",
-        "hr.expenses",
-        "hr.custody"
+        "hr.expenses"
       ],
       "handler": "get_custody",
       "no_capability_reason": null
@@ -4555,8 +4598,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "list_allocations",
       "no_capability_reason": null
@@ -4570,8 +4612,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "get_allocation",
       "no_capability_reason": null
@@ -4585,8 +4626,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "get_approval_process",
       "no_capability_reason": null
@@ -4600,8 +4640,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "approval_editor",
       "no_capability_reason": null
@@ -4615,8 +4654,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "approval_edit_resolvers",
       "no_capability_reason": null
@@ -4630,8 +4668,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "list_balances",
       "no_capability_reason": null
@@ -4645,8 +4682,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "get_own_request",
       "no_capability_reason": null
@@ -4660,8 +4696,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "list_requests",
       "no_capability_reason": null
@@ -4675,8 +4710,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "get_request",
       "no_capability_reason": null
@@ -4690,8 +4724,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "get_approval",
       "no_capability_reason": null
@@ -4705,8 +4738,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "get_leave_settings",
       "no_capability_reason": null
@@ -4720,8 +4752,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "list_leave_types",
       "no_capability_reason": null
@@ -5608,7 +5639,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.team"
       ],
       "handler": "get_shifts",
       "no_capability_reason": null
@@ -5671,6 +5703,22 @@
         "inbox.enabled"
       ],
       "handler": "list_automation_channels",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inbox/board/layout": {
+      "addon": "liwan_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.automation.manage",
+        "inbox.settings.manage",
+        "inbox.channels.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled"
+      ],
+      "handler": "get_layout",
       "no_capability_reason": null
     },
     "GET /api/v1/inbox/campaigns": {
@@ -5862,7 +5910,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.whatsapp"
       ],
       "handler": "list_alerts",
       "no_capability_reason": null
@@ -5974,7 +6023,8 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.whatsapp"
       ],
       "handler": "read_channel_ref",
       "no_capability_reason": null
@@ -6007,7 +6057,8 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.whatsapp"
       ],
       "handler": "list_templates",
       "no_capability_reason": null
@@ -6021,7 +6072,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.tiktok"
       ],
       "handler": "list_shortcuts",
       "no_capability_reason": null
@@ -6035,7 +6087,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.tiktok"
       ],
       "handler": "latest_sync",
       "no_capability_reason": null
@@ -6229,7 +6282,8 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.team"
       ],
       "handler": "list_departments",
       "no_capability_reason": null
@@ -6244,7 +6298,8 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.automation"
+        "inbox.automation",
+        "inbox.team"
       ],
       "handler": "get_department_hours",
       "no_capability_reason": null
@@ -6518,7 +6573,8 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.whatsapp"
       ],
       "handler": "read_template",
       "no_capability_reason": null
@@ -6527,13 +6583,13 @@
       "addon": "liwan_inbox",
       "auth": "user",
       "capability_keys": [
-        "inbox.automation.manage"
+        "inbox.automation.manage",
+        "inbox.settings.manage"
       ],
-      "capability_match": "all",
+      "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled",
-        "inbox.automation"
+        "inbox.enabled"
       ],
       "handler": "get_working_hours",
       "no_capability_reason": null
@@ -7586,6 +7642,38 @@
       "handler": "download_attachment",
       "no_capability_reason": null
     },
+    "GET /api/v1/payments/buy-links": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage",
+        "payments.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "list_links",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/payments/buy-links/options": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage",
+        "payments.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "options",
+      "no_capability_reason": null
+    },
     "GET /api/v1/payments/orders": {
       "addon": "liwan_payments",
       "auth": "user",
@@ -8332,6 +8420,146 @@
         "purchase.enabled"
       ],
       "handler": "read_presets",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/queue/board": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.board.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "get_board",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/queue/devices": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "list_devices",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/queue/hours": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.board.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "list_hours",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/queue/points": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.board.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "list_points",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/queue/priorities": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.board.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "list_priorities",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/queue/queues": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.board.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "list_services",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/queue/reports": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.reports.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "get_report",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/queue/settings": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "get_settings",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/queue/tickets": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.board.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "list_tickets",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/queue/tickets/{ticket_id}": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.board.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "get_ticket",
       "no_capability_reason": null
     },
     "GET /api/v1/reports/projects/analytics": {
@@ -10464,8 +10692,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "hr.enabled",
-        "hr.expenses",
-        "hr.custody"
+        "hr.expenses"
       ],
       "handler": "patch_custody",
       "no_capability_reason": null
@@ -10585,8 +10812,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "update_allocation",
       "no_capability_reason": null
@@ -10600,8 +10826,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "save_approval_editor",
       "no_capability_reason": null
@@ -10615,8 +10840,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "patch_leave_settings",
       "no_capability_reason": null
@@ -10872,7 +11096,8 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.team"
       ],
       "handler": "patch_agent",
       "no_capability_reason": null
@@ -10890,6 +11115,22 @@
         "inbox.campaigns"
       ],
       "handler": "patch_audience",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/inbox/board/layout": {
+      "addon": "liwan_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.automation.manage",
+        "inbox.settings.manage",
+        "inbox.channels.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled"
+      ],
+      "handler": "patch_layout",
       "no_capability_reason": null
     },
     "PATCH /api/v1/inbox/campaigns/{campaign_id}": {
@@ -11050,7 +11291,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.tiktok"
       ],
       "handler": "patch_shortcut",
       "no_capability_reason": null
@@ -11108,7 +11350,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.team"
       ],
       "handler": "patch_department",
       "no_capability_reason": null
@@ -11182,7 +11425,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.templates"
+        "inbox.whatsapp"
       ],
       "handler": "edit_template",
       "no_capability_reason": null
@@ -11658,6 +11901,90 @@
         "purchase.enabled"
       ],
       "handler": "write_settings",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/queue/devices/{device_id}": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "patch_device",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/queue/hours/{hours_id}": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "patch_hours",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/queue/points/{point_id}": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "patch_point",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/queue/priorities/{priority_id}": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "patch_priority",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/queue/queues/{service_id}": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "patch_service",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/queue/settings": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "patch_settings",
       "no_capability_reason": null
     },
     "PATCH /api/v1/sales/orders/{order_id}": {
@@ -15450,8 +15777,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "hr.enabled",
-        "hr.expenses",
-        "hr.custody"
+        "hr.expenses"
       ],
       "handler": "create_custody",
       "no_capability_reason": null
@@ -15466,8 +15792,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "hr.enabled",
-        "hr.expenses",
-        "hr.custody"
+        "hr.expenses"
       ],
       "handler": "cancel_custody",
       "no_capability_reason": null
@@ -15483,7 +15808,6 @@
       "feature_keys": [
         "hr.enabled",
         "hr.expenses",
-        "hr.custody",
         "finance.enabled"
       ],
       "handler": "close_custody",
@@ -15501,7 +15825,6 @@
       "feature_keys": [
         "hr.enabled",
         "hr.expenses",
-        "hr.custody",
         "finance.enabled"
       ],
       "handler": "issue_custody",
@@ -15519,7 +15842,6 @@
       "feature_keys": [
         "hr.enabled",
         "hr.expenses",
-        "hr.custody",
         "finance.enabled"
       ],
       "handler": "return_custody",
@@ -15639,8 +15961,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "create_allocation",
       "no_capability_reason": null
@@ -15654,8 +15975,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "revoke_allocation",
       "no_capability_reason": null
@@ -15669,8 +15989,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "create_default_process",
       "no_capability_reason": null
@@ -15684,8 +16003,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "create_request",
       "no_capability_reason": null
@@ -15701,8 +16019,7 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "decide_approval",
       "no_capability_reason": null
@@ -15716,8 +16033,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "approve_request",
       "no_capability_reason": null
@@ -15732,8 +16048,7 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "cancel_request",
       "no_capability_reason": null
@@ -15747,8 +16062,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "approve_cancellation",
       "no_capability_reason": null
@@ -15762,8 +16076,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "refuse_cancellation",
       "no_capability_reason": null
@@ -15777,8 +16090,7 @@
       "capability_match": "all",
       "capability_source": "body",
       "feature_keys": [
-        "hr.enabled",
-        "hr.leave"
+        "hr.enabled"
       ],
       "handler": "refuse_request",
       "no_capability_reason": null
@@ -16634,8 +16946,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.whatsapp",
-        "inbox.templates"
+        "inbox.whatsapp"
       ],
       "handler": "enable_template_insights",
       "no_capability_reason": null
@@ -16650,7 +16961,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.templates"
+        "inbox.whatsapp"
       ],
       "handler": "create_template",
       "no_capability_reason": null
@@ -16665,7 +16976,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.templates"
+        "inbox.whatsapp"
       ],
       "handler": "sync_templates",
       "no_capability_reason": null
@@ -16680,7 +16991,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.templates"
+        "inbox.whatsapp"
       ],
       "handler": "upload_sample",
       "no_capability_reason": null
@@ -16708,7 +17019,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.tiktok"
       ],
       "handler": "create_shortcut",
       "no_capability_reason": null
@@ -16722,7 +17034,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.tiktok"
       ],
       "handler": "enable_shortcuts",
       "no_capability_reason": null
@@ -16736,7 +17049,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.tiktok"
       ],
       "handler": "start_sync",
       "no_capability_reason": null
@@ -16910,7 +17224,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.team"
       ],
       "handler": "create_department",
       "no_capability_reason": null
@@ -16981,7 +17296,7 @@
       "capability_match": null,
       "capability_source": "none",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.tiktok"
       ],
       "handler": "receive",
       "no_capability_reason": "TikTok webhook (machine to machine): TikTok signs every POST with HMAC-SHA256 over the timestamp and raw body using the app secret; the route runs as the inactive inbox hook identity that may only read channels and create raw events."
@@ -17949,6 +18264,38 @@
       "handler": "transition_request",
       "no_capability_reason": null
     },
+    "POST /api/v1/payments/buy-links": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage",
+        "payments.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "issue",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/payments/buy-links/{link_id}/revoke": {
+      "addon": "liwan_payments",
+      "auth": "user",
+      "capability_keys": [
+        "payments.links.manage",
+        "payments.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "revoke",
+      "no_capability_reason": null
+    },
     "POST /api/v1/payments/links": {
       "addon": "liwan_payments",
       "auth": "user",
@@ -18543,6 +18890,71 @@
       "handler": "provider_callback",
       "no_capability_reason": "Provider status callback (machine to machine, auth='public', type='http'): Twilio signs every POST with HMAC-SHA1 over the stored callback URL and the sorted form parameters using the account's auth token; there is no user to hold a capability, and the one elevated model method applies the status only after that signature is verified."
     },
+    "POST /api/v1/public/payments/buy-links/challenge": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "challenge",
+      "no_capability_reason": "A buy link authorizes only its own product through a constant-time token check. Buyer verification is scoped to this link and the eligible customer. A quote needs current proof, and creating an order also requires a matching server price confirmation. The anonymous purchaser has no staff capability or session."
+    },
+    "POST /api/v1/public/payments/buy-links/order": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "order",
+      "no_capability_reason": "A buy link authorizes only its own product through a constant-time token check. Buyer verification is scoped to this link and the eligible customer. A quote needs current proof, and creating an order also requires a matching server price confirmation. The anonymous purchaser has no staff capability or session."
+    },
+    "POST /api/v1/public/payments/buy-links/preview": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "preview",
+      "no_capability_reason": "A buy link authorizes only its own product through a constant-time token check. Buyer verification is scoped to this link and the eligible customer. A quote needs current proof, and creating an order also requires a matching server price confirmation. The anonymous purchaser has no staff capability or session."
+    },
+    "POST /api/v1/public/payments/buy-links/quote": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "quote",
+      "no_capability_reason": "A buy link authorizes only its own product through a constant-time token check. Buyer verification is scoped to this link and the eligible customer. A quote needs current proof, and creating an order also requires a matching server price confirmation. The anonymous purchaser has no staff capability or session."
+    },
+    "POST /api/v1/public/payments/buy-links/verify": {
+      "addon": "liwan_payments",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "payments.enabled",
+        "payments.buy_links"
+      ],
+      "handler": "verify",
+      "no_capability_reason": "A buy link authorizes only its own product through a constant-time token check. Buyer verification is scoped to this link and the eligible customer. A quote needs current proof, and creating an order also requires a matching server price confirmation. The anonymous purchaser has no staff capability or session."
+    },
     "POST /api/v1/public/payments/hooks/{code}/{kind}": {
       "addon": "liwan_payments",
       "auth": "public",
@@ -18636,6 +19048,123 @@
       ],
       "handler": "start_statement_payment",
       "no_capability_reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies."
+    },
+    "POST /api/v1/public/queue/displays/{device_id}/board": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.enabled",
+        "queue.display"
+      ],
+      "handler": "display_board",
+      "no_capability_reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies."
+    },
+    "POST /api/v1/public/queue/entry": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.enabled",
+        "queue.mobile"
+      ],
+      "handler": "entry_config",
+      "no_capability_reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies."
+    },
+    "POST /api/v1/public/queue/entry/tickets": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.enabled",
+        "queue.mobile"
+      ],
+      "handler": "entry_issue",
+      "no_capability_reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies."
+    },
+    "POST /api/v1/public/queue/kiosks/{device_id}/config": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.enabled",
+        "queue.kiosk"
+      ],
+      "handler": "kiosk_config",
+      "no_capability_reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies."
+    },
+    "POST /api/v1/public/queue/kiosks/{device_id}/tickets": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.enabled",
+        "queue.kiosk"
+      ],
+      "handler": "kiosk_issue",
+      "no_capability_reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies."
+    },
+    "POST /api/v1/public/queue/pairing": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.kiosk",
+        "queue.display"
+      ],
+      "handler": "create_pairing",
+      "no_capability_reason": "A queue device being paired under /api/v1/public/ (auth='public', no session): asking for a code opens nothing until a manager binds it, and the device's own pairing secret, compared in constant time by liwan.queue.guest, is the authorization of the status poll; every refusal is the same 404 and no capability applies."
+    },
+    "POST /api/v1/public/queue/pairing/status": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.kiosk",
+        "queue.display"
+      ],
+      "handler": "pairing_status",
+      "no_capability_reason": "A queue device being paired under /api/v1/public/ (auth='public', no session): asking for a code opens nothing until a manager binds it, and the device's own pairing secret, compared in constant time by liwan.queue.guest, is the authorization of the status poll; every refusal is the same 404 and no capability applies."
+    },
+    "POST /api/v1/public/queue/tickets/{ticket_id}": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.enabled",
+        "queue.mobile"
+      ],
+      "handler": "public_ticket",
+      "no_capability_reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies."
+    },
+    "POST /api/v1/public/queue/tickets/{ticket_id}/cancel": {
+      "addon": "liwan_queue",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "queue.enabled",
+        "queue.mobile"
+      ],
+      "handler": "public_ticket_cancel",
+      "no_capability_reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies."
     },
     "POST /api/v1/public/sales/quotations/{order_id}/accept": {
       "addon": "liwan_sales",
@@ -18785,6 +19314,232 @@
         "purchase.enabled"
       ],
       "handler": "create_default_process",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/devices/pair": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "pair_device",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/hours": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "create_hours",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/points": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "create_point",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/points/{point_id}/close": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.tickets.call",
+        "queue.settings.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "close_point",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/points/{point_id}/next": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.tickets.call"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "call_next",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/points/{point_id}/open": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.tickets.call"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "open_point",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/priorities": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "create_priority",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/queues": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "create_service",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/tickets": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.tickets.issue"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "issue_ticket",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/tickets/{ticket_id}/cancel": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.tickets.issue"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "cancel_ticket",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/tickets/{ticket_id}/finish": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.tickets.call"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "finish_ticket",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/tickets/{ticket_id}/no-show": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.tickets.call"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "mark_no_show",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/tickets/{ticket_id}/postpone": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.tickets.call"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "postpone_ticket",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/tickets/{ticket_id}/recall": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.tickets.call"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "recall_ticket",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/tickets/{ticket_id}/start": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.tickets.call"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "start_ticket",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/queue/tickets/{ticket_id}/transfer": {
+      "addon": "liwan_queue",
+      "auth": "user",
+      "capability_keys": [
+        "queue.tickets.issue",
+        "queue.tickets.call"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "queue.enabled"
+      ],
+      "handler": "transfer_ticket",
       "no_capability_reason": null
     },
     "POST /api/v1/sales/orders": {
@@ -19632,7 +20387,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.team"
       ],
       "handler": "put_shifts",
       "no_capability_reason": null
@@ -19678,7 +20434,8 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.automation"
+        "inbox.automation",
+        "inbox.team"
       ],
       "handler": "put_department_hours",
       "no_capability_reason": null
@@ -19687,13 +20444,13 @@
       "addon": "liwan_inbox",
       "auth": "user",
       "capability_keys": [
-        "inbox.automation.manage"
+        "inbox.automation.manage",
+        "inbox.settings.manage"
       ],
-      "capability_match": "all",
+      "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled",
-        "inbox.automation"
+        "inbox.enabled"
       ],
       "handler": "put_working_hours",
       "no_capability_reason": null

@@ -112,6 +112,11 @@ for the target and its pending gates; the older
 historical scope. Government packaging from one release line is preferred for
 assessment; a permanent fork is not approved by default.
 
+For the owner-approved 2026-12-29 SaaS host roles and the distinction between target and deployed state,
+see [environment bring-up](docs/operations/environment-bringup.md#liwan-topology) and the
+[deployment diagram](docs/operations/liwan-infrastructure.md). Do not infer a provisioned host, a data transfer
+or production authorization from that decision.
+
 ## Clean pre-release codebase: no accumulation — 2026-10-15
 
 LiwanOS has not been released and has no live tenants, so there is nothing to stay
@@ -233,9 +238,9 @@ never add an entry or raise a count to make a check pass.
 - **R4** Dependencies point down only: foundation (`liwan_core` ← `liwan_platform` ← `liwan_api`) ← shared
   services ← applications ← bridges ← `customer_<name>_*` ← `vendor` (the top: nothing depends on it).
 - **R5** The product runs without the control plane. Nothing in `odoo-addons` or `apps/web/app` imports
-  from `apps/control-plane`; no new file references the control plane. `apps/vendor-admin` is the only vendor
-  client of the control plane. Code under `vendor/` (the vendor layer: `vendor/odoo-addons/`, `vendor/web-layer`)
-  is the only other place that may use the control-plane client; every other path keeps R5 as written. Customer subscriptions and invitations use the commercial integration
+  from `apps/control-plane`; no new file references the control plane. The only vendor clients allowed are the transition console
+  `apps/vendor-admin` and the private vendor layer under `vendor/` (`vendor/odoo-addons/`, `vendor/web-layer`).
+  Every other path keeps R5 as written. Customer subscriptions and invitations use the commercial integration
   through `apps/web/server/api/commercial/`, `apps/web/server/api/invitations/`, and
   `apps/web/server/utils/customer-commercial.ts`. The allowed paths for commercial contract and helper
   imports are listed in `tools/arch_layers.json`; a directory entry ends in `/`, and a file entry matches exactly.

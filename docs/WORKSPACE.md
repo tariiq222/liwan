@@ -47,7 +47,8 @@ the same tables.
 - العقد المعتمد: [hosting and acceptance contract](superpowers/specs/liwan-shared-saas-and-sovereign-deployment.md).
 - سجلات القبول المرجعية التي تقرؤها الأدوات: [shared-live-acceptance](verification/shared-live-acceptance.md)، [shared-isolation-matrix](verification/shared-isolation-matrix.md)، [shared-first-tenant-acceptance](verification/shared-first-tenant-acceptance.md)، [shared-restore-acceptance](verification/shared-restore-acceptance.md)، وسجلات `cp1-*`.
 - تشغيل SaaS التجاري: [saas-commercial-runbook.md](operations/saas-commercial-runbook.md).
-- فصل لوحة تحكم البائع: [المواصفة](superpowers/specs/2026-10-15-liwan-vendor-admin-separation-design.md)؛ `apps/vendor-admin` هو العميل الوحيد لخدمة التحكم.
+- [توزيع الخدمات المعتمد](operations/liwan-infrastructure.md) و[شروط انتقال كل دور](operations/environment-bringup.md#liwan-topology). تحقق من الحالة الفعلية لكل خادم قبل أي عمل تشغيلي.
+- [مواصفة لوحة البائع المنفصلة](superpowers/specs/2026-10-15-liwan-vendor-admin-separation-design.md) تصف المسار الانتقالي. يتيح R5 أيضًا عميل التحكم داخل طبقة ليوان الخاصة. تظل واجهة الشركة الموحدة هدف العمل اليومي وتبقى اللوحة السابقة حتى تحقق بوابات الاستغناء.
 - التحديثات المستمرة: [التصميم](superpowers/specs/2026-10-16-liwan-continuous-updates-design.md) و[سجل القبول](verification/2026-10-16-continuous-updates.html).
 
 ## الرواتب السعودية: بوابات الإطلاق المفتوحة

@@ -51,6 +51,8 @@
         'data/zatca_expiry_cron.xml',
         'data/payment_reminder_cron.xml',
         'views/report_invoice.xml',
+        'views/report_invoice_roll.xml',
+        'views/invoice_paper.xml',
         'views/payment_reminder_mail.xml',
         'views/report_cheque.xml',
     ],

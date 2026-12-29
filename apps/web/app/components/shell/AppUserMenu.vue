@@ -75,7 +75,7 @@ const items = computed<DropdownMenuItem[][]>(() => [
   [
     { label: t('nav.userMenu.accountServices'), icon: 'i-lucide-id-card', to: '/account' },
     ...(linked.value && leaveAction.value ? [{ label: t(leaveAction.value.labelKey), icon: leaveAction.value.icon, to: leaveAction.value.to }] : []),
-    { label: t('nav.userMenu.security'), icon: 'i-lucide-lock', to: '/account/settings' },
+    ...(me.value?.platform?.is_demo ? [] : [{ label: t('nav.userMenu.security'), icon: 'i-lucide-lock', to: '/account/settings' }]),
     ...(feedbackOffered.value ? [{ label: t('nav.userMenu.feedback'), icon: 'i-lucide-message-square-text', to: '/account/feedback' }] : []),
   ],
   [{ slot: 'appearance', onSelect: keepOpen }, { slot: 'fontSize', onSelect: keepOpen }, { slot: 'language', onSelect: keepOpen }],

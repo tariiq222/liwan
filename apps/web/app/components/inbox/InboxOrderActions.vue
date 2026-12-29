@@ -4,6 +4,7 @@ import type { CustomerCandidate, InboxOrderCheckout, InboxOrderPaymentStatus, In
 import InboxOrderCustomerStep from '@/components/inbox/InboxOrderCustomerStep.vue'
 import InboxOrderEditor from '@/components/inbox/InboxOrderEditor.vue'
 import InboxTemplatePicker from '@/components/inbox/InboxTemplatePicker.vue'
+import { useInboxWhatsAppWritable } from '@/composables/inbox/inboxFeatures'
 import { COMMERCE_LIMITS, customerChoiceBody, customerConflict, isPayLinkTemplate } from '@/composables/inbox/inboxCommerce'
 import { useCancelInboxOrder, useCheckoutInboxOrder, useInboxOrder } from '@/composables/inbox/useInboxOrders'
 
@@ -24,7 +25,9 @@ const hydrated = useHydrated()
 const toast = useToast()
 const { can } = useAccess()
 const { me } = useMe()
-const canCheckout = computed(() => can('inbox.orders.manage') && hasFeature(me.value, 'payments.enabled', true))
+// Orders are WhatsApp only, and the pay link is a message to the customer: with WhatsApp off none is sent.
+const whatsappWritable = useInboxWhatsAppWritable()
+const canCheckout = computed(() => whatsappWritable.value && can('inbox.orders.manage') && hasFeature(me.value, 'payments.enabled', true))
 type Step = 'edit' | 'checkout' | 'customer' | 'cancel'
 const step = ref<Step | null>(null)
 const body = ref('')

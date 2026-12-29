@@ -1,5 +1,16 @@
 # Control plane database: backup and restore
 
+The [approved topology](environment-bringup.md#liwan-topology) puts primary CP recovery on the Jeddah ARM company host;
+staging's test CP is independent, and the production x86 customer host has no primary CP in the target. Backups from all
+three roles go encrypted to existing Riyadh storage with scoped keys. This is an approved recovery requirement, not proof
+that a bucket, scheduler or restore exists. The database artifact below is only one part: required files, configuration,
+registry/runtime state and recovery keys need their own protected, tested artifacts. Do not copy company/CP credentials
+to the production executor or use the co-located rebuild commands as a split-host recovery recipe. The complete public
+demo planned beside the website at OVH has disposable DB/files excluded from permanent backups. Company/commercial/
+customer/primary-CP data and permanent backups remain Saudi-only. Conversion creates a clean new paid Saudi workspace;
+no demo content is restored or migrated into it. Only registration email/mobile and demo source may reach ARM CRM via a
+scoped API; the current broader intake/lifecycle mechanism still needs narrowing/verification.
+
 The control plane's own PostgreSQL database holds every customer, subscription, order, invoice, payment attempt, invoice adjustment (credit and debit notes), audit event, the commercial outbox, the tenant registry bindings and the vendor accounts. Tenant backups (`python3 -B -m deploy.backup`, described in `deploy/OPERATIONS.md`) cover only each tenant's Odoo database and filestore. This runbook covers the other database.
 
 Status: a scratch PostgreSQL 16 drill used the filesystem store and a database migrated to version 87. It verified database ownership and checked the runtime and health grants. Granting PUBLIC execute on the health function made `verify` fail. This is not evidence of a scheduled backup, a bucket restore, or a production recovery time.
@@ -35,7 +46,7 @@ A release holds the control database against this backup: from its backup phase 
 
 Daily state is kept per UTC date under `LIWAN_CONTROL_BACKUP_STATE_DIR` (the work root plus `.state` by default). Keep it inside the service's StateDirectory and outside the temporary capture directory. A hold leaves the daily due. A confirmed transient failure permits one later retry on the same day. An interrupted or refused operation needs inspection. The next day's snapshot cannot fill yesterday's gap. A complete daily already visible in the store prevents a duplicate. The [shared scheduler runbook](../../deploy/OPERATIONS.md#scheduled-tenant-backups) covers the report directory, freshness and permissions.
 
-The check unit is for a second host: it needs only the bucket variables and the alert channels in the same env file, reads the bucket and writes nothing.
+The check unit is for another existing, separately scoped host; it does not authorize a new resource: it needs only the bucket variables and the alert channels in the same env file, reads the bucket and writes nothing.
 
 ```sh
 install -m 0644 deploy/control-plane/liwan-control-backup-check.service deploy/control-plane/liwan-control-backup-check.timer /etc/systemd/system/
@@ -52,20 +63,20 @@ RPO. The owner's target is one hour. A dump loses everything written after the n
 
 Is a dump enough? For a one hour RPO, yes, provided the cadence is 30 minutes or less, captures complete, and the alerts are delivered. It gives no point-in-time recovery: the data between the newest dump and the loss is gone. Continuous WAL archiving would be needed for an RPO of seconds or to stop at an exact moment before a bad change. It is not built. It would take `wal_level=replica`, `archive_mode=on` and an `archive_command` that encrypts and uploads each WAL segment to the Riyadh bucket (pgBackRest or WAL-G with an S3-compatible endpoint and client-side encryption, or a small script reusing `openssl` and `deploy/s3_client.py`), periodic base backups with their own retention, a monitored archive lag, a point-in-time restore procedure (`recovery_target_time`) and a drill for it. The bucket, region, encryption and alert rules would stay the same.
 
-Storage rules are the tenant ones: an S3-compatible bucket in Riyadh, nothing leaves Saudi Arabia, encrypted before upload. The keyring (`LIWAN_BACKUP_KEYRING_DIR`, mode 0700, one key file per id, each mode 0600 or 0400) holds the keys, and `LIWAN_BACKUP_KEY_ID` names the one new backups use. Every manifest names the key that sealed it: lose that key file and the backups under it, tenant or control plane, are unreadable. Keep one copy outside the backup host and outside the bucket (an owner decision, not made here).
+Storage rules require the existing Riyadh storage, nothing leaves Saudi Arabia, encrypted before upload. The S3-compatible settings below describe the pipeline interface; they do not identify or verify a current provider or bucket. The keyring (`LIWAN_BACKUP_KEYRING_DIR`, mode 0700, one key file per id, each mode 0600 or 0400) holds the keys, and `LIWAN_BACKUP_KEY_ID` names the one new backups use. Every manifest names the key that sealed it: lose that key file and the backups under it, tenant or control plane, are unreadable. Keep the encrypted recovery bundle and its independently held passphrase according to [the recovery-key storage rule](recovery-keys.md#storage-rule); no key availability is established by this requirement.
 
 Access. `pg_dump` runs as a role that can read every table (`pg_read_all_data` is enough), with the password in a `PGPASSFILE` of mode 0600. The dump contains customer contact data, vendor account and passkey records and audit history; treat the staging directory (`LIWAN_CONTROL_BACKUP_WORK_ROOT`, removed after each run) accordingly.
 
 ## While the control plane is lost
 
-Rule R5: the product runs without the control plane. Nothing in `odoo-addons` or `apps/web/app` imports it, and the customer workspaces keep their data, sessions and API. The local fixture `deploy/control-plane-outage/` shows authenticated customer sessions and writes with no contact to the management services; it is not a real outage test.
+Rule R5 and the 2026-12-29 topology: existing customers continue ordinary work at the last authorized local state during CP loss, subject to existing restrictions and time limits. New administrative mutations fail closed when authorization is unavailable; privileged support needs validation on every request and is refused immediately if authorization is unavailable or revoked. No cached support grant is an outage fallback. The product runs without the control plane. Nothing in `odoo-addons` or `apps/web/app` imports it, and the customer workspaces keep their data, sessions and API. The local fixture `deploy/control-plane-outage/` shows authenticated customer sessions and writes with no contact to the management services; it is not a real outage test.
 
 What stops until the control plane is back:
 
 - The subscription pages and plan or branch changes in the customer UI (they go through the commercial BFF).
 - Payments being recorded: the Moyasar webhook and return endpoints, the reconcile poll, invoices, credit notes and the outbox. A customer can still pay at Moyasar; the money is recorded only when the control plane is back (see the reconcile section).
 - The commercial scheduler and the shared worker: renewals, dunning, suspension and reactivation pushes, trial endings, tenant provisioning, tenant backup and restore jobs.
-- Vendor admin (`apps/vendor-admin`).
+- Vendor admin (`apps/vendor-admin`) and CP-backed actions in the unified staff interface. Keep its protected fallback until the separate retirement gate has passed.
 
 What each tenant holds meanwhile: the last status and entitlement the control plane pushed. A tenant suspended for non-payment stays read-only; a vendor suspension stays a full lockout; an active tenant stays active. One limit is time: Odoo itself compares `commercial_valid_until` with today (`liwan_platform/models/entitlement_service.py`, `_liwan_effective_state`), so a tenant whose paid-through date passes while no renewal can be pushed becomes `expired`. An outage that outlasts the earliest such date locks those tenants even though they paid.
 
@@ -168,7 +179,7 @@ Write down the capture start time and the time the old control plane stopped; th
 
 ## Test the restore
 
-Run a restore into a scratch database on the production host class at least monthly and after changes to the pipeline or schema. Use the roles, connection settings, and backup configuration above. Choose a new scratch directory and keep the JSON record:
+Run an isolated restore into a scratch database on the primary CP's ARM host class at least monthly and after changes to the pipeline or schema. Use the roles, connection settings, and backup configuration above. Choose a new scratch directory and keep the JSON record:
 
 ```sh
 PYTHONPATH=. python3 -B deploy/control-plane/restore_control_plane.py restore \
@@ -186,6 +197,6 @@ Offline checks: `PYTHONPATH=deploy python3 -B -m unittest deploy/test_backup.py`
 
 - The units and local checks do not establish installation, delivery or retention on a live host. Verify a real production capture, multipart upload and restored copy separately.
 - The restore was timed only on a tiny scratch database. The 4 hour RTO is unmeasured for the production database.
-- The `check` watchdog on the same host as the captures fails with them; install `liwan-control-backup-check.timer` on a second host.
+- The `check` watchdog on the same host as the captures fails with them; install `liwan-control-backup-check.timer` on another existing host with read/alert scopes only.
 - No point-in-time recovery (see above).
 - Entitlement drift after a restore (step 4) and payments that left no row (step 2) are manual decisions.

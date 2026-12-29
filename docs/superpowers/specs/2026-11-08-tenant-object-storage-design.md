@@ -1,8 +1,10 @@
 # Tenant object storage design
 
-Status: owner direction approved on 2026-11-08, replacing the shared filestore root. The design is not implemented in any branch. The only evidence is a throwaway spike dated 2026-11-08 (local and live OCI), described in section 5. There are no live tenants.
+Status at the 2026-11-08 planning checkpoint: owner direction approved, replacing the shared filestore root; only the throwaway spike described in section 5 had been recorded. Later partial implementation and acceptance limits are in the hosting status record linked below; this dated design does not assert current runtime state.
 
-The hosting contract ([liwan-shared-saas-and-sovereign-deployment.md](liwan-shared-saas-and-sovereign-deployment.md)) owns the requirements, and [saas-hosting-direction-status.md](../../project-closure/saas-hosting-direction-status.md) owns implementation status. This file records the chosen design, the reasons and the work that remains. It does not change either of them. Three claims are kept apart throughout: what the owner approved (section 2), what a spike showed (section 5), and what is built (nothing yet).
+The hosting contract ([liwan-shared-saas-and-sovereign-deployment.md](liwan-shared-saas-and-sovereign-deployment.md)) owns the requirements, and [saas-hosting-direction-status.md](../../project-closure/saas-hosting-direction-status.md) owns implementation status. This file records the chosen design, the reasons and the work identified then. It does not change either of them. Three claims are kept apart throughout: what the owner approved (section 2), what a spike showed (section 5), and later implementation evidence in the status record.
+
+The [2026-12-29 host topology](../../operations/environment-bringup.md#liwan-topology) does not replace the per-tenant attachment boundary or turn a replica into a backup. It uses existing Riyadh storage for encrypted backups from the Liwan company/primary control on ARM, customer production on x86, and persistent staging test data, isolated by environment and customer and tested by restoration. Ephemeral 24-hour demo data is not backed up. No new storage subscription, resource creation or transfer is authorized by this documentation update.
 
 ## 1. Problem
 

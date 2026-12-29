@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { CustomerListSchema, SETUP_STEP_KEYS, SetupProgressSchema, type SetupOutcome, type SetupProgressChange, type SetupStepKey } from '@liwan/contracts'
-import { DEFAULT_STUBS, loadShared, pageStateStub, renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { DEFAULT_STUBS, loadShared, pageStateStub, renderShared, type SharedRenderOptions } from '@liwan/ui/test/helpers/renderShared'
 import * as actionSteps from '@liwan/ui/app/composables/useActionSteps'
 import * as formActions from '@liwan/ui/app/utils/formActions'
 import * as setupSteps from '../../../composables/setup/setupSteps'
@@ -182,6 +182,9 @@ async function renderModal(opts: {
   progress?: ReturnType<typeof makeProgress> | null
   isPending?: boolean
   onStepLoad?: (step: SetupStepKey) => void
+  platform?: { is_demo?: unknown }
+  savedPins?: string[] | null
+  interactive?: boolean
 } = {}) {
   const wizard = {
     open: Vue.ref(opts.open ?? true),
@@ -193,13 +196,18 @@ async function renderModal(opts: {
     goNext: vi.fn(),
     goPrev: vi.fn(),
     maybeAutoOpen: vi.fn(),
+    openWizard: vi.fn(),
   }
   const SharedActionModal = loadRealActionModal()
-  const html = await renderShared(modalFile, {}, {}, {
+  const replace = vi.fn()
+  const mutate = vi.fn()
+  const useSetupProgress = vi.fn((_enabled: () => boolean) => ({ data: Vue.ref(opts.progress === undefined ? makeProgress(['done', null, null, null, null, null, null]) : (opts.progress ?? undefined)) }))
+  const renderOptions: SharedRenderOptions = {
     messages: modalMessages,
     stubs: { ...DEFAULT_STUBS, UModal, UButton, UStepper, SharedProgress, SharedActionModal },
     globals: {
-      useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1, name: 'شركة المدار' }, capabilities: ['settings.company.manage'], is_root_company: true, commercial: { mode: 'saas' } }) }),
+      useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1, name: 'شركة المدار' }, capabilities: ['settings.company.manage'], is_root_company: true, commercial: { mode: 'saas' }, platform: opts.platform }) }),
+      useShellModel: () => ({ rail: Vue.ref({ applications: [] }), railPins: { pins: Vue.ref([]), hasSaved: Vue.ref(opts.savedPins !== null), replace } }),
       useBranding: () => ({ branding: Vue.ref({ name: 'شركة المدار' }) }),
       useRoute: () => ({ path: '/', fullPath: '/' }),
       useHydrated: () => Vue.ref(true),
@@ -209,11 +217,18 @@ async function renderModal(opts: {
       '@liwan/contracts': { SETUP_STEP_KEYS },
       '@/composables/setup/setupSteps': { ...setupSteps, canUseSetup: () => opts.allowed ?? true },
       '@/composables/setup/useSetupProgress': {
-        useSetupProgress: () => ({ data: Vue.ref(opts.progress === undefined ? makeProgress(['done', null, null, null, null, null, null]) : (opts.progress ?? undefined)) }),
-        useChangeSetupProgress: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: Vue.ref(opts.isPending ?? false), isError: Vue.ref(false) }),
+        useSetupProgress,
+        useChangeSetupProgress: () => ({ mutate, reset: vi.fn(), isPending: Vue.ref(opts.isPending ?? false), isError: Vue.ref(false) }),
       },
       '@/composables/setup/useSetupWizard': { useSetupWizard: () => wizard, isSetupSaas: () => true },
       '@/components/setup/SetupWelcomeView.vue': { __esModule: true, default: Marker('welcome-stub') },
+      '@/components/setup/SetupDemoAppsView.vue': { __esModule: true, default: Vue.defineComponent({
+        emits: ['save', 'skip', 'close'],
+        setup: (_, { emit }) => () => Vue.h('div', { 'data-testid': 'demo-apps-stub' }, [
+          Vue.h('button', { 'data-testid': 'demo-save-stub', onClick: () => emit('save', ['hr']) }),
+          Vue.h('button', { 'data-testid': 'demo-skip-stub', onClick: () => emit('skip') }),
+        ]),
+      }) },
       '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: Marker('complete-stub') },
       get ['@/components/setup/SetupCompanyStep.vue']() { opts.onStepLoad?.('company'); return { __esModule: true, default: Marker('step-company-stub') } },
       get ['@/components/setup/SetupAppsStep.vue']() { opts.onStepLoad?.('apps'); return { __esModule: true, default: Marker('step-apps-stub') } },
@@ -223,11 +238,57 @@ async function renderModal(opts: {
       get ['@/components/setup/SetupChannelsStep.vue']() { opts.onStepLoad?.('channels'); return { __esModule: true, default: Marker('step-channels-stub') } },
       get ['@/components/setup/SetupContactsStep.vue']() { opts.onStepLoad?.('contacts'); return { __esModule: true, default: Marker('step-contacts-stub') } },
     },
-  })
-  return { html, wizard }
+  }
+  const mounted = opts.interactive ? mountInteractive(loadShared(modalFile, renderOptions), {}, renderOptions.stubs!) : null
+  const html = opts.interactive ? '' : await renderShared(modalFile, {}, {}, renderOptions)
+  return { html, mounted, wizard, useSetupProgress, replace, mutate }
 }
 
 describe('SetupWizardModal', () => {
+  it('opens the first demo choice for unset pins but respects saved empty and saved subsets', async () => {
+    const fresh = await renderModal({ platform: { is_demo: true }, savedPins: null, progress: null })
+    expect(fresh.wizard.openWizard).toHaveBeenCalledWith({ view: 'welcome' })
+    for (const savedPins of [[], ['hr']]) {
+      const saved = await renderModal({ platform: { is_demo: true }, savedPins, progress: null })
+      expect(saved.wizard.openWizard).not.toHaveBeenCalled()
+    }
+  })
+
+  it('saves or skips demo pins and closes without changing tenant setup progress', async () => {
+    for (const [action, ids] of [['demo-save-stub', ['hr']], ['demo-skip-stub', []]] as const) {
+      const run = await renderModal({ platform: { is_demo: true }, progress: null, interactive: true })
+      try {
+        ;(run.mounted!.byTestId(action)!.props.onClick as () => void)()
+        expect(run.replace).toHaveBeenCalledWith(ids)
+        expect(run.wizard.closeWizard).toHaveBeenCalledOnce()
+        expect(run.mutate).not.toHaveBeenCalled()
+        expect(run.wizard.startWizard).not.toHaveBeenCalled()
+      } finally { run.mounted!.unmount() }
+    }
+  })
+
+  it('replaces every demo wizard view with application selection even without setup permission', async () => {
+    for (const view of ['welcome', 'step', 'complete'] as const) {
+      const onStepLoad = vi.fn()
+      const { html, useSetupProgress, replace } = await renderModal({ view, platform: { is_demo: true }, allowed: false, progress: null, onStepLoad })
+      expect(html).toContain('demo-apps-stub')
+      expect(html).not.toContain('welcome-stub')
+      expect(html).not.toContain('setup-wizard-rail')
+      expect(html).not.toContain('setup-modal-prev')
+      expect(onStepLoad).not.toHaveBeenCalled()
+      expect(useSetupProgress.mock.calls[0]![0]()).toBe(false)
+      expect(replace).not.toHaveBeenCalled()
+    }
+  })
+
+  it('does not treat a string or a missing flag as a demo', async () => {
+    for (const platform of [undefined, { is_demo: false }, { is_demo: 'true' }]) {
+      const { html } = await renderModal({ view: 'welcome', platform })
+      expect(html).toContain('welcome-stub')
+      expect(html).not.toContain('demo-apps-stub')
+    }
+  })
+
   it('does not load step bodies while closed, unauthorized, or setup is finished', async () => {
     const onStepLoad = vi.fn()
     for (const opts of [
@@ -338,7 +399,8 @@ describe('SetupWizardModal', () => {
       stubs,
       globals: {
         useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1 }, commercial: { mode: 'saas' } }) }),
-        useBranding: () => ({ branding: Vue.ref(null) }),
+        useShellModel: () => ({ rail: Vue.ref({ applications: [] }), railPins: { pins: Vue.ref([]), hasSaved: Vue.ref(true), replace: vi.fn() } }),
+      useBranding: () => ({ branding: Vue.ref(null) }),
         useRoute: () => ({ path: '/', fullPath: '/' }),
         useHydrated: () => Vue.ref(true),
       },
@@ -360,7 +422,8 @@ describe('SetupWizardModal', () => {
           isSetupSaas: () => true,
         },
         '@/components/setup/SetupWelcomeView.vue': { __esModule: true, default: Marker('welcome-stub') },
-        '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: Marker('complete-stub') },
+        '@/components/setup/SetupDemoAppsView.vue': { __esModule: true, default: Marker('demo-apps-stub') },
+      '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: Marker('complete-stub') },
         get ['@/components/setup/SetupCompanyStep.vue']() { return companyLoad() },
         '@/components/setup/SetupAppsStep.vue': { __esModule: true, default: Marker('step-apps-stub') },
       },
@@ -446,7 +509,8 @@ describe('SetupWizardModal', () => {
       stubs: modalStubs,
       globals: {
         useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1, name: 'شركة المدار' }, capabilities: ['settings.company.manage'], is_root_company: true, commercial: { mode: 'saas' } }) }),
-        useBranding: () => ({ branding: Vue.ref({ name: 'شركة المدار' }) }),
+        useShellModel: () => ({ rail: Vue.ref({ applications: [] }), railPins: { pins: Vue.ref([]), hasSaved: Vue.ref(true), replace: vi.fn() } }),
+      useBranding: () => ({ branding: Vue.ref({ name: 'شركة المدار' }) }),
         useRoute: () => ({ path: '/', fullPath: '/' }),
         useHydrated: () => Vue.ref(true),
       },
@@ -463,7 +527,8 @@ describe('SetupWizardModal', () => {
           isSetupSaas: () => true,
         },
         '@/components/setup/SetupWelcomeView.vue': { __esModule: true, default: Marker('welcome-stub') },
-        '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: CompleteStub },
+        '@/components/setup/SetupDemoAppsView.vue': { __esModule: true, default: Marker('demo-apps-stub') },
+      '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: CompleteStub },
         '@/components/setup/SetupCompanyStep.vue': { __esModule: true, default: CompanyStub },
         '@/components/setup/SetupAppsStep.vue': { __esModule: true, default: Marker('step-apps-stub') },
         '@/components/setup/SetupCapacityStep.vue': { __esModule: true, default: Marker('step-capacity-stub') },
@@ -536,7 +601,8 @@ describe('SetupWizardModal', () => {
       stubs: modalStubs,
       globals: {
         useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1, name: 'شركة المدار' }, capabilities: ['settings.company.manage'], is_root_company: true, commercial: { mode: 'saas' } }) }),
-        useBranding: () => ({ branding: Vue.ref({ name: 'شركة المدار' }) }),
+        useShellModel: () => ({ rail: Vue.ref({ applications: [] }), railPins: { pins: Vue.ref([]), hasSaved: Vue.ref(true), replace: vi.fn() } }),
+      useBranding: () => ({ branding: Vue.ref({ name: 'شركة المدار' }) }),
         useRoute: () => ({ path: '/', fullPath: '/' }),
         useHydrated: () => Vue.ref(true),
       },
@@ -553,7 +619,8 @@ describe('SetupWizardModal', () => {
           isSetupSaas: () => true,
         },
         '@/components/setup/SetupWelcomeView.vue': { __esModule: true, default: Marker('welcome-stub') },
-        '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: Marker('complete-stub') },
+        '@/components/setup/SetupDemoAppsView.vue': { __esModule: true, default: Marker('demo-apps-stub') },
+      '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: Marker('complete-stub') },
         '@/components/setup/SetupCompanyStep.vue': { __esModule: true, default: Marker('step-company-stub') },
       },
     })

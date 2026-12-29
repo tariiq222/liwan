@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { plainTextFromHtml } from '@/utils/htmlText'
 import { joinList } from '@/utils/listFormat'
 import MeetingProjectFilter from '@/components/meetings/MeetingProjectFilter.vue'
 import {
@@ -6,7 +7,6 @@ import {
   formatMeetingTime,
   normalizeMeetingMinutesText,
   newMeetingMinutesTopic,
-  plainTextFromHtml,
   type MeetingMinutesFormValue,
   type MeetingMinutesRecommendation,
 } from '@/utils/meetingMinutesForm'

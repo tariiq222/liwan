@@ -2,6 +2,7 @@
 import type { InboxAssignmentPolicy, InboxDepartment } from '@liwan/contracts'
 import type { RowAction } from '@liwan/ui/app/components/shared/data/RowActions.vue'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
+import { useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
 import { useDeleteInboxDepartment, useInboxDepartments } from '@/composables/inbox/useInboxSettings'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
@@ -12,7 +13,9 @@ const route = useRoute()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const { can } = useAccess()
-const canManage = computed(() => can('inbox.settings.manage'))
+// A team module switched off keeps the list readable and takes no change.
+const teamWritable = useInboxTeamWritable()
+const canManage = computed(() => teamWritable.value && can('inbox.settings.manage'))
 const { data, isLoading, error, refetch } = useInboxDepartments()
 const { mutateAsync: remove, isPending: removing } = useDeleteInboxDepartment()
 const items = computed(() => data.value?.items ?? [])

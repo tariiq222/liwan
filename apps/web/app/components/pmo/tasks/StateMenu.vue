@@ -38,7 +38,7 @@ const items = computed(() => states.value.map((s) => ({ label: t(STATE_LABEL_KEY
   <SharedStatusBadge v-if="!states.length" class="min-w-25 justify-center" v-bind="stateBadge(task.state)" />
   <UDropdownMenu v-else :items="items" :content="{ align: 'start' }">
     <button type="button" v-bind="statusPillAttrs(stateBadge(task.state).tone, true)" class="min-w-25 justify-center disabled:opacity-60" :disabled="isPending || !hydrated">
-      <UIcon v-if="isPending" name="i-lucide-loader-2" class="size-3.5 animate-spin" aria-hidden="true" />
+      <UIcon v-if="isPending" name="i-sadu-loader" class="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
       <template v-else>{{ stateBadge(task.state).label }}</template>
     </button>
   </UDropdownMenu>

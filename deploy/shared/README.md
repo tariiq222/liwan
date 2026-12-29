@@ -1,5 +1,16 @@
 # Shared isolation boundary — implementation foundation, not release approval
 
+Host allocation follows the [2026-12-29 target](../../docs/operations/environment-bringup.md#liwan-topology): customer
+workloads/executor on production x86, company and primary CP on separately protected ARM services, isolated staging
+control/test/acceptance services on demand. The full public demo is separately planned beside the website at OVH in
+isolated services under the topology's cost, privacy/transfer, resource, purge and logging gates. The guard's network isolation remains required. Existing local runtime paths and registry
+publication/effect commands below are co-located implementation details; they do not implement a cross-host CP/executor
+transport. Keep vendor payload out of customer images and do not expose CP DB or Docker credentials to bridge the split. Standalone
+demo packaging/admission selection is not implemented here: one destination admits new visitors; original sessions drain
+in place. Stable scoped CRM/API delivery into Saudi Arabia sends only registration email/mobile and demo source; the
+current broader mechanism needs narrowing/verification. Never clone/migrate demo DBs or fall back into customers. Paid
+conversion creates a clean new Saudi workspace with no demo content.
+
 > Historical checkpoint: the commands, results, branch and unmerged status below
 > describe the execution stage recorded here. Shared packages 1–7 were subsequently
 > integrated into `main` through `7ffee66e` and `3fd76c38`. For the consolidated
@@ -134,7 +145,10 @@ A connection outage, timeout, HTTP 408 or 5xx from Authentica permits one Twilio
 mobile. So does an empty Authentica balance: after any other refusal except HTTP 422 and 429, Odoo reads the balance
 once and uses the backup only when the answer confirms zero or less. The same code can arrive twice if the primary
 accepted it before timing out, or accepted it with an unreadable answer and spent the last credit on it, because the
-balance then reads zero. A successful primary send, HTTP 422 (invalid recipient or input), HTTP 429 (rate
+balance then reads zero. A confirmed balance is a finite JSON number or canonical ASCII integer/decimal text
+(optional minus, no leading zeros, exponent, whitespace or separators), with literal `success: true` and HTTP 200.
+The balance response must have unique object keys and finite numbers, decoded exactly without float rounding.
+A successful primary send, HTTP 422 (invalid recipient or input), HTTP 429 (rate
 limit), a refusal with a positive or unreadable balance, a certificate error or a missing primary configuration does
 not trigger a second provider. API acceptance cannot establish handset delivery. No callback triggers a second SMS
 after acceptance.
@@ -748,6 +762,11 @@ by a real shared deployment.
 
 
 ## Public pages on the commercial host
+
+The demo routes below describe the current co-located implementation. The approved public target is a standalone full
+visitor service beside the website at OVH, not a dependency on the commercial CP or staging uptime. Hosting/session
+routing and the registration-only CRM payload are still implementation gates. Only registration email/mobile and demo
+source go to ARM CRM; no content, activity, quotes or free text. Paid conversion creates a clean Saudi workspace.
 
 There is no self sign-up and no public price list: the team creates every customer. Add `deploy/stack/compose.yml` after the shared overlay to
 serve the few public pages on the prospect host: the "find my workspace" page (`/find-workspace`, with the widget settings it reads at

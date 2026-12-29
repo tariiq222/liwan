@@ -31,7 +31,8 @@ class LiwanHrLeaveSettings(models.Model):
 
     @api.model
     def _liwan_require_config(self, *, write=True):
-        self.env['liwan.entitlement.service']._liwan_require_leave(write=write)
+        service = self.env['liwan.entitlement.service']
+        (service.require if write else service.require_read)('hr.enabled')
         if not self.env['liwan.access.service']._liwan_has_capability(self.env.user, 'hr.leave.config', company=self.env.company):
             raise AccessError(self.env._('Leave configuration permission is required.'))
 

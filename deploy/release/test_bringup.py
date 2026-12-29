@@ -23,6 +23,8 @@ from deploy.release.release import Paths
 HERE = Path(bringup.__file__).resolve().parent
 REAL_STACK_COMPOSE = (HERE.parent / 'stack' / 'compose.yml').read_text(encoding='utf-8')
 SECRET = 'SECRET-TOKEN-VALUE-0123456789'
+BACKUP_DESTINATION_TEXT = ('LIWAN_BACKUP_S3_ENDPOINT=https://example-namespace.compat.objectstorage.me-riyadh-1.oraclecloud.com\n'
+                           'LIWAN_BACKUP_S3_REGION=me-riyadh-1\nLIWAN_BACKUP_S3_BUCKET=example-recovery-bucket\n')
 COMMIT = 'a' * 40
 TAG_COMMIT = 'c' * 40
 SRV = '/srv/liwan-staging'
@@ -37,7 +39,7 @@ CONFIG_TEXT = (f'LIWAN_RELEASE_PROJECT=liwan-shared-staging\nLIWAN_SHARED_ENV_FI
                f'LIWAN_RELEASE_DISK_PATH=/var/lib/docker\nPGPASSFILE=/etc/liwan-release/pgpass\n'
                f'LIWAN_RELEASE_PROOF_KEY_FILE={PROOF_KEY}\nLIWAN_RELEASE_PROOF_DIR={PROOF_DIR}\n'
                'LIWAN_ALERT_SMTP_HOST=smtp.example.test\nLIWAN_ALERT_SMTP_FROM=alerts@example.test\n'
-               'LIWAN_ALERT_SMTP_TO=ops@example.test\n')
+               'LIWAN_ALERT_SMTP_TO=ops@example.test\n' + BACKUP_DESTINATION_TEXT)
 USAGE_KEY = 'ab' * 32
 SECRET_RING = 'k1:' + 'A' * 43 + '='
 # A4.16 to A4.23: the operator values the served stack uses, each one as the env template declares it.
@@ -84,7 +86,7 @@ CONTROL_BACKUP_ENV_TEXT = ('LIWAN_CONTROL_BACKUP_WORK_ROOT=/var/lib/liwan-contro
                            'LIWAN_CONTROL_BACKUP_DB_NAME=control_db\n'
                            'LIWAN_CONTROL_BACKUP_STATE_DIR=/var/lib/liwan-control-backup/work.state\n'
                            'LIWAN_CONTROL_BACKUP_PG_HOST=127.0.0.1\nLIWAN_CONTROL_BACKUP_PG_PORT=5432\n'
-                           f'LIWAN_CONTROL_BACKUP_PG_USER=liwan_control_backup\nPGPASSFILE={PGPASS}\n')
+                           f'LIWAN_CONTROL_BACKUP_PG_USER=liwan_control_backup\nPGPASSFILE={PGPASS}\n' + BACKUP_DESTINATION_TEXT)
 # The fingerprints the recovery check compares: what the fake host "holds now" and what the record of the last export says.
 FINGERPRINTS = {'LIWAN_SECRET_KEYS': '0123456789abcdef', 'backup-key:k1': 'fedcba9876543210'}
 RECORD_SALT = '0f1e2d3c4b5a69788796a5b4c3d2e1f0'
@@ -445,6 +447,7 @@ def seeded_host(euid: int = 0) -> FakeHost:
                          bringup.CONTROL_BACKUP_UNIT: dict(bringup.BACKUP_LOCK_RUNTIME),
                          **{timer: shipped_timer(timer) for timer in CADENCE_GATES}}
     host.files[CONTROL_BACKUP_ENV] = regular(0o600, text=CONTROL_BACKUP_ENV_TEXT)
+    host.files[str(bringup.TENANT_BACKUP_ENV_FILE)] = regular(0o600, text=BACKUP_DESTINATION_TEXT)
     host.files[PGPASS] = regular(0o600, text=f'127.0.0.1:5432:*:liwan_control_backup:{PGPASS_PASSWORD}\n')
     host.files[RECORD] = regular(0o600, text=RECORD_TEXT)
     host.fingerprints = dict(FINGERPRINTS)
@@ -2734,6 +2737,197 @@ class ReadinessGatesTest(unittest.TestCase):
                        'label=com.docker.compose.project=liwan-shared-staging'], ps)
         self.assertIn(['docker', 'ps', '--quiet', '--filter', 'label=com.docker.compose.service=control-db'], ps)
         self.assertIn(['docker', 'inspect', '--format', '{{.State.Pid}}', 'dbid'], host.calls)
+
+
+class BackupDestinationTest(unittest.TestCase):
+    """Hosted bring-up refuses unsafe backup destinations without contacting storage or exposing its settings."""
+    ENDPOINT = 'https://example-namespace.compat.objectstorage.me-riyadh-1.oraclecloud.com'
+    BUCKET = 'example-recovery-bucket'
+    KEYS = ('LIWAN_BACKUP_S3_ENDPOINT', 'LIWAN_BACKUP_S3_REGION', 'LIWAN_BACKUP_S3_BUCKET')
+    SOURCES = ((CONFIG, 'release backup', 'LIWAN_RELEASE_BACKUP_STORE_ROOT'),
+               (str(bringup.TENANT_BACKUP_ENV_FILE), 'scheduled tenant backup', 'LIWAN_TENANT_BACKUP_STORE_ROOT'),
+               (CONTROL_BACKUP_ENV, 'scheduled control backup', 'LIWAN_CONTROL_BACKUP_STORE_ROOT'))
+
+    def host(self):
+        host = seeded_host()
+        for path, _, _ in self.SOURCES:
+            host.files.setdefault(path, regular(0o600))
+            host.files[path].text += self.destination()
+        return host
+
+    def destination(self, **changes):
+        values = dict(zip(self.KEYS, (self.ENDPOINT, 'me-riyadh-1', self.BUCKET)))
+        values.update(changes)
+        return ''.join(f'{key}={value}\n' for key, value in values.items())
+
+    def line(self, host, *args):
+        registry = [item for item in bringup.REGISTRY if item.name == 'backup-destination']
+        code, lines = run(host, *args, registry=registry)
+        self.assertEqual([], host.calls, 'the destination audit must be file-only')
+        self.assertEqual([], host.mutations)
+        self.assertEqual([], host.https)
+        text = '\n'.join(lines)
+        for value in (self.ENDPOINT, self.BUCKET, SECRET):
+            self.assertNotIn(value, text)
+        self.assertEqual(1, len(registry), 'bring-up must include the backup destination gate')
+        return code, lines[0]
+
+    def test_riyadh_configuration_passes_repeatedly_without_claiming_a_live_backup(self):
+        host = self.host()
+        for args in ((), ('--apply',), ('--apply',)):
+            code, line = self.line(host, *args)
+            self.assertEqual(0, code)
+            self.assertIn('configuration only', line)
+
+    def test_each_capture_role_requires_all_destination_settings(self):
+        for path, role, _ in self.SOURCES:
+            for key in self.KEYS:
+                with self.subTest(role=role, key=key):
+                    host = self.host()
+                    host.files[path].text += f'{key}=\n'
+                    code, line = self.line(host)
+                    self.assertEqual(1, code)
+                    self.assertIn(role, line)
+                    self.assertIn(key, line)
+
+    def test_wrong_endpoint_region_cannot_be_hidden_by_the_correct_signing_region(self):
+        host = self.host()
+        host.files[CONFIG].text += 'LIWAN_BACKUP_S3_ENDPOINT=https://example-namespace.compat.objectstorage.me-jeddah-1.oraclecloud.com\n'
+        code, line = self.line(host)
+        self.assertEqual(1, code)
+        self.assertIn('release backup', line)
+        self.assertIn('LIWAN_BACKUP_S3_ENDPOINT', line)
+        self.assertNotIn('me-jeddah-1.oraclecloud.com', line)
+
+    def test_the_signing_region_must_also_be_riyadh(self):
+        host = self.host()
+        host.files[CONTROL_BACKUP_ENV].text += 'LIWAN_BACKUP_S3_REGION=me-jeddah-1\n'
+        code, line = self.line(host)
+        self.assertEqual(1, code)
+        self.assertIn('scheduled control backup', line)
+        self.assertIn('LIWAN_BACKUP_S3_REGION', line)
+
+    def test_noncanonical_or_disguised_endpoints_are_refused(self):
+        hostname = self.ENDPOINT.removeprefix('https://')
+        endpoints = ('http://' + hostname, self.ENDPOINT + '.evil.test', 'https://nested.' + hostname,
+                     'https://user:' + SECRET + '@' + hostname, self.ENDPOINT + ':443', self.ENDPOINT + '/bucket',
+                     self.ENDPOINT + '/..', self.ENDPOINT + '/%2f', self.ENDPOINT + '?', self.ENDPOINT + '?key=' + SECRET,
+                     self.ENDPOINT + '#', self.ENDPOINT + '#fragment', 'https://' + hostname + '.',
+                     'https://evil.test/' + hostname, 'https://' + hostname + '\\@evil.test', 'https://[bad',
+                     'https://example-namespace%2ecompat.objectstorage.me-riyadh-1.oraclecloud.com')
+        for endpoint in endpoints:
+            with self.subTest(endpoint=endpoint):
+                host = self.host()
+                host.files[CONFIG].text += f'LIWAN_BACKUP_S3_ENDPOINT={endpoint}\n'
+                code, line = self.line(host)
+                self.assertEqual(1, code)
+                self.assertIn('LIWAN_BACKUP_S3_ENDPOINT', line)
+                self.assertNotIn(endpoint, line)
+
+    def test_a_root_slash_is_a_safe_endpoint(self):
+        host = self.host()
+        host.files[CONFIG].text += f'LIWAN_BACKUP_S3_ENDPOINT={self.ENDPOINT}/\n'
+        self.assertEqual(0, self.line(host)[0])
+
+    def test_invalid_bucket_values_are_not_repeated_in_diagnostics(self):
+        for bucket in ('https://bucket.example/' + SECRET, '../' + SECRET, 'bucket with spaces', '.', '..', 'x' * 257):
+            with self.subTest(bucket=bucket):
+                host = self.host()
+                host.files[CONFIG].text += f'LIWAN_BACKUP_S3_BUCKET={bucket}\n'
+                code, line = self.line(host)
+                self.assertEqual(1, code)
+                self.assertIn('LIWAN_BACKUP_S3_BUCKET', line)
+                if len(bucket) > 2:
+                    self.assertNotIn(bucket, line)
+
+    def test_missing_or_nonprivate_schedule_files_are_refused_before_reading(self):
+        path, role, _ = self.SOURCES[1]
+        for info in (None, regular(0o644, text=SECRET), regular(0o600, uid=99, text=SECRET),
+                     symlink_entry('/private/' + SECRET), directory()):
+            with self.subTest(info=info):
+                host = self.host()
+                if info is None:
+                    del host.files[path]
+                else:
+                    host.files[path] = info
+                code, line = self.line(host)
+                self.assertEqual(1, code)
+                self.assertIn(role, line)
+
+    def test_file_read_errors_do_not_escape_the_role_diagnostic(self):
+        for source, role, _ in self.SOURCES:
+            with self.subTest(role=role):
+                host = self.host()
+                read = host.read_env
+
+                def fail(path):
+                    if str(path) == source:
+                        raise OSError(SECRET)
+                    return read(path)
+
+                host.read_env = fail
+                code, line = self.line(host)
+                self.assertEqual(1, code)
+                self.assertIn(role, line)
+
+    def test_absent_destination_settings_are_not_treated_as_an_optional_hosted_role(self):
+        host = self.host()
+        for path, _, _ in self.SOURCES:
+            host.files[path].text += self.destination(**dict.fromkeys(self.KEYS, ''))
+        code, line = self.line(host)
+        self.assertEqual(1, code)
+        for _, role, _ in self.SOURCES:
+            self.assertIn(role, line)
+
+    def test_offline_store_overrides_skip_unused_s3_settings_for_each_capture_role(self):
+        host = self.host()
+        for path, _, key in self.SOURCES:
+            host.files[path].text += f'{key}=/scratch/offline-store\n' + self.destination(**dict.fromkeys(self.KEYS, ''))
+        code, line = self.line(host)
+        self.assertEqual(0, code)
+        self.assertIn('local drill store', line)
+        self.assertIn('residency not checked', line)
+        self.assertIn('no upload or restore verified', line)
+        self.assertNotIn('/scratch/offline-store', line)
+        for _, role, _ in self.SOURCES:
+            self.assertIn(role, line)
+
+    def test_malformed_store_roots_do_not_bypass_the_hosted_destination_audit(self):
+        for root in ('relative/store', 's3://bucket/store', '//remote/store', '/scratch/../store', '/scratch/\x00store'):
+            with self.subTest(root=root):
+                host = self.host()
+                host.files[CONFIG].text += f'LIWAN_RELEASE_BACKUP_STORE_ROOT={root}\n'
+                code, line = self.line(host)
+                self.assertEqual(1, code)
+                self.assertIn('LIWAN_RELEASE_BACKUP_STORE_ROOT', line)
+                self.assertNotIn(root, line)
+
+    def test_a_local_override_covers_only_its_own_role(self):
+        host = self.host()
+        host.files[CONFIG].text += 'LIWAN_RELEASE_BACKUP_STORE_ROOT=/scratch/offline-store\n'
+        host.files[CONTROL_BACKUP_ENV].text += 'LIWAN_BACKUP_S3_BUCKET=\n'
+        code, line = self.line(host)
+        self.assertEqual(1, code)
+        self.assertIn('scheduled control backup', line)
+
+    def test_network_purge_destination_uses_the_effect_file_override_order(self):
+        host = self.host()
+        host.files[str(bringup.EFFECT_ENV_FILE)] = regular(0o600, text=self.destination())
+        host.files[str(bringup.EFFECT_NETWORK_ENV_FILE)] = regular(0o600, text='LIWAN_BACKUP_S3_REGION=me-jeddah-1\n')
+        code, line = self.line(host)
+        self.assertEqual(1, code)
+        self.assertIn('off-site purge', line)
+        host.files[str(bringup.EFFECT_NETWORK_ENV_FILE)].text = 'LIWAN_BACKUP_S3_REGION=me-riyadh-1\n'
+        self.assertEqual(0, self.line(host)[0])
+
+    def test_an_unconfigured_or_offline_network_purge_is_not_a_new_requirement(self):
+        host = self.host()
+        host.files[str(bringup.EFFECT_ENV_FILE)] = regular(0o600, text='OTHER_SETTING=example\n')
+        self.assertEqual(0, self.line(host)[0])
+        host.files[str(bringup.EFFECT_NETWORK_ENV_FILE)] = regular(
+            0o600, text='LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT=/scratch/purge-store\n' + self.destination(
+                LIWAN_BACKUP_S3_REGION='me-jeddah-1'))
+        self.assertEqual(0, self.line(host)[0])
 
 
 class TenantBackupStorageTest(unittest.TestCase):

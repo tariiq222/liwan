@@ -51,18 +51,6 @@ export function buildTaskCreatePayload(input: {
   return body
 }
 
-/** Encode plain textarea text as safe HTML while retaining user line breaks. */
-export function plainTextToTaskHtml(value: string): string {
-  const escaped = value.replace(/[&<>"']/g, character => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;',
-  })[character] ?? character)
-  return escaped.replace(/\r\n|\r|\n/g, '<br>')
-}
-
 export type TaskCreatePreset = { state?: TaskState; stage?: { kind: 'personal' | 'project'; id: number } }
 
 // The board's column '+' opens the create route with `preset_state` / `preset_stage` (not `state`, which the

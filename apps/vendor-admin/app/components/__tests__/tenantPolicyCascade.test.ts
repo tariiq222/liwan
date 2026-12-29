@@ -18,10 +18,10 @@ const CATALOG: CatalogVersion[] = [{
       id: 'people',
       name: 'People',
       modules: ['liwan_hr'],
-      features: ['boolean:hr.enabled', 'boolean:hr.expenses', 'boolean:hr.custody'],
+      features: ['boolean:fieldwork.enabled', 'boolean:fieldwork.maps', 'boolean:fieldwork.routes'],
       feature_modules: {
-        'hr.expenses': { parent: 'hr.enabled' },
-        'hr.custody': { parent: 'hr.enabled', requires: ['hr.expenses'] },
+        'fieldwork.maps': { parent: 'fieldwork.enabled' },
+        'fieldwork.routes': { parent: 'fieldwork.enabled', requires: ['fieldwork.maps'] },
       },
     }],
   },
@@ -87,15 +87,15 @@ function mountPanel(observedPolicy: Record<string, boolean | number | null>) {
 }
 
 describe('TenantOperationsPanel feature dependency wiring', () => {
-  it('cascades parent and required modules on when hr.custody is ticked and sends them in the entitlement payload', async () => {
-    const panel = mountPanel({ 'users.limit': 10, 'hr.enabled': false, 'hr.expenses': false, 'hr.custody': false })
+  it('cascades parent and required modules on when fieldwork.routes is ticked and sends them in the entitlement payload', async () => {
+    const panel = mountPanel({ 'users.limit': 10, 'fieldwork.enabled': false, 'fieldwork.maps': false, 'fieldwork.routes': false })
 
-    await panel.tick('hr.custody', true)
-    expect(await panel.checked('hr.enabled')).toBe(true)
-    expect(await panel.checked('hr.expenses')).toBe(true)
-    expect(await panel.checked('hr.custody')).toBe(true)
+    await panel.tick('fieldwork.routes', true)
+    expect(await panel.checked('fieldwork.enabled')).toBe(true)
+    expect(await panel.checked('fieldwork.maps')).toBe(true)
+    expect(await panel.checked('fieldwork.routes')).toBe(true)
 
-    panel.state.reason.value = 'Enable custody for tenant'
+    panel.state.reason.value = 'Enable routes for tenant'
     await panel.state.enqueueOperation()
 
     expect(panel.state.actionError.value).toBeNull()
@@ -107,25 +107,25 @@ describe('TenantOperationsPanel feature dependency wiring', () => {
       body: expect.objectContaining({
         type: 'tenant.entitle',
         expected_revision: 4,
-        reason: 'Enable custody for tenant',
+        reason: 'Enable routes for tenant',
         features: expect.objectContaining({
-          'hr.enabled': true,
-          'hr.expenses': true,
-          'hr.custody': true,
+          'fieldwork.enabled': true,
+          'fieldwork.maps': true,
+          'fieldwork.routes': true,
         }),
       }),
     })
   })
 
-  it('clears hr.custody when hr.expenses is cleared and sends both off in the entitlement payload', async () => {
-    const panel = mountPanel({ 'users.limit': 10, 'hr.enabled': true, 'hr.expenses': true, 'hr.custody': true })
+  it('clears fieldwork.routes when fieldwork.maps is cleared and sends both off in the entitlement payload', async () => {
+    const panel = mountPanel({ 'users.limit': 10, 'fieldwork.enabled': true, 'fieldwork.maps': true, 'fieldwork.routes': true })
 
-    await panel.tick('hr.expenses', false)
-    expect(await panel.checked('hr.enabled')).toBe(true)
-    expect(await panel.checked('hr.expenses')).toBe(false)
-    expect(await panel.checked('hr.custody')).toBe(false)
+    await panel.tick('fieldwork.maps', false)
+    expect(await panel.checked('fieldwork.enabled')).toBe(true)
+    expect(await panel.checked('fieldwork.maps')).toBe(false)
+    expect(await panel.checked('fieldwork.routes')).toBe(false)
 
-    panel.state.reason.value = 'Disable expenses for tenant'
+    panel.state.reason.value = 'Disable maps for tenant'
     await panel.state.enqueueOperation()
 
     expect(panel.state.actionError.value).toBeNull()
@@ -136,9 +136,9 @@ describe('TenantOperationsPanel feature dependency wiring', () => {
       body: expect.objectContaining({
         type: 'tenant.entitle',
         features: expect.objectContaining({
-          'hr.enabled': true,
-          'hr.expenses': false,
-          'hr.custody': false,
+          'fieldwork.enabled': true,
+          'fieldwork.maps': false,
+          'fieldwork.routes': false,
         }),
       }),
     })

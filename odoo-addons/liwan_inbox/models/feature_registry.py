@@ -7,13 +7,8 @@ class LiwanInboxFeatureRegistry(models.AbstractModel):
 
     @api.model
     def _liwan_feature_definitions(self):
-        return super()._liwan_feature_definitions() + (
-            {
-                'key': 'inbox.enabled',
-                'type': 'boolean',
-                'owner': 'liwan_inbox',
-                'module': 'liwan_inbox',
-            },
+        # Literal entries: tools/catalog_check.py reads the definitions from source.
+        modules = (
             {
                 'key': 'inbox.whatsapp',
                 'type': 'boolean',
@@ -24,13 +19,22 @@ class LiwanInboxFeatureRegistry(models.AbstractModel):
                 'label_en': 'WhatsApp',
             },
             {
-                'key': 'inbox.templates',
+                'key': 'inbox.tiktok',
                 'type': 'boolean',
                 'owner': 'liwan_inbox',
                 'module': 'liwan_inbox',
                 'parent': 'inbox.enabled',
-                'label_ar': 'قوالب الرسائل',
-                'label_en': 'Message templates',
+                'label_ar': 'تيك توك',
+                'label_en': 'TikTok',
+            },
+            {
+                'key': 'inbox.team',
+                'type': 'boolean',
+                'owner': 'liwan_inbox',
+                'module': 'liwan_inbox',
+                'parent': 'inbox.enabled',
+                'label_ar': 'الفريق والتوزيع',
+                'label_en': 'Team and distribution',
             },
             {
                 'key': 'inbox.automation',
@@ -69,6 +73,56 @@ class LiwanInboxFeatureRegistry(models.AbstractModel):
                 'label_en': 'Campaigns',
             },
             {
+                'key': 'inbox.catalog',
+                'type': 'boolean',
+                'owner': 'liwan_inbox',
+                'module': 'liwan_inbox',
+                'parent': 'inbox.enabled',
+                'label_ar': 'الكتالوج',
+                'label_en': 'Catalog',
+            },
+        )
+        return super()._liwan_feature_definitions() + (
+            {
+                'key': 'inbox.enabled',
+                'type': 'boolean',
+                'owner': 'liwan_inbox',
+                'module': 'liwan_inbox',
+                'presets': (
+                    {
+                        'id': 'reply',
+                        'label_ar': 'رد بسيط',
+                        'label_en': 'Simple reply',
+                        'features': (
+                            'inbox.whatsapp',
+                        ),
+                    },
+                    {
+                        'id': 'service',
+                        'label_ar': 'خدمة العملاء',
+                        'label_en': 'Customer service',
+                        'features': (
+                            'inbox.whatsapp', 'inbox.team', 'inbox.automation', 'inbox.reports',
+                        ),
+                    },
+                    {
+                        'id': 'selling',
+                        'label_ar': 'بيع بالمحادثة',
+                        'label_en': 'Selling by chat',
+                        'features': (
+                            'inbox.whatsapp', 'inbox.tiktok', 'inbox.automation', 'inbox.campaigns', 'inbox.catalog',
+                        ),
+                    },
+                    {
+                        'id': 'full',
+                        'label_ar': 'كامل',
+                        'label_en': 'Full',
+                        'features': tuple(module['key'] for module in modules),
+                    },
+                ),
+            },
+            *modules,
+            {
                 'key': 'inbox.channels',
                 'type': 'limit',
                 'owner': 'liwan_inbox',
@@ -79,15 +133,6 @@ class LiwanInboxFeatureRegistry(models.AbstractModel):
                 'type': 'limit',
                 'owner': 'liwan_inbox',
                 'module': 'liwan_inbox',
-            },
-            {
-                'key': 'inbox.catalog',
-                'type': 'boolean',
-                'owner': 'liwan_inbox',
-                'module': 'liwan_inbox',
-                'parent': 'inbox.enabled',
-                'label_ar': 'الكتالوج',
-                'label_en': 'Catalog',
             },
             {
                 'key': 'inbox.campaign_recipients',

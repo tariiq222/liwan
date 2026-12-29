@@ -62,7 +62,7 @@ const SUB_LISTS: Record<HrSection, AppContextLink[]> = {
     page('reports', 'hr.reports.title', 'i-lucide-chart-pie', '/hr/reports', 'hr.employees.manage', 'people'),
   ],
   time: [
-    page('leave', 'nav.leave', 'i-lucide-calendar-days', '/hr/leave', 'hr.leave.read', 'time', 'hr.leave'),
+    page('leave', 'nav.leave', 'i-lucide-calendar-days', '/hr/leave', 'hr.leave.read', 'time'),
     page('shifts', 'nav.shifts', 'i-lucide-calendar-clock', '/hr/shifts', 'hr.shifts.read', 'time'),
   ],
   pay: [
@@ -70,7 +70,7 @@ const SUB_LISTS: Record<HrSection, AppContextLink[]> = {
   ],
   expenses: [
     page('expenses', 'hrExpenses.title', 'i-lucide-receipt', '/hr/expenses', 'hr.expenses.submit', 'expenses', 'hr.expenses', EXPENSE_READERS),
-    page('custody', 'hrExpenses.custody.title', 'i-lucide-hand-coins', '/hr/custody', 'hr.custody.manage', 'expenses', 'hr.custody', ['hr.expenses.submit']),
+    page('custody', 'hrExpenses.custody.title', 'i-lucide-hand-coins', '/hr/custody', 'hr.custody.manage', 'expenses', 'hr.expenses', ['hr.expenses.submit']),
   ],
 }
 
@@ -93,7 +93,7 @@ const manifest: AppManifest = {
     { to: '/hr/insurance', labelKey: 'nav.insurance', icon: 'i-lucide-heart-pulse', shortcut: '', capability: 'hr.insurance.read' },
     { to: '/hr/payroll', labelKey: 'nav.payroll', icon: 'i-lucide-banknote', shortcut: '', capability: 'hr.payroll.read' },
     { to: '/hr/expenses', labelKey: 'hrExpenses.title', icon: 'i-lucide-receipt', shortcut: '', capability: 'hr.expenses.submit', anyCapabilities: EXPENSE_READERS },
-    { to: '/hr/custody', labelKey: 'hrExpenses.custody.title', icon: 'i-lucide-hand-coins', shortcut: '', capability: 'hr.custody.manage', anyCapabilities: ['hr.expenses.submit'], feature: 'hr.custody' },
+    { to: '/hr/custody', labelKey: 'hrExpenses.custody.title', icon: 'i-lucide-hand-coins', shortcut: '', capability: 'hr.custody.manage', anyCapabilities: ['hr.expenses.submit'], feature: 'hr.expenses' },
     { to: '/hr/reports', labelKey: 'hr.reports.title', icon: 'i-lucide-chart-pie', shortcut: 'r', capability: 'hr.employees.manage' },
   ],
   // The application's settings are one page under Settings > Applications; payroll is its first card.
@@ -102,7 +102,7 @@ const manifest: AppManifest = {
     domain: 'hr', tint: 'coral',
     parts: [
       { id: 'work-week', labelKey: 'hr.workWeek.title', icon: 'i-lucide-calendar-days', capability: 'hr.employees.manage' },
-      { id: 'leave', labelKey: 'hr.leaveSettings.title', icon: 'i-lucide-calendar-x', capability: 'hr.leave.config', feature: 'hr.leave' },
+      { id: 'leave', labelKey: 'hr.leaveSettings.title', icon: 'i-lucide-calendar-x', capability: 'hr.leave.config' },
       { id: 'payroll', labelKey: 'hrPayroll.settings.title', icon: 'i-lucide-settings-2', capability: 'hr.payroll.read' },
       { id: 'audit', labelKey: 'hrPayroll.audit.title', icon: 'i-lucide-history', capability: 'hr.payroll.audit.read', to: '/settings/apps/hr/audit' },
       { id: 'shifts', labelKey: 'hr.shiftSettings.title', icon: 'i-lucide-calendar-clock', capability: 'hr.shifts.manage' },
@@ -113,7 +113,7 @@ const manifest: AppManifest = {
     ],
     // The page's three calm tabs (leave & shifts, payroll & benefits, and HR settings including the payroll audit entry).
     groups: [
-      { id: 'leave', labelKey: 'settings.domains.hr.tabs.leave', parts: ['work-week', 'leave', 'shifts'] },
+      { id: 'leave', labelKey: 'hr.workWeek.timeTab', parts: ['work-week', 'leave', 'shifts'] },
       { id: 'payroll', labelKey: 'settings.domains.hr.tabs.payroll', parts: ['payroll', 'insurance', 'expenses'] },
       { id: 'settings', labelKey: 'settings.domains.hr.tabs.settings', parts: ['warnings', 'branch-access', 'audit'] },
     ],
@@ -154,7 +154,6 @@ const manifest: AppManifest = {
     { id: 'hr.new-payroll-run', labelKey: 'hrPayroll.runs.new', icon: 'i-lucide-banknote', to: '/hr/payroll/new', capability: 'hr.payroll.manage' },
   ],
   subFeatures: {
-    'hr.leave.': 'hr.leave',
     'hr.recruitment.': 'hr.recruitment',
     'hr.shifts.': 'hr.shifts',
     'hr.onboarding.': 'hr.onboarding',
@@ -164,14 +163,14 @@ const manifest: AppManifest = {
     'hr.insurance.': 'hr.insurance',
     'hr.payroll.': 'hr.payroll',
     'hr.expenses.': 'hr.expenses',
-    'hr.custody.': 'hr.custody',
+    'hr.custody.': 'hr.expenses',
   },
   routeCapabilities: [
     { pattern: /^\/hr\/documents\/(?:employee|department)-[1-9]\d*$/, capability: 'documents.items.read', capabilityFeature: 'hr.enabled' },
-    { pattern: /^\/settings\/apps\/hr\/leave-approval\/edit$/, capability: "hr.leave.config", feature: 'hr.leave' },
+    { pattern: /^\/settings\/apps\/hr\/leave-approval\/edit$/, capability: "hr.leave.config" },
     { pattern: /^\/account\/profile$/, capability: 'hr.employees.read' },
-    { pattern: /^\/account\/leave\/new$/, capability: 'hr.leave.request', requiredCapabilities: ['hr.employees.read'], feature: 'hr.leave' },
-    { pattern: /^\/account\/leave(?:\/[^/]+)?$/, capability: 'hr.leave.read', requiredCapabilities: ['hr.employees.read'], feature: 'hr.leave' },
+    { pattern: /^\/account\/leave\/new$/, capability: 'hr.leave.request', requiredCapabilities: ['hr.employees.read'] },
+    { pattern: /^\/account\/leave(?:\/[^/]+)?$/, capability: 'hr.leave.read', requiredCapabilities: ['hr.employees.read'] },
     { pattern: /^\/account\/pay(?:\/[^/]+)?$/, capability: 'hr.employees.read', feature: 'hr.payroll' },
     { pattern: /^\/account\/assets$/, capability: 'hr.employees.read', feature: 'hr.assets' },
     { pattern: /^\/account\/schedule$/, capability: 'hr.employees.read', feature: 'hr.shifts' },
@@ -195,11 +194,11 @@ const manifest: AppManifest = {
     { pattern: /^\/hr\/warnings(?:\/|$)/, capability: 'hr.warnings.read' },
     { pattern: /^\/hr\/insurance\/(?:enrollments|plans)\/new$/, capability: 'hr.insurance.manage' },
     { pattern: /^\/hr\/insurance(?:\/|$)/, capability: 'hr.insurance.read' },
-    { pattern: /^\/hr\/leave\/allocations(?:\/|$)/, capability: 'hr.leave.manage', feature: 'hr.leave' },
+    { pattern: /^\/hr\/leave\/allocations(?:\/|$)/, capability: 'hr.leave.manage' },
     // The list is an administration page for approvers and managers. A time-off approver without hr.leave.approve decides inline on the
     // record, and the server scopes what each reader may open, so the record stays reachable with hr.leave.read alone.
-    { pattern: /^\/hr\/leave\/?$/, capability: 'hr.leave.read', anyCapabilities: ['hr.leave.approve', 'hr.leave.manage'], feature: 'hr.leave' },
-    { pattern: /^\/hr\/leave\//, capability: 'hr.leave.read', feature: 'hr.leave' },
+    { pattern: /^\/hr\/leave\/?$/, capability: 'hr.leave.read', anyCapabilities: ['hr.leave.approve', 'hr.leave.manage'] },
+    { pattern: /^\/hr\/leave\//, capability: 'hr.leave.read' },
     // The page renders its own managers-only message (SharedForbiddenState) instead of the generic 403 page.
     { pattern: /^\/hr\/reports$/, capability: 'hr.employees.read' },
     { pattern: /^\/hr\/employees\/[^/]+\/departure$/, capability: 'hr.employees.manage' },
@@ -208,8 +207,8 @@ const manifest: AppManifest = {
     { pattern: /^\/hr\/payroll(?:\/|$)/, capability: 'hr.payroll.read', feature: 'hr.payroll' },
     { pattern: /^\/hr\/expenses\/new$/, capability: 'hr.expenses.submit', feature: 'hr.expenses' },
     { pattern: /^\/hr\/expenses(?:\/|$)/, capability: 'hr.expenses.submit', anyCapabilities: EXPENSE_READERS, match: 'any', feature: 'hr.expenses' },
-    { pattern: /^\/hr\/custody\/new$/, capability: 'hr.custody.manage', feature: 'hr.custody' },
-    { pattern: /^\/hr\/custody(?:\/|$)/, capability: 'hr.custody.manage', anyCapabilities: ['hr.expenses.submit'], match: 'any', feature: 'hr.custody' },
+    { pattern: /^\/hr\/custody\/new$/, capability: 'hr.custody.manage', feature: 'hr.expenses' },
+    { pattern: /^\/hr\/custody(?:\/|$)/, capability: 'hr.custody.manage', anyCapabilities: ['hr.expenses.submit'], match: 'any', feature: 'hr.expenses' },
     { pattern: /^\/hr\/employees\/(new|[^/]+\/edit)$/, capability: 'hr.employees.manage' },
     { pattern: /^\/hr\/departments\/(new|[^/]+\/edit)$/, capability: 'hr.departments.manage' },
     { pattern: /^\/hr\/employees\/[^/]+\/access$/, capability: 'access.users.grant' },

@@ -6,10 +6,12 @@ Stock names the company of the document alone, which for a branch is not the tax
 overrides below and when to remove them are entry 10 of ``docs/odoo-update-assessment.md``, section 9.
 """
 import re
+from decimal import ROUND_HALF_UP, Decimal
 
 from lxml import etree
 
 from odoo import api, fields, models
+from odoo.tools import float_round
 
 from odoo.addons.liwan_finance.serializers.zatca import zatca_document
 
@@ -21,6 +23,8 @@ MAX_QR_VALUE_BYTES = 255
 # type and the certificate template are not here: a cut one would be wrong, so stock still refuses them.
 CSR_TEXT_KEYS = ('org_unit_name', 'org_name', 'common_name', 'state_name', 'locality_name', 'location', 'industry')
 MAX_CSR_VALUE_BYTES = 64
+# Bound report precision by the native UBL unit-price precision (BR-KSA-EN16931-11).
+PRINT_AMOUNT_MAX_DIGITS = 10
 COMMERCIAL_REGISTRATION_SCHEME = 'CRN'
 # What continues a word: the letters and digits, and the Arabic vowel marks, which a word class leaves out.
 WORD_CHARACTER = r'[\w\u064b-\u0652\u0670]'
@@ -85,6 +89,110 @@ class ResCompany(models.Model):
 
 class AccountMove(models.Model):
     _inherit = 'account.move'
+
+    def _liwan_sa_invoice_print_values(self):
+        """Read-only, report-local prices before VAT and configured zero-rate reasons.
+
+        The native base-line engine also supplies UBL. Recompute undiscounted projections instead of dividing by the
+        discount factor: an inclusive price still needs its VAT removed when the discount is 100%. A separate unit
+        projection keeps the unit price meaningful on a zero-quantity line. None of these dictionaries updates the move.
+        """
+        self.ensure_one()
+        account_tax = self.env['account.tax']
+        currency = self.currency_id
+        increment = Decimal(str(currency.rounding))
+        minimum_digits = max(2, currency.decimal_places)
+        # The posted tax journal lines own global rounding allocation, just as they do in Saudi UBL. GCC's stored
+        # price_total - price_subtotal can differ by a cent. Project only ordinary VAT rows with one shared tax base;
+        # retention and special/prepayment rows keep their stock presentation.
+        rounded_base_lines, _tax_lines = self._get_rounded_base_and_tax_lines()
+        rounded_line_totals = {}
+        for base_line in rounded_base_lines:
+            record = base_line['record']
+            details = base_line['tax_details']
+            taxes_data = details['taxes_data']
+            if not record or record.display_type != 'product' or base_line.get('special_type'):
+                continue
+            if any(item['tax'].l10n_sa_is_retention or item['tax'].amount_type != 'percent' for item in taxes_data):
+                continue
+            categories = {(item['tax'].amount, item['tax'].l10n_sa_exemption_reason_code) for item in taxes_data}
+            if len(categories) > 1 or any(
+                currency.compare_amounts(item['base_amount_currency'], details['total_excluded_currency'])
+                for item in taxes_data
+            ):
+                continue
+            vat_amount = sum(item['tax_amount_currency'] for item in taxes_data)
+            rounded_line_totals[record.id] = {
+                'vat_amount': vat_amount,
+                'amount_included': details['total_excluded_currency'] + vat_amount,
+            }
+        quantity_digits = self.env['decimal.precision'].precision_get('Product Unit')
+        percentage_digits = self.env['decimal.precision'].precision_get('Discount')
+
+        def printed_decimal(value, digits):
+            # Match ir.qweb.field.float: float_round followed by fixed-decimal formatting.
+            return Decimal(f'{float_round(value, precision_digits=digits):.{digits}f}')
+
+        def money(value):
+            return (value / increment).quantize(Decimal('1'), rounding=ROUND_HALF_UP) * increment
+
+        reason_field = account_tax._fields['l10n_sa_exemption_reason_code']
+        reasons_ar = dict(reason_field._description_selection(self.with_context(lang='ar_001').env))
+        reasons_en = dict(reason_field._description_selection(self.with_context(lang='en_US').env))
+        values = {}
+        for line in self.invoice_line_ids.filtered(lambda item: item.display_type == 'product'):
+            discounted = self._prepare_product_base_line_for_taxes_computation(line)
+            gross = {**discounted, 'discount': 0.0}
+            unit = {**gross, 'quantity': 1.0}
+            # Report-local projections remain unrounded even when native company rounding is per-line.
+            for projection in (discounted, gross, unit):
+                account_tax._add_tax_details_in_base_line(projection, self.company_id, rounding_method='round_globally')
+            price_unit = unit['tax_details']['raw_total_excluded_currency']
+            gross_amount = gross['tax_details']['raw_total_excluded_currency']
+            discount_amount = account_tax._get_discount_amount_without_tax(discounted, self.company_id, gross_amount)
+            if not line.discount:
+                discount_amount = 0.0
+            quantity = printed_decimal(line.quantity, quantity_digits)
+            factor = 1 - printed_decimal(line.discount, percentage_digits) / 100
+            target_net = money(Decimal(str(line.price_subtotal)))
+            target_gross = money(Decimal(str(gross_amount)))
+            target_discount = money(Decimal(str(discount_amount)))
+            units = {digits: printed_decimal(price_unit, digits) for digits in range(minimum_digits, PRINT_AMOUNT_MAX_DIGITS + 1)}
+            discounts = {digits: printed_decimal(discount_amount, digits) for digits in units}
+            unit_price_digits = discount_amount_digits = PRINT_AMOUNT_MAX_DIGITS
+            # Minimize combined precision without inventing balancing amounts. Use the exact printed decimals so
+            # half-cent boundaries, monetary subtraction and the percentage all describe the same native subtotal.
+            for unit_digits, discount_digits in sorted(
+                ((u, d) for u in units for d in discounts), key=lambda pair: (sum(pair), pair[0]),
+            ):
+                extension = units[unit_digits] * quantity
+                shown_discount = discounts[discount_digits]
+                if discount_amount > 0 and quantity > 0 and shown_discount == 0:
+                    continue
+                if (
+                    money(extension) == target_gross
+                    and money(shown_discount) == target_discount
+                    and money(extension * factor) == target_net
+                    and money(extension - shown_discount) == target_net
+                ):
+                    unit_price_digits, discount_amount_digits = unit_digits, discount_digits
+                    break
+            reasons = []
+            for tax in line.tax_ids.flatten_taxes_hierarchy():
+                code = tax.l10n_sa_exemption_reason_code
+                if tax.amount == 0 and code and code not in {reason[0] for reason in reasons}:
+                    reasons.append((code, reasons_ar[code], reasons_en[code]))
+            values[line.id] = {
+                'price_unit_excluded': price_unit,
+                'unit_price_digits': unit_price_digits,
+                'discount_amount_excluded': discount_amount,
+                'discount_amount_digits': discount_amount_digits,
+                'tax_reasons': reasons,
+                **rounded_line_totals.get(line.id, {
+                    'vat_amount': line.l10n_gcc_invoice_tax_amount, 'amount_included': line.price_total,
+                }),
+            }
+        return values
 
     @api.depends('edi_document_ids.state', 'edi_document_ids.attachment_id')
     def _compute_qr_code_str(self):

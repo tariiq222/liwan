@@ -91,6 +91,11 @@ function aliasedFeature(capability: string): string | undefined {
 // Any unknown dotted prefix is gated by `<prefix>.enabled`, so a new foundation-like prefix must be added here.
 const FEATURELESS_PREFIXES: ReadonlySet<string> = new Set(['access', 'settings', 'liwan', 'subscription', 'billing', 'branches', 'tenant', 'documents', 'operations', 'mail'])
 
+/** What a new connection of the application behind `feature` needs one of; empty for an application that names nothing. */
+export function connectFeatures(feature: string): readonly string[] {
+  return activeManifests().find(manifest => manifest.feature === feature)?.connectFeatures ?? []
+}
+
 export function featureGateActive(identity: TenantIdentity): boolean {
   return Boolean(identity && (identity.modules || identity.entitlements || identity.platform))
 }

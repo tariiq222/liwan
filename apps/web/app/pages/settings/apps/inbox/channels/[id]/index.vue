@@ -7,7 +7,7 @@ import InboxTwilioWebhook from '@/components/inbox/InboxTwilioWebhook.vue'
 import InboxMetaLinkFields from '@/components/inbox/InboxMetaLinkFields.vue'
 import InboxChannelTabs from '@/components/inbox/InboxChannelTabs.vue'
 import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
-import { useInboxFlowsEnabled, useInboxTemplatesEnabled } from '@/composables/inbox/inboxFeatures'
+import { useInboxChannelKindWritable, useInboxFlowsEnabled, useInboxTeamEnabled, useInboxTeamWritable, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 import { channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
 import { CHANNEL_STATE_TONE } from '@/composables/inbox/inboxPresentation'
 import { channelCanManageMeta, connectionOptionLabel, connectionPagePath, selectableAccounts } from '@/composables/inbox/inboxChannelConnection'
@@ -36,6 +36,8 @@ const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock
 // Support may name a channel's first department, but neither change one it has nor delete that channel.
 const departmentLocked = computed(() => supportLocked.value && !!channel.value?.department)
 const departments = useInboxDepartments()
+const teamReadable = useInboxTeamEnabled()
+const teamWritable = useInboxTeamWritable()
 const { mutate: patch, isPending: patching } = usePatchInboxChannel(() => id.value ?? 0)
 const { mutate: test, isPending: testing } = useTestInboxChannel(() => id.value ?? 0)
 const { mutate: sync, isPending: syncing } = useSyncInboxTemplates(() => id.value ?? 0)
@@ -43,15 +45,20 @@ const { mutate: remove, isPending: removing } = useDeleteInboxChannel()
 const readable = computed(() => canView('inbox.channels.manage'))
 const manage = computed(() => can('inbox.channels.manage'))
 const catalogOn = useInboxCatalogEnabled()
-const templatesOn = useInboxTemplatesEnabled()
+const whatsappOn = useInboxWhatsAppEnabled()
 const flowsOn = useInboxFlowsEnabled()
+// A kind whose module is off takes no connection test, so it is neither tested nor enabled; disabling stays.
+const kindWritable = useInboxChannelKindWritable(() => channel.value?.kind)
 const manageTemplates = computed(() => can('inbox.templates.manage'))
 const isTikTok = computed(() => channel.value?.kind === 'tiktok')
 const isTwilio = computed(() => channel.value?.connection.provider === 'twilio')
 const canManageMeta = computed(() => !!channel.value && channelCanManageMeta(channel.value))
-const accountsQuery = useInboxChannelAccounts('whatsapp', computed(() => manage.value && isTwilio.value))
+// Linking a Meta account needs the WhatsApp module; a linked one may still be unlinked, which calls nobody.
+const accountsQuery = useInboxChannelAccounts('whatsapp', computed(() => manage.value && isTwilio.value && kindWritable.value))
+const showMetaLink = computed(() => isTwilio.value && (kindWritable.value || !!channel.value?.meta_connection))
 const metaAccounts = computed(() => {
-  const accounts = selectableAccounts(accountsQuery.data.value?.items ?? [], 'meta')
+  // Where only unlinking is allowed, the linked account is the one choice: the switched-off query still holds what it read.
+  const accounts = kindWritable.value ? selectableAccounts(accountsQuery.data.value?.items ?? [], 'meta') : []
   const existing = channel.value?.meta_connection
   if (existing && !accounts.some(item => item.id === existing.id)) return [...accounts, existing]
   return accounts
@@ -82,15 +89,27 @@ watch([() => channel.value?.id, savedMetaConnection, savedMetaPhone], () => {
   metaPhone.value = savedMetaPhone.value
 }, { immediate: true })
 watch([metaConnection, metaPhone], () => { metaError.value = undefined })
+// The fields clear the number on a change of account; where only unlinking is allowed, going back restores it.
+watch(metaConnection, (value) => {
+  if (!kindWritable.value && value === savedMetaConnection.value) metaPhone.value = savedMetaPhone.value
+})
 const departmentItems = computed(() => [
   { value: NONE, label: t('inbox.settings.channels.noDepartment') },
   ...(departments.data.value?.items ?? []).map(item => ({ value: String(item.id), label: item.name })),
+  // The stored department stays named when the list is not available.
+  ...(channel.value?.department && !(departments.data.value?.items ?? []).some(item => item.id === channel.value!.department!.id)
+    ? [{ value: String(channel.value.department.id), label: channel.value.department.name }]
+    : []),
 ])
-const metaDirty = computed(() => isTwilio.value && (metaConnection.value !== savedMetaConnection.value || metaPhone.value.trim() !== savedMetaPhone.value))
+const metaDirty = computed(() => {
+  if (!isTwilio.value) return false
+  if (!kindWritable.value) return metaConnection.value === NONE && savedMetaConnection.value !== NONE
+  return metaConnection.value !== savedMetaConnection.value || metaPhone.value.trim() !== savedMetaPhone.value
+})
 const detailsDirty = computed(() => !!channel.value && (metaDirty.value || name.value.trim() !== channel.value.name || department.value !== String(channel.value.department?.id ?? NONE)))
 const details = computed(() => InboxChannelPatchSchema.safeParse({
   name: name.value.trim(),
-  ...(departmentLocked.value ? {} : { department_id: department.value === NONE ? null : Number(department.value) }),
+  ...(!teamWritable.value || departmentLocked.value ? {} : { department_id: department.value === NONE ? null : Number(department.value) }),
   ...(metaDirty.value ? {
     meta_connection_id: metaConnection.value === NONE ? null : Number(metaConnection.value),
     meta_phone_number_id: metaConnection.value === NONE ? null : metaPhone.value.trim(),
@@ -163,11 +182,11 @@ function confirmDelete() {
     @retry="hydrated && query.refetch()"
   >
     <template v-if="channel && readable" #actions>
-      <UButton v-if="manage" color="neutral" variant="outline" icon="i-lucide-plug-zap" :loading="testing" :disabled="busy" :label="t('inbox.settings.channels.test')" data-testid="inbox-channel-test" @click="runTest" />
-      <UButton v-if="!isTikTok && templatesOn" color="neutral" variant="outline" icon="i-lucide-file-text" :to="`/inbox/templates/channels/${channel?.id}`" :disabled="busy" :label="t('inbox.templates.title')" data-testid="inbox-channel-templates" />
+      <UButton v-if="manage && kindWritable" color="neutral" variant="outline" icon="i-lucide-plug-zap" :loading="testing" :disabled="busy" :label="t('inbox.settings.channels.test')" data-testid="inbox-channel-test" @click="runTest" />
+      <UButton v-if="!isTikTok && whatsappOn" color="neutral" variant="outline" icon="i-lucide-file-text" :to="`/inbox/templates/channels/${channel?.id}`" :disabled="busy" :label="t('inbox.templates.title')" data-testid="inbox-channel-templates" />
       <UButton v-if="canManageMeta && flowsOn" color="neutral" variant="outline" icon="i-lucide-clipboard-list" :to="`/inbox/flows/channels/${channel?.id}`" :disabled="busy" :label="t('inbox.flows.title')" data-testid="inbox-channel-flows" />
       <UButton v-if="!isTikTok && canView('inbox.automation.manage')" color="neutral" variant="outline" icon="i-lucide-bot-message-square" :to="`/settings/apps/inbox/auto-messages/${channel?.id}`" :disabled="busy" :label="t('inbox.automation.messages.title')" data-testid="inbox-channel-automation" />
-      <UButton v-if="!isTikTok && manageTemplates" color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="syncing" :disabled="busy" :label="t('inbox.settings.channels.syncTemplates')" data-testid="inbox-channel-sync" @click="runSync" />
+      <UButton v-if="!isTikTok && whatsappOn && manageTemplates" color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="syncing" :disabled="busy" :label="t('inbox.settings.channels.syncTemplates')" data-testid="inbox-channel-sync" @click="runSync" />
     </template>
 
     <template v-if="channel">
@@ -206,14 +225,14 @@ function confirmDelete() {
             <UFormField :label="t('inbox.settings.name')" required>
               <UInput v-model="name" class="w-full" maxlength="128" :disabled="busy" data-testid="inbox-channel-edit-name" />
             </UFormField>
-            <UFormField :label="t('inbox.settings.channels.department')" :description="departmentLocked ? supportReason : t('inbox.settings.channels.departmentHint')">
-              <USelect v-model="department" :items="departmentItems" class="w-full" :disabled="busy || departmentLocked" data-testid="inbox-channel-edit-department" />
+            <UFormField v-if="teamReadable || channel.department" :label="t('inbox.settings.channels.department')" :description="departmentLocked ? supportReason : t('inbox.settings.channels.departmentHint')">
+              <USelect v-model="department" :items="departmentItems" class="w-full" :disabled="busy || departmentLocked || !teamWritable" data-testid="inbox-channel-edit-department" />
             </UFormField>
-            <template v-if="isTwilio">
+            <template v-if="showMetaLink">
               <SharedLoadingSkeleton v-if="accountsQuery.isLoading.value" />
               <SharedPageState v-else-if="accountsQuery.error.value" :error="accountsQuery.error.value" @retry="accountsQuery.refetch()" />
               <InboxMetaLinkFields v-else v-model:connection="metaConnection" v-model:phone="metaPhone" :accounts="metaAccounts"
-                :disabled="busy" :can-open-integrations="canOpenConnection"
+                :disabled="busy" :can-open-integrations="canOpenConnection" :unlink-only="!kindWritable"
                 :connection-error="metaError?.field === 'meta_connection_id' ? metaError.message : undefined" :phone-error="metaPhoneError" />
             </template>
             <div class="flex justify-end">
@@ -230,7 +249,7 @@ function confirmDelete() {
 
       <SharedRecordSection v-if="manage" variant="panel" :title="t('inbox.settings.channels.dangerTitle')">
         <div class="flex flex-col gap-3">
-          <div class="flex flex-wrap items-center justify-between gap-3">
+          <div v-if="channel.state !== 'disabled' || kindWritable" class="flex flex-wrap items-center justify-between gap-3">
             <p class="min-w-0 flex-1 text-sm text-muted">{{ channel.state === 'disabled' ? t('inbox.settings.channels.enableHint') : t('inbox.settings.channels.disableHint') }}</p>
             <UButton type="button" color="neutral" variant="outline" :disabled="busy" :label="channel.state === 'disabled' ? t('inbox.settings.channels.enable') : t('inbox.settings.channels.disable')" data-testid="inbox-channel-toggle" @click="toggleEnabled" />
           </div>

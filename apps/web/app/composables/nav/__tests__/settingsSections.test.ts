@@ -154,9 +154,8 @@ describe('settings pages', () => {
 
     expect(canReachPath({ capabilities: [] }, '/settings/messaging')).toBe(false)
     expect(canReachPath({ capabilities: ['pmo.tasks.read'] }, '/settings/messaging')).toBe(false)
-    // settings.company.read and inbox.settings.manage alone never open /settings/messaging.
+    // settings.company.read alone never opens /settings/messaging.
     expect(canReachPath({ capabilities: ['settings.company.read'] }, '/settings/messaging')).toBe(false)
-    expect(canReachPath({ capabilities: ['inbox.settings.manage'] }, '/settings/messaging')).toBe(false)
     for (const cap of [
       'mail.templates.manage',
       'integrations.read',
@@ -166,6 +165,7 @@ describe('settings pages', () => {
       'subscriptions.settings.manage',
       'appointments.bookings.manage',
       'inbox.automation.manage',
+      'inbox.settings.manage',
     ]) {
       expect(canReachPath({ capabilities: [cap] }, '/settings/messaging'), cap).toBe(true)
     }
@@ -265,12 +265,12 @@ describe('settings pages', () => {
   it('builds one page per application from the registered manifests', () => {
     const apps = () => appSettingsPages().map(candidate => candidate.to)
     expect(apps()).toEqual(['/settings/apps/projects', '/settings/apps/meetings', '/settings/apps/chat', '/settings/apps/hr', '/settings/apps/finance', '/settings/apps/ai', '/settings/apps/operations/processes', '/settings/apps/appointments', '/settings/apps/crm', '/settings/apps/sales', '/settings/apps/customers', '/settings/apps/products', '/settings/apps/inbox', '/settings/apps/helpdesk', '/settings/apps/telephony', '/settings/apps/inventory', '/settings/apps/purchase', '/settings/apps/subscriptions', '/settings/apps/healthcare', '/settings/apps/payments'])
-    expect(page('payments').parts.map(p => [p.id, p.capability])).toEqual([['providers', 'payments.providers.manage'], ['orders', 'payments.settings.manage']])
+    expect(page('payments').parts.map(p => [p.id, p.capability])).toEqual([['providers', 'payments.providers.manage'], ['buy-links', 'payments.links.manage'], ['orders', 'payments.settings.manage']])
     expect(page('meetings').parts.map(p => [p.id, p.capability])).toEqual([['schedule', 'meetings.settings.manage']])
     expect(page('chat').parts.map(p => [p.id, p.capability])).toEqual([['messages', 'chat.settings.manage']])
     expect(page('hr').parts.map(p => [p.id, p.capability])).toEqual([['work-week', 'hr.employees.manage'], ['leave', 'hr.leave.config'], ['payroll', 'hr.payroll.read'], ['audit', 'hr.payroll.audit.read'], ['shifts', 'hr.shifts.manage'], ['warnings', 'hr.warnings.manage'], ['insurance', 'hr.insurance.manage'], ['expenses', 'hr.expenses.config'], ['branch-access', 'hr.employees.manage']])
     expect(page('hr').groups).toEqual([
-      { id: 'leave', labelKey: 'settings.domains.hr.tabs.leave', parts: ['work-week', 'leave', 'shifts'] },
+      { id: 'leave', labelKey: 'hr.workWeek.timeTab', parts: ['work-week', 'leave', 'shifts'] },
       { id: 'payroll', labelKey: 'settings.domains.hr.tabs.payroll', parts: ['payroll', 'insurance', 'expenses'] },
       { id: 'settings', labelKey: 'settings.domains.hr.tabs.settings', parts: ['warnings', 'branch-access', 'audit'] },
     ])

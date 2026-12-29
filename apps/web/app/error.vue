@@ -35,8 +35,9 @@ const sectionDisabled = computed(() => {
 })
 const sectionCanManage = computed(() => Boolean(sectionDisabled.value && canReach(me.value, sectionDisabled.value.capability)))
 const title = computed(() => t(sectionDisabled.value ? 'errors.sectionDisabled.title' : planCode.value ? 'errors.pageUnavailableTitle' : forbidden.value ? 'errors.pageForbiddenTitle' : notFound.value ? 'errors.pageNotFoundTitle' : 'errors.pageErrorTitle'))
-const description = computed(() => t(planCode.value ? `errors.codes.${planCode.value}` : forbidden.value ? 'errors.forbidden' : notFound.value ? 'errors.pageNotFound' : 'errors.pageError'))
-const hint = computed(() => (forbidden.value && !planCode.value ? t('errors.pageForbidden') : undefined))
+const demoRestricted = computed(() => forbidden.value && (props.error.data as { code?: unknown } | undefined)?.code === 'demo_action_disabled')
+const description = computed(() => t(demoRestricted.value ? 'errors.codes.demo_action_disabled' : planCode.value ? `errors.codes.${planCode.value}` : forbidden.value ? 'errors.forbidden' : notFound.value ? 'errors.pageNotFound' : 'errors.pageError'))
+const hint = computed(() => (forbidden.value && !planCode.value && !demoRestricted.value ? t('errors.pageForbidden') : undefined))
 // Only an unexpected failure may pass on a second try; a missing or forbidden page stays the same.
 const canRetry = computed(() => !forbidden.value && !notFound.value)
 // A signed-in user keeps the rail, header and sidebar around the error; sign-in and outage errors have no identity to build them from.

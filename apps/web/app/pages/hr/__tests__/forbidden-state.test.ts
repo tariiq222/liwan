@@ -146,6 +146,11 @@ describe('HR pages gated on a capability show the forbidden state, not an empty 
     expect(html).not.toContain('data-slot="forbidden-state"')
   })
 
+  it('names the job form submit after the job, not the applicant', async () => {
+    const app = await render('recruitment/jobs/new.vue', () => true)
+    expect(app).toContain('hrRecruitment.jobs.form.submit')
+  })
+
   it('refuses the leave grant form, and only it, to a vendor support account that holds the capability', async () => {
     expect(await render('leave/allocations/new.vue', () => true, false)).toContain('data-slot="forbidden-state"')
     expect(await render('leave/allocations/index.vue', () => true, false)).not.toContain('data-slot="forbidden-state"')

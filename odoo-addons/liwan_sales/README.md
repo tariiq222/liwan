@@ -73,8 +73,9 @@ overrides `_compute_liwan_billed_elsewhere`, and the three line figures of what 
 
 `sale.order._liwan_lines()` is the lines Sales shows, edits and prints: the order lines without the section and the line
 stock adds for a down payment (`is_downpayment`). The staff and public shapes, the lines write (it never names or removes
-such a line), the product-line check and the quotation PDF (`_get_order_lines_to_report`, for a staff document) all use it,
-and a duplicate already skips them through stock's `_get_copiable_order_lines`. `liwan.sales.visibility._liwan_acts_for` is the
+such a line) and the product-line check use it. Every order PDF, staff or online, omits the down payment section and lines
+through `_get_order_lines_to_report`, preserving stock's other report filters. The actual deposit invoice is unchanged,
+and a duplicate already skips those order lines through stock's `_get_copiable_order_lines`. `liwan.sales.visibility._liwan_acts_for` is the
 actor rule (the salesperson, or an assign holder) that every write and a bridge's own check share.
 
 ## Billing plan

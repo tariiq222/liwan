@@ -4,6 +4,7 @@ import InboxFlowBuilder from '@/components/inbox/InboxFlowBuilder.vue'
 import InboxFlowLifecycle from '@/components/inbox/InboxFlowLifecycle.vue'
 import InboxFlowState from '@/components/inbox/InboxFlowState.vue'
 import { flowsRoute } from '@/composables/inbox/inboxFlow'
+import { useInboxWhatsAppWritable } from '@/composables/inbox/inboxFeatures'
 import { useInboxFlow } from '@/composables/inbox/useInboxFlows'
 
 // One form: its builder with the live preview (read-only once it is published, deprecated or made outside LiwanOS), the
@@ -22,7 +23,8 @@ const backTo = computed(() => flowsRoute(channelId.value ?? 0, route.query))
 const query = useInboxFlow(flowId)
 const flow = query.data
 const builder = ref<{ dirty: boolean } | null>(null)
-const readonly = computed(() => !can('inbox.flows.manage') || !flow.value?.editable)
+const whatsappWritable = useInboxWhatsAppWritable()
+const readonly = computed(() => !whatsappWritable.value || !can('inbox.flows.manage') || !flow.value?.editable)
 // A flow of another channel answers on this URL too: send it to its own page instead of editing under the wrong channel.
 const mismatch = computed(() => !!flow.value && flow.value.channel.id !== channelId.value)
 </script>

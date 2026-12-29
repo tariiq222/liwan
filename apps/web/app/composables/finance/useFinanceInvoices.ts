@@ -1,3 +1,4 @@
+import { identityKey, useFinanceCreateRequest } from './useFinanceCreateRequest'
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
 import { useMutation, useQueries, useQuery, useQueryClient, keepPreviousData } from '@tanstack/vue-query'
@@ -106,11 +107,6 @@ function withoutWarnings(answer: InvoiceWriteAnswer): FinanceInvoiceDetail {
   return detail
 }
 
-/** The company and user a write, or its retry key, belongs to. */
-function identityKey(me: ReturnType<typeof useMe>['me']['value']): string {
-  return me ? `${me.company.id}:${me.id}` : 'anonymous'
-}
-
 function useInvoiceWrite<T, Answer extends InvoiceWriteAnswer = FinanceInvoiceDetail>(request: (input: T) => Promise<Answer>, sourceId?: (input: T) => number) {
   const qc = useQueryClient()
   const { me } = useMe()
@@ -157,7 +153,8 @@ export function useFinanceInvoiceTaxPreview(
 
 export function useCreateFinanceInvoice() {
   const { $api } = useApi()
-  return useInvoiceWrite((body: FinanceInvoiceCreate) => $api('/api/v1/finance/invoices', { method: 'POST', body, schema: FinanceInvoiceDetailSchema }))
+  return useInvoiceWrite(useFinanceCreateRequest((body: FinanceInvoiceCreate, key) =>
+    $api('/api/v1/finance/invoices', { method: 'POST', body, headers: { 'Idempotency-Key': key }, schema: FinanceInvoiceDetailSchema })))
 }
 
 export function usePatchFinanceInvoice() {

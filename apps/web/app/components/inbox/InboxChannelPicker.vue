@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useInboxWhatsAppWritable } from '@/composables/inbox/inboxFeatures'
 import { channelCanManageMeta } from '@/composables/inbox/inboxChannelConnection'
 import { CHANNEL_KIND_ICON } from '@/composables/inbox/inboxChannelKind'
 import { useInboxChannels, useInboxChannelWork } from '@/composables/inbox/useInboxSettings'
@@ -11,6 +12,8 @@ const props = defineProps<{ section: 'templates' | 'flows' }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const { can, canView } = useAccess()
+// Templates and forms are WhatsApp's, so connecting from here needs that module.
+const whatsappWritable = useInboxWhatsAppWritable()
 const canAdmin = computed(() => canView('inbox.channels.manage'))
 const allowed = computed(() => canAdmin.value || canView(`inbox.${props.section}.manage`))
 const admin = useInboxChannels(computed(() => allowed.value && canAdmin.value))
@@ -32,7 +35,7 @@ watch([settled, channels], () => {
   <SharedLoadingSkeleton v-else-if="source.isLoading.value || (settled && channels.length === 1)" />
   <SharedPageState v-else-if="source.error.value" :error="source.error.value" @retry="source.refetch()" />
   <SharedEmptyState v-else-if="!channels.length" icon="i-lucide-plug-zap" bordered :title="t(props.section === 'flows' ? 'inbox.settings.channels.twilio.flowsEmpty' : 'inbox.settings.channels.pickEmpty')" :description="t(props.section === 'flows' ? 'inbox.settings.channels.twilio.flowsEmptyDescription' : 'inbox.settings.channels.pickEmptyDescription')" data-testid="inbox-channel-picker-empty">
-    <template v-if="can('inbox.channels.manage')" #action><UButton to="/settings/apps/inbox/channels/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.settings.channels.connect')" data-testid="inbox-channel-picker-connect" /></template>
+    <template v-if="whatsappWritable && can('inbox.channels.manage')" #action><UButton to="/settings/apps/inbox/channels/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.settings.channels.connect')" data-testid="inbox-channel-picker-connect" /></template>
   </SharedEmptyState>
   <SharedRecordSection v-else variant="list" :description="props.section === 'templates' ? t('inbox.settings.channels.pickTemplatesHint') : t('inbox.settings.channels.pickFlowsHint')">
     <NuxtLink

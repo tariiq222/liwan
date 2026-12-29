@@ -28,8 +28,9 @@ const { t } = useI18n()
           <p v-if="row.caption" class="ms-4 text-xs text-muted">{{ row.caption }}</p>
         </li>
       </ul>
-      <div v-else-if="props.attentionPending" class="flex flex-col gap-2" aria-busy="true" data-testid="app-start-attention-loading">
-        <USkeleton v-for="i in 2" :key="i" class="h-14 rounded-card" />
+      <div v-else-if="props.attentionPending" class="relative flex flex-col gap-2" role="status" :aria-label="t('app.loading')" aria-busy="true" data-testid="app-start-attention-loading">
+        <div class="pointer-events-none absolute inset-0 z-1 flex items-center justify-center"><SharedSaduLoader decorative /></div>
+        <USkeleton v-for="i in 2" :key="i" aria-hidden="true" class="opacity-30 h-14 rounded-card" />
       </div>
       <SharedErrorState v-else-if="props.attentionFailed" data-testid="app-start-attention-error" @retry="emit('retryAttention')" />
     </HomeSection>

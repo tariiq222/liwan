@@ -1,6 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.addons.liwan_api.controllers.common import parse_positive_int
 from odoo.addons.liwan_appointments.models.appointment_settings import INTEGER_RANGES
+from odoo.addons.liwan_appointments.serializers.appointment_slot import (
+    type_timezone_name,
+)
 from odoo.addons.liwan_appointments.serializers.payload import (
     parse_id_list,
     parse_text,
@@ -44,6 +47,7 @@ def _dump_type(booking_type, deadline_hours):
         'location': booking_type.location or None,
         'videocall_location': booking_type.videocall_location or None,
         'resource_calendar_id': booking_type.resource_calendar_id.id,
+        'timezone': type_timezone_name(booking_type),
         'combination_ids': combinations.ids,
         'active': booking_type.active,
     }

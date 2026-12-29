@@ -175,14 +175,14 @@
 			zone liwan_api {
 				match {
 					path /api/v1/*
-					not path /api/v1/auth/* /api/v1/public/account/* /api/v1/public/appointments/* /api/v1/inbox/hooks/* /api/v1/integration/*
+					not path /api/v1/auth/* /api/v1/public/account/* /api/v1/public/appointments/* /api/v1/public/queue/pairing /api/v1/public/queue/pairing/ /api/v1/inbox/hooks/* /api/v1/integration/*
 					not {
 						import session_cookie
 					}
 				}
 				match {
 					path /api/v1/public/* /api/v1/branding /api/v1/branding/ /api/v1/admin/tenant-export/*
-					not path /api/v1/public/account/* /api/v1/public/appointments/*
+					not path /api/v1/public/account/* /api/v1/public/appointments/* /api/v1/public/queue/pairing /api/v1/public/queue/pairing/
 				}
 				key {client_ip}
 				events 300
@@ -209,6 +209,18 @@
 				}
 				key {client_ip}
 				events 60
+				window 1m
+				ipv6_prefix 64
+			}
+			# A screen that asks for a queue pairing code has no secret yet, and Odoo sees no client address here: this budget keeps one
+			# client from spending the tenant's codes (30 a minute) or pushing a waiting screen out (50 wait, 10 minutes each). Exactly
+			# this path, with or without a final slash: the polling under it stays in liwan_api.
+			zone liwan_queue_pairing {
+				match {
+					path /api/v1/public/queue/pairing /api/v1/public/queue/pairing/
+				}
+				key {client_ip}
+				events 4
 				window 1m
 				ipv6_prefix 64
 			}

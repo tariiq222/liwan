@@ -106,8 +106,9 @@ function addonPrices(addon: AvailableAddonModel) {
         <span v-if="!vendorSupport" class="text-xs text-muted">{{ t('setup.apps.addonsSubtitle') }}</span>
       </div>
 
-      <div v-if="commercialLoading && !availableAddons.length" class="grid gap-3 sm:grid-cols-2" aria-busy="true" data-testid="setup-apps-addons-loading">
-        <USkeleton v-for="i in 2" :key="i" class="h-24 rounded-card" />
+      <div v-if="commercialLoading && !availableAddons.length" class="relative grid gap-3 sm:grid-cols-2" role="status" :aria-label="t('app.loading')" aria-busy="true" data-testid="setup-apps-addons-loading">
+        <div class="pointer-events-none absolute inset-0 z-1 flex items-center justify-center"><SharedSaduLoader decorative /></div>
+        <USkeleton v-for="i in 2" :key="i" aria-hidden="true" class="opacity-30 h-24 rounded-card" />
       </div>
 
       <SharedErrorState

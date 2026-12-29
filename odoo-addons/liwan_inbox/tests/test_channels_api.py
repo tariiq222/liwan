@@ -79,7 +79,7 @@ class TestChannelsApi(LiwanInboxCase):
         self.assertEqual(channel._liwan_credentials().access_token, ACCESS_TOKEN)
         self.assertEqual(channel._liwan_credentials().business_account_id, BUSINESS_ACCOUNT_ID)
 
-    def test_the_inbox_feature_alone_offers_tiktok_and_creates_its_channel(self):
+    def test_tiktok_is_offered_and_creates_its_channel_with_whatsapp_off(self):
         set_probe_feature(self, key=WHATSAPP_FEATURE, enabled=False)
         uses = {use['key'] for use in self.env['liwan.integration.registry']._liwan_open_uses()}
         self.assertLessEqual({'inbox.tiktok'}, uses)

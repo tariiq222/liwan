@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { InboxPresetKeySchema, type InboxPresetKey } from '@liwan/contracts'
+import { useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
 import { useApplyInboxPreset } from '@/composables/inbox/useInboxSettings'
 
 // A sector preset sets several options at once: departments, tags, canned replies, the welcome menu, rules, the away message,
@@ -10,6 +11,9 @@ const hydrated = useHydrated()
 const toast = useToast()
 const { can } = useAccess()
 const { mutate: apply, isPending } = useApplyInboxPreset()
+// A preset adds departments only while the team module is writable, so they are spoken of only then.
+const teamWritable = useInboxTeamWritable()
+const hint = computed(() => [t('inbox.settings.presets.hint'), ...(teamWritable.value ? [t('inbox.settings.presets.hintDepartments')] : [])].join(' '))
 const PRESETS = InboxPresetKeySchema.options
 const asking = ref<InboxPresetKey | null>(null)
 const detailed = ref<InboxPresetKey | null>(null)
@@ -28,12 +32,14 @@ function applyAsked() {
 </script>
 
 <template>
-  <SharedRecordSection id="presets" variant="panel" class="liwan-settings-anchor" :title="t('inbox.settings.presets.title')" :description="t('inbox.settings.presets.hint')">
+  <SharedRecordSection id="presets" variant="panel" class="liwan-settings-anchor" :title="t('inbox.settings.presets.title')" :description="hint">
     <ul class="liwan-card-grid gap-3">
       <SharedSubCard v-for="key in PRESETS" :key="key" as="li" class="flex flex-col gap-2" :data-testid="`inbox-preset-${key}`">
         <span class="flex size-9 items-center justify-center rounded-tile bg-primary/10 text-primary"><UIcon :name="ICONS[key]" class="size-5" aria-hidden="true" /></span>
         <h3 class="text-sm font-semibold text-highlighted">{{ t(`inbox.settings.presets.${key}.name`) }}</h3>
-        <p class="flex-1 text-sm text-muted">{{ t(`inbox.settings.presets.${key}.description`) }}</p>
+        <p class="flex-1 text-sm text-muted">
+          <template v-if="teamWritable">{{ t(`inbox.settings.presets.${key}.departments`) }} </template>{{ t(`inbox.settings.presets.${key}.description`) }}
+        </p>
         <div class="flex flex-wrap gap-2">
           <UButton v-if="can('inbox.settings.manage')" type="button" color="neutral" variant="outline" :disabled="!hydrated || isPending" :label="t('inbox.settings.presets.apply')" @click="asking = key" />
           <UButton

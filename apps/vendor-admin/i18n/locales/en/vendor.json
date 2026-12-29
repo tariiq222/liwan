@@ -336,7 +336,8 @@
         "telephony": "Telephony",
         "inventory": "Inventory",
         "subscriptions": "Subscriptions",
-        "healthcare": "Healthcare"
+        "healthcare": "Healthcare",
+        "queue": "Queue"
       },
       "tabs": "Liwan applications sections",
       "applications": "Applications",
@@ -1439,11 +1440,9 @@
         "helpdesk_portal": "Customer support portal",
         "helpdesk_reports": "Support reports",
         "hr_assets": "Employee assets",
-        "hr_custody": "Custody",
         "hr_enabled": "HR",
-        "hr_expenses": "Expense claims",
+        "hr_expenses": "Expenses and custody",
         "hr_insurance": "Medical insurance",
-        "hr_leave": "Leave",
         "hr_offboarding": "Employee offboarding",
         "hr_onboarding": "Employee onboarding",
         "hr_payroll": "Payroll",
@@ -1459,19 +1458,25 @@
         "inbox_flows": "Conversation flows",
         "inbox_messages_out": "Outgoing messages",
         "inbox_reports": "Message reports",
-        "inbox_templates": "Message templates",
+        "inbox_team": "Team and distribution",
+        "inbox_tiktok": "TikTok channel",
         "inbox_whatsapp": "WhatsApp channel",
         "inventory_enabled": "Inventory",
         "subscriptions_enabled": "Subscriptions",
         "healthcare_enabled": "Healthcare",
         "integrations_enabled": "Saudi integrations",
         "meetings_enabled": "Meetings",
+        "payments_buy_links": "Product purchase links",
         "payments_enabled": "Own payment gateway connection",
         "pmo_baselines": "Project baselines",
         "pmo_change_control": "Project change control",
         "pmo_enabled": "Projects and tasks",
         "pmo_evm": "Earned value management",
         "projects_max_projects": "Maximum projects",
+        "queue_display": "Display",
+        "queue_enabled": "Queue",
+        "queue_kiosk": "Kiosk",
+        "queue_mobile": "Mobile ticket",
         "sales_enabled": "Sales",
         "storage_limit_mb": "Counted attachment storage (MB)",
         "tasks_enabled": "Tasks",
@@ -2636,6 +2641,36 @@
           "cancelled": "Cancelled"
         }
       }
+    },
+    "demos": {
+      "title": "Demo platform",
+      "hint": "Temporary isolated workspaces. Staff operations only; no visitor details or entry links are shown.",
+      "warning": "End an abusive demo",
+      "warningDetail": "This requests irreversible closure. Entry links are cancelled now; the existing worker then closes the host and removes its database and files. Cleanup may wait for an in-progress operation. The visitor cooldown stays in place.",
+      "capacity": "Occupied slots: {used} / {limit}",
+      "empty": "No demos on this page",
+      "expires": "Expires",
+      "stop": "End demo",
+      "stopNamed": "End demo {slug}",
+      "confirmTitle": "End {slug}",
+      "reason": "Reason for ending the demo",
+      "confirmSlug": "Type {slug} to confirm",
+      "actionFailed": "The request could not be confirmed. Keep the reason and try again; refresh to check the server state.",
+      "stopRequested": "Closure requested. Cleanup is pending; refresh to follow its state.",
+      "alreadyEnded": "This demo has already ended. Refresh to follow cleanup.",
+      "states": {
+        "provisioning": "Preparing",
+        "active": "Active",
+        "dropping": "Ending",
+        "dropped": "Ended",
+        "failed": "Failed"
+      },
+      "cleanup": {
+        "pending": "Cleanup is pending",
+        "retrying": "Cleanup was interrupted or failed; the worker will retry. Check operational alerts if this persists.",
+        "complete": "Database and file cleanup completed"
+      },
+      "refresh": "Refresh status"
     }
   }
 }

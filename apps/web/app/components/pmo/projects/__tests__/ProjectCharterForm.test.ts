@@ -53,7 +53,7 @@ describe('charter conflict resolution', () => {
   it('omits an untouched native date from the patch instead of rewriting it', () => {
     const original = project()
     const draft = draftFromProject(original)
-    expect(charterPatchBody(draft, 'v4', nativeDateSnapshot(original))).not.toHaveProperty('date_start')
+    expect(charterPatchBody(draft, 'v4', nativeDateSnapshot(original), draftFromProject(original).description)).not.toHaveProperty('date_start')
   })
 })
 
@@ -68,8 +68,8 @@ describe('charter field surface', () => {
     draft.budgetState = 'estimate'
     draft.amountInput = '500'
     const dates = nativeDateSnapshot(project())
-    expect(charterPatchBody(draft, 'v4', dates, false).charter).not.toHaveProperty('budget_state')
-    expect(charterPatchBody(draft, 'v4', dates, false).charter).not.toHaveProperty('amount')
-    expect(charterPatchBody(draft, 'v4', dates).charter).toMatchObject({ budget_state: 'estimate', amount: 500 })
+    expect(charterPatchBody(draft, 'v4', dates, '', false).charter).not.toHaveProperty('budget_state')
+    expect(charterPatchBody(draft, 'v4', dates, '', false).charter).not.toHaveProperty('amount')
+    expect(charterPatchBody(draft, 'v4', dates, '').charter).toMatchObject({ budget_state: 'estimate', amount: 500 })
   })
 })

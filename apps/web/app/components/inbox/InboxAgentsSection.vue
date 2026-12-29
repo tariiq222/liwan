@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { refDebounced } from '@vueuse/core'
 import InboxAgentShiftsForm from '@/components/inbox/InboxAgentShiftsForm.vue'
+import { useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
 import { INBOX_AGENT_STATUS_TONE, inboxAgentStatus } from '@/composables/inbox/inboxAgents'
 import { useInboxAgents, useSetInboxAgentAvailability } from '@/composables/inbox/useInbox'
 import { useInboxSettings } from '@/composables/inbox/useInboxSettings'
@@ -8,7 +9,8 @@ import { useInboxSettings } from '@/composables/inbox/useInboxSettings'
 // The inbox agents with their availability. Automatic distribution skips an agent who is unavailable, or outside
 // their shift when shifts are on. A holder of the assign capability switches anyone; an agent switches only themselves.
 // The weekly shift of each agent is edited here, by a holder of the settings capability, and only when the company turned
-// shifts on. A holder of the assign capability alone sees the list and the switches, not the settings.
+// shifts on. A holder of the assign capability alone sees the list and the switches, not the settings. While the team
+// module is not writable nobody switches anyone and no shift applies, so only the list is drawn.
 const SEARCH_DEBOUNCE_MS = 300
 const { t } = useI18n()
 const hydrated = useHydrated()
@@ -23,14 +25,15 @@ const searching = computed(() => term.value.trim().length > 0)
 const canManage = computed(() => can('inbox.settings.manage'))
 const settings = useInboxSettings(canManage)
 const { mutate: setAvailability, isPending } = useSetInboxAgentAvailability()
-const shiftsOn = computed(() => canManage.value && settings.data.value?.agent_shifts_enabled === true)
+const teamWritable = useInboxTeamWritable()
+const shiftsOn = computed(() => teamWritable.value && canManage.value && settings.data.value?.agent_shifts_enabled === true)
 const openShifts = ref<number | null>(null)
 // Opening another agent's shift or closing the open one drops its form; with an unsaved draft the section asks first.
 const shiftsDirty = ref(false)
 const pendingShifts = ref<{ target: number | null } | null>(null)
 const items = computed(() => data.value?.items ?? [])
 const canAssign = computed(() => can('inbox.conversations.assign'))
-const canToggle = (id: number) => canAssign.value || (can('inbox.conversations.reply') && id === me.value?.id)
+const canToggle = (id: number) => teamWritable.value && (canAssign.value || (can('inbox.conversations.reply') && id === me.value?.id))
 
 function requestShifts(target: number | null) {
   if (target === openShifts.value) target = null

@@ -89,6 +89,7 @@ access_liwan_inbox_hours_range_automation,liwan.inbox.hours.range.automation,mod
 access_liwan_inbox_hours_range_settings,liwan.inbox.hours.range.settings,model_liwan_inbox_hours_range,group_cap_inbox_settings_manage,1,1,1,1
 access_liwan_inbox_hours_range_reader,liwan.inbox.hours.range.reader,model_liwan_inbox_hours_range,group_cap_inbox_conversations_read,1,0,0,0
 access_liwan_inbox_hours_holiday_automation,liwan.inbox.hours.holiday.automation,model_liwan_inbox_hours_holiday,group_cap_inbox_automation_manage,1,1,1,1
+access_liwan_inbox_hours_holiday_settings,liwan.inbox.hours.holiday.settings,model_liwan_inbox_hours_holiday,group_cap_inbox_settings_manage,1,1,1,1
 access_liwan_inbox_report_day_reports,liwan.inbox.report.day.reports,model_liwan_inbox_report_day,group_cap_inbox_reports_read,1,0,0,0
 access_liwan_inbox_cost_day_reports,liwan.inbox.cost.day.reports,model_liwan_inbox_cost_day,group_cap_inbox_reports_read,1,0,0,0
 access_liwan_inbox_template_day_reports,liwan.inbox.template.day.reports,model_liwan_inbox_template_day,group_cap_inbox_reports_read,1,0,0,0
@@ -162,3 +163,6 @@ access_liwan_inbox_agent_assigner,liwan.inbox.agent.assigner,model_liwan_inbox_a
 access_liwan_inbox_agent_settings,liwan.inbox.agent.settings,model_liwan_inbox_agent,group_cap_inbox_settings_manage,1,1,1,0
 access_liwan_inbox_agent_automation,liwan.inbox.agent.automation,model_liwan_inbox_agent,group_cap_inbox_automation_manage,1,0,0,0
 access_liwan_inbox_message_assigner,liwan.inbox.message.assigner,model_liwan_inbox_message,group_cap_inbox_conversations_assign,1,0,1,0
+access_liwan_inbox_board_node_automation,liwan.inbox.board.node.automation,model_liwan_inbox_board_node,group_cap_inbox_automation_manage,1,1,1,1
+access_liwan_inbox_board_node_settings,liwan.inbox.board.node.settings,model_liwan_inbox_board_node,group_cap_inbox_settings_manage,1,1,1,1
+access_liwan_inbox_board_node_channels,liwan.inbox.board.node.channels,model_liwan_inbox_board_node,group_cap_inbox_channels_manage,1,1,1,1
