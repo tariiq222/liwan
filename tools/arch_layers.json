@@ -28,6 +28,7 @@
     "liwan_purchase": 4,
     "liwan_subscriptions": 4,
     "liwan_healthcare": 4,
+    "liwan_queue": 4,
     "liwan_meetings_pmo": 5,
     "liwan_crm_tasks": 5,
     "liwan_crm_meetings": 5,
@@ -276,6 +277,19 @@
       ],
       "pages": [
         "healthcare"
+      ]
+    },
+    "queue": {
+      "components": [
+        "queue"
+      ],
+      "pages": [
+        "queue",
+        "device",
+        "q"
+      ],
+      "composables": [
+        "composables/queue/*"
       ]
     }
   },

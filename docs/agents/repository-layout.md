@@ -223,13 +223,28 @@ Unmerged branches and local lanes are not tracked here; check live state with
   officer, application manager), the only built-in holders of those capabilities. It owns two branch-strict scopes, for
   the application (off by default) and for clinical records (on by default). Its AI agent has no tool and declares every
   capability of the application
-  sensitive, so no tool or knowledge source can be registered behind one, and its tenant export hook keeps every
-  `liwan.healthcare.*` model out of the general export except the two settings models, which are exported as settings
-  datasets. It depends on the shared services `liwan_customers` and `liwan_directory`. Its settings are
+  sensitive, so no tool or knowledge source can be registered behind one. It depends on the shared services
+  `liwan_customers` and `liwan_directory`, and `healthcare.enabled` opens the people directory. Its settings are
   `liwan.healthcare.settings`, one row per company, and `liwan.healthcare.tenant.settings`,
-  the tenant's one record of `patient_sharing`. Its routes read and change the settings (`GET/PATCH /api/v1/healthcare/settings`)
-  and the two branch-strict switches (`/api/v1/healthcare/branch-strictness`, `/api/v1/healthcare/records/branch-strictness`);
-  it has no clinical model yet, and `/healthcare` in `apps/web` is an empty page.
+  the tenant's one record of `patient_sharing`. Its administrative lists are `liwan.healthcare.specialty` (per company),
+  `liwan.healthcare.practitioner.grade` (tenant-wide) and `liwan.healthcare.practitioner` (per company); its tenant export
+  hook exports them as datasets beside the two settings models and keeps every other `liwan.healthcare.*` model out of the
+  general export. Its routes read and change the settings (`GET/PATCH /api/v1/healthcare/settings`)
+  and the two branch-strict switches (`/api/v1/healthcare/branch-strictness`, `/api/v1/healthcare/records/branch-strictness`),
+  and serve `/api/v1/healthcare/specialties`, `/api/v1/healthcare/practitioner-grades` and
+  `/api/v1/healthcare/practitioners`: any healthcare capability reads them and `healthcare.settings.manage` writes them,
+  the grades only from the root company. It has no clinical model yet (a practitioner is not patient data), and
+  `/healthcare` in `apps/web` is an empty page.
+- `odoo-addons/liwan_queue` (application, rank 4) owns walk-in queues: `queue.enabled` with the sub-features
+  `queue.kiosk`, `queue.display` and `queue.mobile`, the five `queue.*` capabilities with their groups and dependencies,
+  and the built-in roles `queue_agent` and `queue_manager`. It depends on the foundation `liwan_api` and the shared
+  service `liwan_notify`, and on no application. Its models hold the branch settings, services, service points,
+  priority categories, issuing hours, tickets, their steps and links, number counters and paired devices;
+  `liwan.queue.service` is the only writer of tickets, and the call order, board and reports are computed on read. Staff
+  routes are under `/api/v1/queue`, and device and visitor routes under `/api/v1/public/queue`, where the guest service
+  `liwan.queue.guest` holds the addon's one `sudo()`. A cron (`data/queue_cron.xml`) does the day end, the closing
+  policy and the long-wait bell. Its AI agent has one read tool over the board, it declares its tenant export datasets,
+  and `/queue` in `apps/web` is an empty page. Design: `docs/superpowers/specs/2026-12-28-liwan-queue-design.md`.
 - `odoo-addons/liwan_chat` (application, rank 4) owns member-private chat over the native `discuss.channel`:
   conversations, messages, reactions and the `/api/v1/chat` routes, `chat.enabled` and the `chat.*` capabilities.
 - `odoo-addons/liwan_telephony` (Telephony, `/api/v1/telephony`, rank 4) depends on the foundation `liwan_api`,

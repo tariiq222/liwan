@@ -185,6 +185,7 @@ DECLARED = {
         NOT_SUPPORT, 'the seller must read subscriptions, and support holds no subscriptions permission'),
     'liwan_subscriptions/models/subscription_notice.py::LiwanSubscriptionNotices._liwan_notify_customer': Declared(
         NOT_SUPPORT, CUSTOMER_ADDRESS),
+    'liwan_queue/models/queue_day.py::LiwanQueueService._liwan_warn_long_waits': Declared(AT_CALL),
     # inbox and integrations
     'liwan_inbox/models/channel_health.py::LiwanInboxChannelHealth._liwan_bell_managers': Declared(
         AT_SOURCE, guard='_liwan_managers'),

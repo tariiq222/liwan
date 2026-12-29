@@ -25,6 +25,7 @@ const NAMES: Record<string, [string, string]> = {
   inventory: ['المخزون', 'Inventory'],
   subscriptions: ['الاشتراكات', 'Subscriptions'],
   healthcare: ['الرعاية الصحية', 'Healthcare'],
+  queue: ['صفوف الانتظار', 'Queue'],
 }
 const ENFORCEMENT: Record<string, string[]> = {
   'users.limit': ['liwan_platform.res_users.users.limit'],
