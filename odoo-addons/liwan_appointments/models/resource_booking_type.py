@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import Command, api, fields, models
-from odoo.exceptions import AccessError, UserError
+from odoo.exceptions import AccessError, UserError, ValidationError
 
 from .appointment_settings import DEFAULTS
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -116,6 +116,12 @@ class ResourceBookingType(models.Model):
     @api.constrains('company_id')
     def _check_combinations_company(self):
         self.combination_rel_ids._check_type_company()
+
+    @api.constrains('company_id', 'resource_calendar_id')
+    def _check_calendar_company(self):
+        for booking_type in self:
+            if booking_type.resource_calendar_id.company_id != booking_type.company_id:
+                raise ValidationError(self.env._('The calendar must belong to the same company as the booking type.'))
 
     def _liwan_combination_commands(self, combinations):
         """The commands that make this type serve exactly ``combinations``, in that order.
