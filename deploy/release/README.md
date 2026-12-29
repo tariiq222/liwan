@@ -93,9 +93,10 @@ environments sign with their own key, so a dedicated customer environment can pi
 
 **Image sets and the upstream proof.** One release document lists every build of the commit. A build whose reference ends in
 `-vendor` is a vendor build; the two this design names are `liwan-odoo-vendor` and `liwan-web-vendor`, the vendor builds of
-Odoo and the web app, and they are not released yet ("First rollout of the image sets"). A pool runs one image set,
+Odoo and the web app, registered by the V4b follow-up below. Registration in source does not prove that a tag has published them.
+A pool runs one image set,
 `LIWAN_RELEASE_POOL_IMAGE_SETS=<pool>:<customer|vendor>[,...]`; a pool the key does not name runs `customer`, which is every
-host today. The compose stack runs `liwan-odoo:<commit>` and `liwan-web:<commit>` either way: the set only decides which
+host unless explicitly configured otherwise. The compose stack runs `liwan-odoo:<commit>` and `liwan-web:<commit>` either way: the set only decides which
 registry image `prepare` pulls and retags to those names. The `customer` set pulls every build whose reference does not end in `-vendor`; the
 `vendor` set pulls the same list with `liwan-odoo` and `liwan-web` replaced by their vendor builds, and its record
 `releases/<commit>.json` names those registry images. A document with no vendor build at all gives a vendor pool the customer
@@ -1162,14 +1163,15 @@ driver resumes the run at `committed`, writes the permit and starts the worker. 
 ## First rollout of the image sets (one time)
 
 A host applies a candidate with the release command of the release it already serves, so a candidate whose document the
-served command cannot read must not exist. This change therefore ships every mechanism (the image sets, the upstream proof,
+served command cannot read must not exist. The first release of this rollout shipped every mechanism (the image sets, the upstream proof,
 the `target` of a build, the vendor stages of the two Dockerfiles, the twin rules of `deploy/image_pins.py`) and none of the
-vendor artifacts: `deploy/production-images.json` has no vendor entry or vendor build, the release document lists no vendor
-image, and the publish workflow builds no vendor image. Every pool pulls what it pulled before.
+vendor artifacts: its `deploy/production-images.json` had no vendor entry or vendor build, its release document listed no vendor
+image, and its publish workflow built no vendor image. Every pool pulled what it pulled before. That predecessor must already be
+served before applying V4b; check the served commit on every participating host, not only the source of the candidate.
 
-1. Land this change. Its release is applied by the command each host already serves; the document is the one the old command
+1. Land the mechanism-only predecessor. Its release is applied by the command each host already serves; the document is the one the old command
    reads. After that release every host runs the new command.
-2. Before that release is applied, configure every host for the new command, whose config the old command ignores:
+2. Before that predecessor is applied, configure every host for the new command, whose config the old command ignores:
    - the Liwan host is a vendor-set pool at once: `LIWAN_RELEASE_POOL_IMAGE_SETS=<its pool id>:vendor`, its signing pair
      (`LIWAN_RELEASE_PROOF_KEY_FILE`, `LIWAN_RELEASE_PROOF_DIR`) and no upstream pair. A document with no vendor build runs the
      customer images on it, so it roots the proof chain from the first release that carries this command, before the vendor
@@ -1177,7 +1179,7 @@ image, and the publish workflow builds no vendor image. Every pool pulls what it
    - an existing Liwan host that holds `LIWAN_RELEASE_TAG_POLICY=explicit` changes the policy to `highest` in the same edit that removes its staging pair, or the old command refuses it as `invalid_config`;
    - every other host (staging and every customer pool) gets the upstream pair `LIWAN_RELEASE_UPSTREAM_PROOF_URL` and
      `LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY`, because the new command refuses a customer pool without it.
-3. A separate follow-up change (V4b) activates the artifacts, after one release has carried the new command and after the
+3. This separate follow-up (V4b) registers the artifacts, after one release has carried the new command and after the
    vendor layer exists: two entries in `deploy/production-images.json` (`odoo-vendor` and `web-vendor`) and two builds
    (`liwan-odoo-vendor` and `liwan-web-vendor`, each the twin of its customer build with `"target": "vendor"`). Create the private GHCR
    packages `liwan-odoo-vendor` and `liwan-web-vendor` by hand first: `deploy/ci/publish.sh packages` fails until they exist.
@@ -1185,12 +1187,69 @@ image, and the publish workflow builds no vendor image. Every pool pulls what it
    the publish job builds them on both legs, so their arm64 digests exist for an Arm Liwan host (see
    [arm64 vendor host](#arm64-vendor-host-owner-decision-2026-12-22)).
 
+V4b changes neither the release-document schema nor the common `upgradeModules` list. The vendor addon is deliberately absent
+from that list and from customer templates. A vendor image makes it available, but does not install or enable it. First installation
+is the explicit operator step below; subsequent releases upgrade an installed addon through the existing `-u base` path. The
+existing `liwan-vendor-admin` image and console remain in the release.
+
 Ordering across hosts is an owner decision to confirm. A customer-set pool waits for the Liwan host's proof, and staging is a
 customer-set pool, so staging waits for the Liwan host and the chain is Liwan host, then staging, then every customer pool.
 The Liwan host therefore must not require a staging proof itself: it is on the `vendor` set, sits first in the chain and takes
 no staging key pair, or the two gates would wait for each other. That also means it cannot hold
 `LIWAN_RELEASE_TAG_POLICY=explicit`, which needs a staging pair to name its tag: it must be `highest`. This is an owner decision
 to confirm.
+
+### Vendor center first installation (operator maintenance only)
+
+This is a one-time, explicitly authorized operation on the Liwan workspace after its vendor-image release is **committed**.
+It is not part of `release.py run`, provisioning, a customer catalog, or automatic resume. There is no database-name default and
+no command that discovers a customer database and installs the addon there. Keep support issuance disabled throughout.
+
+Before any install, record the operator, reason, environment, pool, served commit and exact Liwan workspace UUID, primary host,
+database and root-company id. All of the following are required; a missing, mismatched or uncertain item stops the operation:
+
+1. `release.py status --environment <environment> --pool <pool>` names the expected served commit and has no `run` or `halted`
+   record. The pool's release configuration names `vendor`, and `releases/<served commit>.json` records the two vendor registry
+   references under the local Odoo/web tags. The active Odoo container and the image the
+   one-off command will use match that served release's recorded **vendor** digest; its image label `sa.liwan.image-set` is `vendor`.
+   The web image is the matching vendor twin. A fallback customer image is a refusal even on a vendor-configured pool.
+2. Resolve the supplied workspace UUID through that served checkout's existing `deploy/shared/backup-binding.mjs <registry> <UUID>`.
+   Require a non-retired binding, and match its database, filestore and primary host against the independently recorded Liwan workspace.
+   Stop for an unknown UUID, another tenant, a demo/restore binding, or a host that also serves customer workspaces. Never choose the
+   first database, a `DB_NAME` default, or a name that merely resembles Liwan. Recheck the same binding immediately before the command.
+3. In a read-only Odoo shell on that exact database, verify `env.cr.dbname`, the singleton `liwan_platform.tenant_profile`,
+   `commercial_mode == 'saas'`, `is_demo == False`, the expected `root_company_id`, and installed `liwan_api` and
+   `liwan_subscriptions`. No module may be `to install`, `to upgrade` or `to remove`. Require the vendor addon's manifest at
+   `/opt/liwan/addons/liwan_platform_center/__manifest__.py`. A database connection failure is a refusal, never permission to create one.
+4. Agree a quiet maintenance window. Take and verify a current backup using the existing backup procedure. Keep the release job and
+   other operator operations excluded, fence and drain the shared worker under the existing maintenance procedure, and stop the
+   pool's Odoo and browser-facing application services before the schema install. There must be no request, cron or one-off writer on
+   this database. Do not delete or rewrite release journals, permits or pending module states to get past a failed check.
+
+Only after these checks, set `liwan_database` to the exact verified binding. `<served-compose-prefix>` below is the existing
+shared project's Compose invocation with its served checkout, rendered file, sizing/release/shared env files and project name;
+it is not a new local build or an arbitrary Compose project. `--pull never` uses the verified vendor image already recorded above.
+
+```sh
+<served-compose-prefix> run --rm --no-deps --pull never -T \
+  -e "LIWAN_COMMERCIAL_CONFIG=/run/liwan-runtime/classifications/${liwan_database:?verified Liwan database required}.json" \
+  --entrypoint /usr/local/bin/liwan-odoo odoo \
+  -c /etc/odoo/odoo.conf -d "$liwan_database" \
+  -i liwan_platform_center --stop-after-init --no-http --max-cron-threads=0
+```
+
+Retain the private install log and run the existing upgrade-log guard and upgrade smoke against that database before reopening.
+Verify the installed addon version matches `__manifest__.py` in the served vendor image and every account has a distinct nonempty permanent platform subject.
+Installation leaves `platform_center.enabled` closed. Explicitly enable it only in this Liwan tenant's policy, assign the approved local
+staff roles, and rematch CP grants to each verified issuer and permanent subject under the existing `actor-grant` procedure. Migration
+111 revokes old numeric-only grants; do not copy those grants or infer a subject from a user id. Feature, grants and support activation
+are separate acceptance steps, not side effects of this install.
+
+After an interrupted install, leave maintenance in place and inspect its log, module states, served digest and binding again. An
+already installed, matching version is verified rather than reinstalled; a pending or mismatched state requires operator diagnosis
+and the existing recovery procedure. Never use `button_reset_state`, drop/recreate the database, or resume a release to conceal it.
+Only reopen services and the worker through the maintenance procedure after all checks pass. Record authenticated Liwan center/API
+proof and a customer-build absence check separately; release health and its signed proof alone do not prove center readiness.
 
 ## arm64 vendor host (owner decision 2026-12-22)
 

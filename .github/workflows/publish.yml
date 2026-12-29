@@ -5,8 +5,8 @@ name: publish
 # commit is ready. Customers run linux/amd64; the Liwan host may run linux/arm64 (owner decision 2026-12-22).
 #
 # It runs for a release/19.0.X.Y.Z tag only; a push to main starts no publish run. For a tag whose commit is in main it builds
-# the nine images once per platform, in two parallel jobs, each natively on a runner of that architecture (amd64 on
-# ubuntu-24.04, arm64 on ubuntu-24.04-arm; nothing is emulated), scans them with deploy/ci/image.sh (a fixable
+# the eleven images once per platform (including the two vendor twins), in two parallel jobs, each natively on a runner
+# of that architecture (amd64 on ubuntu-24.04, arm64 on ubuntu-24.04-arm; nothing is emulated), scans them with deploy/ci/image.sh (a fixable
 # CRITICAL or HIGH finding stops the run) and pushes them under <commit> (amd64) and <commit>-arm64. Only when both jobs
 # succeeded does the release job write liwan-release:<commit>, recording both platforms for every image, and tell staging;
 # a failed leg leaves no release document and no staging call. A tag whose commit already has a valid release document

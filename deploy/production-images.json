@@ -132,6 +132,18 @@
       "evidence": "deploy/control-plane/compose.production.yml runs liwan-vendor-admin:${LIWAN_IMAGE_TAG} for vendor-console; deploy/ci/publish.sh builds and pushes it to ghcr.io/tariiq222/liwan-vendor-admin for linux/amd64 and linux/arm64 on every release tag (the arm64 image under the <commit>-arm64 tag); its digests are recorded in that commit's release document (liwan-release:<commit>)."
     },
     {
+      "service": "odoo-vendor",
+      "reference": "liwan-odoo-vendor",
+      "status": "released",
+      "evidence": "A vendor-set pool pulls this image by its host architecture's digest and retags it to liwan-odoo:${LIWAN_IMAGE_TAG}; customer pools never pull it. deploy/ci/publish.sh builds the vendor target of deploy/odoo/Dockerfile for linux/amd64 and linux/arm64, recording both digests in the same release document as the customer images."
+    },
+    {
+      "service": "web-vendor",
+      "reference": "liwan-web-vendor",
+      "status": "released",
+      "evidence": "A vendor-set pool pulls this image by its host architecture's digest and retags it to liwan-web:${LIWAN_IMAGE_TAG}; customer pools never pull it. deploy/ci/publish.sh builds the vendor target of apps/web/Dockerfile in shared tenancy mode for linux/amd64 and linux/arm64, recording both digests in the same release document as the customer images."
+    },
+    {
       "service": "control-db",
       "reference": "postgres:16",
       "digest": "sha256:e17e86066e5ef83e0952a9347f5c792b7ece00972e2aa787a6986f471b3dd3d5",
@@ -202,6 +214,27 @@
       "dockerfile": "deploy/odoo-mail/Dockerfile",
       "context": "deploy/odoo-mail",
       "local": "odoo-mail"
+    },
+    {
+      "reference": "liwan-odoo-vendor",
+      "dockerfile": "deploy/odoo/Dockerfile",
+      "context": ".",
+      "args": [
+        "ODOO_COMMIT",
+        "LIWAN_REVISION"
+      ],
+      "local": "odoo-vendor",
+      "target": "vendor"
+    },
+    {
+      "reference": "liwan-web-vendor",
+      "dockerfile": "apps/web/Dockerfile",
+      "context": ".",
+      "args": [
+        "LIWAN_TENANCY_MODE"
+      ],
+      "local": "web-vendor",
+      "target": "vendor"
     }
   ]
 }

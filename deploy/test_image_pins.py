@@ -594,7 +594,7 @@ class TestRecordedRepositoryState(unittest.TestCase):
                           'control-worker', 'db', 'guard', 'odoo', 'odoo-egress', 'odoo-mail', 'pgbouncer',
                           'proxy', 'restore-db', 'restore-odoo', 'tenant-storage', 'tenant-storage-egress', 'tiktok-relay',
                           'vendor-console', 'web', 'web-egress'])
-        self.assertEqual(len(self.manifest.entries), 22)
+        self.assertEqual(len(self.manifest.entries), 24)
 
     def test_the_control_plane_and_the_vendor_console_are_released_images(self):
         # compose.production.yml runs them as liwan-control-plane and liwan-vendor-admin, so both are published and
@@ -626,14 +626,20 @@ class TestRecordedRepositoryState(unittest.TestCase):
                 self.assertTrue((image_pins.ROOT / build.dockerfile).is_file())
                 self.assertTrue((image_pins.ROOT / build.context).is_dir())
 
-    def test_the_released_builds_name_the_customer_stage_and_no_vendor_build_is_released_yet(self):
-        # The vendor builds are added by the follow-up release that activates the vendor image set; until then the vendor
-        # stage of each Dockerfile exists (tested below) and no build or entry refers to it.
+    def test_release_build_commands_keep_customer_targets_and_publish_exact_vendor_twins(self):
         builds = {build.reference: build for build in self.manifest.builds}
         self.assertEqual({reference: builds[reference].target for reference in ('liwan-odoo', 'liwan-web')},
                          {'liwan-odoo': 'customer', 'liwan-web': 'customer'})
-        self.assertEqual([reference for reference in builds if reference.endswith('-vendor')], [])
-        self.assertEqual([entry.reference for entry in self.manifest.entries if entry.reference.endswith('-vendor')], [])
+        self.assertEqual({reference for reference in builds if reference.endswith('-vendor')},
+                         {'liwan-odoo-vendor', 'liwan-web-vendor'})
+        rendered = {line.split('\t')[1]: line.split('\t') for line in image_pins.render_builds(self.manifest).splitlines()}
+        for reference, local, dockerfile in (('liwan-odoo-vendor', 'odoo-vendor', 'deploy/odoo/Dockerfile'),
+                                             ('liwan-web-vendor', 'web-vendor', 'apps/web/Dockerfile')):
+            with self.subTest(reference=reference):
+                fields = rendered[reference]
+                self.assertEqual(fields[:5], [REGISTRY + '/' + reference, reference, local, dockerfile, '.'])
+                self.assertEqual(fields[6], 'vendor')
+                self.assertEqual(fields[5], rendered[reference.removesuffix('-vendor')][5])
 
     def test_the_published_web_build_is_the_shared_one(self):
         # Staging and production run the shared stack only; apps/web refuses to start when its compiled tenancy mode

@@ -614,6 +614,11 @@ if 'deploy.backup' in args and 'verify' in args:
         web = next(x for x in calls if x[:2] == ['docker', 'build'] and x[x.index('-t') + 1] == 'liwan-web:ci-123')
         self.assertEqual(web[web.index('--target') + 1], 'customer')  # the OTHER_IMAGES entry keeps its target apart from its arguments
         self.assertIn('LIWAN_TENANCY_MODE=shared', web)
+        builds = {x[x.index('-t') + 1]: x for x in calls if x[:2] == ['docker', 'build']}
+        for name in ('odoo-vendor', 'web-vendor'):
+            self.assertIn(f'liwan-{name}:ci-123', builds)
+            vendor = builds[f'liwan-{name}:ci-123']
+            self.assertEqual(vendor[vendor.index('--target') + 1], 'vendor')
         runs = [x for x in calls if x[:2] == ['docker', 'run']]
         install = next(x for x in runs if x[x.index('--name') + 1] == 'liwan-ci-123-image')
         check = next(x for x in runs if x[x.index('--name') + 1] == 'liwan-ci-123-check')
@@ -629,11 +634,12 @@ if 'deploy.backup' in args and 'verify' in args:
         calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
         builds = {x[x.index('-t') + 1]: x for x in calls if x[:2] == ['docker', 'build'] and x[x.index('-f') + 1] != '-'}
         contexts = {'web': '.', 'control-plane': '.', 'vendor-admin': '.', 'ai-service': 'apps/ai-service', 'proxy': '.', 'guard': '.',
-                    'ai-egress': 'deploy/ai-egress', 'odoo-mail': 'deploy/odoo-mail'}
+                    'ai-egress': 'deploy/ai-egress', 'odoo-mail': 'deploy/odoo-mail', 'odoo-vendor': '.', 'web-vendor': '.'}
         dockerfiles = {'web': 'apps/web/Dockerfile', 'control-plane': 'deploy/control-plane/Dockerfile', 'vendor-admin': 'apps/vendor-admin/Dockerfile',
                        'ai-service': 'apps/ai-service/Dockerfile', 'proxy': 'deploy/proxy/Dockerfile',
                        'guard': 'deploy/shared/Dockerfile', 'ai-egress': 'deploy/ai-egress/Dockerfile',
-                       'odoo-mail': 'deploy/odoo-mail/Dockerfile'}
+                       'odoo-mail': 'deploy/odoo-mail/Dockerfile', 'odoo-vendor': 'deploy/odoo/Dockerfile',
+                       'web-vendor': 'apps/web/Dockerfile'}
         self.assertEqual(set(builds), {'liwan-odoo:ci-123', *('liwan-%s:ci-123' % n for n in contexts)})
         for name, context in contexts.items():
             with self.subTest(image=name):
@@ -644,7 +650,7 @@ if 'deploy.backup' in args and 'verify' in args:
                 self.assertIn(['docker', 'rmi', '-f', tag], calls)
                 self.assertIn(['docker', 'image', 'inspect', '--format', '{{.Id}}', tag], calls)
                 self.assertIn('| %s | sha256:%s | not published | %s.cdx.json |' % (tag, tag, tag.split(':', maxsplit=1)[0]), process.stdout)
-                if name not in ('proxy', 'ai-egress', 'odoo-mail', 'control-plane'):  # checked without a long-running container
+                if name not in ('proxy', 'ai-egress', 'odoo-mail', 'control-plane', 'odoo-vendor', 'web-vendor'):  # vendor twins share the customer start checks
                     started = next(x for x in calls if x[:3] == ['docker', 'run', '-d']
                                    and x[x.index('--name') + 1] == 'liwan-ci-123-' + name)
                     # Containers that need config files run the image derived with them (a build, never a bind mount).
@@ -734,7 +740,7 @@ if args[:1] == ['run'] and 'tools/catalog_check.py' in joined: sys.exit(1)
         process = self.execute('image')
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
         names = ('liwan-odoo', 'liwan-control-plane', 'liwan-vendor-admin', 'liwan-web', 'liwan-proxy', 'liwan-guard', 'liwan-ai-service',
-                 'liwan-ai-egress', 'liwan-odoo-mail')
+                 'liwan-ai-egress', 'liwan-odoo-mail', 'liwan-odoo-vendor', 'liwan-web-vendor')
         self.assertEqual([x[1] for x in self.sbom_runs()], ['%s:ci-123' % name for name in names])
         for name in names:
             document = json.loads((sbom_dir / (name + '.cdx.json')).read_text())
@@ -748,7 +754,7 @@ if args[:1] == ['run'] and 'tools/catalog_check.py' in joined: sys.exit(1)
         process = self.execute('image')
         self.assertNotEqual(process.returncode, 0)
         self.assertIn('liwan-guard:ci-123 sbom failed', process.stderr)
-        self.assertEqual(len(self.trivy_runs()), 9)
+        self.assertEqual(len(self.trivy_runs()), 11)
 
     def test_image_gate_scans_every_image_with_the_pinned_scanner_and_reports_counts(self):
         self.environment['TRIVY_FAKE'] = json.dumps({'liwan-web:ci-123': {'report': self.trivy_report('HIGH', 2)}})
@@ -757,7 +763,7 @@ if args[:1] == ['run'] and 'tools/catalog_check.py' in joined: sys.exit(1)
         process = self.execute('image')
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
         runs = self.trivy_runs()
-        tags = ['liwan-%s:ci-123' % n for n in ('odoo', 'control-plane', 'vendor-admin', 'web', 'proxy', 'guard', 'ai-service', 'ai-egress', 'odoo-mail')]
+        tags = ['liwan-%s:ci-123' % n for n in ('odoo', 'control-plane', 'vendor-admin', 'web', 'proxy', 'guard', 'ai-service', 'ai-egress', 'odoo-mail', 'odoo-vendor', 'web-vendor')]
         self.assertEqual([x[1] for x in runs], tags)
         for run in runs:
             with self.subTest(image=run[1]):
@@ -799,7 +805,7 @@ if args[:1] == ['run'] and 'tools/catalog_check.py' in joined: sys.exit(1)
         self.assertNotEqual(process.returncode, 0)
         self.assertIn('liwan-web:ci-123 has 1 CRITICAL vulnerabilities with a fix available', process.stderr)
         self.assertIn('| liwan-web:ci-123 | 1 | 0 |', process.stdout)
-        self.assertEqual(len(self.trivy_runs()), 9)
+        self.assertEqual(len(self.trivy_runs()), 11)
 
     def test_image_gate_fails_on_a_high_finding_when_high_blocks(self):
         self.environment['LIWAN_IMAGE_BLOCK_HIGH'] = '1'
@@ -807,7 +813,7 @@ if args[:1] == ['run'] and 'tools/catalog_check.py' in joined: sys.exit(1)
         process = self.execute('image')
         self.assertNotEqual(process.returncode, 0)
         self.assertIn('liwan-web:ci-123 has 1 HIGH vulnerabilities with a fix available', process.stderr)
-        self.assertEqual(len(self.trivy_runs()), 9)
+        self.assertEqual(len(self.trivy_runs()), 11)
 
     def test_image_gate_fails_with_a_message_when_the_scanner_errors(self):
         self.environment['TRIVY_FAKE'] = json.dumps({'liwan-proxy:ci-123': {'exit': 1, 'report': {}}})
@@ -815,7 +821,7 @@ if args[:1] == ['run'] and 'tools/catalog_check.py' in joined: sys.exit(1)
         self.assertNotEqual(process.returncode, 0)
         self.assertIn('liwan-proxy:ci-123 scan failed: trivy exited with an error', process.stderr)
         self.assertIn('| liwan-proxy:ci-123 | scan error | scan error |', process.stdout)
-        self.assertEqual(len(self.trivy_runs()), 9)
+        self.assertEqual(len(self.trivy_runs()), 11)
 
     def test_image_gate_fails_when_the_scanner_report_is_unreadable(self):
         self.fake('docker', """
@@ -1225,10 +1231,14 @@ class TestPublishWorkflow(unittest.TestCase):
         # The control plane and the vendor console run in the production stack, so they are published too.
         self.assertIn('image: ghcr.io/tariiq222/liwan-control-plane (docker build -f deploy/control-plane/Dockerfile .', plan.stdout)
         self.assertIn('image: ghcr.io/tariiq222/liwan-vendor-admin (docker build -f apps/vendor-admin/Dockerfile .', plan.stdout)
-        # The customer images build their own Dockerfile stage (the vendor stage is not published until the vendor builds are released).
+        # Both sets use their own stage; the customer images retain the vendor-free stage.
         for reference, dockerfile, target in (('liwan-odoo', 'deploy/odoo/Dockerfile', 'customer'),
-                                              ('liwan-web', 'apps/web/Dockerfile', 'customer')):
-            line = next(line for line in plan.stdout.splitlines() if line.startswith(f'image: ghcr.io/tariiq222/{reference} '))
+                                              ('liwan-web', 'apps/web/Dockerfile', 'customer'),
+                                              ('liwan-odoo-vendor', 'deploy/odoo/Dockerfile', 'vendor'),
+                                              ('liwan-web-vendor', 'apps/web/Dockerfile', 'vendor')):
+            lines = [line for line in plan.stdout.splitlines() if line.startswith(f'image: ghcr.io/tariiq222/{reference} ')]
+            self.assertEqual(len(lines), 1, reference)
+            line = lines[0]
             self.assertIn(f'docker build -f {dockerfile} .', line)
             self.assertTrue(line.endswith(f'target: {target})'), line)
         for argv in (['nope'], ['promote']):
