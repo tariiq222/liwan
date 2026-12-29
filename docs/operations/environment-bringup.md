@@ -564,6 +564,15 @@ the company workspace into a second co-located CP. The earlier “second staging
 the existing Jeddah x86 staging host is on-demand isolated test/acceptance only. The public demo is planned alongside the website at OVH in isolated services, under separate placement gates; no new resource or deployment is authorized.
 The older plan remains historical context, not an executable instruction for the new topology.
 
+### Order of acceptance and activation
+
+The managed staging host tests the ordinary customer images first and signs what it actually served. Record acceptance
+separately. The public demo can then take that same approved release for new trials. The ARM company and customer
+production deployments each require their own authorization. Customer production retains both proof gates. Use the
+[image-set transition](../../deploy/release/README.md#first-rollout-of-the-image-sets-one-time) before registering
+private builds. A host still on a predecessor command cannot use the staging-root option in an incoming release.
+Do not repurpose a shared staging host as a company host or replace any proof with an unchecked assertion.
+
 ### E0. Blockers before an operational window
 
 | Gate | Required evidence | Stop condition |

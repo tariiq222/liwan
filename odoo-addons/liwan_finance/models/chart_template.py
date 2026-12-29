@@ -1,9 +1,20 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import models
 
+from .fiscal_position import SA_FPOS_GCC, SA_FPOS_KSA
+from odoo.addons.account.models.chart_template import template
+
 
 class AccountChartTemplate(models.AbstractModel):
     _inherit = 'account.chart.template'
+
+    @template('sa', 'account.fiscal.position')
+    def _get_sa_fiscal_position_arabic_names(self):
+        """Stock ships no Arabic for the Saudi fiscal positions; its translation loader reads these."""
+        return {
+            SA_FPOS_KSA: {'name@ar': 'المملكة العربية السعودية'},
+            SA_FPOS_GCC: {'name@ar': 'خارج المملكة العربية السعودية'},
+        }
 
     def _post_load_data(self, template_code, company, template_data):
         """Override reason: the deducted withholding taxes are loaded by the chart, so their numbering sequence is

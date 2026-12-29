@@ -69,8 +69,8 @@ Two other env files stay separate, because the services read them directly: the 
   not the environment name: with `LIWAN_RELEASE_TAG_POLICY=explicit` — production — the pair
   `LIWAN_RELEASE_REQUIRE_PROOF_URL` and `LIWAN_RELEASE_PROOF_PUBLIC_KEY` is required and the run refuses
   `invalid_config` without it, then refuses a candidate staging did not sign as `staging_proof_missing` or
-  `staging_proof_invalid`, before anything stops; with `highest` — staging — the pair stays optional and a run that
-  applies a candidate logs one line saying it verifies no proof
+  `staging_proof_invalid`, before anything stops; the explicit staging root uses `highest`, signs without waiting on another host and refuses either incoming proof pair.
+  Configure the role in the protected release file only
   ([release/README.md](../release/README.md); setup row A4.7a of
   [environment-bringup.md](../../docs/operations/environment-bringup.md)). The proof establishes that the signing
   environment served that tag, commit and release document; it does not establish that staging passed its checks, and
