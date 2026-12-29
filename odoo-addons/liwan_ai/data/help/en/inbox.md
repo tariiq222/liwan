@@ -28,7 +28,7 @@ page: /inbox
 page: /inbox
 1. Open the conversation and click the «Customer and conversation» info icon above it.
 2. Under «Conversation» pick the «Assignee», or click «Assign to me» or «Unassign».
-3. Change the «Department», «Status» and «Priority», and pick «Tags». Each change saves as soon as you choose it.
+3. Change the «Team», «Status» and «Priority», and pick «Tags». Each change saves as soon as you choose it.
 
 ## Connect a WhatsApp number (channel)
 page: /settings/apps/inbox/channels/new

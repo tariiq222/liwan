@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { INBOX_HOURS_STEP } from '@/utils/inboxBoardLinks'
+import { INBOX_AWAY_STEP, INBOX_HOURS_STEP } from '@/utils/inboxBoardLinks'
 import type { IconTint } from '@liwan/ui/app/types/shell'
 import MailDomainCard from '@/components/settings/MailDomainCard.vue'
 import MessageTemplatesListCard from '@/components/settings/MessageTemplatesListCard.vue'
@@ -91,7 +91,7 @@ const reminderRows = computed<MessagingRow[]>(() => {
       summaryKey: 'settings.domains.messaging.rows.inboxAutomation.summary',
       icon: 'i-lucide-bot',
       tint: 'teal',
-      to: '/inbox/rules?node=away',
+      to: INBOX_AWAY_STEP,
       testId: 'messaging-row-inbox-automation',
     })
   }

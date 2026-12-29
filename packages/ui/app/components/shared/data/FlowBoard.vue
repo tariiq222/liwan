@@ -577,7 +577,7 @@ onBeforeUnmount(() => observer?.disconnect())
         icon-only
         size="sm"
         class="absolute start-3 bottom-3"
-        :label="t('states.view')"
+        :label="t('app.flow.controls')"
         :items="controls"
         :inert="covered"
         @select="onControl"

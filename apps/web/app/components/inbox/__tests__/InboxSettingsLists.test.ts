@@ -229,7 +229,7 @@ describe('inbox settings page shell', () => {
     expect(source).toContain('<SharedForbiddenState v-if="!parts.length"')
     expect(source).toContain(':to="INBOX_HOURS_STEP"')
     expect(source).toContain(':to="INBOX_TEAMS_STEP"')
-    expect(source).toContain('to="/inbox/rules?node=away"')
+    expect(source).toContain(':to="INBOX_AWAY_STEP"')
     expect(source).toContain('<SharedSettingsNavList')
     expect(source).toContain('<SharedSettingsNavRow')
     expect(source).toContain(':variant="domainTabs.length ? \'pill\' : \'underline\'"')

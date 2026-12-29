@@ -3,7 +3,6 @@ import type { InboxRuleTestResult } from '@liwan/contracts'
 import type { LocationQueryRaw, RouteLocationNormalized } from 'vue-router'
 import type { FlowBoardPoint } from '@liwan/ui/app/utils/flowBoard'
 import InboxBoardNodeTitle from '@/components/inbox/board/InboxBoardNodeTitle.vue'
-import InboxBoardPanelFrame from '@/components/inbox/board/InboxBoardPanelFrame.vue'
 import InboxBoardTester from '@/components/inbox/board/InboxBoardTester.vue'
 import { boardContent, boardPanel } from '@/components/inbox/board/boardParts'
 import {
@@ -242,7 +241,6 @@ async function pickChannel(id: number) {
         <template v-if="selectedUnit && stop">
           <component
             :is="panel"
-            v-if="panel"
             :key="panelKey"
             :stop="stop"
             :channel="channel"
@@ -254,9 +252,6 @@ async function pickChannel(id: number) {
             @select="selected = $event"
             @saved="showSaved"
           />
-          <InboxBoardPanelFrame v-else :title="selectedUnit.label" readonly @close="close">
-            <p class="text-sm text-muted">{{ selectedUnit.condition }}</p>
-          </InboxBoardPanelFrame>
         </template>
       </template>
       <template v-if="tester" #bar>

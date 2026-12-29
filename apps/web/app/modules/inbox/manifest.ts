@@ -1,7 +1,7 @@
 import { CHANNEL_KIND_FEATURE } from '../../composables/inbox/inboxChannelKind'
 import type { AppManifest } from '../types'
 import { inboxAppCard } from './appCard'
-import { INBOX_HOURS_STEP, INBOX_TEAMS_STEP } from '../../utils/inboxBoardLinks'
+import { INBOX_AWAY_STEP, INBOX_HOURS_STEP, INBOX_TEAMS_STEP } from '../../utils/inboxBoardLinks'
 import { INBOX_COMPANY_HOURS_FEATURES } from './companyHours'
 import { inboxSidebar } from './sidebar'
 
@@ -43,7 +43,7 @@ const manifest: AppManifest = {
       // Both are steps of the auto-reply board. Company hours open while any module that reads them is on (the route rule of
       // the hours step); the messages belong to automation, which the board's own page does not ask for.
       { id: 'working-hours', labelKey: 'inbox.automation.hours.title', icon: 'i-lucide-clock', capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage'], to: INBOX_HOURS_STEP },
-      { id: 'auto-messages', labelKey: 'inbox.automation.messages.title', icon: 'i-lucide-bot-message-square', capability: 'inbox.automation.manage', feature: 'inbox.automation', to: '/inbox/rules?node=away' },
+      { id: 'auto-messages', labelKey: 'inbox.automation.messages.title', icon: 'i-lucide-bot-message-square', capability: 'inbox.automation.manage', feature: 'inbox.automation', to: INBOX_AWAY_STEP },
       { id: 'campaigns', labelKey: 'inbox.campaigns.settings.title', icon: 'i-lucide-megaphone', capability: 'inbox.campaigns.manage' },
       // Channel administration, or the read-only reference list of the channels a templates, forms or automation
       // manager may work on; those roles never receive channel administration.

@@ -10,6 +10,7 @@
     "discardChanges": "Discard changes",
     "finish": "Finish",
     "flow": {
+      "controls": "Zoom and arrange",
       "zoomIn": "Zoom in",
       "zoomOut": "Zoom out",
       "fit": "Fit to view",

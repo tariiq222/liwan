@@ -251,7 +251,7 @@ export function ruleWrite(draft: RuleDraft, twilio?: TwilioAutoContentOptions, k
 export interface RuleProblem {
   /** Its message key. */
   message: string
-  /** The part of the rule that has it; null for the name, or when the contract refuses the rule without saying where. */
+  /** The part of the rule that has it; null for the name and the channel, or when the contract refuses the rule without saying where. */
   part: 'when' | 'then' | null
 }
 
@@ -263,7 +263,9 @@ export function ruleProblem(draft: RuleDraft, twilio?: TwilioAutoContentOptions,
   if (!write.name) return { message: 'inboxBoard.rule.nameRequired', part: null }
   if (TEXT_MATCH_KINDS.includes(write.match_kind) && !write.keywords.length) return when('keywordsRequired')
   if (write.match_kind === 'option' && !write.option_id) return when('optionRequired')
-  if (write.match_kind === 'flow' && write.flow_id === null) return when(write.channel_id === null ? 'flowNeedsChannel' : 'flowRequired')
+  // The channel is picked above the parts, so no part of the rule can fix its absence.
+  if (write.match_kind === 'flow' && write.channel_id === null) return { message: 'inbox.automation.rules.flowNeedsChannel', part: null }
+  if (write.match_kind === 'flow' && write.flow_id === null) return when('flowRequired')
   if (write.flow_field_key && !write.flow_answer_value) return when('flowAnswerRequired')
   if (!acts) return { message: 'inbox.automation.rules.actionRequired', part: 'then' }
   if (draft.replyEnabled && !write.reply) return { message: 'inbox.automation.contentRequired', part: 'then' }

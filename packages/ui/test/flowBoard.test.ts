@@ -699,6 +699,8 @@ describe('SharedFlowBoard', () => {
 
   it('arranges on request, and shows the empty slot for a board without nodes', async () => {
     const board = await mount()
+    // The view buttons have a name of their own, not the one of a list's view switch.
+    expect(board.all(node => node.props['aria-label'] === 'app.flow.controls')).toHaveLength(1)
     await board.click(board.all(node => node.props['data-value'] === 'arrange')[0]!)
     expect(board.emitted).toEqual([['arrange']])
     board.state.nodes = []

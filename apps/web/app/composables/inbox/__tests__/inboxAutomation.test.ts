@@ -253,7 +253,7 @@ describe('rule draft', () => {
     asks('inboxBoard.rule.nameRequired', null, { name: 'أسعار' })
     asks('inbox.automation.rules.keywordsRequired', 'when', { matchKind: 'option' })
     asks('inbox.automation.rules.optionRequired', 'when', { matchKind: 'flow' })
-    asks('inbox.automation.rules.flowNeedsChannel', 'when', { channelId: 3 })
+    asks('inbox.automation.rules.flowNeedsChannel', null, { channelId: 3 })
     asks('inbox.automation.rules.flowRequired', 'when', { flowId: 6, flowFieldKey: 'service' })
     asks('inbox.automation.rules.flowAnswerRequired', 'when', { flowAnswerValue: 'o1' })
     asks('inbox.automation.contentRequired', 'then', { replyEnabled: false })
