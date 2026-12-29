@@ -1,6 +1,7 @@
 import { moduleChoice, moduleDraftLines } from './moduleChoices.ts'
+import type { LimitMap } from './moduleLimits.ts'
 
-export type PricingLine = { id: number; product_id: number; product_code: string | null; quantity: number; unit_price: number; free_until: string | null; options?: string[] }
+export type PricingLine = { id: number; product_id: number; product_code: string | null; quantity: number; unit_price: number; free_until: string | null; options?: string[]; limits?: LimitMap }
 export type PricingEntry = { line: PricingLine; application: { id: string; modules: { key: string }[] } | null }
 export type PricingProduct = { id: number; code: string | null; type: string; amount_untaxed: number; currency: { name: string } }
 export type PricingModule = { key: string; product: PricingProduct; existing: PricingLine | null; price: string }
@@ -67,7 +68,7 @@ export function modulePricingPlans(entries: PricingEntry[], products: PricingPro
 }
 
 /** One native replacement body. Only affected app lines and their exact satellite products may change. */
-export function modulePricingDraft(lines: PricingLine[], entries: PricingEntry[], plans: ReadonlyMap<number, PricingPlan>, changes: ReadonlyMap<number, string[]>, prices: ReadonlyMap<number, string>, currency: string) {
+export function modulePricingDraft(lines: PricingLine[], entries: PricingEntry[], plans: ReadonlyMap<number, PricingPlan>, changes: ReadonlyMap<number, string[]>, prices: ReadonlyMap<number, string>, currency: string, limitChanges: ReadonlyMap<number, LimitMap> = new Map()) {
   const selections = new Map(changes)
   const replacements = new Map<number, { product_id: number; quantity: number; unit_price: number; free_until: string | null } | null>()
   for (const entry of entries) {
@@ -86,7 +87,7 @@ export function modulePricingDraft(lines: PricingLine[], entries: PricingEntry[]
       replacements.set(module.product.id, { product_id: module.product.id, quantity: 1, unit_price: amount, free_until: module.existing?.free_until ?? null })
     }
   }
-  const body = moduleDraftLines(lines, selections).flatMap(line => {
+  const body = moduleDraftLines(lines, selections, limitChanges).flatMap(line => {
     if (replacements.has(line.product_id)) {
       const replacement = replacements.get(line.product_id)
       replacements.delete(line.product_id)

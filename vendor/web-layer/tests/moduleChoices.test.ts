@@ -1,7 +1,7 @@
 import { test } from 'vitest'
 import { SubscriptionLineSchema, SubscriptionSetLinesSchema } from '@liwan/contracts'
 import assert from 'node:assert/strict'
-import { moduleChoice, moduleClosure, moduleChange, moduleRows, moduleReadOnlyReason, moduleDraftLines, moduleContractSupported } from '../app/components/platform-center/customers/moduleChoices.ts'
+import { moduleChoice, moduleClosure, moduleChange, moduleRows, moduleReadOnlyReason, moduleDraftLines, moduleContractSupported, moduleRegistry } from '../app/components/platform-center/customers/moduleChoices.ts'
 
 const review = { expected_revision: 2, expected_lines: [{ id: 1, product_id: 8, quantity: 1, unit_price: 0, free_until: null, options: null }] }
 
@@ -132,4 +132,46 @@ test('the real contract deliberately refuses a malformed review and a parser tha
     return parsed.success ? { success: true, data: { reason: parsed.data.reason, lines: parsed.data.lines } } : parsed
   } }
   assert.equal(moduleContractSupported(SubscriptionLineSchema, stripsReview, line, review), false)
+})
+
+test('limits are sent only for a line whose map changed and clearing the last override sends an empty map', () => {
+  const lines = [{ id: 1, product_id: 8, quantity: 1, unit_price: 0, free_until: null, options: ['test.a'], limits: { 'test.seats': 3, 'test.gone': 4 } }, { id: 2, product_id: 9, quantity: 1, unit_price: 0, free_until: null, limits: { 'other.seats': 1 } }]
+  assert.ok(moduleDraftLines(lines, new Map([[1, []]]), new Map()).every(line => !Object.hasOwn(line, 'limits')))
+  const changed = moduleDraftLines(lines, new Map(), new Map([[1, { 'test.seats': 5, 'test.gone': 4 }]]))
+  assert.deepEqual(changed[0]?.limits, { 'test.seats': 5, 'test.gone': 4 })
+  assert.deepEqual(changed[0]?.options, ['test.a'])
+  assert.equal(Object.hasOwn(changed[1]!, 'limits'), false)
+  assert.deepEqual(moduleDraftLines(lines, new Map(), new Map([[2, {}]]))[1]?.limits, {})
+  // The same numbers in another order, or an empty map over no overrides, are no change.
+  assert.equal(Object.hasOwn(moduleDraftLines(lines, new Map(), new Map([[1, { 'test.gone': 4, 'test.seats': 3 }]]))[0]!, 'limits'), false)
+  assert.equal(Object.hasOwn(moduleDraftLines([{ ...lines[0]!, limits: undefined }], new Map(), new Map([[1, {}]]))[0]!, 'limits'), false)
+})
+test('a limit survives switching a module off in the same save', () => {
+  const lines = [{ id: 1, product_id: 8, quantity: 1, unit_price: 0, free_until: null, options: ['test.a'], limits: { 'test.seats': 3 } }]
+  const [off] = moduleDraftLines(lines, new Map([[1, []]]), new Map())
+  assert.deepEqual([off?.options, Object.hasOwn(off!, 'limits')], [[], false])
+  const [both] = moduleDraftLines(lines, new Map([[1, []]]), new Map([[1, { 'test.seats': 2 }]]))
+  assert.deepEqual([both?.options, both?.limits], [[], { 'test.seats': 2 }])
+})
+test('schema support requires limits to survive both schemas', () => {
+  const line = { id: 1, product_id: 8, product_code: 'APP', product_name: 'Application', quantity: 1, unit_price: 0, free_until: null, usage_used: 0, usage_limit: 0 }
+  const without = (value: unknown) => { const { limits: _limits, ...rest } = value as Record<string, unknown>; return rest }
+  const stripsWrite = { safeParse: (value: unknown) => {
+    const parsed = SubscriptionSetLinesSchema.safeParse(value)
+    return parsed.success ? { success: true, data: { ...parsed.data, lines: parsed.data.lines.map(without) } } : parsed
+  } }
+  const stripsRead = { safeParse: (value: unknown) => {
+    const parsed = SubscriptionLineSchema.safeParse(value)
+    return parsed.success ? { success: true, data: without(parsed.data) } : parsed
+  } }
+  assert.equal(moduleContractSupported(SubscriptionLineSchema, SubscriptionSetLinesSchema, line, review), true)
+  assert.equal(moduleContractSupported(SubscriptionLineSchema, stripsWrite, line, review), false)
+  assert.equal(moduleContractSupported(stripsRead, SubscriptionSetLinesSchema, line, review), false)
+})
+test('the registry gives a warning only for a matched module that declares one', () => {
+  const feature = (module: typeof modules[number], ar: string | null, en: string | null) => ({ ...module, type: 'boolean', label_ar: 'وحدة', label_en: 'Module', off_warning_ar: ar, off_warning_en: en, presets: [] })
+  const { warnings } = moduleRegistry(modules, [feature(modules[0]!, 'يتوقف', 'It stops'), feature(modules[1]!, null, null)])
+  assert.deepEqual({ ...warnings }, { 'test.a': { ar: 'يتوقف', en: 'It stops' } })
+  assert.deepEqual({ ...moduleRegistry(modules, []).warnings }, {})
+  assert.deepEqual({ ...moduleRegistry(modules, [feature({ ...modules[0]!, requires: ['other'] }, 'يتوقف', 'It stops')]).warnings }, {})
 })

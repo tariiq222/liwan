@@ -1,4 +1,5 @@
 import type { SubscriptionSetLines } from '@liwan/contracts'
+import { sameLimits, type LimitMap } from './moduleLimits.ts'
 
 /** Subscription module choices are distinct from the observed workspace policy. */
 export type ModuleDefinition = { key: string; parent: string; requires: string[] }
@@ -59,37 +60,39 @@ export function moduleReadOnlyReason(subscription: SubscriptionGate, state: Stat
   return null
 }
 
-type DraftLine = ChoiceLine & { id: number; product_id: number; quantity: number; unit_price: number; free_until: string | null }
-export function moduleDraftLines(lines: DraftLine[], changes: ReadonlyMap<number, string[]>) {
+type DraftLine = ChoiceLine & { id: number; product_id: number; quantity: number; unit_price: number; free_until: string | null; limits?: LimitMap }
+/** `limitChanges` holds full replacement maps. A line whose limits are unchanged leaves them out, which keeps what is stored. */
+export function moduleDraftLines(lines: DraftLine[], changes: ReadonlyMap<number, string[]>, limitChanges: ReadonlyMap<number, LimitMap> = new Map()) {
   return lines.map(line => {
-    const body: { product_id: number; quantity: number; unit_price: number; free_until: string | null; options?: string[] | null } = { product_id: line.product_id, quantity: line.quantity, unit_price: line.unit_price, free_until: line.free_until }
+    const body: { product_id: number; quantity: number; unit_price: number; free_until: string | null; options?: string[] | null; limits?: LimitMap } = { product_id: line.product_id, quantity: line.quantity, unit_price: line.unit_price, free_until: line.free_until }
     if (changes.has(line.id)) body.options = [...changes.get(line.id)!]
     else if (line.options !== undefined) {
       const choice = moduleChoice(line)
       if (choice.mode === 'unsupported') throw new Error('Unsupported module choice')
       body.options = line.options === null ? null : [...choice.keys]
     }
+    const limits = limitChanges.get(line.id)
+    if (limits && !sameLimits(limits, line.limits ?? {})) body.limits = { ...limits }
     return body
   })
 }
 
 type ParseSchema = { safeParse: (value: unknown) => { success: boolean; data?: unknown } }
 function record(value: unknown): Record<string, unknown> | null { return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null }
-/** Both schemas must preserve empty and nonempty choices; stripping an option is unsafe. */
+/** Both schemas must preserve empty and nonempty choices and limits; stripping either is unsafe. */
 export function moduleContractSupported(readSchema: ParseSchema, writeSchema: ParseSchema, line: Record<string, unknown>, review: Pick<SubscriptionSetLines, 'expected_revision' | 'expected_lines'>): boolean {
-  return [[], ['module.probe']].every(options => {
-    const read = readSchema.safeParse({ ...line, options })
-    const write = writeSchema.safeParse({ ...review, reason: 'Module choice', lines: [{ product_id: line.product_id, quantity: line.quantity, unit_price: line.unit_price, free_until: line.free_until, options }] })
-    const readOptions = record(read.data)?.options
+  return [{ options: [], limits: {} }, { options: ['module.probe'], limits: { 'limit.probe': 1 } }].every(probe => {
+    const read = readSchema.safeParse({ ...line, ...probe })
+    const write = writeSchema.safeParse({ ...review, reason: 'Module choice', lines: [{ product_id: line.product_id, quantity: line.quantity, unit_price: line.unit_price, free_until: line.free_until, ...probe }] })
     const writtenLines = record(write.data)?.lines
-    const writeOptions = Array.isArray(writtenLines) ? record(writtenLines[0])?.options : undefined
+    const kept = [record(read.data), Array.isArray(writtenLines) ? record(writtenLines[0]) : null]
     const written = record(write.data)
     return read.success && write.success && written?.expected_revision === review.expected_revision
       && JSON.stringify(written.expected_lines) === JSON.stringify(review.expected_lines)
-      && JSON.stringify(readOptions) === JSON.stringify(options) && JSON.stringify(writeOptions) === JSON.stringify(options)
+      && kept.every(parsed => JSON.stringify([parsed?.options, parsed?.limits]) === JSON.stringify([probe.options, probe.limits]))
   })
 }
-type ModuleApplication = { id: string; name_ar: string; name_en: string; modules: ModuleDefinition[] }
+type ModuleApplication = { id: string; name_ar: string; name_en: string; modules: ModuleDefinition[]; limits: string[] }
 type MappedState = { product_lines: { product_code: string; quantity: number; kind: string | null; application: string | null }[]; module_catalog: { applications: ModuleApplication[] } | null }
 export function moduleApplication(line: { product_code: string | null; quantity: number }, state: MappedState | null): ModuleApplication | null {
   if (!line.product_code || !state) return null
@@ -99,9 +102,10 @@ export function moduleApplication(line: { product_code: string | null; quantity:
   return apps.length === 1 ? apps[0]! : null
 }
 type RegistryPreset = { id: string; label_ar: string; label_en: string; features: string[] }
-type RegistryFeature = { key: string; type: string; parent: string | null; requires: string[]; label_ar: string | null; label_en: string | null; presets: RegistryPreset[] }
+type RegistryFeature = { key: string; type: string; parent: string | null; requires: string[]; label_ar: string | null; label_en: string | null; off_warning_ar: string | null; off_warning_en: string | null; presets: RegistryPreset[] }
 export function moduleRegistry(modules: ModuleDefinition[], registry: RegistryFeature[]) {
   const labels: Record<string, { ar: string; en: string }> = Object.create(null)
+  const warnings: Record<string, { ar: string; en: string }> = Object.create(null)
   const matched = new Set<string>()
   for (const module of modules) {
     const candidates = registry.filter(feature => feature.key === module.key && feature.type === 'boolean' && feature.parent === module.parent && JSON.stringify([...feature.requires].sort()) === JSON.stringify([...module.requires].sort()))
@@ -109,11 +113,12 @@ export function moduleRegistry(modules: ModuleDefinition[], registry: RegistryFe
     matched.add(module.key)
     const feature = candidates[0]!
     if (feature.label_ar && feature.label_en) labels[module.key] = { ar: feature.label_ar, en: feature.label_en }
+    if (feature.off_warning_ar && feature.off_warning_en) warnings[module.key] = { ar: feature.off_warning_ar, en: feature.off_warning_en }
   }
   const parents = new Set(modules.map(module => module.parent))
   const roots = registry.filter(feature => parents.size === 1 && parents.has(feature.key) && feature.type === 'boolean' && feature.parent === null)
   const presets = roots.length === 1 ? roots[0]!.presets.filter(preset => preset.features.length > 0 && preset.features.every(key => matched.has(key)) && moduleClosure(preset.features, modules)?.every(key => matched.has(key))) : []
-  return { labels, presets }
+  return { labels, warnings, presets }
 }
 type SubscriptionSnapshot = { id: number; revision: number; customer: { id: number }; lines: unknown[] }
 export function moduleSubscriptionCurrent(captured: SubscriptionSnapshot, current: SubscriptionSnapshot): boolean {
