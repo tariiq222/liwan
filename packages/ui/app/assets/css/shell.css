@@ -245,7 +245,7 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
 
 .liwan-rail-menu { display: none; }
 /* Between 768px and 1099px the sidebar is an 84px icon-only strip: brand mark, the core icons upright, icons, the footer icons upright.
-   Everything that has more behind it says so on its icon: a branch row has the flyout arrow, the application block the switcher arrow. */
+   Everything that has more behind it carries a cue: a branch row has the flyout arrow beside its icon, the application block the switcher arrow on its corner. */
 @media (min-width: 768px) and (max-width: 1099px) {
   .liwan-sidebar[data-surface="sidebar"] { --core-size: calc(34px * var(--liwan-ui-scale)); padding: 14px 10px; }
   .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-brand-copy, .liwan-side-org [data-slot="name"], .liwan-side-heading, .liwan-side-row [data-slot="label"], .liwan-side-row [data-slot="count"], .liwan-side-row [data-slot="chevron"], .liwan-side-appblock [data-slot="name"], .liwan-side-branch, .liwan-core-app [data-slot="caption"], [data-testid="settings-search"]) { display: none; }
@@ -267,8 +267,9 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-group { gap: var(--spacing); }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-group + .liwan-side-group { margin-block-start: 6px; padding-block-start: 6px; border-block-start: 1px solid var(--liwan-rail-border); }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock { position: relative; border: 0; background: transparent; }
-  .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-marker, .liwan-side-appblock [data-slot="chevron"]) { position: absolute; inset-block-end: 1px; inset-inline-end: 1px; display: grid; place-items: center; color: var(--ui-text-toned); opacity: 1; }
-  .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock [data-slot="chevron"] { background: var(--ui-bg); border-radius: var(--radius-inner); }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock [data-slot="chevron"] { position: absolute; inset-block-end: 1px; inset-inline-end: 1px; display: grid; place-items: center; color: var(--ui-text-toned); opacity: 1; background: var(--ui-bg); border-radius: var(--radius-inner); }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-marker { position: absolute; inset-block-start: 50%; inset-inline-end: -11px; translate: 0 -50%; display: grid; place-items: center; color: var(--ui-text-toned); opacity: 1; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-row[data-active="true"] .liwan-side-marker { color: currentColor; }
   .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-marker, .liwan-side-appblock [data-slot="chevron"]) .iconify { inline-size: 10px; block-size: 10px; }
 }
 /* One corner for the four top-bar controls: the radius token plus the plain round shape, stated on the rendered elements (the search
@@ -559,6 +560,9 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
   .liwan-sidebar[data-surface] :is(.liwan-core-app, button.liwan-side-org, button.liwan-side-appblock, .liwan-rail-menu), .liwan-call-trigger { min-height: 44px; min-width: 44px; }
   /* The page's own buttons, links and selects too (a switch keeps its own track). */
   .liwan-shell-main :is(button[data-slot="base"]:not([role="switch"]), a[data-slot="base"], [data-slot="select-trigger"]) { min-height: 44px; min-width: 44px; }
+}
+@media (pointer: coarse) and (min-width: 768px) and (max-width: 1099px) {
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-marker { inset-inline-end: 2px; }
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
