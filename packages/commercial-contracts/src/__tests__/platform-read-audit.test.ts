@@ -41,7 +41,12 @@ describe('platform read contracts: audit', () => {
     expect(PLATFORM_AUDIT_REASON_ACTIONS).toContain('tenant.registered')
     expect(PLATFORM_AUDIT_REASON_ACTIONS).toContain('operation.tenant.create.queued')
     expect(PLATFORM_AUDIT_REASON_ACTIONS).toContain('operation.health.failed')
-    for (const action of ['auth.failed', 'auth.locked', 'shared_job.recovery_completed', 'shared_job.abandoned', 'catalog.sync_failed', 'invoice.voided', 'payment.intervention', 'order.accepted', 'customer.admin_login_changed', 'lead.updated', 'transfer.rejected', 'subscription.suspended']) {
+    for (const action of [
+      'auth.failed', 'auth.locked', 'shared_job.recovery_completed', 'shared_job.abandoned', 'catalog.sync_failed', 'invoice.voided', 'payment.intervention', 'order.accepted', 'customer.admin_login_changed', 'lead.updated', 'transfer.rejected', 'subscription.suspended',
+      'billing_source.founding_confirmation_reconciled', 'registry.closure_recovery_requested', 'platform_actor.all_revoked',
+      'subscription.billing_source_founding_retry_requested', 'subscription.billing_source_founding_retry_stopped',
+      'subscription.billing_source_founding_retry_approved', 'subscription.billing_source_founding_retry_refused',
+    ]) {
       expect(PLATFORM_AUDIT_REASON_ACTIONS, action).not.toContain(action)
     }
     // A plan or bundle revision can be offered to one customer, so its reason and name are never shown.

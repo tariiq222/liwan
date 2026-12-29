@@ -752,6 +752,9 @@
         "billing": {
           "settings_updated": "تحديث إعدادات الفوترة"
         },
+        "billing_source": {
+          "founding_confirmation_reconciled": "مطابقة تأكيد إنشاء المساحة"
+        },
         "bundle": {
           "created": "إنشاء إضافة",
           "deleted": "حذف مسودة إضافة",
@@ -853,10 +856,12 @@
           "withdrawn_by_publish": "سحب باقة بنشر إصدار أحدث"
         },
         "platform_actor": {
+          "all_revoked": "إلغاء جميع صلاحيات الوصول إلى مركز المنصة",
           "granted": "منح صلاحية في مركز المنصة",
           "revoked": "سحب صلاحية في مركز المنصة"
         },
         "registry": {
+          "closure_recovery_requested": "طلب استعادة حجب مسار المساحة",
           "recovery_requested": "طلب استرداد سجل المساحات"
         },
         "restore": {
@@ -895,6 +900,10 @@
           "billing_source_activated": "تفعيل يدوي لاشتراك ليوان",
           "billing_source_deactivated": "إلغاء تفعيل يدوي",
           "billing_source_founding_mode_changed": "تغيير طريقة إنشاء المساحة لاشتراك ليوان",
+          "billing_source_founding_retry_approved": "اعتماد إعادة محاولة إنشاء المساحة لاشتراك ليوان",
+          "billing_source_founding_retry_refused": "رفض إعادة محاولة إنشاء المساحة لاشتراك ليوان",
+          "billing_source_founding_retry_requested": "طلب إعادة محاولة إنشاء المساحة لاشتراك ليوان",
+          "billing_source_founding_retry_stopped": "إيقاف إعادة محاولة إنشاء المساحة لاشتراك ليوان",
           "cancel_requested": "طلب إيقاف تجديد الاشتراك",
           "cancel_withdrawn": "سحب طلب إيقاف التجديد",
           "cancellation_effective": "سريان إلغاء الاشتراك",
