@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Dedicated paper records: no binding and no attachment, so ordinary A4 and email stay stock. -->
+    <record id="paper_invoice_roll_80" model="report.paperformat">
+        <field name="name">LiwanOS 80 mm invoice</field>
+        <field name="format">custom</field>
+        <field name="page_width">80</field>
+        <field name="page_height">600</field>
+        <field name="orientation">Portrait</field>
+        <field name="margin_top">3</field>
+        <field name="margin_bottom">3</field>
+        <field name="margin_left">3</field>
+        <field name="margin_right">3</field>
+        <field name="header_spacing">0</field>
+        <field name="header_line" eval="False"/>
+        <field name="disable_shrinking" eval="True"/>
+        <field name="dpi">96</field>
+    </record>
+    <record id="paper_invoice_roll_58" model="report.paperformat">
+        <field name="name">LiwanOS 58 mm invoice</field>
+        <field name="format">custom</field>
+        <field name="page_width">58</field>
+        <field name="page_height">600</field>
+        <field name="orientation">Portrait</field>
+        <field name="margin_top">3</field>
+        <field name="margin_bottom">3</field>
+        <field name="margin_left">3</field>
+        <field name="margin_right">3</field>
+        <field name="header_spacing">0</field>
+        <field name="header_line" eval="False"/>
+        <field name="disable_shrinking" eval="True"/>
+        <field name="dpi">96</field>
+    </record>
+    <record id="action_invoice_roll_80" model="ir.actions.report">
+        <field name="name">Invoice 80 mm</field>
+        <field name="model">account.move</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">liwan_finance.report_invoice_roll</field>
+        <field name="paperformat_id" ref="paper_invoice_roll_80"/>
+    </record>
+    <record id="action_invoice_roll_58" model="ir.actions.report">
+        <field name="name">Invoice 58 mm</field>
+        <field name="model">account.move</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">liwan_finance.report_invoice_roll</field>
+        <field name="paperformat_id" ref="paper_invoice_roll_58"/>
+    </record>
+</odoo>

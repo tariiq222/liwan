@@ -38,6 +38,7 @@ from . import (
     idempotency,
     integration_registry,
     invoice_paid_event,
+    invoice_print,
     ir_attachment,
     ir_rule_finance_approval,
     line_payload,

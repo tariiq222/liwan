@@ -1359,6 +1359,19 @@ notes, the localization's monetary calculations, legal-document warnings or paym
 is 422 `not_posted`, an invoice of another company 404, a missing `finance.invoices.read` 403, a missing or
 failing `wkhtmltopdf` 503 `pdf_unavailable` (any other render error stays 422 `invalid`).
 
+The same route accepts `paper=a4|80|58`; omitted paper remains the ordinary A4 download.
+`inline=1` opens the PDF in the browser viewer, where the operator chooses a system printer or saves a PDF.
+Every other `inline` value keeps attachment disposition. Unknown paper values answer 422 `invalid` on `paper`.
+The thermal sizes are only for posted Saudi customer invoices, excluding debit notes, and share the invoice's
+standard or simplified tax type. Both sizes use a dedicated QWeb template and hidden report action, with physical
+58 or 80 mm paper and 3 mm print gutters. The native renderer lays out 600 mm sheets, then trims the final sheet
+of each receipt to its actual rendered footer with a 4 mm bottom gutter; long invoices paginate at the same width.
+An inert local footer annotation supplies that position and is removed from the finished PDF. Missing or malformed
+markers refuse generation instead of risking clipped content. Content streams and ordinary hyperlinks remain intact.
+No shared paperformat or attachment is updated. Direct native report access rechecks the finance feature,
+invoice capability, record access, supported document type and separate payments permission. Email attachments
+and A4 rendering remain on their existing report actions. These checks do not establish physical printer testing.
+
 - The route is the only `type='http'` finance route: a file download is not JSON (the same convention as the
   meeting minutes PDF). After authentication `api_handler` answers every refusal with the JSON error shape; an
   expired session follows Odoo's 303 redirect to `/web/login` like the meeting minutes PDF, so the future Nuxt
