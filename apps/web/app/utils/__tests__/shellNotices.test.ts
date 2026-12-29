@@ -167,7 +167,7 @@ describe('the demo countdown', () => {
   it('cannot be dismissed and offers the quote request', () => {
     expect(selectNotice(inputs({ demo: demo(24 * 60) }))).toEqual({
       key: 'demo_active', severity: 'info', dismissible: false, params: { time: '24:00' }, messageKey: 'demo.notice.active',
-      action: { labelKey: 'demo.notice.requestQuote', to: '/demo/quote' },
+      action: { labelKey: 'demo.notice.requestCall', to: '/demo/quote' },
     })
     expect(isNoticeDismissed(memoryStorage(), selectNotice(inputs({ demo: demo(60) }))!, NOW)).toBe(false)
   })
@@ -201,7 +201,7 @@ describe('the demo countdown', () => {
     for (const readOnlyApplication of [false, true]) {
       const over = { commercialMode, platformState: 'payment_suspended', userReadOnly: true, canManage: false, demo: demo(60, { readOnlyApplication }) }
       const { action, ...fact } = selectNotice(inputs(over))!
-      expect(action).toEqual({ labelKey: 'demo.notice.requestQuote', to: '/demo/quote' })
+      expect(action).toEqual({ labelKey: 'demo.notice.requestCall', to: '/demo/quote' })
       expect(selectNotice(inputs({ ...over, vendorSupport: true }))).toEqual(fact)
     }
   })

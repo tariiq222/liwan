@@ -173,7 +173,7 @@ const CONFIG_CALLS = ['POST /api/v1/ai/config/authorize', ME_CALL]
 const OWN_ROUTES: OwnRoute[] = [
   { method: 'GET', path: '/api/commercial/v1/subscription', status: 200, odoo: [ME_CALL] },
   { method: 'POST', path: '/api/commercial/v1/quotes', body: { kind: 'new' }, status: 200, odoo: [ME_CALL] },
-  { method: 'POST', path: '/api/commercial/demo/quote', body: { message: 'Call me' }, demo: true, status: 202, odoo: [ME_CALL] },
+  { method: 'POST', path: '/api/commercial/demo/quote', body: {}, demo: true, status: 202, odoo: [ME_CALL] },
   { method: 'GET', path: '/api/feedback/config', status: 200, odoo: [ME_CALL] },
   { method: 'POST', path: '/api/feedback', body: { type: 'feedback', subject: 'Slow list', body: 'It takes long.', page: '/crm/leads' }, status: 201, odoo: [ME_CALL] },
   { method: 'PATCH', path: '/api/me/profile', body: { lang: 'ar_001' }, status: 200, odoo: ['PATCH /api/v1/me/profile'] },

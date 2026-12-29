@@ -79,7 +79,7 @@ export const DemoActive: Story = {
   args: {
     notice: {
       key: 'demo_active', severity: 'info', params: { time: '23:45' }, messageKey: 'demo.notice.active',
-      action: { labelKey: 'demo.notice.requestQuote', to: '/demo/quote' }, dismissible: false,
+      action: { labelKey: 'demo.notice.requestCall', to: '/demo/quote' }, dismissible: false,
     },
   },
 }
@@ -88,7 +88,7 @@ export const DemoActiveReadOnlyApplication: Story = {
   args: {
     notice: {
       key: 'demo_active', severity: 'warning', params: { time: '01:20' }, messageKey: 'demo.notice.activeReadOnly',
-      action: { labelKey: 'demo.notice.requestQuote', to: '/demo/quote' }, dismissible: false,
+      action: { labelKey: 'demo.notice.requestCall', to: '/demo/quote' }, dismissible: false,
     },
   },
 }
