@@ -171,7 +171,7 @@ describe('contextual module links', () => {
       capabilities: ['inbox.channels.manage'],
       platform: { readable_features: features, writable_features: features },
     })
-    const open = contextLinksForModule('inbox', withFeatures(['inbox.enabled', 'inbox.templates', 'inbox.flows']))
+    const open = contextLinksForModule('inbox', withFeatures(['inbox.enabled', 'inbox.whatsapp', 'inbox.flows']))
     expect(open.map(link => link.id)).toEqual(['inbox-templates', 'inbox-flows'])
     const closed = contextLinksForModule('inbox', withFeatures(['inbox.enabled']))
     expect(closed.map(link => link.id)).toEqual([])

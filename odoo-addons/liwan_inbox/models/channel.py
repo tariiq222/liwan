@@ -284,6 +284,20 @@ class LiwanInboxChannel(models.Model):
         self.env['liwan.entitlement.service']._liwan_claim_channels(-len(self))
         return super().unlink()
 
+    # The module of a channel kind. Both answers follow the current policy, never the retained-read list: a module that was
+    # switched off closes its channels in both directions, while a tenant that is only unpaid or expired still has it.
+
+    @api.model
+    def _liwan_open_kinds(self):
+        """The channel kinds whose module the tenant has."""
+        entitlement = self.env['liwan.entitlement.service']
+        return [kind for kind, feature in CHANNEL_FEATURES.items() if entitlement._liwan_feature_included(feature)]
+
+    @api.model
+    def _liwan_require_kind(self, kind):
+        """403 `feature_not_included` unless the tenant has the module of the channel `kind`."""
+        self.env['liwan.entitlement.service'].require_read(CHANNEL_FEATURES[kind], retained=False)
+
     def _liwan_is_twilio(self):
         self.ensure_one()
         return self.kind == 'whatsapp' and self.connection_id.provider == 'twilio'
@@ -300,6 +314,7 @@ class LiwanInboxChannel(models.Model):
     def _liwan_connection_access(self, connection, use):
         # The only source of provider credentials: every Meta, TikTok and Twilio call and media fetch starts here.
         self.env['liwan.entitlement.service']._liwan_require_external_comms()
+        self._liwan_require_kind(self.kind)
         try:
             return connection._liwan_access(use)
         except integration_errors.ProviderError as error:

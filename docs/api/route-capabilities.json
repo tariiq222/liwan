@@ -532,7 +532,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.tiktok"
       ],
       "handler": "delete_shortcut",
       "no_capability_reason": null
@@ -562,7 +563,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.team"
       ],
       "handler": "delete_department",
       "no_capability_reason": null
@@ -621,7 +623,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.templates"
+        "inbox.whatsapp"
       ],
       "handler": "delete_template",
       "no_capability_reason": null
@@ -5621,7 +5623,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.team"
       ],
       "handler": "get_shifts",
       "no_capability_reason": null
@@ -5875,7 +5878,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.whatsapp"
       ],
       "handler": "list_alerts",
       "no_capability_reason": null
@@ -5987,7 +5991,8 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.whatsapp"
       ],
       "handler": "read_channel_ref",
       "no_capability_reason": null
@@ -6020,7 +6025,8 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.whatsapp"
       ],
       "handler": "list_templates",
       "no_capability_reason": null
@@ -6034,7 +6040,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.tiktok"
       ],
       "handler": "list_shortcuts",
       "no_capability_reason": null
@@ -6048,7 +6055,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.tiktok"
       ],
       "handler": "latest_sync",
       "no_capability_reason": null
@@ -6242,7 +6250,8 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.team"
       ],
       "handler": "list_departments",
       "no_capability_reason": null
@@ -6257,7 +6266,8 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.automation"
+        "inbox.automation",
+        "inbox.team"
       ],
       "handler": "get_department_hours",
       "no_capability_reason": null
@@ -6531,7 +6541,8 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.whatsapp"
       ],
       "handler": "read_template",
       "no_capability_reason": null
@@ -6540,13 +6551,13 @@
       "addon": "liwan_inbox",
       "auth": "user",
       "capability_keys": [
-        "inbox.automation.manage"
+        "inbox.automation.manage",
+        "inbox.settings.manage"
       ],
-      "capability_match": "all",
+      "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled",
-        "inbox.automation"
+        "inbox.enabled"
       ],
       "handler": "get_working_hours",
       "no_capability_reason": null
@@ -11053,7 +11064,8 @@
       "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.team"
       ],
       "handler": "patch_agent",
       "no_capability_reason": null
@@ -11231,7 +11243,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.tiktok"
       ],
       "handler": "patch_shortcut",
       "no_capability_reason": null
@@ -11289,7 +11302,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.team"
       ],
       "handler": "patch_department",
       "no_capability_reason": null
@@ -11363,7 +11377,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.templates"
+        "inbox.whatsapp"
       ],
       "handler": "edit_template",
       "no_capability_reason": null
@@ -16884,8 +16898,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.whatsapp",
-        "inbox.templates"
+        "inbox.whatsapp"
       ],
       "handler": "enable_template_insights",
       "no_capability_reason": null
@@ -16900,7 +16913,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.templates"
+        "inbox.whatsapp"
       ],
       "handler": "create_template",
       "no_capability_reason": null
@@ -16915,7 +16928,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.templates"
+        "inbox.whatsapp"
       ],
       "handler": "sync_templates",
       "no_capability_reason": null
@@ -16930,7 +16943,7 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.templates"
+        "inbox.whatsapp"
       ],
       "handler": "upload_sample",
       "no_capability_reason": null
@@ -16958,7 +16971,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.tiktok"
       ],
       "handler": "create_shortcut",
       "no_capability_reason": null
@@ -16972,7 +16986,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.tiktok"
       ],
       "handler": "enable_shortcuts",
       "no_capability_reason": null
@@ -16986,7 +17001,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.tiktok"
       ],
       "handler": "start_sync",
       "no_capability_reason": null
@@ -17160,7 +17176,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.team"
       ],
       "handler": "create_department",
       "no_capability_reason": null
@@ -17231,7 +17248,7 @@
       "capability_match": null,
       "capability_source": "none",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.tiktok"
       ],
       "handler": "receive",
       "no_capability_reason": "TikTok webhook (machine to machine): TikTok signs every POST with HMAC-SHA256 over the timestamp and raw body using the app secret; the route runs as the inactive inbox hook identity that may only read channels and create raw events."
@@ -20322,7 +20339,8 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled"
+        "inbox.enabled",
+        "inbox.team"
       ],
       "handler": "put_shifts",
       "no_capability_reason": null
@@ -20368,7 +20386,8 @@
       "capability_source": "decorator",
       "feature_keys": [
         "inbox.enabled",
-        "inbox.automation"
+        "inbox.automation",
+        "inbox.team"
       ],
       "handler": "put_department_hours",
       "no_capability_reason": null
@@ -20377,13 +20396,13 @@
       "addon": "liwan_inbox",
       "auth": "user",
       "capability_keys": [
-        "inbox.automation.manage"
+        "inbox.automation.manage",
+        "inbox.settings.manage"
       ],
-      "capability_match": "all",
+      "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled",
-        "inbox.automation"
+        "inbox.enabled"
       ],
       "handler": "put_working_hours",
       "no_capability_reason": null

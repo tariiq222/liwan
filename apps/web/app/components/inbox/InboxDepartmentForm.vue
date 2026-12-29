@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { InboxDepartmentWriteSchema, type InboxAssignmentPolicy, type InboxDepartment } from '@liwan/contracts'
-import { useInboxAutomationEnabled } from '@/composables/inbox/inboxFeatures'
 import { useSaveInboxDepartment } from '@/composables/inbox/useInboxSettings'
 import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { saveErrorMessage } from '@/utils/formFeedback'
@@ -11,7 +10,6 @@ const emit = defineEmits<{ done: []; cancel: [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
-const automationOn = useInboxAutomationEnabled()
 const { mutateAsync: save, isPending: saving } = useSaveInboxDepartment()
 
 const INHERIT = 'inherit'
@@ -29,16 +27,10 @@ const submitted = ref(false)
 const failure = ref<unknown>(null)
 
 const locked = computed(() => !hydrated.value || saving.value)
-const automationLimited = computed(() => !automationOn.value)
-const automationReason = computed(() => (automationLimited.value ? t('inbox.settings.policy.automationLocked') : undefined))
-const policyItems = computed(() => [
-  { value: INHERIT, label: t('inbox.settings.departments.assignmentOptions.inherit'), disabled: false },
-  ...ASSIGNMENTS.map(value => ({
-    value,
-    label: t(`inbox.settings.departments.assignmentOptions.${value}`),
-    disabled: automationLimited.value && value !== 'manual' && value !== initialAssignmentPolicy.value,
-  })),
-])
+const policyItems = computed(() => [INHERIT, ...ASSIGNMENTS].map(value => ({
+  value,
+  label: t(`inbox.settings.departments.assignmentOptions.${value}`),
+})))
 const draft = computed(() => ({
   name: name.value.trim(),
   member_ids: memberIds.value,
@@ -91,7 +83,7 @@ async function submit() {
     <UFormField :label="t('inbox.settings.departments.members')" name="inbox-department-members" :description="supportReason ?? t('inbox.settings.departments.membersHint')">
       <SharedPersonPicker :model-value="memberIds" multiple value-key="user_id" :known="known" :disabled="locked || supportLocked" :aria-label="t('inbox.settings.departments.members')" @update:model-value="setMembers" />
     </UFormField>
-    <UFormField :label="t('inbox.settings.departments.assignmentPolicy')" name="inbox-department-assignment-policy" :description="automationReason ?? t('inbox.settings.departments.assignmentPolicyHint')">
+    <UFormField :label="t('inbox.settings.departments.assignmentPolicy')" name="inbox-department-assignment-policy" :description="t('inbox.settings.departments.assignmentPolicyHint')">
       <USelect
         id="inbox-department-assignment-policy"
         :model-value="assignmentPolicy ?? INHERIT"

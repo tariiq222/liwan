@@ -6,10 +6,10 @@ function mountPage(page: 'health' | 'profile', kind: 'whatsapp' | 'tiktok', prov
   let profileEnabled: Vue.MaybeRefOrGetter<boolean> = false
   const channel = Vue.ref({ id: 2, name: 'Channel', kind, state: 'connected', connection: { provider }, health: { checked_at: null, quality_rating: 'unknown', messaging_limit: 'unknown' } })
   const { state } = mountScript(new URL(`../settings/apps/inbox/channels/[id]/${page}.vue`, import.meta.url), {
-    ...Object.fromEntries(['InboxChannelActions', 'InboxChannelAlerts', 'InboxChannelFailedDeliveries', 'InboxChannelHealthCard', 'InboxChannelSending', 'InboxChannelTabs', 'InboxTwilioWebhook', 'InboxWebhookFields', 'InboxBusinessProfileForm'].map(name => [name, {}])),
+    ...Object.fromEntries(['InboxChannelActions', 'InboxChannelAlerts', 'InboxChannelFailedDeliveries', 'InboxChannelHealthCard', 'InboxChannelSending', 'InboxChannelTabs', 'InboxTwilioWebhook', 'InboxWebhookFields', 'InboxBusinessProfileForm', 'InboxChannelOffNotice'].map(name => [name, {}])),
     useRoute: () => ({ params: { id: '2' } }),
     useInboxProviderError: () => ({ providerText: (v: string) => v }),
-    useInboxCampaignsEnabled: () => Vue.ref(true),
+    useInboxCampaignsEnabled: () => Vue.ref(true), useInboxWhatsAppWritable: () => Vue.ref(true), useInboxChannelKindOff: () => Vue.ref(false),
     useInboxChannel: () => ({ data: channel, error: Vue.ref(null), isPending: Vue.ref(false) }),
     useTestInboxChannel: () => ({ mutate: vi.fn(), isPending: Vue.ref(false) }),
     useInboxBusinessProfile: (_id: unknown, enabled: Vue.MaybeRefOrGetter<boolean>) => { profileEnabled = enabled; return { data: Vue.ref(null), isPending: Vue.ref(true) } },

@@ -201,7 +201,7 @@ describe('InboxChannelAutomationForm', () => {
   function mount() {
     const save = vi.fn(); const toast = vi.fn()
     const state = run('InboxChannelAutomationForm.vue', {
-      ...helpers, InboxAutoContentEditor: {}, useToast: () => ({ add: toast }),
+      ...helpers, InboxAutoContentEditor: {}, InboxChannelOffNotice: {}, useInboxChannelKindOff: () => Vue.ref(false), useToast: () => ({ add: toast }),
       useSaveInboxChannelAutomation: () => ({ mutate: save, isPending: Vue.ref(false) }),
     }, { channelId: 1, automation: stored })
     return { state, save }

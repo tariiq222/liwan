@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import InboxAutoContentEditor from '@/components/inbox/InboxAutoContentEditor.vue'
+import InboxChannelOffNotice from '@/components/inbox/InboxChannelOffNotice.vue'
 import type { InboxChannelAutomation, InboxChannelKind } from '@liwan/contracts'
 import { TIKTOK_SURVEY_QUESTION_MAX, TIKTOK_WELCOME_MAX, automationToDraft, automationWrite } from '@/composables/inbox/inboxAutomation'
+import { useInboxChannelKindOff } from '@/composables/inbox/inboxFeatures'
 import { useSaveInboxChannelAutomation } from '@/composables/inbox/useInboxAutomation'
 
 // One channel's automatic messages: the welcome, the away message (outside working hours) and the satisfaction survey.
 // Each is off by default. The welcome and away messages say text or an interactive menu; the survey asks the customer
 // to pick good / neutral / bad after an agent resolves the conversation. On TikTok the welcome is a text of up to 250
 // characters that TikTok sends itself, the away message is a text or a button card, and the survey is a card, so its
-// question is a 40-character card title (D3, D10).
+// question is a 40-character card title (D3, D10). With the TikTok module off the welcome, which lives at TikTok, is
+// read only and saved as stored; the server takes every other edit.
 const props = withDefaults(defineProps<{ channelId: number; automation: InboxChannelAutomation; kind?: InboxChannelKind; readonly?: boolean }>(), { kind: 'whatsapp' })
 const { t } = useI18n()
 const hydrated = useHydrated()
@@ -25,8 +28,13 @@ watch(() => props.automation, (automation) => {
 })
 const dirty = computed(() => !props.readonly && JSON.stringify(draft.value) !== initial.value)
 const twilio = computed(() => props.automation.provider === 'twilio' ? { hasMeta: props.automation.has_meta === true } : undefined)
-const write = computed(() => automationWrite(draft.value, props.kind, twilio.value))
 const tiktok = computed(() => props.kind === 'tiktok')
+const kindOff = useInboxChannelKindOff(() => props.kind)
+const welcomeLocked = computed(() => tiktok.value && kindOff.value)
+const write = computed(() => {
+  const value = automationWrite(draft.value, props.kind, twilio.value)
+  return value && welcomeLocked.value ? { ...value, welcome: props.automation.welcome } : value
+})
 const csatQuestionMax = computed(() => (tiktok.value ? TIKTOK_SURVEY_QUESTION_MAX : 1024))
 // TikTok sends the survey as a button card, so its question is that card's title: a stored question longer than the
 // card title (the contract still accepts it) would be saved and then refused on every send, so it blocks the save.
@@ -60,14 +68,15 @@ function submit() {
 
     <SharedRecordSection variant="panel" :title="t('inbox.automation.welcome.title')" :description="t('inbox.automation.welcome.hint')">
       <div class="flex flex-col gap-4">
+        <InboxChannelOffNotice v-if="tiktok" kind="tiktok" />
         <label class="flex items-center gap-3 text-sm font-medium text-highlighted">
-          <USwitch v-model="draft.welcome.enabled" :disabled="off" data-testid="inbox-welcome-enabled" />{{ t('inbox.automation.enable') }}
+          <USwitch v-model="draft.welcome.enabled" :disabled="off || welcomeLocked" data-testid="inbox-welcome-enabled" />{{ t('inbox.automation.enable') }}
         </label>
         <template v-if="draft.welcome.enabled">
           <UFormField :label="t('inbox.automation.welcome.idleDays')" :description="t('inbox.automation.welcome.idleDaysHint')">
-            <UInputNumber v-model="draft.welcome.idleDays" class="w-40" :min="0" :max="365" :disabled="off" />
+            <UInputNumber v-model="draft.welcome.idleDays" class="w-40" :min="0" :max="365" :disabled="off || welcomeLocked" />
           </UFormField>
-          <fieldset class="min-w-0" :disabled="props.readonly">
+          <fieldset class="min-w-0" :disabled="props.readonly || welcomeLocked">
             <InboxAutoContentEditor
               v-model="draft.welcome.content"
               :label="t('inbox.automation.welcome.title')"

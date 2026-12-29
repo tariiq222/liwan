@@ -588,16 +588,20 @@ class TestTemplatesApi(LiwanInboxCase):
         self.login(self.manager)
         self.assertEqual(self.get(f'{BASE}/channels/{self.channel.id}/ref').status_code, 200)
 
-    def test_the_templates_sub_feature_closes_the_writes_only(self):
+    def test_the_whatsapp_sub_feature_closes_every_template_route(self):
         template = self.make_template()
-        set_probe_feature(self, key='inbox.templates', enabled=False)
+        set_probe_feature(self, key='inbox.whatsapp', enabled=False)
         for method, path, body in (
             ('POST', self.templates, STANDARD), ('PATCH', f'{BASE}/templates/{template.id}', STANDARD),
             ('DELETE', f'{BASE}/templates/{template.id}', None), ('POST', f'{self.templates}/uploads', {}),
             ('POST', f'{self.templates}/sync', None),
         ):
-            self.assertEqual(self.api(method, path, body).status_code, 403)
-        self.assertEqual(self.get(self.templates).status_code, 200)
+            self.assertError(self.api(method, path, body), 403, 'feature_not_included')
+        for path in (
+            self.templates, f'{BASE}/templates/{template.id}', f'{BASE}/channels/{self.channel.id}/ref',
+            f'{BASE}/channels/{self.channel.id}/alerts',
+        ):
+            self.assertError(self.get(path), 403, 'feature_not_included')
 
     def test_the_inbox_feature_closes_every_route(self):
         template = self.make_template()

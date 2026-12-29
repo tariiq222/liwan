@@ -12,7 +12,7 @@ export const INBOX_CAPABILITIES = [
   'inbox.channels.manage', 'inbox.settings.manage', 'inbox.templates.manage', 'inbox.automation.manage', 'inbox.flows.manage', 'inbox.reports.read',
   'inbox.catalog.manage', 'inbox.orders.manage', 'inbox.campaigns.manage',
 ]
-export const INBOX_FEATURES = ['inbox.enabled', 'inbox.whatsapp', 'inbox.templates', 'inbox.automation', 'inbox.flows', 'inbox.reports', 'inbox.catalog', 'inbox.campaigns']
+export const INBOX_FEATURES = ['inbox.enabled', 'inbox.whatsapp', 'inbox.tiktok', 'inbox.team', 'inbox.automation', 'inbox.flows', 'inbox.reports', 'inbox.catalog', 'inbox.campaigns']
 
 const ME = { id: 2, name: 'Admin' }
 const AGENTS = [{ id: 5, name: 'نورة الحربي' }, { id: 6, name: 'سارة محمد' }]

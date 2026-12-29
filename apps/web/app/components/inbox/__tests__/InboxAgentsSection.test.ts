@@ -10,6 +10,7 @@ function mount(can: (key: string) => boolean = () => true) {
   const { state } = mountScript(filename, {
     useMe: () => ({ me: Vue.ref({ id: 1 }) }),
     useAccess: () => ({ can }),
+    useInboxTeamWritable: () => Vue.ref(true),
     refDebounced: (source: unknown) => source,
     useInboxAgents: (_enabled: unknown, term: unknown) => { asked.push(term); return { data: Vue.ref({ items: [{ id: 1 }, { id: 2 }] }), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: () => {} } },
     useInboxSettings: () => ({ data: Vue.ref({ agent_shifts_enabled: true }) }),

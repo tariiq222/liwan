@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ActionStep } from '@liwan/ui/app/composables/useActionSteps'
 import type SharedActionModal from '@liwan/ui/app/components/shared/layout/ActionModal.vue'
+import InboxChannelOffNotice from '@/components/inbox/InboxChannelOffNotice.vue'
 import InboxCampaignForm from '@/components/inbox/campaigns/InboxCampaignForm.vue'
 import InboxCampaignList from '@/components/inbox/campaigns/InboxCampaignList.vue'
 
@@ -64,6 +65,7 @@ function onErrorStep(target: CampaignStep) {
     :steps="canManage ? steps : undefined"
     :pending="formRef?.isPending"
   >
+    <InboxChannelOffNotice kind="whatsapp" :description="t('inbox.channelOff.campaigns')" />
     <InboxCampaignForm
       v-if="canManage"
       ref="formRef"

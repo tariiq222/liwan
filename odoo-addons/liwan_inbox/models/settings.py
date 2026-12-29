@@ -2,7 +2,7 @@
 from odoo import Command, api, fields, models
 from odoo.exceptions import ValidationError
 
-from .constants import AUTOMATION_FEATURE, DEFAULT_TIMEZONE
+from .constants import AUTOMATION_FEATURE, DEFAULT_TIMEZONE, TEAM_FEATURE
 from .hours_text import hours_sentence
 from .presets import PRESETS, fill_hours
 
@@ -22,6 +22,14 @@ UNAVAILABLE_RELEASES = [
     ('keep', 'Keep the conversations'),
     ('release', 'Release the open conversations'),
 ]
+# The settings that act only while a module is writable: that module and the setting's model default, which is always accepted.
+FEATURE_SETTINGS = {
+    'first_response_alert_minutes': (AUTOMATION_FEATURE, ALERT_OFF_MINUTES),
+    'assignment_policy': (TEAM_FEATURE, MANUAL_ASSIGNMENT),
+    'agent_shifts_enabled': (TEAM_FEATURE, False),
+    'unavailable_release': (TEAM_FEATURE, 'keep'),
+}
+TEAM_SETTINGS = tuple(name for name, (feature, _default) in FEATURE_SETTINGS.items() if feature == TEAM_FEATURE)
 MAX_AUTO_CLOSE_HOURS = 720
 MAX_ALERT_MINUTES = 1440
 MAX_RETENTION_MONTHS = 120
@@ -105,26 +113,27 @@ class LiwanInboxSettings(models.Model):
         owner = department if department and department.hours_own else self
         return self.env['liwan.inbox.working.hours']._liwan_is_open(owner, at)
 
-    def _liwan_apply_preset(self, key, automation=True, flows=False):
+    def _liwan_apply_preset(self, key, automation=True, flows=False, team=True):
         """Create the missing departments, tags and canned replies of a sector preset the first time, set its policy and fill its
         opt-out keywords and empty confirmation replies.
 
         The preset is recorded as applied, so a later application does not bring back items the company renamed or deleted.
 
         `automation` also fills the channels' welcome and away messages and adds the menu rules, on the first application only;
-        `flows` adds the sector's missing starter forms to the channels as drafts, whenever it is asked for.
+        `flows` adds the sector's missing starter forms to the channels as drafts, whenever it is asked for. Without `team` no
+        department is created or named by a rule, and the settings of the team module keep their values.
         """
         self.ensure_one()
         preset = self._liwan_preset(key)
         first = key not in self.applied_preset_ids.mapped('key')
         if first:
-            self._liwan_seed_preset_items(preset)
-        self.write(preset.get('settings', {}))
+            self._liwan_seed_preset_items(preset, team)
+        self.write({name: value for name, value in preset.get('settings', {}).items() if team or name not in TEAM_SETTINGS})
         if first:
             self.applied_preset_ids = [Command.create({'key': key})]
             self._liwan_fill_campaigns(preset.get('campaigns', {}))
             if automation:
-                self._liwan_seed_automation(preset.get('automation', {}))
+                self._liwan_seed_automation(preset.get('automation', {}), team)
         if flows:
             self.env['liwan.inbox.flow']._liwan_seed_starters(self.company_id, key)
         return self
@@ -149,11 +158,11 @@ class LiwanInboxSettings(models.Model):
         }
         return {'preset': preset, 'existing': existing, 'applied': key in self.applied_preset_ids.mapped('key')}
 
-    def _liwan_seed_preset_items(self, preset):
-        """Create the departments, tags and canned replies of `preset` that the company lacks."""
+    def _liwan_seed_preset_items(self, preset, team):
+        """Create the departments (with `team` only), tags and canned replies of `preset` that the company lacks."""
         company_id = self.company_id.id
         for model, field, names in (
-            ('liwan.inbox.department', 'name', preset['departments']),
+            ('liwan.inbox.department', 'name', preset['departments'] if team else []),
             ('liwan.inbox.tag', 'name', preset['tags']),
         ):
             Model = self.env[model]
@@ -166,8 +175,11 @@ class LiwanInboxSettings(models.Model):
             for shortcut, body in preset['canned_replies'] if shortcut not in existing
         ])
 
-    def _liwan_seed_automation(self, automation):
-        """Fill the missing welcome and away messages of the company's channels and add the missing menu rules, switched off."""
+    def _liwan_seed_automation(self, automation, team):
+        """Fill the missing welcome and away messages of the company's channels and add the missing menu rules, switched off.
+
+        A rule names its department with `team` only.
+        """
         company = self.company_id
         channels = self.env['liwan.inbox.channel'].search([('owner_company_id', '=', company.id)])
         for channel in channels:
@@ -182,7 +194,7 @@ class LiwanInboxSettings(models.Model):
             rule = Rule.create({
                 'company_id': company.id, 'sequence': sequence, 'name': spec['name'], 'match_kind': 'option', 'active': False,
                 'option_id': spec['option_id'],
-                'department_id': self._liwan_named('liwan.inbox.department', spec.get('department')),
+                'department_id': team and self._liwan_named('liwan.inbox.department', spec.get('department')),
                 'tag_ids': [(6, 0, list(filter(None, (self._liwan_named('liwan.inbox.tag', name) for name in spec.get('tags', [])))))],
             })
             rule._liwan_set_reply(spec['reply'])

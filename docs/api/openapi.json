@@ -220188,7 +220188,8 @@
           "contract_namespace": "inbox",
           "controller": "AgentsController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.team"
           ],
           "feature_operation": "write",
           "handler": "patch_agent",
@@ -220241,7 +220242,8 @@
           "contract_namespace": "inbox",
           "controller": "AgentsController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.team"
           ],
           "feature_operation": "read",
           "handler": "get_shifts",
@@ -220292,7 +220294,8 @@
           "contract_namespace": "inbox",
           "controller": "AgentsController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.team"
           ],
           "feature_operation": "write",
           "handler": "put_shifts",
@@ -222426,7 +222429,8 @@
           "contract_namespace": "inbox",
           "controller": "ChannelHealthController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.whatsapp"
           ],
           "feature_operation": "read",
           "handler": "list_alerts",
@@ -223278,7 +223282,8 @@
           "contract_namespace": "inbox",
           "controller": "TemplateController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.whatsapp"
           ],
           "feature_operation": "read",
           "handler": "read_channel_ref",
@@ -223547,8 +223552,7 @@
           "controller": "ChannelHealthController",
           "feature_keys": [
             "inbox.enabled",
-            "inbox.whatsapp",
-            "inbox.templates"
+            "inbox.whatsapp"
           ],
           "feature_operation": "write",
           "handler": "enable_template_insights",
@@ -223601,7 +223605,8 @@
           "contract_namespace": "inbox",
           "controller": "TemplateController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.whatsapp"
           ],
           "feature_operation": "read",
           "handler": "list_templates",
@@ -223653,7 +223658,7 @@
           "controller": "TemplateController",
           "feature_keys": [
             "inbox.enabled",
-            "inbox.templates"
+            "inbox.whatsapp"
           ],
           "feature_operation": "write",
           "handler": "create_template",
@@ -223707,7 +223712,7 @@
           "controller": "TemplateController",
           "feature_keys": [
             "inbox.enabled",
-            "inbox.templates"
+            "inbox.whatsapp"
           ],
           "feature_operation": "write",
           "handler": "sync_templates",
@@ -223761,7 +223766,7 @@
           "controller": "TemplateController",
           "feature_keys": [
             "inbox.enabled",
-            "inbox.templates"
+            "inbox.whatsapp"
           ],
           "feature_operation": "write",
           "handler": "upload_sample",
@@ -223867,7 +223872,8 @@
           "contract_namespace": "inbox",
           "controller": "TikTokSettingsController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.tiktok"
           ],
           "feature_operation": "read",
           "handler": "list_shortcuts",
@@ -223918,7 +223924,8 @@
           "contract_namespace": "inbox",
           "controller": "TikTokSettingsController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.tiktok"
           ],
           "feature_operation": "write",
           "handler": "create_shortcut",
@@ -223971,7 +223978,8 @@
           "contract_namespace": "inbox",
           "controller": "TikTokSettingsController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.tiktok"
           ],
           "feature_operation": "write",
           "handler": "enable_shortcuts",
@@ -224032,7 +224040,8 @@
           "contract_namespace": "inbox",
           "controller": "TikTokSettingsController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.tiktok"
           ],
           "feature_operation": "write",
           "handler": "delete_shortcut",
@@ -224091,7 +224100,8 @@
           "contract_namespace": "inbox",
           "controller": "TikTokSettingsController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.tiktok"
           ],
           "feature_operation": "write",
           "handler": "patch_shortcut",
@@ -224144,7 +224154,8 @@
           "contract_namespace": "inbox",
           "controller": "TikTokSettingsController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.tiktok"
           ],
           "feature_operation": "read",
           "handler": "latest_sync",
@@ -224195,7 +224206,8 @@
           "contract_namespace": "inbox",
           "controller": "TikTokSettingsController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.tiktok"
           ],
           "feature_operation": "write",
           "handler": "start_sync",
@@ -225662,7 +225674,8 @@
           "contract_namespace": "inbox",
           "controller": "SettingsController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.team"
           ],
           "feature_operation": "read",
           "handler": "list_departments",
@@ -225700,7 +225713,8 @@
           "contract_namespace": "inbox",
           "controller": "SettingsController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.team"
           ],
           "feature_operation": "write",
           "handler": "create_department",
@@ -225753,7 +225767,8 @@
           "contract_namespace": "inbox",
           "controller": "SettingsController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.team"
           ],
           "feature_operation": "write",
           "handler": "delete_department",
@@ -225804,7 +225819,8 @@
           "contract_namespace": "inbox",
           "controller": "SettingsController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.team"
           ],
           "feature_operation": "write",
           "handler": "patch_department",
@@ -225858,7 +225874,8 @@
           "controller": "AutomationController",
           "feature_keys": [
             "inbox.enabled",
-            "inbox.automation"
+            "inbox.automation",
+            "inbox.team"
           ],
           "feature_operation": "read",
           "handler": "get_department_hours",
@@ -225910,7 +225927,8 @@
           "controller": "AutomationController",
           "feature_keys": [
             "inbox.enabled",
-            "inbox.automation"
+            "inbox.automation",
+            "inbox.team"
           ],
           "feature_operation": "write",
           "handler": "put_department_hours",
@@ -226427,7 +226445,7 @@
           "contract_namespace": "inbox",
           "controller": "TikTokHookController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.tiktok"
           ],
           "feature_operation": "read",
           "handler": "receive",
@@ -227774,7 +227792,7 @@
           "controller": "TemplateController",
           "feature_keys": [
             "inbox.enabled",
-            "inbox.templates"
+            "inbox.whatsapp"
           ],
           "feature_operation": "write",
           "handler": "delete_template",
@@ -227825,7 +227843,8 @@
           "contract_namespace": "inbox",
           "controller": "TemplateController",
           "feature_keys": [
-            "inbox.enabled"
+            "inbox.enabled",
+            "inbox.whatsapp"
           ],
           "feature_operation": "read",
           "handler": "read_template",
@@ -227877,7 +227896,7 @@
           "controller": "TemplateController",
           "feature_keys": [
             "inbox.enabled",
-            "inbox.templates"
+            "inbox.whatsapp"
           ],
           "feature_operation": "write",
           "handler": "edit_template",
@@ -227917,8 +227936,7 @@
           "contract_namespace": "inbox",
           "controller": "AutomationController",
           "feature_keys": [
-            "inbox.enabled",
-            "inbox.automation"
+            "inbox.enabled"
           ],
           "feature_operation": "read",
           "handler": "get_working_hours",
@@ -227956,8 +227974,7 @@
           "contract_namespace": "inbox",
           "controller": "AutomationController",
           "feature_keys": [
-            "inbox.enabled",
-            "inbox.automation"
+            "inbox.enabled"
           ],
           "feature_operation": "write",
           "handler": "put_working_hours",

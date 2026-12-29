@@ -57,7 +57,7 @@ class TestTikTokChannel(LiwanInboxCase):
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             self.make_tiktok(connection=self.make_connection('400000000003'))
 
-    def test_creating_a_tiktok_channel_follows_the_inbox_feature_alone(self):
+    def test_creating_a_tiktok_channel_does_not_follow_the_whatsapp_feature(self):
         set_probe_feature(self, key=WHATSAPP_FEATURE, enabled=False)
         self.make_tiktok()
         with self.assertRaises(LiwanAccessRule) as refused, self.env.cr.savepoint():

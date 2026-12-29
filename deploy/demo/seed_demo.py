@@ -59,7 +59,8 @@ FORBIDDEN_PARAM_KEYS = (
 DEMO_READ_ONLY_KEYS = (
     'inbox.enabled',
     'inbox.whatsapp',
-    'inbox.templates',
+    'inbox.tiktok',
+    'inbox.team',
     'inbox.automation',
     'inbox.flows',
     'inbox.reports',
@@ -135,7 +136,8 @@ DEMO_FEATURES = {
     # The outward applications are read-only (DEMO_READ_ONLY_KEYS); the two counted limits are the seeded rows.
     'inbox.enabled': False,
     'inbox.whatsapp': False,
-    'inbox.templates': False,
+    'inbox.tiktok': False,
+    'inbox.team': False,
     'inbox.automation': False,
     'inbox.flows': False,
     'inbox.reports': False,

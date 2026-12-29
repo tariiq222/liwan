@@ -11,6 +11,8 @@ from .catalog_common import (
     meta_response,
     upload,
 )
+from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_inbox.models.constants import WHATSAPP_FEATURE
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -37,6 +39,15 @@ class TestCatalogSync(LiwanCatalogCase):
         with meta.patch():
             self.sync()
         return meta
+
+    def test_a_switched_off_whatsapp_module_waits_and_records_no_error(self):
+        item = self.make_item(self.catalog)
+        set_probe_feature(self, key=WHATSAPP_FEATURE, enabled=False, retained=True)
+        self.assertEqual(self.run_sync().calls, [])
+        self.assertEqual((self.catalog.state, self.catalog.last_error, item.sync_state), ('connected', False, 'pending'))
+        set_probe_feature(self, key=WHATSAPP_FEATURE, enabled=True)
+        self.run_sync()
+        self.assertEqual(item.sync_state, 'synced')
 
     def products_service(self):
         return self.env['liwan.products.service'].with_user(self.manager)

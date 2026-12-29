@@ -1,10 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { SETUP_STEP_KEYS, SetupProgressSchema } from '@liwan/contracts'
 import { canUseSetup, firstOpenStep, handledSteps, handledVisibleSteps, isVisibleSetupComplete, setupIsOpen, setupTargetAccess, visibleSetupSteps } from '../setupSteps'
 
+// A kind added to the one map of channel kinds reaches the setup step without another list to edit.
+vi.mock('../../inbox/inboxChannelKind', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../inbox/inboxChannelKind')>()
+  return { ...real, CHANNEL_KIND_FEATURE: { ...real.CHANNEL_KIND_FEATURE, sms: 'inbox.sms' } }
+})
+
 const everything = ['settings.company.manage', 'settings.company.read', 'settings.branding.manage', 'access.users.read', 'access.roles.read', 'inbox.channels.manage', 'customers.read']
 const platform = (features: string[]) => ({ readable_features: features, writable_features: features, state: 'active', read_only: false })
-const admin = { capabilities: everything, is_root_company: true, platform: platform(['inbox.enabled', 'customers.enabled']) }
+const admin = { capabilities: everything, is_root_company: true, platform: platform(['inbox.enabled', 'inbox.whatsapp', 'customers.enabled']) }
 const progress = (outcomes: Array<'done' | 'skipped' | null>, closed_at: string | null = null) => SetupProgressSchema.parse({
   steps: SETUP_STEP_KEYS.map((key, index) => ({ key, outcome: outcomes[index] ?? null, recorded_by: null, recorded_at: null })),
   closed_at, complete: false,
@@ -59,6 +65,19 @@ describe('setupTargetAccess', () => {
     const noInbox = { ...admin, platform: platform(['customers.enabled']) }
     expect(setupTargetAccess(noInbox, 'channels')).toEqual({ kind: 'feature' })
     expect(setupTargetAccess(noInbox, 'contacts').kind).toBe('open')
+  })
+
+  it('offers to connect a channel only while a channel kind may be written', () => {
+    const inbox = (kinds: string[], retained: string[] = []) => ({
+      ...admin, platform: { ...platform(['inbox.enabled', ...kinds]), readable_features: ['inbox.enabled', ...kinds, ...retained] },
+    })
+    expect(setupTargetAccess(inbox(['inbox.tiktok']), 'channels').kind).toBe('open')
+    expect(setupTargetAccess(inbox(['inbox.sms']), 'channels').kind).toBe('open')
+    // A read-only tenant keeps its modules: the step is closed to it, not missing from its plan.
+    const readOnly = { ...admin, platform: { ...platform([]), readable_features: ['inbox.enabled', 'inbox.whatsapp'], state: 'suspended', read_only: true } }
+    expect(setupTargetAccess(readOnly, 'channels')).toEqual({ kind: 'permission' })
+    expect(setupTargetAccess(inbox([]), 'channels')).toEqual({ kind: 'feature' })
+    expect(setupTargetAccess(inbox([], ['inbox.whatsapp', 'inbox.tiktok']), 'channels')).toEqual({ kind: 'feature' })
   })
 
   it('says a missing permission when the application is there but the user lacks the capability', () => {

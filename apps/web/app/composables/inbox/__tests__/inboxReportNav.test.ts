@@ -18,9 +18,13 @@ describe('inbox report navigation', () => {
   })
 
   it('carries the period and channel between tabs but not the department or agent', () => {
-    const tabs = reportTabs('/inbox/reports', { period: '7', channel_id: '1', department_id: '2', agent_id: '3' })
+    const tabs = reportTabs('/inbox/reports', { period: '7', channel_id: '1', department_id: '2', agent_id: '3' }, true)
     expect(tabs.map(tab => tab.id)).toEqual(['overview', 'costs', 'templates'])
     expect(tabs[1]!.to).toEqual({ path: '/inbox/reports/costs', query: { period: '7', channel_id: '1' } })
     expect(tabs.filter(tab => tab.active).map(tab => tab.id)).toEqual(['overview'])
+  })
+
+  it('offers no WhatsApp report while the WhatsApp module is off', () => {
+    expect(reportTabs('/inbox/reports', {}, false).map(tab => tab.id)).toEqual(['overview'])
   })
 })

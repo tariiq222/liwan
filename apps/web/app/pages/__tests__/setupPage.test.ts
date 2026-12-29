@@ -78,7 +78,7 @@ const makeProgress = (outcomes: Array<SetupOutcome | null>, closed_at: string | 
 const rootAdmin = {
   is_root_company: true,
   capabilities: ['settings.company.manage', 'settings.company.read', 'access.users.read', 'inbox.channels.manage', 'customers.read'],
-  platform: { readable_features: ['inbox.enabled', 'customers.enabled'], writable_features: ['inbox.enabled', 'customers.enabled'], state: 'active', read_only: false },
+  platform: { readable_features: ['inbox.enabled', 'inbox.whatsapp', 'customers.enabled'], writable_features: ['inbox.enabled', 'inbox.whatsapp', 'customers.enabled'], state: 'active', read_only: false },
 }
 
 async function renderPage(opts: {

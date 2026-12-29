@@ -17,7 +17,12 @@ from .campaign_constants import (
     PREPARE_FAILURES,
     WHATSAPP_ADDRESS_DIGITS,
 )
-from .constants import CAMPAIGN_IN_FLIGHT, CAMPAIGNS_FEATURE, SNAPSHOT_CHUNK
+from .constants import (
+    CAMPAIGN_IN_FLIGHT,
+    CAMPAIGNS_FEATURE,
+    SNAPSHOT_CHUNK,
+    WHATSAPP_FEATURE,
+)
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.adapters import errors, whatsapp
 
@@ -32,7 +37,9 @@ class LiwanInboxCampaignDispatch(models.Model):
     @api.model
     def _liwan_run_campaigns(self):
         """Start due campaigns, free the paused ones' queued messages, then advance every running campaign by one step."""
-        if not self.env['liwan.entitlement.service']._liwan_feature_write(CAMPAIGNS_FEATURE):
+        entitlement = self.env['liwan.entitlement.service']
+        # Campaigns are WhatsApp sends: without the channel module they wait, and none is failed.
+        if not (entitlement._liwan_feature_write(CAMPAIGNS_FEATURE) and entitlement._liwan_feature_write(WHATSAPP_FEATURE)):
             return
         self._liwan_release_inactive()
         self.search([('state', '=', 'scheduled'), ('scheduled_at', '<=', fields.Datetime.now())]).write({'state': 'running'})

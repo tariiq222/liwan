@@ -451,6 +451,8 @@ export interface AppManifest {
   contextLinks?: (path: string | undefined) => AppContextLink[]  // keyed by rail id via link module in nav
   routeCapabilities?: Array<{
     pattern: RegExp; capability: string; feature?: string; capabilityFeature?: string
+    /** At least one of these features, at the path's read or write level, on top of the capability (the server's `match='any'`). */
+    anyFeatures?: readonly string[]
     /** The tenant's switch (`AppSection.key`) the route needs on top of its capability. */
     section?: string
     /**
@@ -494,6 +496,8 @@ export interface AppManifest {
    * forces read semantics).
    */
   subFeatures?: Record<string, string>
+  /** The sub-features one of which a new connection of this application needs: with none writable, none is offered. */
+  connectFeatures?: readonly string[]
   bell?: { capabilities: string[]; kinds?: AppBellKind[] }
   search?: AppSearchProvider[]
   /** Palette actions (Actions group of the command palette). */

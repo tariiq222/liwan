@@ -27,7 +27,7 @@ from odoo.addons.liwan_inbox.models.access_service import (
     MANAGE_TEMPLATES,
     READ,
 )
-from odoo.addons.liwan_inbox.models.constants import TEMPLATES_FEATURE
+from odoo.addons.liwan_inbox.models.constants import WHATSAPP_FEATURE
 from odoo.addons.liwan_inbox.models.template import CATEGORIES, STATUSES
 from odoo.addons.liwan_inbox.serializers.conversation import dump_attachment, dump_ref
 from odoo.addons.liwan_inbox.serializers.settings import dump_template
@@ -82,7 +82,7 @@ class TemplateController(http.Controller):
 
     @http.route('/api/v1/inbox/channels/<int:channel_id>/ref', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
-    @requires_feature('inbox.enabled', operation='read')
+    @requires_feature('inbox.enabled', WHATSAPP_FEATURE, operation='read')
     @requires_capability(MANAGE_TEMPLATES, MANAGE_CHANNELS, CAMPAIGNS, MANAGE_FLOWS, match='any')
     def read_channel_ref(self, channel_id, **_):
         """The id and name of a channel, for the pages of a user who works on its templates, campaigns or forms
@@ -96,7 +96,7 @@ class TemplateController(http.Controller):
 
     @http.route('/api/v1/inbox/channels/<int:channel_id>/templates', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
-    @requires_feature('inbox.enabled', operation='read')
+    @requires_feature('inbox.enabled', WHATSAPP_FEATURE, operation='read')
     @requires_capability(*READ_CAPABILITIES, match='any')
     def list_templates(self, channel_id, **_):
         channel = get_channel(channel_id, *READ_CAPABILITIES)
@@ -111,14 +111,14 @@ class TemplateController(http.Controller):
 
     @http.route('/api/v1/inbox/templates/<int:template_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
-    @requires_feature('inbox.enabled', operation='read')
+    @requires_feature('inbox.enabled', WHATSAPP_FEATURE, operation='read')
     @requires_capability(*READ_CAPABILITIES, match='any')
     def read_template(self, template_id, **_):
         return dump_template(get_template(template_id, *READ_CAPABILITIES))
 
     @http.route('/api/v1/inbox/channels/<int:channel_id>/templates/sync', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature('inbox.enabled', TEMPLATES_FEATURE, operation='write')
+    @requires_feature('inbox.enabled', WHATSAPP_FEATURE, operation='write')
     @requires_capability(MANAGE_TEMPLATES)
     def sync_templates(self, channel_id, **_):
         channel = get_channel(channel_id, MANAGE_TEMPLATES)
@@ -131,7 +131,7 @@ class TemplateController(http.Controller):
 
     @http.route('/api/v1/inbox/channels/<int:channel_id>/templates', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature('inbox.enabled', TEMPLATES_FEATURE, operation='write')
+    @requires_feature('inbox.enabled', WHATSAPP_FEATURE, operation='write')
     @requires_capability(MANAGE_TEMPLATES)
     def create_template(self, channel_id, **payload):
         channel = get_channel(channel_id, MANAGE_TEMPLATES)
@@ -151,7 +151,7 @@ class TemplateController(http.Controller):
 
     @http.route('/api/v1/inbox/templates/<int:template_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
-    @requires_feature('inbox.enabled', TEMPLATES_FEATURE, operation='write')
+    @requires_feature('inbox.enabled', WHATSAPP_FEATURE, operation='write')
     @requires_capability(MANAGE_TEMPLATES)
     def edit_template(self, template_id, **payload):
         template = get_template(template_id, MANAGE_TEMPLATES)
@@ -166,7 +166,7 @@ class TemplateController(http.Controller):
 
     @http.route('/api/v1/inbox/templates/<int:template_id>', type='json2', auth='user', methods=['DELETE'], readonly=False)
     @api_handler
-    @requires_feature('inbox.enabled', TEMPLATES_FEATURE, operation='write')
+    @requires_feature('inbox.enabled', WHATSAPP_FEATURE, operation='write')
     @requires_capability(MANAGE_TEMPLATES)
     def delete_template(self, template_id, **_):
         template = get_template(template_id, MANAGE_TEMPLATES)
@@ -181,7 +181,7 @@ class TemplateController(http.Controller):
         max_content_length=media_upload_body_limit,
     )
     @api_handler
-    @requires_feature('inbox.enabled', TEMPLATES_FEATURE, operation='write')
+    @requires_feature('inbox.enabled', WHATSAPP_FEATURE, operation='write')
     @requires_capability(MANAGE_TEMPLATES)
     def upload_sample(self, channel_id, **payload):
         """Store the sample file of a media header; it is the uploader's own until a template uses it or a day passes."""

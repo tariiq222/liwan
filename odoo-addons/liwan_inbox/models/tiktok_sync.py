@@ -13,7 +13,7 @@ from odoo import api, fields, models
 from odoo.exceptions import UserError
 
 from .batch import process_each
-from .constants import INBOX_FEATURE, TIKTOK_SYNC_CRON
+from .constants import INBOX_FEATURE, TIKTOK_FEATURE, TIKTOK_SYNC_CRON
 from odoo.addons.liwan_inbox.adapters import errors, tiktok
 
 _logger = logging.getLogger(__name__)
@@ -79,7 +79,8 @@ class LiwanInboxTikTokSync(models.Model):
     @api.model
     def _liwan_run_tiktok_sync(self):
         """Cron: advance every unfinished import by one step, committing after each (D11)."""
-        if not self.env['liwan.entitlement.service']._liwan_feature_write(INBOX_FEATURE):
+        entitlement = self.env['liwan.entitlement.service']
+        if not (entitlement._liwan_feature_write(INBOX_FEATURE) and entitlement._liwan_feature_write(TIKTOK_FEATURE)):
             return
         process_each(
             self.search([('state', 'in', ACTIVE_STATES)], order='id', limit=SYNC_BATCH),
@@ -99,7 +100,8 @@ class LiwanInboxTikTokSync(models.Model):
     def _liwan_run_step(self):
         """Read one page of conversations, or import up to `MESSAGES_PER_STEP` conversations' messages (D11)."""
         self.ensure_one()
-        if self.state not in ACTIVE_STATES:
+        # A module switched off during the run leaves the job as it is, to go on once the module is back.
+        if self.state not in ACTIVE_STATES or self.channel_id.kind not in self.channel_id._liwan_open_kinds():
             return
         if self.state == 'queued':
             self.write({'state': 'running', 'started_at': fields.Datetime.now()})
