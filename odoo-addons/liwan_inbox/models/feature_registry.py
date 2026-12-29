@@ -17,6 +17,9 @@ class LiwanInboxFeatureRegistry(models.AbstractModel):
                 'parent': 'inbox.enabled',
                 'label_ar': 'واتساب',
                 'label_en': 'WhatsApp',
+                'off_warning_ar': 'تتوقف القناة في الاتجاهين. رسائل العملاء التي تصل أثناء الإيقاف لا تُحفظ ولا يمكن استرجاعها. تبقى المحادثات السابقة قابلة للقراءة.',
+                'off_warning_en': 'The channel stops in both directions. Customer messages that arrive while it is off are not stored '
+                                  'and cannot be recovered. Earlier conversations stay readable.',
             },
             {
                 'key': 'inbox.tiktok',
@@ -26,6 +29,9 @@ class LiwanInboxFeatureRegistry(models.AbstractModel):
                 'parent': 'inbox.enabled',
                 'label_ar': 'تيك توك',
                 'label_en': 'TikTok',
+                'off_warning_ar': 'تتوقف القناة في الاتجاهين. رسائل العملاء التي تصل أثناء الإيقاف لا تُحفظ ولا يمكن استرجاعها. تبقى المحادثات السابقة قابلة للقراءة.',
+                'off_warning_en': 'The channel stops in both directions. Customer messages that arrive while it is off are not stored '
+                                  'and cannot be recovered. Earlier conversations stay readable.',
             },
             {
                 'key': 'inbox.team',
@@ -127,18 +133,24 @@ class LiwanInboxFeatureRegistry(models.AbstractModel):
                 'type': 'limit',
                 'owner': 'liwan_inbox',
                 'module': 'liwan_inbox',
+                'label_ar': 'عدد القنوات',
+                'label_en': 'Channels',
             },
             {
                 'key': 'inbox.messages_out',
                 'type': 'limit',
                 'owner': 'liwan_inbox',
                 'module': 'liwan_inbox',
+                'label_ar': 'الرسائل الصادرة في الشهر',
+                'label_en': 'Outbound messages per month',
             },
             {
                 'key': 'inbox.campaign_recipients',
                 'type': 'limit',
                 'owner': 'liwan_inbox',
                 'module': 'liwan_inbox',
+                'label_ar': 'مستلمو الحملات في الشهر',
+                'label_en': 'Campaign recipients per month',
             },
         )
 
