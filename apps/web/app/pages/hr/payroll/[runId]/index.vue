@@ -8,6 +8,7 @@ import PayrollRunTotals from '@/components/hr/payroll/PayrollRunTotals.vue'
 import { statusTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import { formatDate, localIsoDay } from '@liwan/ui/app/utils/formatDate'
 import { ApiError } from '@/composables/useApi'
+import { safeListReturnTo, useRouteListFilters } from '@/composables/useRouteListFilters'
 import { HR_PAYSLIP_PAGE_SIZE, fetchAllHrPayslips, hrPayslipsQuery } from '@/composables/useHrPayrollRuns'
 import { payrollFilesWritable } from '@/utils/payrollFilesWritable'
 import { hrPayrollFileRequest } from '@/composables/useHrPayrollFiles'
@@ -19,9 +20,7 @@ import { parsePositiveId } from '@/utils/routeParams'
 import type { HrPayrollPaymentCreate, HrPayslipInputsPatch, HrPayslipRow } from '@liwan/contracts'
 
 const route = useRoute()
-const router = useRouter()
 const { t, te, locale } = useI18n()
-const hydrated = useHydrated()
 
 const LIMIT = HR_PAYSLIP_PAGE_SIZE
 const sourcePaths = useRecordListPaths(['/hr/payroll'])
@@ -31,15 +30,15 @@ const run = computed(() => runQuery.data.value)
 const pageError = computed(() => runQuery.error.value ?? (runId.value ? null : new ApiError(404, 'not_found', t('errors.generic'))))
 const backTo = computed(() => owningListBack(route.query, sourcePaths.value, route.hash))
 
-const search = computed(() => (typeof route.query.q === 'string' ? route.query.q : ''))
-const offset = computed(() => {
-  const parsed = Number(Array.isArray(route.query.offset) ? route.query.offset[0] : route.query.offset)
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0
+const runPath = computed(() => `/hr/payroll/${route.params.runId}`)
+// The search box holds what is typed; the URL (and the request) follow once typing pauses.
+const { hydrated, page, search, committedSearch, update } = useRouteListFilters({
+  fallbackPath: () => runPath.value,
+  safeReturnTo: value => safeListReturnTo(runPath.value, value),
 })
-const payslips = useHrPayrollRunPayslips(runId, computed(() => hrPayslipsQuery({ q: search.value, limit: LIMIT, offset: offset.value })))
+const payslips = useHrPayrollRunPayslips(runId, computed(() => hrPayslipsQuery({ q: committedSearch.value, limit: LIMIT, offset: (page.value - 1) * LIMIT })))
 const rows = computed(() => payslips.data.value?.items ?? [])
 const total = computed(() => payslips.data.value?.total ?? 0)
-const page = computed(() => Math.floor(offset.value / LIMIT) + 1)
 const pages = computed(() => Math.max(1, Math.ceil(total.value / LIMIT)))
 const employeeNames = computed(() => new Map(rows.value.map(row => [row.employee.id, row.employee.name])))
 
@@ -170,16 +169,13 @@ const approval = computed(() => run.value?.approved_by && run.value.approved_at
 function payslipTo(row: HrPayslipRow) {
   return recordChildTo(`/hr/payroll/${runId.value}/payslips/${row.id}`, route.query, sourcePaths.value, route.hash)
 }
-function writeQuery(patch: Partial<{ q: string; offset: number }>) {
-  if (!hydrated.value) return
-  void router.replace({
-    query: { ...route.query, q: (patch.q ?? search.value).trim() || undefined, offset: (patch.offset ?? 0) > 0 ? patch.offset : undefined },
-    hash: route.hash,
-  })
-}
 function setPage(next: number) {
   if (!hydrated.value || payslips.isFetching.value || next < 1 || next > pages.value) return
-  writeQuery({ offset: (next - 1) * LIMIT })
+  void update({ page: next > 1 ? String(next) : undefined })
+}
+function clearSearch() {
+  search.value = ''
+  void update({ q: undefined, page: undefined })
 }
 // The printed register lists every payslip the run's totals cover: the rows beyond the shown page and those a search
 // hides are loaded first, shown for the duration of the print, then dropped again.
@@ -319,17 +315,16 @@ const partial = computed(() => !!run.value && !payslips.isLoading.value && rows.
       <SharedRecordSection :title="t('hrPayroll.register.title')" :description="t('hrPayroll.register.hint')">
         <SharedListCard>
           <template #filters>
-            <SharedFilterBar embedded class="liwan-print-hide w-full" :active-count="search.trim() ? 1 : 0" :disabled="!hydrated" @clear="writeQuery({ q: '' })">
+            <SharedFilterBar embedded class="liwan-print-hide w-full" :active-count="committedSearch.trim() ? 1 : 0" :disabled="!hydrated" @clear="clearSearch">
               <template #search>
                 <UInput
-                  :model-value="search"
+                  v-model="search"
                   class="min-w-48 flex-1"
                   icon="i-lucide-search"
                   :disabled="!hydrated"
                   :aria-label="t('hrPayroll.register.search')"
                   :placeholder="t('hrPayroll.register.search')"
                   data-testid="hr-payroll-search"
-                  @update:model-value="writeQuery({ q: String($event ?? '') })"
                 />
               </template>
             </SharedFilterBar>

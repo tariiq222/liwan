@@ -6,7 +6,7 @@ import ts from 'typescript'
 import { refDebounced } from '@vueuse/core'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { calendarCoverage } from '../../utils/meetingWorkspace'
+import { calendarCoverage, meetingCalendarDays } from '../../utils/meetingWorkspace'
 import { meetingStateBadgeProps } from '../../utils/meetingStatus'
 import { parseMeetingListFilters, patchMeetingListQuery } from '../../utils/meetingListFilters'
 import { isCalendarDate } from '@liwan/ui/app/composables/calendarDate'
@@ -38,7 +38,7 @@ function calendar(items: CalendarMeeting[], routeQuery: Record<string, string> =
     useI18n: () => ({ t: (key: string) => key, locale: ref(localeCode) }),
     useHydrated: () => ref(true), localIsoDay,
     useAccess: () => ({ can: () => true }), useRecordPickerAvailable: () => computed(() => true),
-    useMeetings, calendarCoverage, meetingStateBadgeProps, parseMeetingListFilters, patchMeetingListQuery, firstQuery, isCalendarDate,
+    useMeetings, calendarCoverage, meetingCalendarDays, meetingStateBadgeProps, parseMeetingListFilters, patchMeetingListQuery, firstQuery, isCalendarDate,
     formatCalendarDate: (value: string) => value, formatLiwanTime: () => '', formatLocalDateTime: (value: string) => value,
   }
   const js = ts.transpileModule(script, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText
@@ -75,18 +75,12 @@ describe('meetings calendar page', () => {
     expect(idsOn(page, '2026-03-13')).toEqual([])
   })
 
-  it('clips a multi-day meeting to the displayed month', () => {
-    const page = calendar([meeting({ id: 3, meeting_date: '2026-03-30', start_datetime: '2026-03-30T06:00:00Z', end_datetime: '2026-04-02T06:00:00Z' })], { year: '2026', month: '3' })
-    expect([...page.byDate.value.keys()].sort()).toEqual(['2026-03-30', '2026-03-31'])
-  })
-
-  it('falls back to the meeting date when the end precedes the start', () => {
+  it('keeps a meeting whose end precedes its start on its meeting date only', () => {
     const page = calendar([meeting({ id: 4, meeting_date: '2026-03-10', start_datetime: '2026-03-10T06:00:00Z', end_datetime: '2026-03-09T06:00:00Z' })], { year: '2026', month: '3' })
     expect([...page.byDate.value.keys()]).toEqual(['2026-03-10'])
   })
 
-  it('falls back to the meeting date when the covered days come out empty', () => {
-    // Local days Mar 10 (23:30) .. Mar 10 minus midnight rule leaves nothing for a zero-length range at midnight.
+  it('keeps a zero-length meeting at local midnight on its meeting date', () => {
     const page = calendar([meeting({ id: 6, meeting_date: '2026-03-10', start_datetime: '2026-03-09T21:00:00Z', end_datetime: '2026-03-09T21:00:00Z' })], { year: '2026', month: '3' })
     expect([...page.byDate.value.keys()]).toEqual(['2026-03-10'])
   })

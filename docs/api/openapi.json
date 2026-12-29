@@ -6865,6 +6865,17 @@
                     }
                   ]
                 },
+                "day": {
+                  "anyOf": [
+                    {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "duration_minutes": {
                   "maximum": 9007199254740991,
                   "minimum": 0,
@@ -6915,6 +6926,10 @@
                     }
                   ]
                 },
+                "timezone": {
+                  "minLength": 1,
+                  "type": "string"
+                },
                 "type_id": {
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
@@ -6936,6 +6951,8 @@
                 "type_id",
                 "type_name",
                 "combination_id",
+                "day",
+                "timezone",
                 "start",
                 "stop",
                 "duration_minutes",
@@ -7109,6 +7126,17 @@
               }
             ]
           },
+          "day": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "duration_minutes": {
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -7159,6 +7187,10 @@
               }
             ]
           },
+          "timezone": {
+            "minLength": 1,
+            "type": "string"
+          },
           "type_id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -7180,6 +7212,8 @@
           "type_id",
           "type_name",
           "combination_id",
+          "day",
+          "timezone",
           "start",
           "stop",
           "duration_minutes",
@@ -7257,6 +7291,17 @@
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991,
                 "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "day": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
               },
               {
                 "type": "null"
@@ -7360,6 +7405,10 @@
               }
             ]
           },
+          "timezone": {
+            "minLength": 1,
+            "type": "string"
+          },
           "type_id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -7406,6 +7455,8 @@
           "type_id",
           "type_name",
           "combination_id",
+          "day",
+          "timezone",
           "start",
           "stop",
           "duration_minutes",
@@ -8807,6 +8858,10 @@
                   "minimum": 5,
                   "type": "integer"
                 },
+                "timezone": {
+                  "minLength": 1,
+                  "type": "string"
+                },
                 "videocall_location": {
                   "type": [
                     "string",
@@ -8824,6 +8879,7 @@
                 "location",
                 "videocall_location",
                 "resource_calendar_id",
+                "timezone",
                 "combination_ids",
                 "active"
               ],
@@ -9170,6 +9226,10 @@
             "minimum": 5,
             "type": "integer"
           },
+          "timezone": {
+            "minLength": 1,
+            "type": "string"
+          },
           "videocall_location": {
             "type": [
               "string",
@@ -9187,6 +9247,7 @@
           "location",
           "videocall_location",
           "resource_calendar_id",
+          "timezone",
           "combination_ids",
           "active"
         ],

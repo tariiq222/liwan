@@ -3,7 +3,6 @@ import { useNow } from '@vueuse/core'
 import type { AppointmentAttendance } from '@liwan/contracts'
 import type { PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import type { RowAction } from '@liwan/ui/app/components/shared/data/RowActions.vue'
-import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import { STATUS_COLOR } from '@liwan/ui/app/utils/statusTone'
 import { ApiError } from '@/composables/useApi'
@@ -13,6 +12,7 @@ import {
 } from '@/composables/appointments/useAppointmentReasons'
 import { useAppointmentSettings } from '@/composables/appointments/useAppointmentSettings'
 import { useAppointmentBooking, useAppointmentBookingMutation } from '@/composables/appointments/useAppointments'
+import { bookingDateTime } from '@/utils/appointmentTime'
 import { appointmentAttendanceOptions, appointmentHeroTone, appointmentStateTone } from '@/utils/appointmentKpis'
 
 // One booking: who asked, when it is, and the actions the server allows. «المواعيد» is a staff application, so the page
@@ -309,7 +309,7 @@ const attendanceTone = computed(() => {
       >
         <template #title>
           <bdi v-if="record.start" dir="ltr" class="whitespace-nowrap tabular-nums">
-            {{ formatDateTime(record.start) }}
+            {{ bookingDateTime(record.start, record.timezone) }}
           </bdi>
           <span v-else>{{ t('appointments.list.unscheduled') }}</span>
         </template>

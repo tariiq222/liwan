@@ -8,7 +8,7 @@ import { localIsoDay } from '@liwan/ui/app/utils/formatDate'
 import { formatCalendarDate, formatLiwanTime, isCalendarDate } from '@liwan/ui/app/composables/calendarDate'
 import { formatLocalDateTime } from '@/utils/meetingDateTime'
 import { meetingViewOptions, meetingViewQuery, parseMeetingListFilters, patchMeetingListQuery, type MeetingFilterPatch } from '@/utils/meetingListFilters'
-import { calendarCoverage } from '@/utils/meetingWorkspace'
+import { calendarCoverage, meetingCalendarDays } from '@/utils/meetingWorkspace'
 import { meetingStateBadge, meetingStateBadgeProps } from '@/utils/meetingStatus'
 import { firstQuery } from '@/utils/routeQuery'
 
@@ -155,33 +155,10 @@ const weekdayLabels = computed(() => {
   })
 })
 
-// Local calendar days a meeting covers inside the displayed month. The server filters by `meeting_date`
-// (company timezone) while the days are computed in browser time, so a meeting with no usable
-// start/end range, or none inside the month, falls back to its `meeting_date` when that is in the month.
-function coveredDays(meeting: { meeting_date: string | null; start_datetime: string | null; end_datetime: string | null }) {
-  const fallback = meeting.meeting_date?.startsWith(monthPrefix.value) ? [meeting.meeting_date] : []
-  if (!meeting.start_datetime || !meeting.end_datetime) return fallback
-  const start = new Date(meeting.start_datetime)
-  const end = new Date(meeting.end_datetime)
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return fallback
-  const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate())
-  let endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate())
-  const endsAtMidnight = end.getTime() === endDay.getTime()
-  // Ending exactly at local midnight does not cover the day that begins there.
-  if (endsAtMidnight && endDay > startDay) endDay = new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate() - 1)
-  const monthFirst = new Date(year.value, month.value, 1)
-  const monthLast = new Date(year.value, month.value + 1, 0)
-  const first = startDay > monthFirst ? startDay : monthFirst
-  const last = endDay < monthLast ? endDay : monthLast
-  const days: string[] = []
-  for (let day = first; day <= last; day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)) days.push(localIsoDay(day))
-  return days.length ? days : fallback
-}
-
 const byDate = computed(() => {
   const map = new Map<string, { id: number; name: string; start_datetime: string | null; state: string }[]>()
   for (const meeting of query.data.value?.items ?? []) {
-    for (const day of coveredDays(meeting)) {
+    for (const day of meetingCalendarDays(meeting, year.value, month.value)) {
       const list = map.get(day) ?? []
       list.push({ id: meeting.id, name: meeting.name, start_datetime: meeting.start_datetime, state: meeting.state })
       map.set(day, list)
@@ -190,7 +167,7 @@ const byDate = computed(() => {
   return map
 })
 
-const agenda = computed(() => (query.data.value?.items ?? []).filter(meeting => coveredDays(meeting).length > 0).sort((a, b) => {
+const agenda = computed(() => (query.data.value?.items ?? []).filter(meeting => meetingCalendarDays(meeting, year.value, month.value).length > 0).sort((a, b) => {
   const aTime = a.start_datetime ? Date.parse(a.start_datetime) : Date.parse(`${a.meeting_date ?? '9999-12-31'}T00:00:00`)
   const bTime = b.start_datetime ? Date.parse(b.start_datetime) : Date.parse(`${b.meeting_date ?? '9999-12-31'}T00:00:00`)
   return aTime - bTime || a.id - b.id

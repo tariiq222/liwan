@@ -1,4 +1,5 @@
 import { ApiError } from '../composables/useApi'
+import { plainTextFromHtml } from './htmlText'
 import type {
   BudgetState,
   ProjectCharterState,
@@ -188,7 +189,7 @@ export function draftFromProject(project: ProjectDetail): CharterDraft {
   }))
   return {
     name: project.name,
-    description: project.description_html ?? '',
+    description: plainTextFromHtml(project.description_html),
     userId: project.manager?.id ?? null,
     managerName: project.manager?.name ?? null,
     dateStart: project.date_start,
@@ -410,16 +411,18 @@ export function charterPatchBody(
   draft: CharterDraft,
   expectedUpdatedAt: string,
   originalDates: NativeDateSnapshot,
+  /** As loaded. An untouched description is not sent, so the stored one keeps its markup. */
+  originalDescription: string,
   /** False when the finance tool is off or the caller lacks `pmo.finance.read`: the server refuses a charter write that names the budget. */
   withBudget = true,
 ): ProjectPatch {
   const patch: ProjectPatch = {
     name: draft.name.trim(),
-    description: draft.description,
     user_id: draft.userId,
     charter: charterWriteFromDraft(draft),
     expected_updated_at: expectedUpdatedAt,
   }
+  if (draft.description !== originalDescription) patch.description = draft.description
   if (!withBudget) { delete patch.charter?.budget_state; delete patch.charter?.amount }
   if (datesChangedFromOriginal(draft, originalDates)) {
     if (!draft.dateStart && draft.dateEnd) {

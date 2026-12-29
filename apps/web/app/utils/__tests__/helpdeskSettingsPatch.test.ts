@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { plainTextFromHtml } from '../meetingMinutesForm'
 import { buildHelpdeskSettingsPatch } from '../helpdeskSettingsPatch'
 
 const draft = {
@@ -23,11 +22,5 @@ describe('buildHelpdeskSettingsPatch', () => {
   })
   it('sends the whole draft when the preset is unchanged', () => {
     expect(buildHelpdeskSettingsPatch(draft, 'it', 3)).toEqual({ revision: 3, ...draft })
-  })
-})
-
-describe('ticket description for editing', () => {
-  it('turns the stored html into plain text for the textarea', () => {
-    expect(plainTextFromHtml('<p>Line one<br>two &amp; three</p>')).toBe('Line one\ntwo & three')
   })
 })
