@@ -14,6 +14,7 @@ import shutil
 import subprocess
 from deploy.release import tenant_template
 from tools.shared_saas_lifecycle import effect_schema, odoo_effect
+from tools.shared_saas_lifecycle.tenant_drop_effect import canonical_plan_digest
 from tools.shared_saas_lifecycle.test_tenant_drop_effect import (
     POSTGRES, POSTGRES_AVAILABLE, PostgresCluster, assert_no_hostile_effect, plant_hostile_code,
 )
@@ -229,11 +230,14 @@ class AdministratorScriptTests(unittest.TestCase):
 
         runner = object.__new__(odoo_effect.Runner)
         runner.database = Cursor.dbname
-        runner.request = {'admin': {'name': 'Customer administrator', 'login': 'customer@example.test'},
+        runner.request = {'action': 'observe' if snapshot else 'apply',
+                          'admin': {'name': 'Customer administrator', 'login': 'customer@example.test'},
                           'companyName': 'Company', 'host': self.HOST,
                           'controlTenantId': self.CONTROL_TENANT, 'job': {'policy': {'modules': ['liwan_core', 'liwan_platform', 'liwan_api', 'liwan_pmo', 'liwan_hr']}}}
         if founding:
-            runner.request['founding'] = founding
+            runner.request['job']['foundingSha256'] = canonical_plan_digest(founding)
+            if not snapshot:
+                runner.request['founding'] = founding
         output = io.StringIO()
         platform = SimpleNamespace(OPERATOR_CONTEXT='operator-context')
         with unittest.mock.patch.dict('sys.modules', {'odoo.addons.liwan_platform.models.entitlement_service': platform}), \
