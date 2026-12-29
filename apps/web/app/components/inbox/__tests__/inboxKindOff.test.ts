@@ -257,8 +257,8 @@ it('offers no channel to connect for templates or forms while WhatsApp, the kind
 })
 
 it('offers only the saved first-response alert while automation is retained off, as the server takes no other', async () => {
-  const card = (retained: string[]) => renderGated({
-    file: 'components/inbox/InboxPolicyCard.vue', retained, props: { canEdit: true, settings: {
+  const card = (retained: string[], writable: boolean, featuresOff: string[]) => renderGated({
+    file: 'components/inbox/InboxPolicyCard.vue', retained, featuresOff, props: { canEdit: writable, settings: {
       visibility_policy: 'all', auto_close_hours: 0, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 15,
       report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep',
     } },
@@ -266,10 +266,22 @@ it('offers only the saved first-response alert while automation is retained off,
       useSettingsForm: () => ({ draft: Vue.ref({ first_response_alert_minutes: 15 }), state: Vue.ref({}), save: () => {}, revert: () => {}, reload: () => {} }),
       useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
     },
-  }, true)
-  const choices = async (retained: string[]) => (await card(retained)).control('inbox-first-response').map(found => (found.attrs.items as Array<{ value: number }> | undefined)?.map(item => item.value))
-  expect(await choices([])).toEqual([undefined])
-  expect(await choices(['inbox.automation'])).toEqual([[0, 15]])
+  }, writable)
+  const shown = async (writable: boolean, retained: string[] = [], featuresOff: string[] = []) => {
+    const screen = await card(retained, writable, featuresOff)
+    return [
+      screen.control('inbox.settings.policy.firstResponse').map(found => found.attrs.help),
+      screen.control('inbox-first-response').map(found => (found.attrs.items as Array<{ value: number }> | undefined)?.map(item => item.value)),
+    ]
+  }
+  const normal = [['inbox.settings.policy.firstResponseHint'], [undefined]]
+  const limited = [['inbox.settings.policy.automationLocked'], [[0, 15]]]
+  expect(await shown(true)).toEqual(normal)
+  expect(await shown(true, ['inbox.automation'])).toEqual(limited)
+  expect(await shown(true, [], ['inbox.automation'])).toEqual(limited)
+  // A read-only tenant keeps its modules; one that never held the module is still told so.
+  expect(await shown(false)).toEqual(normal)
+  expect(await shown(false, [], ['inbox.automation'])).toEqual(limited)
 })
 
 describe('the Meta account of a Twilio channel while WhatsApp is off', () => {
@@ -310,6 +322,17 @@ describe('the Meta account of a Twilio channel while WhatsApp is off', () => {
     const off = channelPage(true)
     const fields = (await renderGated({ ...off.gated, retained: ['inbox.whatsapp'] }, true)).child('InboxMetaLinkFields')
     expect(fields.map(found => [found.attrs.unlinkOnly, found.attrs.accounts])).toEqual([[true, [account]]])
+  })
+
+  it('lists only the linked account once WhatsApp goes off, whatever the list held before', async () => {
+    const other = { ...account, id: 8, label: 'Other' }
+    const off = channelPage(true)
+    const screen = await renderGated({
+      ...off.gated, retained: ['inbox.whatsapp'],
+      // A query switched off still answers what it read while it was on.
+      hooks: { ...off.gated.hooks, useInboxChannelAccounts: () => answer({ items: [account, other] }) },
+    }, true)
+    expect(screen.child('InboxMetaLinkFields').map(found => found.attrs.accounts)).toEqual([[account]])
   })
 
   it('saves an unlink and no other change of the account while WhatsApp is off', async () => {

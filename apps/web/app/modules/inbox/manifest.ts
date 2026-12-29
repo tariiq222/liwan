@@ -1,3 +1,4 @@
+import { CHANNEL_KIND_FEATURE } from '../../composables/inbox/inboxChannelKind'
 import type { AppManifest } from '../types'
 import { inboxAppCard } from './appCard'
 import { INBOX_COMPANY_HOURS_FEATURES } from './companyHours'
@@ -28,6 +29,7 @@ const manifest: AppManifest = {
     'inbox.automation.': 'inbox.automation', 'inbox.reports.': 'inbox.reports',
     'inbox.campaigns.': 'inbox.campaigns',
   },
+  connectFeatures: Object.values(CHANNEL_KIND_FEATURE),
   settings: {
     id: 'inbox', labelKey: 'inbox.title', icon: 'i-lucide-messages-square', to: '/settings/apps/inbox',
     domain: 'customer-support', tint: 'teal',

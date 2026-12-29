@@ -57,7 +57,8 @@ const canManageMeta = computed(() => !!channel.value && channelCanManageMeta(cha
 const accountsQuery = useInboxChannelAccounts('whatsapp', computed(() => manage.value && isTwilio.value && kindWritable.value))
 const showMetaLink = computed(() => isTwilio.value && (kindWritable.value || !!channel.value?.meta_connection))
 const metaAccounts = computed(() => {
-  const accounts = selectableAccounts(accountsQuery.data.value?.items ?? [], 'meta')
+  // Where only unlinking is allowed, the linked account is the one choice: the switched-off query still holds what it read.
+  const accounts = kindWritable.value ? selectableAccounts(accountsQuery.data.value?.items ?? [], 'meta') : []
   const existing = channel.value?.meta_connection
   if (existing && !accounts.some(item => item.id === existing.id)) return [...accounts, existing]
   return accounts

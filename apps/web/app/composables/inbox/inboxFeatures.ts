@@ -34,13 +34,23 @@ export function useInboxChannelKindWritable(kind: () => InboxChannelKind | undef
 }
 
 /**
- * Whether the module of this kind is off on a tenant that may otherwise write. A read-only tenant (unpaid or expired)
- * writes nothing at all and keeps its modules, so it is never told a module is off.
+ * Whether a module is off on a tenant that may otherwise write; false while the module is not known. A read-only tenant
+ * (unpaid or expired) writes nothing at all and keeps its modules, so it is never told a module is off.
  */
-export function useInboxChannelKindOff(kind: () => InboxChannelKind | undefined) {
+export function useInboxModuleOff(feature: () => string | undefined) {
+  const { me } = useMe()
   const writable = useInboxWritable()
-  const kindWritable = useInboxChannelKindWritable(kind)
-  return computed(() => writable.value && !!kind() && !kindWritable.value)
+  return computed(() => {
+    const key = feature()
+    return writable.value && !!key && !hasFeature(me.value, key, true)
+  })
+}
+
+export function useInboxChannelKindOff(kind: () => InboxChannelKind | undefined) {
+  return useInboxModuleOff(() => {
+    const value = kind()
+    return value && CHANNEL_KIND_FEATURE[value]
+  })
 }
 
 /**

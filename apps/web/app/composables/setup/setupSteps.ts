@@ -2,7 +2,7 @@
 import { SETUP_STEP_KEYS, type SetupProgress, type SetupStepKey } from '@liwan/contracts'
 import { canReach, canReachPath, type AccessIdentity } from '../../utils/accessPolicy'
 import { isRootCompanySession, isVendorSupportSession, sessionCustomerCapabilities } from '../../utils/customerCapabilities'
-import { hasFeature } from '../../modules/registry'
+import { connectFeatures, hasFeature } from '../../modules/registry'
 
 /** Path of the wizard and the capability that opens it (the server's `settings.company.manage`, on the root company). */
 export const SETUP_PATH = '/setup'
@@ -13,8 +13,8 @@ interface SetupTarget {
   path: string
   capability?: string
   feature?: string
-  /** The page has nothing to do for a tenant that may write `feature` but none of these. */
-  anyWritableFeature?: readonly string[]
+  /** The step connects something of `feature`'s application, which names what that needs. */
+  connects?: true
 }
 const TARGETS: Record<SetupStepKey, SetupTarget> = {
   company: { to: '/settings/company', path: '/settings/company', capability: 'settings.company.read' },
@@ -25,7 +25,7 @@ const TARGETS: Record<SetupStepKey, SetupTarget> = {
   // Connecting is a change, so the step asks for the create page: the channels tab itself also opens read-only.
   channels: {
     to: '/settings/apps/inbox?tab=channels#channels', path: '/settings/apps/inbox/channels/new', capability: 'inbox.channels.manage', feature: 'inbox.enabled',
-    anyWritableFeature: ['inbox.whatsapp', 'inbox.tiktok'],
+    connects: true,
   },
   contacts: { to: '/customers', path: '/customers', capability: 'customers.read', feature: 'customers.enabled' },
 }
@@ -63,8 +63,10 @@ export function setupTargetAccess(
       && sessionCustomerCapabilities(identity).includes('subscription.manage')
     return canManageBilling ? { kind: 'open', to: target.to } : { kind: 'permission' }
   }
-  if (target.anyWritableFeature && hasFeature(identity, target.feature ?? null, true)
-    && !target.anyWritableFeature.some(feature => hasFeature(identity, feature, true))) return { kind: 'feature' }
+  // A tenant that may write the application but none of what a connection needs has nothing to do on this step.
+  const needed = target.connects && target.feature ? connectFeatures(target.feature) : []
+  if (needed.length && hasFeature(identity, target.feature ?? null, true)
+    && !needed.some(feature => hasFeature(identity, feature, true))) return { kind: 'feature' }
   const reachable = target.capability ? canReach(identity, target.capability, target.path, target.feature) : canReachPath(identity, target.path)
   if (reachable) return { kind: 'open', to: target.to }
   return { kind: hasFeature(identity, target.feature ?? null) ? 'permission' : 'feature' }

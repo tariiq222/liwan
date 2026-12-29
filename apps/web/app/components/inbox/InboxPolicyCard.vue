@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { InboxSettingsPatchSchema, type InboxAssignmentPolicy, type InboxSettings, type InboxUnavailableRelease, type InboxVisibilityPolicy } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
-import { useInboxFeature, useInboxTeamEnabled, useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
+import { useInboxAutomationEnabled, useInboxModuleOff, useInboxTeamEnabled, useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
 import { useUpdateInboxSettings } from '@/composables/inbox/useInboxSettings'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
@@ -17,7 +17,9 @@ const { mutateAsync: saveSettings } = useUpdateInboxSettings()
 // The first-response alert is part of the automation sub-feature: without it it takes no effect and the server accepts
 // only its off value (0) or the value already saved, so the field stays visible, offers just those two choices, and says
 // why beside them.
-const automationWritable = useInboxFeature('inbox.automation', true)
+// A tenant that never held the module, or switched it off, is limited; a read-only one keeps what it has.
+const automationReadable = useInboxAutomationEnabled()
+const automationOff = useInboxModuleOff(() => 'inbox.automation')
 // Who gets new conversations, the agent shifts and the release belong to the team module: while it is not writable they
 // are read only and not saved, so the stored values stay.
 const teamReadable = useInboxTeamEnabled()
@@ -38,7 +40,7 @@ const { draft, state, save, revert, reload } = useSettingsForm<InboxSettings, In
   reload: () => props.reloadSettings(),
 })
 const locked = computed(() => !hydrated.value || !props.canEdit || state.value.saving || state.value.reloading)
-const automationLimited = computed(() => !automationWritable.value)
+const automationLimited = computed(() => !automationReadable.value || automationOff.value)
 const automationReason = computed(() => (automationLimited.value ? t('inbox.settings.policy.automationLocked') : undefined))
 const policyItems = computed(() => POLICIES.map(value => ({ value, label: t(`inbox.settings.policy.visibility.${value}`), description: t(`inbox.settings.policy.visibilityHint.${value}`) })))
 const assignmentItems = computed(() => ASSIGNMENTS.map(value => ({

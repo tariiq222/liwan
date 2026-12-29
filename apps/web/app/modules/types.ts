@@ -496,6 +496,8 @@ export interface AppManifest {
    * forces read semantics).
    */
   subFeatures?: Record<string, string>
+  /** The sub-features one of which a new connection of this application needs: with none writable, none is offered. */
+  connectFeatures?: readonly string[]
   bell?: { capabilities: string[]; kinds?: AppBellKind[] }
   search?: AppSearchProvider[]
   /** Palette actions (Actions group of the command palette). */
