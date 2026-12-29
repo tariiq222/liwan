@@ -196674,7 +196674,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "A bank statement with its lines, on a bank journal of the current company.",
+        "summary": "A bank statement with its lines, on a bank or cash journal of the current company.",
         "tags": [
           "liwan_finance"
         ],

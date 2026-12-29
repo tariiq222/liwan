@@ -666,7 +666,7 @@ class FinanceBankController(http.Controller):
     @requires_capability('finance.bank.manage')
     @idempotent
     def create_bank_statement(self, **payload):
-        """A bank statement with its lines, on a bank journal of the current company."""
+        """A bank statement with its lines, on a bank or cash journal of the current company."""
         values = _statement_values(parse_statement_create(payload))
         statement = attempt(lambda: request.env['account.bank.statement'].create(values))
         request.env['liwan.finance.audit.event']._liwan_log('bank_statement_created', statement, outcome=f'{len(statement.line_ids)} lines')

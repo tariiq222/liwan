@@ -1,3 +1,4 @@
+import { useFinanceCreateRequest } from './useFinanceCreateRequest'
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -13,6 +14,7 @@ import {
   FinanceBankStatementListSchema,
   FinanceJournalListSchema,
   FinanceReconcileProposalListSchema,
+  type FinanceJournal,
   type FinanceBankImport,
   type FinanceBankProposalConfirm,
   type FinanceBankProposalReject,
@@ -81,13 +83,27 @@ export function useFinanceReconcilePreview(lineId: MaybeRefOrGetter<number | nul
   })
 }
 
-/** Bank journals: the only ones a statement can be recorded in. */
+/** Statements record bank activity or a cash count, using every available journal of either type. */
 export function useFinanceBankJournals(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   return useQuery({
     queryKey: financeBankKeys.journals,
     enabled: computed(() => toValue(enabled)),
-    queryFn: () => $api('/api/v1/finance/journals', { query: { type: 'bank', limit: 200 }, schema: FinanceJournalListSchema }),
+    queryFn: async ({ signal }) => {
+      const groups = await Promise.all((['bank', 'cash'] as const).map(async type => {
+        const items: FinanceJournal[] = []
+        let total = 0
+        do {
+          const page = await $api('/api/v1/finance/journals', { query: { type, limit: 200, offset: items.length }, signal, schema: FinanceJournalListSchema })
+          total = page.total
+          items.push(...page.items)
+          if (!page.items.length) break
+        } while (items.length < total)
+        return items
+      }))
+      const items = groups.flat()
+      return { items, total: items.length }
+    },
   })
 }
 
@@ -113,7 +129,8 @@ function useBankWrite<T, R>(request: (input: T) => Promise<R>, options: { refres
 
 export function useCreateFinanceBankStatement() {
   const { $api } = useApi()
-  return useBankWrite((body: FinanceBankStatementCreate) => $api('/api/v1/finance/bank-statements', { method: 'POST', body, schema: FinanceBankStatementDetailSchema }))
+  return useBankWrite(useFinanceCreateRequest((body: FinanceBankStatementCreate, key) =>
+    $api('/api/v1/finance/bank-statements', { method: 'POST', body, headers: { 'Idempotency-Key': key }, schema: FinanceBankStatementDetailSchema })))
 }
 
 export function useReconcileFinanceBankLine() {
