@@ -143,7 +143,7 @@ watch(items, async (now, before) => {
             <UButton type="button" color="neutral" variant="link" size="xs" class="liwan-touch-target" :label="t(hidden ? 'ai.sheet.now.show' : 'ai.sheet.now.hide')" :aria-expanded="!hidden" data-testid="ai-sheet-now-toggle" @click="toggleSection" />
           </div>
           <template v-if="!hidden">
-            <USkeleton v-if="pending" class="h-9 w-full rounded-control" data-testid="ai-sheet-now-skeleton" />
+            <div v-if="pending" class="flex h-9 w-full items-center justify-center" data-testid="ai-sheet-now-skeleton"><SharedSaduLoader class="[&_svg]:size-6" /></div>
             <div v-else-if="failed" class="flex items-center justify-between gap-2 text-sm text-muted" data-testid="ai-sheet-now-error">
               <span>{{ t('ai.sheet.now.failed') }}</span>
               <UButton type="button" color="neutral" variant="outline" size="xs" :disabled="!hydrated" :label="t('ai.sheet.now.retry')" data-testid="ai-sheet-now-retry" @click="refetchAttention?.()" />

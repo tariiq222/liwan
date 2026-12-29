@@ -110,6 +110,11 @@ Unmerged branches and local lanes are not tracked here; check live state with
   key `products.enabled`. CRM (packages), customer messages (Meta catalog items) and appointments (a booking type's
   product) pick and price products through it and hold no product write of their own. Its contract is
   `odoo-addons/liwan_products/README.md`. Plan: `docs/superpowers/plans/2026-11-13-liwan-products.md`.
+- `odoo-addons/liwan_payments_products` (rank 5) connects purchase links with the product picker. It checks
+  access to the service product, its variant and its company before a customer can order. The payments service
+  owns the link and the order. The product service remains the owner of the product definition.
+- `odoo-addons/liwan_payments_customers` (rank 5) resolves the eligible commercial customer for a purchase
+  link, including shared customers visible to the company. It also owns payment data in customer privacy requests.
 - `odoo-addons/liwan_products_account` (bridge, rank 5, `auto_install` on `liwan_products` and stock `account`)
   adds a product's sale taxes (`taxes`, `/api/v1/products/taxes`) and the tax part of the price function, following
   the establishment's tax choice of `liwan_api_account`. It holds the one elevated read of the establishment's taxes

@@ -58,9 +58,9 @@
     "form": {
       "title": "New bank statement",
       "details": "Statement details",
-      "journal": "Bank journal",
-      "journalRequired": "Choose the bank journal",
-      "noJournals": "There are no bank journals.",
+      "journal": "Bank or cash journal",
+      "journalRequired": "Choose a bank or cash journal",
+      "noJournals": "No bank or cash journals.",
       "date": "Statement date",
       "dateRequired": "Choose the date",
       "name": "Statement name",

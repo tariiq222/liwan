@@ -60,7 +60,7 @@ function choose(item: SegmentedItem) {
         :class="[
           compact ? 'h-[26px] min-h-[26px] text-xs' : 'h-[32px] min-h-[32px] text-(length:--liwan-fs-small-label)',
           'rounded-inner font-medium transition-[background-color,color,box-shadow] pointer-coarse:h-[36px] pointer-coarse:min-h-[36px] [&:not([disabled],[aria-disabled=true])]:hover:translate-y-0 active:scale-100',
-          props.iconOnly ? (compact ? 'min-w-[26px] px-0 pointer-coarse:min-w-[36px]' : 'min-w-[32px] px-0 pointer-coarse:min-w-[36px]') : (compact ? 'px-2.5' : 'px-3.5'),
+          props.iconOnly ? (compact ? 'min-w-[26px] justify-center px-0 pointer-coarse:min-w-[36px]' : 'min-w-[32px] px-0 pointer-coarse:min-w-[36px]') : (compact ? 'px-2.5' : 'px-3.5'),
           isSelected(item) ? 'bg-default font-semibold text-highlighted shadow-xs ring ring-default hover:bg-default' : 'text-muted',
         ]"
         :icon="item.icon"

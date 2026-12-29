@@ -44,6 +44,9 @@ QUOTED_PAIR = re.compile(rf'(["\'])({QNAME})\1(\s*:\s*)(["\'])(.*?)\4')
 QUERY_PAIR = re.compile(r'(?<=[?&;])([^=&\s"\']+)=([^&\s"\']+)')
 # A token that is a path segment: the public catalog image route names the item and then its own token.
 SECRET_PATH = re.compile(r'(?i)(/api/v1/public/inbox/catalog/images/\d+/)([^/\s"\']+)')
+# Buy invitations carry the bearer secret in one landing-page segment. Keep exact
+# route boundaries and query/fragment separators, including malformed short tokens.
+BUY_SECRET_PATH = re.compile(r'''(?i)((?<![\w/])(?:https?://[^/\s"']+)?/pay/buy/)([^/?#\s"']+)''')
 PATH_MASK = r'\1***'
 
 
@@ -172,4 +175,4 @@ def mask_access_tokens(text):
     """
     masked = QUERY_PAIR.sub(_mask_query_pair, text)
     masked = QUOTED_PAIR.sub(_mask_quoted_pair, _mask_payer_payloads(masked))
-    return SECRET_PATH.sub(PATH_MASK, masked)
+    return BUY_SECRET_PATH.sub(PATH_MASK, SECRET_PATH.sub(PATH_MASK, masked))

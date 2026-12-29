@@ -71,6 +71,7 @@ DEMO_READ_ONLY_KEYS = (
     'telephony.queues',
     'telephony.ivr',
     'payments.enabled',
+    'payments.buy_links',
     'integrations.enabled',
 )
 
@@ -151,6 +152,7 @@ DEMO_FEATURES = {
     'telephony.ivr': False,
     'telephony.extensions': 3,
     'payments.enabled': False,
+    'payments.buy_links': False,
     'integrations.enabled': False,
     # Capped platform AI assistant (5+5 messages, 50,000 cost units = $0.50 ceiling, no indexing).
     'ai.enabled': True,

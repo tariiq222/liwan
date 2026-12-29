@@ -484,6 +484,75 @@ ul.list-disc > li::marker { content: "◆  "; color: var(--primary); font-size: 
   .liwan-conversation-fill { flex: 1 1 0; height: auto; min-height: 540px; }
 }
 
+/* The flow board (SharedFlowBoard). The viewport clips, a zero-sized world at its upper left corner carries the view, and everything
+   in the world is placed from that corner by `--flow-x` and `--flow-y`: a node by the middle of its upper edge, a plus by its middle. */
+.liwan-flow-stage { position: relative; overflow: clip; height: var(--liwan-flow-board-height, max(540px, calc(100svh - 340px))); }
+.liwan-flow-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  background: radial-gradient(var(--ui-border) 1px, transparent 1px) 0 0 / 18px 18px var(--liwan-canvas);
+}
+.liwan-flow-viewport:active { cursor: grabbing; }
+.liwan-flow-world {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  width: 0;
+  height: 0;
+  transform: translate(var(--flow-view-x), var(--flow-view-y)) scale(var(--flow-scale));
+  transform-origin: 0 0;
+}
+.liwan-flow-world[data-gliding] { transition: transform var(--liwan-motion-panel) var(--liwan-motion-ease); }
+.liwan-flow-connectors { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; stroke: var(--ui-border-accented); stroke-width: 1.5; }
+.liwan-flow-connectors [data-highlighted] { stroke: var(--ui-primary); stroke-width: 2; }
+.liwan-flow-anchor, .liwan-flow-node, .liwan-flow-plus { position: absolute; }
+.liwan-flow-anchor { transform: translate(var(--flow-x), var(--flow-y)); pointer-events: none; }
+.liwan-flow-plus { transform: translate(calc(var(--flow-x) - 50%), calc(var(--flow-y) - 50%)); }
+.liwan-flow-plus button { position: relative; background: var(--ui-bg); }
+.liwan-flow-node { width: max-content; transform: translate(calc(var(--flow-x) - 50%), var(--flow-y)); }
+.liwan-flow-node[data-measuring] { visibility: hidden; }
+.liwan-flow-node[data-dragging] { z-index: 1; cursor: grabbing; }
+.liwan-flow-card { background: var(--ui-bg); }
+.liwan-flow-node:is([data-highlighted], [data-drop]) > .liwan-flow-card { border-color: var(--ui-primary); }
+.liwan-flow-node[data-drop] > .liwan-flow-card { background: color-mix(in srgb, var(--ui-primary) 5%, var(--ui-bg)); }
+/* Quieter, still readable: the text tokens fall back to the muted one and the surface to the soft fill. Opacity would take the text below 4.5:1. */
+.liwan-flow-node:is([data-muted], [data-dimmed]) > .liwan-flow-card {
+  --ui-text: var(--ui-text-muted);
+  --ui-text-toned: var(--ui-text-muted);
+  --ui-text-highlighted: var(--ui-text-muted);
+  background: var(--ui-bg-muted);
+  color: var(--ui-text-muted);
+}
+.liwan-flow-stop { cursor: pointer; border-radius: var(--radius-control); }
+.liwan-flow-stop[aria-expanded="true"] { background: color-mix(in srgb, var(--ui-primary) 5%, var(--ui-bg)); box-shadow: 0 0 0 1.5px var(--ui-primary); }
+.liwan-flow-stop:focus-visible { outline: 2px solid var(--ui-primary); outline-offset: 2px; }
+.liwan-flow-port {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline: 0;
+  width: 16px;
+  height: 16px;
+  margin-block-start: -8px;
+  margin-inline: auto;
+  border: 2px solid var(--ui-border-accented);
+  border-radius: var(--radius-tile);
+  background: var(--ui-bg);
+  cursor: crosshair;
+}
+/* The dot and, on touch, the plus stay small between their steps while their targets reach 44px. */
+.liwan-flow-port::after { content: ""; position: absolute; inset: -14px; }
+@media (pointer: coarse) {
+  .liwan-flow-plus button::after { content: ""; position: absolute; inset: -10px; }
+}
+.liwan-flow-port:hover { border-color: var(--ui-primary); }
+@media (prefers-reduced-motion: reduce) {
+  .liwan-flow-world[data-gliding] { transition: none; }
+}
+
 /* Touch targets below 768px are 44px (DESIGN.md): `.liwan-touch-target` on a control, `-buttons` on a wrapper of
    buttons, `-row-actions` where the buttons also need a 44px width. */
 @media (max-width: 767px) {
