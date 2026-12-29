@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { InboxFlow, InboxInteractive, InboxRule } from '@liwan/contracts'
 import {
   autoContentToDraft, automationToDraft, automationWrite, buildAutoContent, draftToHours, emptyAutoContentDraft, emptyHoursDraft, emptyRuleDraft,
-  flowInputFields, formatFlowRuleCondition, hoursToDraft, hoursValid, moveRuleId, overlappingWeekdays, ruleReplyPreview, ruleToDraft, ruleWrite, ruleWriteCandidate, timezoneChoices,
+  flowInputFields, hoursToDraft, hoursValid, overlappingWeekdays, ruleCondition, ruleProblem, ruleReplyPreview, ruleToDraft, ruleWrite, ruleWriteCandidate, timezoneChoices,
 } from '../inboxAutomation'
 import { buildInteractive, emptyInteractiveDraft, interactiveToDraft } from '../inboxInteractive'
 import { emptyCommerceDraft } from '../inboxCommerce'
@@ -190,36 +190,64 @@ describe('rule draft', () => {
     expect(ruleWriteCandidate({ ...draft, matchKind: 'any' })).toMatchObject({ flow_id: null, flow_field_key: null, flow_answer_value: null })
   })
 
-  it('extracts input fields and formats flow rule conditions with readable labels and safe fallbacks', () => {
-    const flow: Pick<InboxFlow, 'screens'> = {
-      screens: [
-        {
-          id: 1, key: 'SCREEN_A', title: 'تفاصيل', footer_label: 'إرسال',
-          fields: [
-            { id: 1, kind: 'heading', text: 'مرحبًا' },
-            { id: 2, kind: 'dropdown', key: 'service', label: 'نوع الخدمة', required: true, sensitive: false, options: [{ key: 'o1', title: 'كشف', description: null }] },
-            { id: 3, kind: 'opt_in', key: 'consent', label: 'موافقة التواصل', required: false },
-            { id: 4, kind: 'text_input', key: 'city', label: 'المدينة', required: false, sensitive: false, input_type: 'text', helper_text: null, min_chars: null, max_chars: null },
-          ],
-        },
-      ],
-    }
-    const t = (key: string) => (key === 'inbox.automation.rules.flowOptInYes' ? 'نعم (موافق)' : key === 'inbox.automation.rules.flowOptInNo' ? 'لا' : key)
+  const flow: Pick<InboxFlow, 'screens'> = {
+    screens: [
+      {
+        id: 1, key: 'SCREEN_A', title: 'تفاصيل', footer_label: 'إرسال',
+        fields: [
+          { id: 1, kind: 'heading', text: 'مرحبًا' },
+          { id: 2, kind: 'dropdown', key: 'service', label: 'نوع الخدمة', required: true, sensitive: false, options: [{ key: 'o1', title: 'كشف', description: null }] },
+          { id: 3, kind: 'opt_in', key: 'consent', label: 'موافقة التواصل', required: false },
+          { id: 4, kind: 'text_input', key: 'city', label: 'المدينة', required: false, sensitive: false, input_type: 'text', helper_text: null, min_chars: null, max_chars: null },
+        ],
+      },
+    ],
+  }
+
+  it('lists the fields of a form that take an answer', () => {
     expect(flowInputFields(null)).toEqual([])
     expect(flowInputFields(flow).map(field => field.key)).toEqual(['service', 'consent', 'city'])
-    expect(formatFlowRuleCondition({ flow_field_key: null, flow_answer_value: null }, flow, t)).toBeNull()
-    expect(formatFlowRuleCondition({ flow_field_key: 'service', flow_answer_value: 'o1' }, flow, t)).toEqual({ fieldLabel: 'نوع الخدمة', answerLabel: 'كشف' })
-    expect(formatFlowRuleCondition({ flow_field_key: 'service', flow_answer_value: 'o9' }, flow, t)).toEqual({ fieldLabel: 'نوع الخدمة', answerLabel: 'o9' })
-    expect(formatFlowRuleCondition({ flow_field_key: 'consent', flow_answer_value: 'true' }, flow, t)).toEqual({ fieldLabel: 'موافقة التواصل', answerLabel: 'نعم (موافق)' })
-    expect(formatFlowRuleCondition({ flow_field_key: 'consent', flow_answer_value: 'false' }, flow, t)).toEqual({ fieldLabel: 'موافقة التواصل', answerLabel: 'لا' })
-    expect(formatFlowRuleCondition({ flow_field_key: 'city', flow_answer_value: 'الرياض' }, flow, t)).toEqual({ fieldLabel: 'المدينة', answerLabel: 'الرياض' })
-    expect(formatFlowRuleCondition({ flow_field_key: 'service', flow_answer_value: 'o1' }, null, t)).toEqual({ fieldLabel: 'service', answerLabel: 'o1' })
   })
 
-  it('moves a rule one step inside the list only', () => {
-    expect(moveRuleId([1, 2, 3], 2, -1)).toEqual([2, 1, 3])
-    expect(moveRuleId([1, 2, 3], 3, 1)).toEqual([1, 2, 3])
-    expect(moveRuleId([1, 2, 3], 1, -1)).toEqual([1, 2, 3])
+  it('says in one line what a rule waits for, the asked form answer included', () => {
+    const t = (key: string) => ({
+      'inbox.automation.rules.flowOptInYes': 'نعم', 'inbox.automation.rules.flowOptInNo': 'لا', 'app.listSeparator': '، ',
+    }[key] ?? key.replace('inbox.automation.rules.match.', ''))
+    const asks = (extra: Partial<InboxRule>, screens: typeof flow | null = flow) => ruleCondition({
+      match_kind: 'any', keywords: [], option_id: null, flow: null, flow_field_key: null, flow_answer_value: null, ...extra,
+    }, t, screens)
+    const form = { match_kind: 'flow', flow: { id: 6, name: 'طلب موعد' } } as const
+    expect(asks({})).toBe('any')
+    expect(asks({ match_kind: 'contains', keywords: ['سعر', 'كم'] })).toBe('contains: سعر، كم')
+    expect(asks({ match_kind: 'option', option_id: 'btn_1' })).toBe('option: btn_1')
+    expect(asks(form)).toBe('flow: طلب موعد')
+    expect(asks({ ...form, flow_field_key: 'service', flow_answer_value: 'o1' })).toBe('flow: طلب موعد، نوع الخدمة: كشف')
+    expect(asks({ ...form, flow_field_key: 'consent', flow_answer_value: 'true' })).toBe('flow: طلب موعد، موافقة التواصل: نعم')
+    expect(asks({ ...form, flow_field_key: 'consent', flow_answer_value: 'false' })).toBe('flow: طلب موعد، موافقة التواصل: لا')
+    expect(asks({ ...form, flow_field_key: 'city', flow_answer_value: 'الرياض' })).toBe('flow: طلب موعد، المدينة: الرياض')
+    // An option that is gone, or a form that cannot be read, falls back to what is stored.
+    expect(asks({ ...form, flow_field_key: 'service', flow_answer_value: 'o9' })).toBe('flow: طلب موعد، نوع الخدمة: o9')
+    expect(asks({ ...form, flow_field_key: 'service', flow_answer_value: 'o1' }, null)).toBe('flow: طلب موعد، service: o1')
+  })
+
+  it('names the first thing a draft still needs, and nothing once the server would take it', () => {
+    const draft = emptyRuleDraft()
+    const asks = (key: string, change: Partial<typeof draft>) => {
+      expect(ruleProblem(draft)).toBe(key)
+      expect(ruleWrite(draft)).toBeNull()
+      Object.assign(draft, change)
+    }
+    asks('inboxBoard.rule.nameRequired', { name: 'أسعار' })
+    asks('inbox.automation.rules.keywordsRequired', { matchKind: 'option' })
+    asks('inbox.automation.rules.optionRequired', { matchKind: 'flow' })
+    asks('inbox.automation.rules.flowNeedsChannel', { channelId: 3 })
+    asks('inbox.automation.rules.flowRequired', { flowId: 6, flowFieldKey: 'service' })
+    asks('inbox.automation.rules.flowAnswerRequired', { flowAnswerValue: 'o1' })
+    asks('inbox.automation.contentRequired', { replyEnabled: false })
+    asks('inbox.automation.rules.actionRequired', { tagIds: Array.from({ length: 21 }, (_, id) => id + 1) })
+    asks('inboxBoard.rule.invalid', { tagIds: [1] })
+    expect(ruleProblem(draft)).toBeNull()
+    expect(ruleWrite(draft)).not.toBeNull()
   })
 
   it('extracts a preview kind and body from text, interactive and commerce replies', () => {

@@ -1,13 +1,16 @@
 <script setup lang="ts">
+import type { InboxRuleTestResult } from '@liwan/contracts'
 import type { LocationQueryRaw, RouteLocationNormalized } from 'vue-router'
 import type { FlowBoardPoint } from '@liwan/ui/app/utils/flowBoard'
 import InboxBoardNodeTitle from '@/components/inbox/board/InboxBoardNodeTitle.vue'
 import InboxBoardPanelFrame from '@/components/inbox/board/InboxBoardPanelFrame.vue'
+import InboxBoardTester from '@/components/inbox/board/InboxBoardTester.vue'
 import { boardContent, boardPanel } from '@/components/inbox/board/boardParts'
 import {
-  boardEdges, boardUnits, draftAfterOf, draftOfStop, inboxModuleOpen, panelOfStop, parseNodeQuery, ruleIdOfUnit, unitOfStop, type InboxBoardContext,
+  DRAFT_STOP, boardEdges, boardUnits, draftAfterOf, draftOfStop, inboxModuleOpen, panelOfStop, parseNodeQuery, ruleIdOfUnit, unitOfStop, type InboxBoardContext,
 } from '@/composables/inbox/inboxBoardNodes'
 import { connectOrder } from '@/composables/inbox/inboxBoardOrder'
+import { testHighlights } from '@/composables/inbox/inboxBoardTest'
 import { CHANNEL_KIND_ICON } from '@/composables/inbox/inboxChannelKind'
 import { useInboxRules, useReorderInboxRules } from '@/composables/inbox/useInboxAutomation'
 import { useInboxBoardChannels } from '@/composables/inbox/useInboxBoardChannels'
@@ -31,6 +34,7 @@ const toast = useToast()
 const route = useRoute()
 const router = useRouter()
 const { me } = useMe()
+const { can: canReach } = useAccess()
 
 const features: InboxBoardContext['features'] = (key, write = false) => hasFeature(me.value, key, write)
 const can: InboxBoardContext['can'] = capability => hasCapability(me.value, capability)
@@ -77,7 +81,8 @@ const edges = computed(() => boardEdges(units.value, context.value))
 const readonly = computed(() => !features('inbox.enabled', true))
 
 /* The open step. */
-const stop = computed(() => parseNodeQuery(route.query, units.value).stop)
+const opened = computed(() => parseNodeQuery(route.query, units.value))
+const stop = computed(() => opened.value.stop)
 const selectedUnit = computed(() => (stop.value === null ? undefined : units.value.find(({ id }) => id === unitOfStop(stop.value!))))
 
 /** The address with other `node`, `after` or `channel` values; one left out goes. */
@@ -126,9 +131,16 @@ async function closePanel(close: () => void) {
   close()
 }
 
-/* A link to a step or a channel that is not on this board: cleaned without a trace in the history. */
+/** A saved draft has its own step now, on the board of the channel it was given; no address of the draft is left behind. */
+async function showSaved(next: string, channelId: number | null) {
+  await nextTick()
+  await router.replace({ query: { ...queryWith({ node: next }), ...(channelId === null || channelId === channel.value?.id ? {} : { channel: String(channelId) }) } })
+}
+
+/* A link to a step, a channel or a place that is not on this board: cleaned without a trace in the history. */
 const knownChannel = computed(() => route.query.channel === undefined || firstQuery(route.query.channel) === String(channel.value?.id))
-const stale = computed(() => hydrated.value && ready.value && (!knownChannel.value || (route.query.node !== undefined && stop.value === null)))
+const knownPlace = computed(() => route.query.after === undefined || opened.value.after !== null)
+const stale = computed(() => hydrated.value && ready.value && (!knownChannel.value || !knownPlace.value || (route.query.node !== undefined && stop.value === null)))
 watch([panelKey, () => route.fullPath], ([key, path], [previousKey, previousPath]) => {
   if (key === previousKey) return
   // The reader moves by the address, and the guard asked on the way; under the same address somebody else took the step away.
@@ -139,7 +151,7 @@ watch(stale, async (isStale) => {
   if (!isStale) return
   await nextTick()
   const { node, after, channel: wanted, ...rest } = route.query
-  await router.replace({ query: { ...rest, ...(knownChannel.value ? { channel: wanted } : {}), ...(stop.value === null ? {} : { node, after }) } })
+  await router.replace({ query: { ...rest, ...(knownChannel.value ? { channel: wanted } : {}), ...(stop.value === null ? {} : { node }), ...(knownPlace.value ? { after } : {}) } })
 }, { immediate: true })
 
 /* Changes made on the drawing. */
@@ -147,10 +159,13 @@ async function move(unitId: string, point: FlowBoardPoint) {
   if (await dropDraft()) layout.move(unitId, point)
 }
 
-const board = useTemplateRef<{ fit: () => void }>('board')
+const board = useTemplateRef<{ start: () => void }>('board')
 async function arrange() {
   if (!await dropDraft()) return
-  watch(layout.positions, () => board.value?.fit(), { once: true })
+  const start = () => board.value?.start()
+  // The new places have to be drawn first; without a stored one they are already.
+  if (Object.keys(layout.positions.value).length) watch(layout.positions, start, { once: true })
+  else start()
   layout.arrange()
 }
 
@@ -165,8 +180,14 @@ async function connect(from: string, to: string) {
 }
 
 function addRule({ from }: { from: string }) {
-  void router.push({ query: queryWith({ node: 'new', after: ruleIdOfUnit(from) ?? undefined }) })
+  void router.push({ query: queryWith({ node: DRAFT_STOP, after: ruleIdOfUnit(from) ?? undefined }) })
 }
+
+/* Trying a message: the steps it passes stay lit until the rules change or the reader is done. */
+const tried = ref<InboxRuleTestResult | null>(null)
+const tester = computed(() => readsRules.value && canReach('inbox.automation.manage'))
+const highlighted = computed(() => tried.value && testHighlights(tried.value, context.value.rules))
+watch(() => rules.data.value, () => { tried.value = null })
 
 async function pickChannel(id: number) {
   if (id === channel.value?.id || !await dropDraft()) return
@@ -186,6 +207,7 @@ async function pickChannel(id: number) {
       :positions="layout.positions.value"
       :label="t('inboxBoard.label')"
       :readonly="readonly"
+      :highlighted="highlighted"
       @move="move"
       @connect="connect"
       @add="addRule"
@@ -219,11 +241,16 @@ async function pickChannel(id: number) {
             :readonly="selectedUnit.state === 'readonly'"
             @update:dirty="dirty = $event"
             @close="closePanel(close)"
+            @select="selected = $event"
+            @saved="showSaved"
           />
           <InboxBoardPanelFrame v-else :title="selectedUnit.label" readonly @close="close">
             <p class="text-sm text-muted">{{ selectedUnit.condition }}</p>
           </InboxBoardPanelFrame>
         </template>
+      </template>
+      <template v-if="tester" #bar>
+        <InboxBoardTester v-model:result="tried" :channel-id="channel?.id ?? null" />
       </template>
     </SharedFlowBoard>
   </div>

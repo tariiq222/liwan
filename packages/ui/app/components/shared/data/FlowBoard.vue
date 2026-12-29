@@ -170,7 +170,16 @@ function reveal(nodeId: string | undefined) {
   view.value = revealRect(view.value, rect, freeArea())
 }
 
-// Framing waits for every drawn node to be measured, so a caller may change the nodes and call `fit()` at once.
+/** The stop the panel opened on, until its node has a box: one added in the same tick is measured after the next frame. */
+const revealing = ref<string | null>(null)
+const revealingRect = computed(() => (revealing.value === null ? undefined : rects.value.get(nodeOf(revealing.value) ?? '')))
+watch(revealingRect, (rect) => {
+  if (!rect) return
+  reveal(nodeOf(revealing.value!))
+  revealing.value = null
+}, { flush: 'post' })
+
+// Framing waits for every drawn node to be measured, so a caller may change the nodes and call `start()` at once.
 const framing = ref<'start' | 'all' | null>('start')
 const measured = computed(() => viewportVisible.value && props.nodes.length > 0 && props.nodes.every(node => sizes.value[node.id]))
 watch([framing, measured], () => {
@@ -182,11 +191,12 @@ watch([framing, measured], () => {
 }, { flush: 'post' })
 watch(compact, () => { framing.value = 'start' })
 
-function fit() {
+function frame(scope: 'start' | 'all') {
   gliding.value = true
-  framing.value = 'all'
+  framing.value = scope
 }
-defineExpose({ fit })
+/** Shows the first view again, for a caller that has just arranged the nodes. */
+defineExpose({ start: () => frame('start') })
 
 const ZOOM_STEP = 1.25
 const controls = computed(() => [
@@ -198,7 +208,7 @@ const controls = computed(() => [
 ])
 function onControl(control: string) {
   if (control === 'arrange') emit('arrange')
-  else if (control === 'fit') fit()
+  else if (control === 'fit') frame('all')
   else {
     gliding.value = true
     zoomBy(control === 'zoomIn' ? ZOOM_STEP : 1 / ZOOM_STEP)
@@ -312,17 +322,24 @@ watch(selected, async (id, previous) => {
   asked = undefined
   const heldFocus = Boolean(panel.value?.contains(document.activeElement))
   await nextTick()
+  revealing.value = id
   if (id !== null) {
-    reveal(nodeOf(id))
     if (requested) focusPanel()
+    return
   }
   // A close the caller made on its own never pulls focus from elsewhere on the page.
-  else if (requested || heldFocus) focusStop(stops.value.some(stop => stop.id === previous) ? previous! : activeStop.value)
+  if (requested || heldFocus) focusStop(stops.value.some(stop => stop.id === previous) ? previous! : activeStop.value)
 })
 
+/** Whether a key pressed in the panel belongs to a popup there: its open trigger, or something inside it. */
+function inOpenPopup(target: HTMLElement) {
+  const popup = target.closest<HTMLElement>('[aria-expanded="true"], [data-state="open"]')
+  return popup !== null && Boolean(panel.value?.contains(popup))
+}
+
 function onEscape(event: KeyboardEvent) {
-  // A control that used Escape itself has already prevented it.
-  if (event.key !== 'Escape' || event.defaultPrevented || selected.value === null) return
+  // A control that used Escape itself has already prevented it, and one with an open popup is about to.
+  if (event.key !== 'Escape' || event.defaultPrevented || selected.value === null || inOpenPopup(event.target as HTMLElement)) return
   event.preventDefault()
   event.stopPropagation()
   close()

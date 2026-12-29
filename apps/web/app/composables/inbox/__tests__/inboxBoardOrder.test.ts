@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { connectOrder, insertAfter } from '../inboxBoardOrder'
+import { connectOrder, insertAfter, stepOrder } from '../inboxBoardOrder'
 
 describe('the order after a connection is dragged', () => {
   it.each([
@@ -28,12 +28,34 @@ describe('the order with a new rule', () => {
   it.each([
     ['after the named rule', 1, [1, 9, 2, 3]],
     ['first without one', null, [9, 1, 2, 3]],
-    ['last when the named rule is gone', 7, [1, 2, 3, 9]],
+    // Where the board draws such a draft too.
+    ['first when the named rule is gone', 7, [9, 1, 2, 3]],
   ] as const)('puts it %s', (_name, after, order) => {
     expect(insertAfter([1, 2, 3], 9, after)).toEqual(order)
   })
 
   it('moves an id the list already holds instead of repeating it', () => {
     expect(insertAfter([1, 2, 9], 9, 1)).toEqual([1, 9, 2])
+  })
+})
+
+describe('the order after one step up or down', () => {
+  it.each([
+    ['up', 3, -1, [1, 3, 2]],
+    ['down', 1, 1, [2, 1, 3]],
+    ['up to the first place', 2, -1, [2, 1, 3]],
+  ] as const)('moves a rule %s', (_name, id, step, order) => {
+    expect(stepOrder([1, 2, 3], [1, 2, 3], id, step)).toEqual(order)
+  })
+
+  it('passes the next rule that is drawn, over the ones of other channels', () => {
+    expect(stepOrder([1, 7, 8, 2], [1, 2], 2, -1)).toEqual([2, 1, 7, 8])
+    expect(stepOrder([7, 1, 8, 2], [1, 2], 2, -1)).toEqual([7, 2, 1, 8])
+    expect(stepOrder([1, 7, 8, 2, 9], [1, 2], 1, 1)).toEqual([7, 8, 2, 1, 9])
+  })
+
+  it('is null at either end', () => {
+    expect(stepOrder([7, 1, 2], [1, 2], 1, -1)).toBeNull()
+    expect(stepOrder([1, 2, 7], [1, 2], 2, 1)).toBeNull()
   })
 })

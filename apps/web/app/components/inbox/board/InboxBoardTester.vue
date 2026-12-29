@@ -2,28 +2,29 @@
 import type { InboxRuleTestFlowAnswers, InboxRuleTestResult } from '@liwan/contracts'
 import InboxFlowPicker from '@/components/inbox/InboxFlowPicker.vue'
 import { flowInputFields } from '@/composables/inbox/inboxAutomation'
-import { useInboxAutomationChannels, useTestInboxRules } from '@/composables/inbox/useInboxAutomation'
+import { localInputToUtc } from '@/composables/inbox/inboxCampaignParams'
+import { useTestInboxRules } from '@/composables/inbox/useInboxAutomation'
 import { useInboxFlow } from '@/composables/inbox/useInboxFlows'
 
-// "Try it": a sample customer message, form submission or option choice on a channel, answered with what the
+// "Try it": a sample customer message, form submission or option choice on the board's channel, answered with what the
 // automation would do: inside or outside hours, the welcome or away message, and the rules that match in order.
-// A dry run on the server; nothing is sent and no conversation changes.
+// A dry run on the server; nothing is sent and no conversation changes. The board lights the steps of the result.
 const result = defineModel<InboxRuleTestResult | null>('result', { default: null })
+const props = defineProps<{ channelId: number | null }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
-const channels = useInboxAutomationChannels()
 const { mutate: run, isPending } = useTestInboxRules()
 const mode = ref<'text' | 'flow' | 'option'>('text')
 const EMPTY = '__empty__'
-const channelId = ref<number | null>(null)
 const text = ref('')
 const optionId = ref('')
 const flowId = ref<number | null>(null)
+/** The moment to try, in the browser's time; empty is now. */
+const at = ref('')
 const flowAnswers = ref<InboxRuleTestFlowAnswers>({})
 const selectedFlow = useInboxFlow(() => (mode.value === 'flow' ? flowId.value : null))
 const inputFields = computed(() => flowInputFields(selectedFlow.data.value))
-const channelItems = computed(() => (channels.data.value?.items ?? []).map(item => ({ value: String(item.id), label: item.name })))
 const modeItems = computed(() => [
   { value: 'text', label: t('inbox.automation.test.modes.text') },
   { value: 'flow', label: t('inbox.automation.test.modes.flow') },
@@ -34,11 +35,14 @@ const optInItems = computed(() => [
   { value: 'true', label: t('inbox.automation.rules.flowOptInYes') },
   { value: 'false', label: t('inbox.automation.rules.flowOptInNo') },
 ])
-const selected = computed(() => channelId.value ?? channels.data.value?.items[0]?.id ?? null)
-const canRun = computed(() => hydrated.value && !isPending.value && selected.value !== null)
+const off = computed(() => !hydrated.value || props.channelId === null)
+const canRun = computed(() => !off.value && !isPending.value)
 
-watch(() => [selected.value, flowId.value] as const, () => {
-  flowAnswers.value = {}
+watch(flowId, () => { flowAnswers.value = {} }, { flush: 'sync' })
+// A form belongs to one channel, and so does a result.
+watch(() => props.channelId, () => {
+  flowId.value = null
+  result.value = null
 }, { flush: 'sync' })
 
 const choiceItems = (options: readonly { key: string; title: string }[]) => [
@@ -93,19 +97,19 @@ function cleanedFlowAnswers(): InboxRuleTestFlowAnswers | undefined {
 }
 
 function submit() {
-  if (!canRun.value || selected.value === null) return
+  if (!canRun.value || props.channelId === null) return
+  const channelId = props.channelId
   const answers = cleanedFlowAnswers()
   run({
-    channel_id: selected.value,
+    channel_id: channelId,
     text: mode.value === 'text' ? text.value.trim() || null : null,
     option_id: mode.value === 'option' ? optionId.value.trim() || null : null,
     flow_id: mode.value === 'flow' ? flowId.value : null,
     ...(answers ? { flow_answers: answers } : {}),
-    at: null,
+    at: localInputToUtc(at.value),
   }, {
-    onSuccess: (value) => {
-      result.value = value
-    },
+    // The answer of a channel the board has left says nothing about this one.
+    onSuccess: (value) => { if (props.channelId === channelId) result.value = value },
     onError: e => toast.add({ title: e instanceof Error ? e.message : t('errors.generic'), color: 'error' }),
   })
 }
@@ -115,26 +119,26 @@ function submit() {
   <SharedRecordSection variant="panel" :title="t('inbox.automation.test.title')" :description="t('inbox.automation.test.hint')">
     <form class="liwan-form" novalidate data-testid="inbox-rule-test" @submit.prevent="submit">
       <div class="liwan-card-grid">
-        <UFormField :label="t('inbox.automation.test.channel')">
-          <USelect :model-value="selected === null ? undefined : String(selected)" :items="channelItems" class="w-full" :disabled="!hydrated" @update:model-value="channelId = Number($event); flowId = null" />
-        </UFormField>
         <UFormField :label="t('inbox.automation.test.mode')">
           <SharedSegmentedControl
             :model-value="mode"
             :items="modeItems"
             :label="t('inbox.automation.test.mode')"
-            :disabled="!hydrated"
+            :disabled="off"
             data-testid="inbox-rule-test-mode"
             @update:model-value="mode = $event as 'text' | 'flow' | 'option'"
           />
         </UFormField>
+        <UFormField :label="t('inbox.automation.test.hours')" :description="t('inboxBoard.tester.atHint')">
+          <UInput v-model="at" type="datetime-local" class="w-full" dir="ltr" :disabled="off" data-testid="inbox-rule-test-at" />
+        </UFormField>
       </div>
       <UFormField v-if="mode === 'text'" :label="t('inbox.automation.test.message')">
-        <UTextarea v-model="text" class="w-full" :rows="2" autoresize :maxlength="4096" :placeholder="t('inbox.automation.test.messagePlaceholder')" :disabled="!hydrated" data-testid="inbox-rule-test-text" />
+        <UTextarea v-model="text" class="w-full" :rows="2" autoresize :maxlength="4096" :placeholder="t('inbox.automation.test.messagePlaceholder')" :disabled="off" data-testid="inbox-rule-test-text" />
       </UFormField>
       <template v-else-if="mode === 'flow'">
         <UFormField :label="t('inbox.automation.test.flow')" :description="t('inbox.automation.test.flowHint')">
-          <InboxFlowPicker v-model="flowId" :channel-id="selected" :disabled="!hydrated" data-testid="inbox-rule-test-flow" />
+          <InboxFlowPicker v-model="flowId" :channel-id="props.channelId" :disabled="off" data-testid="inbox-rule-test-flow" />
         </UFormField>
         <SharedSubCard v-if="flowId !== null && inputFields.length > 0" class="flex flex-col gap-3" data-testid="inbox-rule-test-flow-answers">
           <div>
@@ -148,7 +152,7 @@ function submit() {
                 :model-value="stringAnswer(field.key) || EMPTY"
                 :items="choiceItems(field.options)"
                 class="w-full"
-                :disabled="!hydrated"
+                :disabled="off"
                 :data-testid="`inbox-rule-test-answer-${field.key}`"
                 @update:model-value="setSingleChoice(field.key, String($event))"
               />
@@ -162,7 +166,7 @@ function submit() {
                 class="w-full"
                 :placeholder="t('inbox.automation.test.noAnswer')"
                 :aria-label="field.label"
-                :disabled="!hydrated"
+                :disabled="off"
                 :data-testid="`inbox-rule-test-answer-${field.key}`"
                 @update:model-value="setCheckboxAnswer(field.key, $event as string[])"
               />
@@ -171,14 +175,14 @@ function submit() {
                 :model-value="optInAnswer(field.key)"
                 :items="optInItems"
                 class="w-full"
-                :disabled="!hydrated"
+                :disabled="off"
                 :data-testid="`inbox-rule-test-answer-${field.key}`"
                 @update:model-value="setOptInAnswer(field.key, String($event))"
               />
               <SharedDateField
                 v-else-if="field.kind === 'date'"
                 :model-value="stringAnswer(field.key) || null"
-                :disabled="!hydrated"
+                :disabled="off"
                 :aria-label="field.label"
                 :data-testid="`inbox-rule-test-answer-${field.key}`"
                 @update:model-value="setDateAnswer(field.key, $event)"
@@ -188,7 +192,7 @@ function submit() {
                 :model-value="stringAnswer(field.key)"
                 class="w-full"
                 maxlength="200"
-                :disabled="!hydrated"
+                :disabled="off"
                 :data-testid="`inbox-rule-test-answer-${field.key}`"
                 @update:model-value="setTextAnswer(field.key, String($event))"
               />
@@ -197,9 +201,10 @@ function submit() {
         </SharedSubCard>
       </template>
       <UFormField v-else :label="t('inbox.automation.test.option')" :description="t('inbox.automation.test.optionHint')">
-        <UInput v-model="optionId" class="w-full" dir="ltr" placeholder="btn_1" :disabled="!hydrated" data-testid="inbox-rule-test-option" />
+        <UInput v-model="optionId" class="w-full" dir="ltr" placeholder="btn_1" :disabled="off" data-testid="inbox-rule-test-option" />
       </UFormField>
-      <div class="flex justify-end">
+      <div class="flex justify-end gap-2">
+        <UButton v-if="result" type="button" color="neutral" variant="outline" :disabled="off" :label="t('inboxBoard.tester.clear')" data-testid="inbox-rule-test-clear" @click="result = null" />
         <UButton type="submit" icon="i-lucide-flask-conical" :disabled="!canRun" :loading="isPending" :label="t('inbox.automation.test.run')" data-testid="inbox-rule-test-run" />
       </div>
     </form>

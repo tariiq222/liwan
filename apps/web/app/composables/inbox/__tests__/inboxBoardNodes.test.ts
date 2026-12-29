@@ -132,6 +132,7 @@ describe('the units of the message journey', () => {
     const order = (draftAfter: number | null | undefined, capabilities = MANAGE) => ids(draw({ draftAfter, capabilities })).filter(id => /^(?:hours|rule|new)/.test(id))
     expect(order(1)).toEqual(['hours', 'rule-1', 'new', 'rule-2'])
     expect(order(null)).toEqual(['hours', 'new', 'rule-1', 'rule-2'])
+    // A rule that is gone, or belongs to another channel, gives no place: the draft goes first, as `insertAfter` saves it.
     expect(order(99)).toEqual(['hours', 'new', 'rule-1', 'rule-2'])
     expect(order(1, ['inbox.settings.manage'])).not.toContain('new')
     // The draft has no stored place.
@@ -151,7 +152,8 @@ describe('the words on the board', () => {
   })
 
   it('calls a rule by its own name and says what it waits for', () => {
-    const units = draw({ rules: [rule(1, { match_kind: 'contains', keywords: ['price', 'cost'] }), rule(2)] })
+    const units = draw({ rules: [rule(1, { match_kind: 'contains', keywords: ['price', 'cost'] }), rule(2), rule(3, { match_kind: 'flow', flow: { id: 6, name: 'Visit' }, flow_field_key: 'service', flow_answer_value: 'o1' })] })
+    expect(find(units, 'rule-3').condition).toBe('inbox.automation.rules.match.flow: Visitapp.listSeparatorservice: o1')
     expect(find(units, 'rule-1')).toMatchObject({ label: 'rule 1', condition: 'inbox.automation.rules.match.contains: priceapp.listSeparatorcost' })
     expect(find(units, 'rule-2').condition).toBe('inbox.automation.rules.match.any')
   })
@@ -197,6 +199,8 @@ describe('links to a step', () => {
     expect(parse({ node: 'new', after: '1' }, { draftAfter: 1 })).toEqual({ stop: 'new', after: 1 })
     expect(parse({ node: 'new' }, { draftAfter: null })).toEqual({ stop: 'new', after: null })
     expect(parse({})).toEqual({ stop: null, after: null })
+    expect(parse({ node: 'new', after: '99' }, { draftAfter: 99 })).toEqual({ stop: 'new', after: null })
+    expect(parse({ node: 'hours', after: '1' })).toEqual({ stop: 'hours', after: null })
   })
 
   it.each([

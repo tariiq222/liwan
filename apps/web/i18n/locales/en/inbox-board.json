@@ -57,6 +57,37 @@
         "title": "Satisfaction survey",
         "condition": "After the conversation is resolved."
       }
+    },
+    "rule": {
+      "partsLabel": "Parts of the rule",
+      "parts": {
+        "when": "When it runs",
+        "then": "What it does",
+        "after": "Afterwards"
+      },
+      "paused": "Paused",
+      "stops": "Stop here",
+      "continues": "Go on to the next rule",
+      "noTeam": "No team · general inbox",
+      "reply": {
+        "text": "Text reply",
+        "interactive": "Interactive reply",
+        "commerce": "Products reply"
+      },
+      "actions": {
+        "team": "Team: {name}",
+        "assignee": "Assign: {name}",
+        "tag": "Tag: {name}",
+        "priority": "Priority: {name}"
+      },
+      "newTag": "New tag",
+      "nameRequired": "Enter a name for the rule.",
+      "invalid": "One of the values of the rule is not accepted. Check its three parts.",
+      "notPlaced": "The rule was saved last, and could not be moved to its place"
+    },
+    "tester": {
+      "atHint": "Leave it empty to try it now.",
+      "clear": "Clear the test"
     }
   }
 }

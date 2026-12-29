@@ -9,6 +9,7 @@ import { saveErrorMessage } from '../../../utils/formFeedback'
 import { mountScript } from './scriptHarness'
 
 const tagsFile = new URL('../InboxTagsSection.vue', import.meta.url)
+const tagCreateFile = new URL('../InboxTagCreate.vue', import.meta.url)
 const departmentsFile = new URL('../InboxDepartmentsSection.vue', import.meta.url)
 const departmentFormFile = new URL('../InboxDepartmentForm.vue', import.meta.url)
 const departmentHoursFile = new URL('../InboxDepartmentHours.vue', import.meta.url)
@@ -19,20 +20,22 @@ const cannedEditPageFile = new URL('../../../pages/inbox/canned-replies/[id]/edi
 const inboxSettingsPageFile = new URL('../../../pages/settings/apps/inbox.vue', import.meta.url)
 
 describe('InboxTagsSection', () => {
-  it('uses SharedSettingsList with inline add/rename and no toast or custom form', () => {
+  it('uses SharedSettingsList with inline rename, the shared add field and no toast or custom form', () => {
     const source = readFileSync(tagsFile, 'utf8')
     expect(source).toContain('<SharedSettingsList')
+    expect(source).toContain('<InboxTagCreate')
     expect(source).toContain('<SharedInlineConfirm')
     expect(source).toContain('committedName')
     expect(source).not.toContain('useToast')
     expect(source).not.toContain('<form')
   })
 
-  it('adds, renames, restores empty renames, surfaces errors in-card and deletes on confirmation', async () => {
+  it('renames, restores empty renames, surfaces errors in-card and deletes on confirmation', async () => {
     const tags: InboxTag[] = [{ id: 1, name: 'شكوى' }]
     const save = vi.fn().mockResolvedValue({ id: 2, name: 'حجز' })
     const remove = vi.fn().mockResolvedValue(undefined)
     const { state, stop } = mountScript(tagsFile, {
+      InboxTagCreate: {},
       committedName,
       saveErrorMessage,
       useInboxTags: () => ({ data: Vue.ref({ items: tags, total: tags.length }), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
@@ -41,16 +44,11 @@ describe('InboxTagsSection', () => {
     }, {})
 
     try {
-      state.newName = '  حجز  '
-      await state.addTag()
-      expect(save).toHaveBeenCalledWith({ body: { name: 'حجز' } })
-      expect(state.newName).toBe('')
-
       // Emptying a row restores its stored name and sends no write.
       const emptyInput = { value: '   ' } as HTMLInputElement
       await state.commitRename(tags[0]!, { target: emptyInput } as unknown as Event)
       expect(emptyInput.value).toBe('شكوى')
-      expect(save).toHaveBeenCalledTimes(1)
+      expect(save).not.toHaveBeenCalled()
 
       // A changed name patches the tag; a failure restores the input and sets errorMessage.
       save.mockRejectedValueOnce(new ApiError(422, 'invalid', 'duplicate tag'))
@@ -71,12 +69,44 @@ describe('InboxTagsSection', () => {
     }
   })
 
+  it('adds a tag by its name, says when it is busy, and keeps the name of a refused one', async () => {
+    const save = vi.fn().mockResolvedValue({ id: 2, name: 'حجز' })
+    const { state, emitted, stop } = mountScript(tagCreateFile, { saveErrorMessage, useSaveInboxTag: () => ({ mutateAsync: save }) }, { placeholder: 'وسم', pending: false })
+    try {
+      state.name = '   '
+      await state.create()
+      expect(save).not.toHaveBeenCalled()
+
+      state.name = '  حجز  '
+      const adding = state.create()
+      expect(state.locked).toBe(true)
+      await adding
+      expect(save).toHaveBeenCalledWith({ body: { name: 'حجز' } })
+      expect(emitted).toEqual([['update:pending', true], ['created', { id: 2, name: 'حجز' }], ['update:pending', false]])
+      expect(state.name).toBe('')
+
+      save.mockRejectedValueOnce(new ApiError(422, 'invalid', 'duplicate tag'))
+      state.name = 'حجز'
+      await state.create()
+      expect([state.name, state.errorMessage, state.locked]).toEqual(['حجز', 'duplicate tag', false])
+
+      // The Enter that ends an Arabic or Asian composition is not a wish to add.
+      const composing = { isComposing: true, preventDefault: vi.fn() }
+      state.onEnter(composing)
+      expect(composing.preventDefault).not.toHaveBeenCalled()
+      expect(save).toHaveBeenCalledTimes(2)
+    } finally {
+      stop()
+    }
+  })
+
   it('locks other row mutations while a tag rename is in flight so busyId cannot be clobbered', async () => {
     const tags: InboxTag[] = [{ id: 1, name: 'شكوى' }, { id: 2, name: 'متابعة' }]
     let resolveFirst!: (value: InboxTag) => void
     const save = vi.fn().mockImplementationOnce(() => new Promise<InboxTag>((resolve) => { resolveFirst = resolve }))
     const remove = vi.fn().mockResolvedValue(undefined)
     const { state, stop } = mountScript(tagsFile, {
+      InboxTagCreate: {},
       committedName,
       saveErrorMessage,
       useInboxTags: () => ({ data: Vue.ref({ items: tags, total: tags.length }), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),

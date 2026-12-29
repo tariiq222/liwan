@@ -1,6 +1,9 @@
 import * as Vue from 'vue'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { CAPABILITIES, answer, renderGated, type GatedCase } from '../../../utils/__tests__/renderGated'
+
+// The board finds its steps and panels by file, which plain vitest cannot load; each panel has a row of its own.
+vi.mock('../board/boardParts', () => ({ boardContent: () => undefined, boardPanel: () => undefined }))
 
 // Every change the inbox offers, as a writer and as a reader of the same tenant: a writer keeps each control, so a gate
 // that closes too much fails here, and a reader loses it, so the check can tell the two apart.
@@ -84,14 +87,18 @@ const components: Check[] = [
   { file: 'components/inbox/InboxWorkingHoursForm.vue', readerProps: { readonly: true }, props: { hours }, saves: ['inbox-hours-save'] },
   { file: 'components/inbox/InboxBusinessProfileForm.vue', readerProps: { readonly: true }, props: { channelId: 4, channelName: 'Support', appId: '1', profile: { about: '', address: '', description: '', email: '', websites: [], vertical: null, picture_url: null } }, offered: ['inbox-profile-picture'], saves: ['inbox-profile-save', 'inbox-profile-reset'], switched: ['inbox-profile-about'] },
   { file: 'components/inbox/InboxChannelAutomationForm.vue', readerProps: { readonly: true }, props: { channelId: 4, automation }, saves: ['inbox-automation-save'], switched: ['inbox-welcome-enabled'] },
-  { file: 'components/inbox/InboxRuleForm.vue', readerProps: { readonly: true }, props: { backTo: '/inbox/rules' }, data: { useInboxAutomationChannels: empty, useInboxDepartments: empty, useInboxTags: empty, useInboxAgents: empty }, offered: ['inbox-rule-submit'], switched: ['inbox-rule-name'] },
+  {
+    file: 'components/inbox/board/panels/Rule.vue', readerProps: { readonly: true }, props: { stop: 'rule-1.when', channelId: null, readonly: false }, real: ['InboxBoardPanelFrame'],
+    data: { useInboxRules: listed(rule(1), rule(2)), useInboxAutomationChannels: empty },
+    saves: ['inbox-board-panel-save'], switched: ['inbox-rule-name', 'inbox-rule-active'],
+  },
   {
     file: 'components/inbox/board/InboxBoard.vue', data: { useInboxRules: listed(rule(1)), useInboxDepartments: empty },
     hooks: {
       useInboxBoardChannels: () => ({ data: Vue.ref([channel('whatsapp')]), error: Vue.ref(null) }),
       useInboxBoardLayout: () => ({ positions: Vue.ref({}), ready: Vue.ref(true), error: Vue.ref(null) }),
     },
-    forms: ['SharedFlowBoard'],
+    forms: ['SharedFlowBoard'], children: ['InboxBoardTester'],
   },
   { file: 'components/inbox/InboxPresets.vue', offered: ['inbox.settings.presets.apply'] },
   { file: 'components/inbox/InboxFlowBuilder.vue', readerProps: { readonly: true }, props: { flow, backTo: '/back' }, saves: ['inbox-flow-save'], switched: ['inbox-flow-add-screen'] },
@@ -111,7 +118,6 @@ const pages: Check[] = [
   { file: 'pages/inbox/catalog/[catalogId]/items/[itemId].vue', params: { catalogId: '2', itemId: '7' }, data: { useInboxCatalogItem: item }, offered: ['inbox-catalog-item-delete'], forms: ['InboxCatalogItemForm'] },
   { file: 'pages/inbox/flows/channels/[id]/index.vue', params: { id: '4' }, data: { useInboxChannelRef: { name: 'Support', provider: 'meta', has_meta: true } }, offered: ['inbox-flows-sync'] },
   { file: 'pages/inbox/templates/channels/[id]/index.vue', params: { id: '4' }, data: { useInboxChannelRef: { name: 'Support' } }, offered: ['inbox-templates-sync'] },
-  { file: 'pages/inbox/rules/index.vue', children: ['InboxRuleTester'] },
   { file: 'pages/inbox/reports/templates/index.vue', data: { useInboxReportChannels: [{ id: 4, name: 'Support' }], useInboxTemplateAnalytics: empty, useInboxChannel: channel('whatsapp') }, passed: [['UAlert', 'actions']] },
   { file: 'pages/settings/apps/inbox/auto-messages/[id].vue', params: { id: '4' }, data: { useInboxAutomationChannels: listed({ id: 4, name: 'Support', kind: 'whatsapp', state: 'connected' }), useInboxChannelAutomation: automation }, forms: ['InboxChannelAutomationForm'] },
   { file: 'pages/settings/apps/inbox/working-hours.vue', data: { useInboxWorkingHours: hours }, forms: ['InboxWorkingHoursForm'] },

@@ -1,9 +1,9 @@
 import type { InboxChannelWork, InboxRule } from '@liwan/contracts'
 import type { FlowBoardEdge, FlowBoardNode } from '@liwan/ui/app/utils/flowBoard'
 import { INBOX_COMPANY_HOURS_FEATURES } from '../../modules/inbox/companyHours'
-import { joinList } from '../../utils/listFormat'
 import { queryText } from '../../utils/routeQuery'
 import { parsePositiveId } from '../../utils/routeParams'
+import { ruleCondition } from './inboxAutomation'
 
 /*
  * The one list of the steps on the auto-reply board. A step is a unit: what is dragged as one, under an id that is also
@@ -50,9 +50,10 @@ export interface InboxBoardUnit extends FlowBoardNode {
 const AUTOMATION = 'inbox.automation.manage'
 const SETTINGS = 'inbox.settings.manage'
 const CHANNELS = 'inbox.channels.manage'
-const DRAFT = 'new'
+/** The stop of a rule that is not saved yet. */
+export const DRAFT_STOP = 'new'
 /** The parts of a rule group, in the order they are drawn. */
-const RULE_PARTS = ['when', 'then', 'after'] as const
+export const RULE_PARTS = ['when', 'then', 'after'] as const
 
 type Gate = Pick<InboxBoardContext, 'features' | 'can'>
 
@@ -85,13 +86,7 @@ export const ruleUnitId = (ruleId: number) => `rule-${ruleId}`
 export const ruleIdOfUnit = (unitId: string) => (unitId.startsWith('rule-') ? parsePositiveId(unitId.slice('rule-'.length)) : null)
 
 /** The rules the picked channel meets: its own and those of every channel. */
-const drawnRules = (ctx: InboxBoardContext) => ctx.rules.filter(rule => !rule.channel || rule.channel.id === ctx.channel?.id)
-
-function ruleCondition({ t }: InboxBoardContext, rule: InboxRule): string {
-  const match = t(`inbox.automation.rules.match.${rule.match_kind}`)
-  const wanted = joinList(rule.keywords, t) || rule.option_id || rule.flow?.name
-  return wanted ? `${match}: ${wanted}` : match
-}
+export const rulesOfChannel = (rules: readonly InboxRule[], channelId: number | null) => rules.filter(rule => !rule.channel || rule.channel.id === channelId)
 
 type UnitParts = Partial<InboxBoardUnit> & Pick<InboxBoardUnit, 'id' | 'icon' | 'component' | 'state'>
 
@@ -126,16 +121,17 @@ function ruleUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
   // Without the right to read them nobody can say how many there are, only that they run here.
   if (state === 'locked') return [unit(ctx, { id: 'rules', icon: 'i-lucide-git-branch', component: 'Rules', state })]
   const manageable = state === 'open'
-  const units = drawnRules(ctx).map(rule => unit(ctx, {
+  const units = rulesOfChannel(ctx.rules, ctx.channel?.id ?? null).map(rule => unit(ctx, {
     id: ruleUnitId(rule.id), icon: 'i-lucide-git-branch', component: 'Rule', state,
-    label: rule.name, condition: ruleCondition(ctx, rule), muted: !rule.active,
+    label: rule.name, condition: ruleCondition(rule, ctx.t), muted: !rule.active,
     stops: RULE_PARTS.map(part => `${ruleUnitId(rule.id)}.${part}`),
     fixed: !manageable || rule.company_id !== ctx.companyId, port: manageable, target: manageable,
   }))
   if (manageable && ctx.draftAfter !== undefined) {
     const after = ctx.draftAfter
+    // Without its rule the draft has no place and goes first, where `insertAfter` would save it.
     const place = after === null ? 0 : units.findIndex(({ id }) => id === ruleUnitId(after)) + 1
-    units.splice(place, 0, unit(ctx, { id: DRAFT, icon: 'i-lucide-git-branch', component: 'Rule', state, fixed: true }))
+    units.splice(place, 0, unit(ctx, { id: DRAFT_STOP, icon: 'i-lucide-git-branch', component: 'Rule', state, fixed: true }))
   }
   return units
 }
@@ -207,13 +203,13 @@ export function panelOfStop(stop: string, owner: InboxBoardUnit): string {
   return stop.startsWith('department-') ? 'Team' : owner.component
 }
 
-/** The stop a link opens and the rule a new one goes after; null for one that is not on the board or not open to the user. */
+/** The stop a link opens and the rule a new one goes after; null for either when it is not on the board or not open to the user. */
 export function parseNodeQuery(query: Readonly<Record<string, unknown>>, units: readonly InboxBoardUnit[]): { stop: string | null; after: number | null } {
   const wanted = queryText(query.node)
   const stop = wanted !== null && units.some(unit => unit.stops.includes(wanted)) ? wanted : null
   const after = parsePositiveId(query.after)
-  return { stop, after: stop === DRAFT && after !== null && units.some(({ id }) => id === ruleUnitId(after)) ? after : null }
+  return { stop, after: stop === DRAFT_STOP && after !== null && units.some(({ id }) => id === ruleUnitId(after)) ? after : null }
 }
 
 /** The rule a link asks to draft after; undefined unless it opens a new rule. */
-export const draftAfterOf = (query: Readonly<Record<string, unknown>>) => (queryText(query.node) === DRAFT ? parsePositiveId(query.after) : undefined)
+export const draftAfterOf = (query: Readonly<Record<string, unknown>>) => (queryText(query.node) === DRAFT_STOP ? parsePositiveId(query.after) : undefined)

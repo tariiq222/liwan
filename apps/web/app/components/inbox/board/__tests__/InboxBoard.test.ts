@@ -1,178 +1,28 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
-import { compileScript, parse } from '@vue/compiler-sfc'
-import ts from 'typescript'
 import * as Vue from 'vue'
-import * as VueRouter from 'vue-router'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { InboxRule } from '@liwan/contracts'
-import { DEFAULT_STUBS, pageStateStub } from '@liwan/ui/test/helpers/renderShared'
-import { createHostNode, findNode, findNodes, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
+import { describe, expect, it } from 'vitest'
+import { mountBoard, rule, settle, texts, type BoardOptions } from './boardHarness'
 
-// The board against the real queries, the real route guard and a router: what is stubbed is the server and the drawing.
-vi.stubGlobal('computed', Vue.computed)
-vi.stubGlobal('toValue', Vue.toValue)
-// The guard listens for the browser closing the page.
-vi.stubGlobal('window', { addEventListener: () => {}, removeEventListener: () => {} })
-const $api = vi.fn()
-vi.stubGlobal('useApi', () => ({ $api }))
-const me = Vue.ref()
-vi.stubGlobal('useMe', () => ({ me }))
-vi.mock('@/modules/registry', () => import('../../../../modules/registry'))
-
-const APP = resolve(import.meta.dirname, '../../../..')
-const LOADED: Record<string, unknown> = {
-  'vue': Vue, 'vue-router': VueRouter,
-  '@/composables/inbox/inboxBoardNodes': await import('../../../../composables/inbox/inboxBoardNodes'),
-  '@/composables/inbox/inboxBoardOrder': await import('../../../../composables/inbox/inboxBoardOrder'),
-  '@/composables/inbox/inboxChannelKind': await import('../../../../composables/inbox/inboxChannelKind'),
-  '@/composables/inbox/useInboxAutomation': await import('../../../../composables/inbox/useInboxAutomation'),
-  '@/composables/inbox/useInboxBoardChannels': await import('../../../../composables/inbox/useInboxBoardChannels'),
-  '@/composables/inbox/useInboxBoardLayout': await import('../../../../composables/inbox/useInboxBoardLayout'),
-  '@/composables/inbox/useInboxSettings': await import('../../../../composables/inbox/useInboxSettings'),
-  '@/modules/registry': await import('../../../../modules/registry'),
-  '@/utils/accessPolicy': await import('../../../../utils/accessPolicy'),
-  '@/utils/routeQuery': await import('../../../../utils/routeQuery'),
-  '@/utils/routeParams': await import('../../../../utils/routeParams'),
-  '../../../composables/useNavigationFocus': { takeNavigationFocus: () => null },
-}
-
-const FEATURES = ['inbox.enabled', 'inbox.whatsapp', 'inbox.tiktok', 'inbox.team', 'inbox.automation', 'inbox.campaigns']
-const MANAGE = ['inbox.automation.manage', 'inbox.settings.manage', 'inbox.channels.manage']
-const rule = (id: number, channel: number | null = null): InboxRule => ({
-  id, company_id: 1, sequence: id * 10, channel: channel === null ? null : { id: channel, name: `channel ${channel}` }, flow: null, name: `rule ${id}`, active: true,
-  match_kind: 'any', keywords: [], option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true,
-  department: null, assignee: null, tags: [], priority: null,
-})
-const list = <T>(items: T[]) => ({ items, total: items.length })
-interface Request { method?: string; body?: Record<string, unknown> }
-
-const settle = async () => { for (let round = 0; round < 6; round += 1) { await new Promise(done => setTimeout(done)); await Vue.nextTick() } }
-const apps: Vue.App[] = []
-afterEach(() => {
-  for (const app of apps.splice(0)) app.unmount()
-  $api.mockReset()
-})
-
-interface MountOptions { path?: string; capabilities?: readonly string[]; writable?: boolean; rules?: InboxRule[]; refuse?: (path: string, request: Request) => boolean }
-
-async function mount({ path = '/inbox/rules', capabilities = MANAGE, writable = true, rules = [rule(1), rule(2), rule(3, 2)], refuse }: MountOptions = {}) {
-  me.value = {
-    capabilities, company: { id: 1, name: 'Root' },
-    platform: { readable_features: FEATURES, writable_features: writable ? FEATURES : [] },
-  }
-  const server = { channels: [{ id: 1, name: 'WhatsApp', kind: 'whatsapp', department: null }, { id: 2, name: 'TikTok', kind: 'tiktok', department: null }], rules, nodes: [{ key: 'hours', rule_id: null, x: 5, y: 7 }] as { key: string | null; rule_id: number | null; x: number; y: number }[] }
-  const requests: [method: string, path: string, body?: unknown][] = []
-  $api.mockImplementation(async (target: string, request: Request = {}) => {
-    const method = request.method ?? 'GET'
-    requests.push([method, target.replace('/api/v1/inbox', ''), ...(request.body ? [request.body] : [])] as never)
-    await Promise.resolve()
-    if (refuse?.(target, request)) throw new Error('the server said no')
-    if (target.endsWith('/channels/work')) return list(server.channels)
-    if (target.endsWith('/rules')) return list(server.rules)
-    if (target.endsWith('/rules/reorder')) return list(server.rules = (request.body!.ids as number[]).map(id => server.rules.find(item => item.id === id)!))
-    if (target.endsWith('/departments')) return list([{ id: 4, name: 'Reception', members: [], assignment_policy: null }])
-    if (target.endsWith('/board/layout')) {
-      if (method === 'DELETE') server.nodes = []
-      for (const node of (request.body?.nodes ?? []) as typeof server.nodes) server.nodes = [...server.nodes.filter(item => item.key !== node.key || item.rule_id !== node.rule_id), node]
-      return list(server.nodes)
-    }
-    throw new Error(`unexpected ${method} ${target}`)
-  })
-
-  const toast = vi.fn()
-  const board: { props: Record<string, any>; emit: (name: string, ...values: unknown[]) => void } = { props: {}, emit: () => {} }
+/** The board with one panel that says what it was given, for the working hours, the messages and the rules only. */
+async function mount(options: BoardOptions = {}) {
   const panel: { props: Record<string, any>; emit: (name: string, ...values: unknown[]) => void; mounts: number } = { props: {}, emit: () => {}, mounts: 0 }
-  const fit = vi.fn()
-  const SharedFlowBoard = Vue.defineComponent({
-    props: ['nodes', 'edges', 'positions', 'label', 'readonly', 'selected'],
-    emits: ['update:selected', 'move', 'connect', 'add', 'arrange'],
-    setup(props, { emit, slots, expose }) {
-      expose({ fit })
-      board.emit = emit as never
-      return () => {
-        board.props = { ...props }
-        return Vue.h('div', { 'data-testid': 'flow' }, [
-          slots.toolbar?.(),
-          props.nodes.map((node: { id: string }) => slots.node?.({ node, highlighted: false, stop: (id: string) => ({ 'data-stop': id }) })),
-          props.selected ? Vue.h('aside', { 'data-testid': 'panel' }, slots.panel?.({ close: () => emit('update:selected', null) })) : null,
-        ])
-      }
-    },
-  })
   const Panel = Vue.defineComponent({
     props: ['stop', 'channelId', 'readonly'],
-    emits: ['update:dirty', 'close'],
+    emits: ['update:dirty', 'close', 'select', 'saved'],
     setup(props, { emit }) {
       panel.emit = emit as never
       panel.mounts += 1
       return () => { panel.props = { ...props }; return Vue.h('form') }
     },
   })
-  // Only the working hours and the rules have a panel here.
-  const boardParts = { boardContent: () => undefined, boardPanel: (name: string) => (['Hours', 'AutoMessage', 'Rule'].includes(name) ? Panel : undefined) }
-
-  const router = VueRouter.createRouter({ history: VueRouter.createMemoryHistory(), routes: [{ path: '/inbox/rules', component: { render: () => Vue.h(Vue.resolveComponent('Board')) } }] })
-  const globals: Record<string, unknown> = {
-    ...Object.fromEntries(['ref', 'computed', 'watch', 'nextTick', 'useTemplateRef', 'onMounted', 'onBeforeUnmount'].map(name => [name, Vue[name as 'ref']])),
-    useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useToast: () => ({ add: toast }),
-    useRoute: VueRouter.useRoute, useRouter: VueRouter.useRouter, useMe: () => ({ me }), navigateTo: (to: string) => router.push(to),
-  }
-  const load = (file: string): Vue.Component => {
-    const code = ts.transpileModule(
-      compileScript(parse(readFileSync(file, 'utf8'), { filename: file }).descriptor, { id: file, inlineTemplate: true }).content.replaceAll('import.meta.client', 'false'),
-      { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } },
-    ).outputText
-    const exports: { default?: Vue.Component } = {}
-    const require = (name: string) => {
-      if (name.endsWith('/boardParts')) return boardParts
-      if (name.endsWith('.vue')) return { __esModule: true, default: load(resolve(APP, name.replace('@/', ''))) }
-      if (!(name in LOADED)) throw new Error(`${file} imports ${name}`)
-      return LOADED[name]
-    }
-    new Function('require', 'exports', ...Object.keys(globals), code)(require, exports, ...Object.values(globals))
-    return exports.default!
-  }
-
-  const app = hostRenderer.createApp({ render: () => Vue.h(VueRouter.RouterView) })
-  const errors: unknown[] = []
-  app.config.errorHandler = (error) => { errors.push(error) }
-  app.config.globalProperties.$t = ((key: string) => key) as never
-  const slots = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots: given }) => () => Vue.h('div', attrs, given.default?.()) })
-  const UModal = Vue.defineComponent({ props: ['open'], setup: (props, { slots: given }) => () => (props.open ? Vue.h('div', { 'data-testid': 'question' }, given.footer?.()) : null) })
-  const components: Record<string, Vue.Component> = {
-    ...DEFAULT_STUBS, SharedFlowBoard, UModal, UFormField: slots, SharedPageState: pageStateStub,
-    USelect: Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('select', attrs) }),
-    SharedUnsavedChanges: load(resolve(APP, '../../../packages/ui/app/components/shared/form/UnsavedChanges.vue')),
-    Board: load(resolve(APP, 'components/inbox/board/InboxBoard.vue')),
-  }
-  for (const [name, component] of Object.entries(components)) app.component(name, component)
-  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  app.use(router).use(VueQueryPlugin, { queryClient: queries })
-  await router.push(path)
-  const root = createHostNode()
-  app.mount(root)
-  apps.push(app as never)
-  await settle()
-
-  const byId = (id: string) => findNode(root, node => node.props['data-testid'] === id)
-  const act = async (name: string, ...values: unknown[]) => { board.emit(name, ...values); await settle() }
-  /** Answers the open question: the first button keeps the draft, the second drops it. */
-  const answer = async (drop: boolean) => {
-    await (findNodes(byId('question')!, node => node.type === 'button')[drop ? 1 : 0]!.props.onClick as () => unknown)()
-    await settle()
-  }
+  const parts = { boardContent: () => undefined, boardPanel: (name: string) => (['Hours', 'AutoMessage', 'Rule'].includes(name) ? Panel : undefined) }
+  const screen = await mountBoard({ ...options, parts })
   const makeDirty = async () => { panel.emit('update:dirty', true); await settle() }
-  const pick = async (id: number) => { (byId('inbox-board-channel')!.props['onUpdate:modelValue'] as (value: number) => void)(id); await settle() }
-  const writes = () => requests.filter(([method]) => method !== 'GET')
-  const query = () => router.currentRoute.value.query
-  return { root, queries, board, panel, router, server, requests, toast, errors, fit, byId, act, answer, makeDirty, pick, writes, query }
+  const pick = (id: number) => screen.set('inbox-board-channel', id)
+  return { ...screen, panel, makeDirty, pick }
 }
 type Screen = Awaited<ReturnType<typeof mount>>
 const nodeOf = (screen: Screen, id: string) => screen.board.props.nodes.find((node: { id: string }) => node.id === id)
 const ruleOrder = (screen: Screen) => screen.board.props.nodes.map((node: { id: string }) => node.id).filter((id: string) => id.startsWith('rule-'))
-const texts = (node: HostNode): string => (node.text ?? '') + node.children.map(texts).join('')
 
 describe('the auto-reply board', () => {
   it('draws the first channel with its stored positions', async () => {
@@ -215,12 +65,21 @@ describe('the auto-reply board', () => {
     expect(screen.board.props.positions).toEqual({ hours: { x: 1, y: 1 }, general: { x: 2, y: 2 } })
   })
 
-  it('arrange clears the stored places and frames the board again', async () => {
+  it('arrange clears the stored places and shows the first view again', async () => {
     const screen = await mount()
     await screen.act('arrange')
     expect(screen.writes()).toEqual([['DELETE', '/board/layout']])
     expect(screen.board.props.positions).toEqual({})
-    expect(screen.fit).toHaveBeenCalledOnce()
+    expect(screen.start).toHaveBeenCalledOnce()
+  })
+
+  it('arrange shows the first view also when no step was ever moved, and a later drag leaves the view alone', async () => {
+    const screen = await mount()
+    await screen.act('arrange')
+    await screen.act('arrange')
+    expect(screen.start).toHaveBeenCalledTimes(2)
+    await screen.act('move', 'hours', { x: 1, y: 1 })
+    expect(screen.start).toHaveBeenCalledTimes(2)
   })
 
   it('a port drop sends every rule id, hidden ones included', async () => {
@@ -278,6 +137,52 @@ describe('the auto-reply board', () => {
     expect(screen.board.props.nodes.map((node: { id: string }) => node.id).slice(2, 5)).toEqual(['rule-1', 'new', 'rule-2'])
     await screen.act('add', { from: 'hours', to: 'rule-1' })
     expect(screen.query()).toEqual({ node: 'new' })
+  })
+
+  it.each([
+    ['is gone', '/inbox/rules?node=new&after=99&q=kept', { node: 'new', q: 'kept' }],
+    ['belongs to another channel', '/inbox/rules?channel=1&node=new&after=3', { channel: '1', node: 'new' }],
+  ])('a draft whose rule %s goes first and its address says so', async (_name, path, query) => {
+    const screen = await mount({ path })
+    expect(screen.query()).toEqual(query)
+    expect(screen.board.props.nodes.map((node: { id: string }) => node.id).slice(1, 4)).toEqual(['hours', 'new', 'rule-1'])
+    expect(screen.panel.props.stop).toBe('new')
+  })
+
+  it('cleans a place that belongs to no draft', async () => {
+    const screen = await mount({ path: '/inbox/rules?node=hours&after=1' })
+    expect(screen.query()).toEqual({ node: 'hours' })
+  })
+
+  it('keeps an unsaved draft whose rule somebody else deletes, and moves it first', async () => {
+    const screen = await mount({ path: '/inbox/rules?node=new&after=2' })
+    await screen.makeDirty()
+    screen.server.rules = [rule(1)]
+    await screen.queries.invalidateQueries({ queryKey: ['inbox', 'rules'] })
+    await settle()
+    expect(screen.query()).toEqual({ node: 'new' })
+    expect(screen.panel.mounts).toBe(1)
+    expect(screen.toast).not.toHaveBeenCalled()
+    expect(screen.byId('question')).toBeFalsy()
+  })
+
+  it('opens the tab a panel asks for, and follows a saved draft to its step and channel without a way back to it', async () => {
+    const screen = await mount({ path: '/inbox/rules?node=hours' })
+    await screen.act('add', { from: 'rule-1', to: 'rule-2' })
+    screen.panel.emit('saved', 'rule-2.then', 1)
+    await settle()
+    expect(screen.query()).toEqual({ node: 'rule-2.then' })
+    screen.panel.emit('select', 'rule-2.after')
+    await settle()
+    expect(screen.query()).toEqual({ node: 'rule-2.after' })
+    screen.router.go(-2)
+    await settle()
+    expect(screen.query()).toEqual({ node: 'hours' })
+
+    screen.panel.emit('saved', 'rule-3.when', 2)
+    await settle()
+    expect(screen.query()).toEqual({ node: 'rule-3.when', channel: '2' })
+    expect(screen.panel.props).toMatchObject({ stop: 'rule-3.when', channelId: 2 })
   })
 
   it('with a dirty panel a drag, a port drop, arrange and a channel change ask first', async () => {
@@ -422,6 +327,7 @@ describe('the auto-reply board', () => {
     expect(screen.query()).toEqual({})
     // It reads neither the rules nor a channel list, which would answer 403.
     expect(screen.requests.map(([, path]) => path).sort()).toEqual(['/board/layout', '/departments'])
+    expect(screen.byId('inbox-rule-test')).toBeFalsy()
   })
 
   it('shows the error of a source it cannot do without, and tries again', async () => {

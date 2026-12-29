@@ -2,6 +2,7 @@ import {
   InboxAutoContentSchema, InboxChannelAutomationWriteSchema, InboxRuleWriteSchema, InboxWorkingHoursSchema,
   type InboxAutoContent, type InboxChannelAutomation, type InboxChannelAutomationWrite, type InboxChannelKind, type InboxFlow, type InboxFlowField, type InboxPriority, type InboxRule, type InboxRuleMatchKind, type InboxRuleWrite, type InboxWorkingHours,
 } from '@liwan/contracts'
+import { joinList } from '../../utils/listFormat'
 import { buildCommerceContent, commerceToDraft, emptyCommerceDraft, type CommerceDraft } from './inboxCommerce'
 import { TIKTOK_INTERACTIVE_LIMITS, buildInteractive, emptyInteractiveDraft, interactiveToDraft, type InteractiveDraft } from './inboxInteractive'
 
@@ -204,23 +205,28 @@ export function flowInputFields(flow: Pick<InboxFlow, 'screens'> | null | undefi
   return flow.screens.flatMap(screen => screen.fields).filter((field): field is InboxFlowInputField => 'key' in field)
 }
 
-/** Human-readable field and answer labels for a form rule's optional answer condition, falling back to stored keys. */
-export function formatFlowRuleCondition(
-  rule: Pick<InboxRule, 'flow_field_key' | 'flow_answer_value'>,
-  flow: Pick<InboxFlow, 'screens'> | null | undefined,
-  t: (key: string) => string,
-): { fieldLabel: string; answerLabel: string } | null {
-  if (!rule.flow_field_key || !rule.flow_answer_value) return null
+type FlowScreens = Pick<InboxFlow, 'screens'> | null | undefined
+
+/** The form answer a rule asks for, as "field: answer"; the stored keys stand in for labels that cannot be read. */
+function flowAnswerCondition(rule: Pick<InboxRule, 'flow_field_key' | 'flow_answer_value'>, t: (key: string) => string, flow: FlowScreens): string | null {
+  const answer = rule.flow_answer_value
+  if (!rule.flow_field_key || !answer) return null
   const field = flowInputFields(flow).find(item => item.key === rule.flow_field_key)
-  const fieldLabel = field?.label ?? rule.flow_field_key
-  let answerLabel = rule.flow_answer_value
-  if (field && 'options' in field) {
-    answerLabel = field.options.find(opt => opt.key === rule.flow_answer_value)?.title ?? rule.flow_answer_value
-  } else if (field?.kind === 'opt_in') {
-    if (rule.flow_answer_value === 'true') answerLabel = t('inbox.automation.rules.flowOptInYes')
-    else if (rule.flow_answer_value === 'false') answerLabel = t('inbox.automation.rules.flowOptInNo')
-  }
-  return { fieldLabel, answerLabel }
+  let label = answer
+  if (field && 'options' in field) label = field.options.find(option => option.key === answer)?.title ?? answer
+  else if (field?.kind === 'opt_in') label = t(`inbox.automation.rules.${answer === 'true' ? 'flowOptInYes' : 'flowOptInNo'}`)
+  return `${field?.label ?? rule.flow_field_key}: ${label}`
+}
+
+/** What a rule waits for, in one line. `flow` is the form of a form rule, for the names of the field and the answer it asks for. */
+export function ruleCondition(
+  rule: Pick<InboxRule, 'match_kind' | 'keywords' | 'option_id' | 'flow' | 'flow_field_key' | 'flow_answer_value'>,
+  t: (key: string) => string,
+  flow?: FlowScreens,
+): string {
+  const match = t(`inbox.automation.rules.match.${rule.match_kind}`)
+  const wanted = [...rule.keywords, rule.option_id, rule.flow?.name, flowAnswerCondition(rule, t, flow)].filter(part => part != null)
+  return wanted.length ? `${match}: ${joinList(wanted, t)}` : match
 }
 
 /** The write body, or null while the draft is incomplete; a reply that is switched on but cannot be built is never sent as "no reply". */
@@ -231,21 +237,25 @@ export function ruleWrite(draft: RuleDraft, twilio?: TwilioAutoContentOptions, k
   return parsed.success ? parsed.data : null
 }
 
-/** Short readable preview of a rule's reply content for the visual flowchart. */
+/** The message key of the first thing a draft still needs before the server takes it; null when it can be saved. */
+export function ruleProblem(draft: RuleDraft, twilio?: TwilioAutoContentOptions, kind: InboxChannelKind = 'whatsapp'): string | null {
+  const write = ruleWriteCandidate(draft, twilio, kind) as InboxRuleWrite
+  const acts = draft.replyEnabled || write.department_id !== null || write.assignee_id !== null || write.tag_ids.length > 0 || write.priority !== null || write.resolve
+  if (!write.name) return 'inboxBoard.rule.nameRequired'
+  if (TEXT_MATCH_KINDS.includes(write.match_kind) && !write.keywords.length) return 'inbox.automation.rules.keywordsRequired'
+  if (write.match_kind === 'option' && !write.option_id) return 'inbox.automation.rules.optionRequired'
+  if (write.match_kind === 'flow' && write.flow_id === null) return write.channel_id === null ? 'inbox.automation.rules.flowNeedsChannel' : 'inbox.automation.rules.flowRequired'
+  if (write.flow_field_key && !write.flow_answer_value) return 'inbox.automation.rules.flowAnswerRequired'
+  if (!acts) return 'inbox.automation.rules.actionRequired'
+  if (draft.replyEnabled && !write.reply) return 'inbox.automation.contentRequired'
+  return ruleWrite(draft, twilio, kind) ? null : 'inboxBoard.rule.invalid'
+}
+
+/** What a rule replies with, short enough for its step on the board. */
 export function ruleReplyPreview(content: InboxAutoContent): { kind: AutoContentMode; text: string } {
   if ('interactive' in content) return { kind: 'interactive', text: content.interactive.body }
   if ('commerce' in content) return { kind: 'commerce', text: content.commerce.body ?? '' }
   return { kind: 'text', text: content.body }
-}
-
-/** The order after moving one rule a step; the same list when it is already at that end. */
-export function moveRuleId(ids: readonly number[], id: number, step: -1 | 1): number[] {
-  const from = ids.indexOf(id)
-  const to = from + step
-  if (from < 0 || to < 0 || to >= ids.length) return [...ids]
-  const next = [...ids]
-  next.splice(to, 0, next.splice(from, 1)[0]!)
-  return next
 }
 
 // ---------------------------------------------------------------- channel automatic messages
