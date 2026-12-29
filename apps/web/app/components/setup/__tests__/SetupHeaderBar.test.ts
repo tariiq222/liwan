@@ -27,6 +27,7 @@ const makeProgress = (done: number, closed_at: string | null = null) => SetupPro
 
 async function render(opts: {
   allowed?: boolean
+  demo?: boolean
   hydrated?: boolean
   data?: ReturnType<typeof makeProgress> | null
 } = {}) {
@@ -38,7 +39,7 @@ async function render(opts: {
     messages,
     stubs: { ...DEFAULT_STUBS, SharedProgress },
     globals: {
-      useMe: () => ({ me: Vue.ref({ capabilities: [] }) }),
+      useMe: () => ({ me: Vue.ref({ capabilities: [], platform: { is_demo: opts.demo ?? false } }) }),
       useHydrated: () => Vue.ref(opts.hydrated ?? true),
     },
     modules: {
@@ -51,6 +52,12 @@ async function render(opts: {
 }
 
 describe('SetupHeaderBar', () => {
+  it('offers demo app selection without setup permissions or progress requests', async () => {
+    const { html, useSetupProgress } = await render({ demo: true, allowed: false, data: null })
+    expect(html).toContain('setup-demo-header')
+    expect(html).not.toContain('setup-header-progress')
+    expect(useSetupProgress.mock.calls[0]![0]()).toBe(false)
+  })
   it('shows compact 2/7 progress pill and progress bar while setup is open', async () => {
     const { html } = await render()
     expect(html).toContain('data-testid="setup-header-bar"')

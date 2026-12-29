@@ -102,7 +102,7 @@ useEventListener('keydown', (event: KeyboardEvent) => {
       </section>
       </template>
       <div v-if="anyWaiting && hasProviderRows" class="flex items-center gap-2 border-t border-default px-(--liwan-card-pad-dense) py-3 text-sm text-muted" role="status" data-testid="search-loading-more">
-        <SharedSaduLoader variant="dots" />
+        <SharedSaduLoader decorative class="[&_svg]:size-4" />
         <span>{{ t('search.loading') }}</span>
       </div>
       <section v-if="nav.length" class="min-w-0 border-t border-default first:border-t-0 [[data-slot=list-card-filters]+&]:border-t-0">

@@ -10,6 +10,12 @@ const rail = (): ShellRailModel => {
 }
 
 describe('rail pins', () => {
+  it('starts an unsaved demo empty while preserving saved choices and filtering revoked apps', () => {
+    expect(resolveRailPins(apps, null, true)).toEqual([])
+    expect(resolveRailPins(apps, [], true)).toEqual([])
+    expect(resolveRailPins(['hr'], ['finance', 'hr', 'hr'], true)).toEqual(['hr'])
+    expect(resolveRailPins(apps, savedRailPins({ owner: '1:2', ids: ['hr'] }, '1:3'), true)).toEqual([])
+  })
   it('starts someone who never pinned with every permitted application', () => {
     expect(resolveRailPins(apps.slice(0, 3), null)).toEqual(['tasks', 'projects', 'crm'])
     expect(resolveRailPins(apps, null)).toEqual(apps)

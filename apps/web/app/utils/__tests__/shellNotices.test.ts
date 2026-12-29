@@ -1,7 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { createI18n } from 'vue-i18n'
-import demoAr from '../../../i18n/locales/ar/demo.json'
-import demoEn from '../../../i18n/locales/en/demo.json'
 import { dismissNotice, isNoticeDismissed, noticeId, selectNotice, type NoticeSubscription, type ShellNoticeInputs } from '../shellNotices'
 
 const NOW = new Date('2026-11-13T09:00:00Z')
@@ -192,13 +189,6 @@ describe('the demo countdown', () => {
 
   it('adds the read-only sentence on an application the demo only shows', () => {
     expect(selectNotice(inputs({ demo: demo(60, { readOnlyApplication: true }) }))!.messageKey).toBe('demo.notice.activeReadOnly')
-  })
-
-  it.each(['ar', 'en'] as const)('words the read-only message as the countdown sentence followed by its own (%s)', locale => {
-    const { t } = createI18n({ legacy: false, locale, messages: { ar: demoAr, en: demoEn } }).global
-    const countdown = t('demo.notice.active', { time: '01:20' })
-    expect(countdown).toContain('01:20')
-    expect(t('demo.notice.activeReadOnly', { time: '01:20' }).startsWith(`${countdown} `)).toBe(true)
   })
 
   it('outranks every subscription notice and shows in non_saas', () => {

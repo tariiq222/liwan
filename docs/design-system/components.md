@@ -53,8 +53,8 @@ Storybook هو فهرس المكونات الملزم، وقاعدة ما يُش
 
 | المكوّن | القصة | مكونات الأساس المستخدمة فعليًا |
 | --- | --- | --- |
-| `packages/ui/app/components/shared/feedback/LoadingSkeleton.vue` | `apps/web/stories/shared/LoadingSkeleton.stories.ts` | `USkeleton`؛ صفوف، سجل، بطاقات |
-| `packages/ui/app/components/shared/feedback/SaduLoader.vue` | `apps/web/stories/shared/SaduLoader.stories.ts` | لودر السدو للأماكن الصغيرة: `mark` (مثلثات الشعار تضيء بالتناوب) و`dots` (نقاط سدو بجانب النص)، حالة واحدة باسم `label` أو `app.loading`؛ ثابت مع تقليل الحركة |
+| `packages/ui/app/components/shared/feedback/LoadingSkeleton.vue` | `apps/web/stories/shared/LoadingSkeleton.stories.ts` | علامة سدو واحدة فوق هيكل التحميل للصفوف والسجل والبطاقات |
+| `packages/ui/app/components/shared/feedback/SaduLoader.vue` | `apps/web/stories/shared/SaduLoader.stories.ts` | شعار تحميل ليوان للصفحات والقوائم والأقسام. `mark` (مثلثات الشعار تضيء بالتناوب) و`dots` لمؤشر الكتابة، حالة واحدة باسم `label` أو `app.loading`؛ ثابت مع تقليل الحركة |
 | `packages/ui/app/components/shared/layout/SaduDivider.vue` | `apps/web/stories/shared/SaduDivider.stories.ts` | فاصل زخرفي: خط رمل في وسطه نقطة سدو بلون `--primary`، مخفي عن قارئ الشاشة |
 | `packages/ui/app/components/shared/feedback/ErrorState.vue` | `apps/web/stories/shared/ErrorState.stories.ts` | `UIcon` في دائرة بصبغة الخطأ و`UButton` لإعادة المحاولة بعد الترطيب؛ وصفة الثيم المشتركة |
 | `packages/commercial-ui/app/components/shared/data/InvoiceLines.vue` | `apps/web/stories/shared/InvoiceLines.stories.ts` | جدول أو قائمة لبنود الفاتورة مع إشعار وإجماليات اختيارية؛ `UBadge` لنوع البند؛ المبالغ ينسّقها المستدعي (`invoiceLinesView`) |
@@ -782,6 +782,7 @@ Storybook هو فهرس المكونات الملزم، وقاعدة ما يُش
 | `apps/web/app/components/setup/SetupHeaderBar.vue` | شريط إكمال الإعداد المدمج في الشريط العلوي (`AppTopBar`) ما دام الإعداد مفتوحًا لمدير الشركة الرئيسية فقط: يعرض التقدّم (`done/7`) وشريط `SharedProgress` ويفتح نافذة `SetupWizardModal` عند النقر، ويحل محل بطاقة الإعداد القديمة في «يومي» | UIcon، SharedProgress؛ سطح rounded-control |
 | `apps/web/app/components/setup/SetupSarAmount.vue` | عرض المبالغ بالرمز الرسمي للريال السعودي SVG على يسار الرقم (حسب إرشادات البنك المركزي السعودي في RTL وLTR) مع تراجع تلقائي لتنسيق العملة للعملات الأخرى | SVG (`currentColor`) |
 | `apps/web/app/components/setup/SetupWizardModal.vue` | نافذة معالج الإعداد الأولي متعددة الخطوات فوق `SharedActionModal` (`stepLayout="rail"` و`size="xl"`، مرتبطة بحالة، DESIGN.md §5): تستضيف شاشة الترحيب والخطوات السبع التفاعلية وشاشة الاكتمال، وتُركّب مرة واحدة في `layouts/default.vue` | SharedActionModal، UButton، UAlert، SharedErrorState |
+| `apps/web/app/components/setup/SetupDemoAppsView.vue` | اختيار تطبيقات الشريط عند دخول منصة التجارب مع تنبيه مدة 24 ساعة وحذف البيانات وعدم إدخال معلومات حقيقية أو حساسة. الاختيار يخص العرض فقط | SharedBrandWordmark، ShellAppTile، UAlert، UCheckbox، UButton |
 | `apps/web/app/components/setup/SetupWelcomeView.vue` | شاشة الترحيب عند الدخول الأول داخل معالج الإعداد: شعار ليوان وترحيب باسم الشركة ولمحة عن الخطوات السبع وزر البدء أو التأجيل | SharedBrandWordmark، UButton، UIcon |
 | `apps/web/app/components/setup/SetupCompleteView.vue` | شاشة اكتمال الإعداد داخل المعالج: ملخص الخطوات المنجزة والمتخطّاة مع إمكانية مراجعة أي خطوة وزر «إنهاء الإعداد» لإغلاق المعالج وإخفاء الشريط العلوي | UButton، UIcon، UAlert، SharedStatusBadge |
 | `apps/web/app/components/setup/SetupCompanyStep.vue` | الخطوة 1 (`company`) في معالج الإعداد: تعديل بيانات الشركة ورفع الشعار مباشرة عبر واجهة الشركة الحقيقية | UAvatar، UFormField، UInput، UButton، UAlert، SharedFileField، SharedPageState |

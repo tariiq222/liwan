@@ -101,9 +101,9 @@ function columnCreateTo(column: Column): RouteLocationRaw | null {
 
 <template>
   <!-- While the records or stages load: columns of placeholder cards in the board's own geometry (never an empty board). -->
-  <div v-if="props.loading" role="status" aria-busy="true" :aria-label="t('app.loading')" class="flex min-h-0 min-w-0 items-stretch gap-(--liwan-gap-card) overflow-hidden pb-3" data-testid="crm-board-loading">
-    <span class="sr-only">{{ t('app.loading') }}</span>
-    <div v-for="column in 4" :key="column" class="liwan-board-column flex w-[290px] shrink-0 flex-col gap-[10px] rounded-card bg-elevated p-3" aria-hidden="true">
+  <div v-if="props.loading" role="status" aria-busy="true" :aria-label="t('app.loading')" class="relative flex min-h-0 min-w-0 items-stretch gap-(--liwan-gap-card) overflow-hidden pb-3" data-testid="crm-board-loading">
+    <div class="pointer-events-none absolute inset-0 z-1 flex items-center justify-center"><SharedSaduLoader decorative /></div>
+    <div v-for="column in 4" :key="column" class="liwan-board-column flex w-[290px] shrink-0 flex-col gap-[10px] rounded-card bg-elevated p-3 opacity-30" aria-hidden="true">
       <USkeleton class="h-7 w-32" />
       <USkeleton v-for="card in 3" :key="card" class="h-[104px] rounded-card" />
     </div>

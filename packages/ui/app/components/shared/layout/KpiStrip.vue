@@ -26,7 +26,8 @@ const skeletons = computed(() => props.skeletonCount ?? (props.tiles.length || 4
 </script>
 
 <template>
-  <section v-if="shown" data-slot="kpi-strip" class="liwan-kpi-grid" :aria-label="props.label ?? t('states.metrics')">
+  <section v-if="shown" data-slot="kpi-strip" class="liwan-kpi-grid relative" :aria-busy="props.loading || undefined" :aria-label="props.label ?? t('states.metrics')">
+    <div v-if="props.loading" role="status" :aria-label="t('app.loading')" class="pointer-events-none absolute inset-0 z-1 flex items-center justify-center"><SharedSaduLoader decorative /></div>
     <template v-if="!props.loading">
       <SharedMetricTile
         v-for="tile in resolvedTiles"
@@ -45,10 +46,10 @@ const skeletons = computed(() => props.skeletonCount ?? (props.tiles.length || 4
       />
     </template>
     <template v-else-if="props.loadingLayout">
-      <SharedMetricTile v-for="n in skeletons" :key="n" density="compact" loading :loading-progress="props.loadingLayout === 'progress'" label="" :value="null" />
+      <SharedMetricTile v-for="n in skeletons" :key="n" density="compact" loading class="opacity-30" :loading-progress="props.loadingLayout === 'progress'" label="" :value="null" />
     </template>
     <template v-else>
-      <USkeleton v-for="n in skeletons" :key="n" class="h-[4.5rem] rounded-card" />
+      <USkeleton v-for="n in skeletons" :key="n" class="h-[4.5rem] rounded-card opacity-30" aria-hidden="true" />
     </template>
   </section>
 </template>
