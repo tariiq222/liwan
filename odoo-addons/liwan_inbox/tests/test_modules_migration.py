@@ -136,6 +136,7 @@ class TestInboxModulesMigration(TransactionCase):
             'agent shift': agent_with_a_shift,
             'assignment policy': lambda: self.settings.write({'assignment_policy': 'round_robin'}),
             'agent shifts on': lambda: self.settings.write({'agent_shifts_enabled': True}),
+            'unavailable release': lambda: self.settings.write({'unavailable_release': 'release'}),
         }
         for name, arrange in signals.items():
             with self.subTest(signal=name), self.env.cr.savepoint() as savepoint:

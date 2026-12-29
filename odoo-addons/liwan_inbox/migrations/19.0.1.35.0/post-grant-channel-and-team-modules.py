@@ -7,7 +7,10 @@ MODULE_USE = {
         SELECT EXISTS (SELECT 1 FROM liwan_inbox_department)
             OR EXISTS (SELECT 1 FROM liwan_inbox_agent WHERE NOT available)
             OR EXISTS (SELECT 1 FROM liwan_inbox_hours_range WHERE agent_id IS NOT NULL)
-            OR EXISTS (SELECT 1 FROM liwan_inbox_settings WHERE assignment_policy <> 'manual' OR agent_shifts_enabled)
+            OR EXISTS (
+                SELECT 1 FROM liwan_inbox_settings
+                 WHERE assignment_policy <> 'manual' OR agent_shifts_enabled OR unavailable_release <> 'keep'
+            )
     ''',
 }
 
