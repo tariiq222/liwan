@@ -36,9 +36,9 @@ from odoo.addons.liwan_inbox.models.constants import (
     CHANNEL_USES,
     FLOWS_FEATURE,
     INBOX_FEATURE,
-    TEMPLATES_FEATURE,
     TWILIO_PHONE,
     TWILIO_USE,
+    WHATSAPP_FEATURE,
 )
 from odoo.addons.liwan_inbox.models.integration_registry import CHANNEL_PROVIDERS
 from odoo.addons.liwan_inbox.serializers.settings import (
@@ -50,7 +50,7 @@ from odoo.addons.liwan_inbox.serializers.settings import (
 
 # The channels a page may pick from, by the capability and feature that give a user work on them (reading conversations included).
 WORK_SCOPES = (
-    (READ, INBOX_FEATURE), (MANAGE_TEMPLATES, TEMPLATES_FEATURE), (MANAGE_FLOWS, FLOWS_FEATURE), (MANAGE_AUTOMATION, AUTOMATION_FEATURE), (CATALOG_MANAGE, CATALOG_FEATURE),
+    (READ, INBOX_FEATURE), (MANAGE_TEMPLATES, WHATSAPP_FEATURE), (MANAGE_FLOWS, FLOWS_FEATURE), (MANAGE_AUTOMATION, AUTOMATION_FEATURE), (CATALOG_MANAGE, CATALOG_FEATURE),
 )
 META_FIELDS = {'meta_connection_id', 'meta_phone_number_id'}
 CREATE_FIELDS = {'name', 'kind', 'department_id', 'connection_id', 'phone_number_id'} | META_FIELDS
