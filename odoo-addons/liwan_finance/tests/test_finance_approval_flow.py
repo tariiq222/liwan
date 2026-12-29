@@ -67,6 +67,22 @@ class TestFinanceApprovalFlow(LiwanFinanceWriteCase):
         self.assertEqual(self.call('POST', f'{self.invoice_url}/post')['state'], 'posted')
         self.assertEqual(self.env['liwan.operation.request'].browse(decision['request_id']).execution_count, 1)
 
+    def test_an_approval_submitted_in_arabic_is_approved_and_posted_in_english(self):
+        self.env['res.lang']._activate_lang('ar_001')
+        self.env['account.chart.template']._load_translations(langs=['ar_001'], companies=self.company)
+        self.partner.country_id = self.env.ref('base.sa')
+        self.configure()
+        self.opener.headers['X-Liwan-Ui-Locale'] = 'ar'
+        decision = self.submit()
+        position = self.env['liwan.operation.request'].browse(decision['request_id']).finance_move_id.fiscal_position_id
+        self.assertNotEqual(position.with_context(lang='ar_001').name, position.with_context(lang='en_US').name)
+        self.authenticate(REVIEWER, PASSWORD)
+        self.opener.headers['X-Liwan-Ui-Locale'] = 'en'
+        self.assertEqual(self.call('POST', f'{self.flow}/approve', decision)['approval']['status'], 'approved')
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
+        self.opener.headers['X-Liwan-Ui-Locale'] = 'en'
+        self.assertEqual(self.call('POST', f'{self.invoice_url}/post')['state'], 'posted')
+
     def test_published_stages_are_snapshots_and_decisions_require_current_revision(self):
         self.configure()
         editor = f'{PROCESS}/editor'

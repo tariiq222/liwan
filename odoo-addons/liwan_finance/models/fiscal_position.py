@@ -307,12 +307,15 @@ def position_mappings_and_members(position):
 
 
 def compute_revision(position):
-    """Deterministic safe positive integer derived from ``position`` and its full active/inactive tax graph."""
+    """Deterministic safe positive integer derived from ``position`` and its full active/inactive tax graph.
+
+    The name is read in one fixed language: approvals store this value, and the actor who approves or posts may work in
+    another language than the one who submitted."""
     pos = position.with_context(active_test=False)
     taxes = pos.tax_ids.with_context(active_test=False).sorted('id')
     payload = {
         'id': pos.id,
-        'name': pos.name or '',
+        'name': pos.with_context(lang='en_US').name or '',
         'active': bool(pos.active),
         'auto_apply': bool(pos.auto_apply),
         'company_id': pos.company_id.id,
