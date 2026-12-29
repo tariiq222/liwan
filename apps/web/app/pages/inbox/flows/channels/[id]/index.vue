@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import InboxFlowList from '@/components/inbox/InboxFlowList.vue'
+import { useInboxWhatsAppWritable } from '@/composables/inbox/inboxFeatures'
 import { useSyncInboxFlows } from '@/composables/inbox/useInboxFlows'
 import { useInboxChannelRef } from '@/composables/inbox/useInboxSettings'
 
@@ -18,7 +19,8 @@ const channel = useInboxChannelRef(id)
 const requiresMeta = computed(() => channel.data.value?.provider === 'twilio' && !channel.data.value.has_meta)
 const { mutate: sync, isPending: syncing } = useSyncInboxFlows(() => id.value ?? 0)
 const readable = computed(() => canView('inbox.channels.manage') || canView('inbox.flows.manage'))
-const manage = computed(() => can('inbox.flows.manage'))
+const whatsappWritable = useInboxWhatsAppWritable()
+const manage = computed(() => whatsappWritable.value && can('inbox.flows.manage'))
 function runSync() {
   sync(undefined, {
     onSuccess: () => toast.add({ title: t('inbox.flows.synced'), color: 'success' }),

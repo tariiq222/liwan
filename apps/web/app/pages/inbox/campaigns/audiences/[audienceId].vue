@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
+import InboxChannelOffNotice from '@/components/inbox/InboxChannelOffNotice.vue'
 import InboxAudienceForm from '@/components/inbox/campaigns/InboxAudienceForm.vue'
 import InboxAudienceMembers from '@/components/inbox/campaigns/InboxAudienceMembers.vue'
 import { useDeleteInboxAudience, useInboxAudience } from '@/composables/inbox/useInboxCampaigns'
@@ -46,6 +47,7 @@ function confirmDelete() {
     <template v-if="audience && manage" #actions>
       <UButton type="button" color="error" variant="ghost" icon="i-lucide-trash-2" :disabled="!hydrated || removing" :label="t('inbox.settings.delete')" data-testid="inbox-audience-delete" @click="confirming = true" />
     </template>
+    <InboxChannelOffNotice kind="whatsapp" :description="t('inbox.channelOff.campaigns')" />
     <template v-if="audience && id">
       <SharedInlineConfirm
         v-if="confirming" :title="t('inbox.campaigns.audiences.deleteTitle', { name: audience.name })" :description="t('inbox.campaigns.audiences.deleteDescription')"

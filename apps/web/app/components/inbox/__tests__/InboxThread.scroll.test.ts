@@ -8,7 +8,7 @@ function fixture(reducedMotion = false) {
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.push(callback); return frames.length })
   const items = ref<any[]>([])
   const view = mountScript(new URL('../InboxThread.vue', import.meta.url), {
-    useMediaQuery: () => ref(reducedMotion), useInboxChannelKindWritable: () => ref(true),
+    useMediaQuery: () => ref(reducedMotion), useInboxChannelKindWritable: () => ref(true), useInboxChannelRefusal: () => () => false,
     useInboxProviderError: () => ({ providerText: () => '' }),
     useInboxMessages: () => ({ items, isLoading: ref(false), isError: ref(false), error: ref(null), hasNextPage: ref(false), isFetchingNextPage: ref(false), fetchNextPage: vi.fn(), refetch: vi.fn() }),
     useRetryInboxMessage: () => ({ mutate: vi.fn(), isPending: ref(false), variables: ref(null) }),

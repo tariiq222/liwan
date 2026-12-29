@@ -1,5 +1,6 @@
 import type { InboxChannelKind } from '@liwan/contracts'
 import { hasFeature } from '../../modules/registry'
+import { ApiError } from '../useApi'
 import { CHANNEL_KIND_FEATURE } from './inboxChannelKind'
 
 /**
@@ -30,6 +31,30 @@ export function useInboxChannelKindWritable(kind: () => InboxChannelKind | undef
     const value = kind()
     return !!value && hasFeature(me.value, CHANNEL_KIND_FEATURE[value], true)
   })
+}
+
+/**
+ * Whether the module of this kind is off on a tenant that may otherwise write. A read-only tenant (unpaid or expired)
+ * writes nothing at all and keeps its modules, so it is never told a module is off.
+ */
+export function useInboxChannelKindOff(kind: () => InboxChannelKind | undefined) {
+  const writable = useInboxWritable()
+  const kindWritable = useInboxChannelKindWritable(kind)
+  return computed(() => writable.value && !!kind() && !kindWritable.value)
+}
+
+/**
+ * Tells whether a refused action was refused because the module of this kind went off while the screen was open. If so
+ * the identity is read again, so every control of the screen follows the same answer.
+ */
+export function useInboxChannelRefusal(kind: () => InboxChannelKind | undefined) {
+  const { refresh } = useMe()
+  return (error: unknown) => {
+    const value = kind()
+    if (!value || !(error instanceof ApiError) || error.code !== 'feature_not_included' || error.details?.feature !== CHANNEL_KIND_FEATURE[value]) return false
+    void refresh()
+    return true
+  }
 }
 
 /** Whether any channel kind is writable, so there is a channel the tenant may still connect. */

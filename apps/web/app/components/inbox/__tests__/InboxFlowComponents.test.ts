@@ -148,7 +148,7 @@ describe('InboxFlowLifecycle', () => {
     const bindings = {
       ...inboxFlow, flowResponsesRoute: inboxFlow.flowResponsesRoute,
       useInboxFlowPreviewLink: () => ({ mutate: vi.fn(), isPending: Vue.ref(false) }), usePublishInboxFlow: () => publish, useDeprecateInboxFlow: () => ({ mutate: vi.fn(), isPending: Vue.ref(false) }),
-      useCopyInboxFlow: () => copy, useDeleteInboxFlow: () => ({ mutate: vi.fn(), isPending: Vue.ref(false) }),
+      useInboxWhatsAppWritable: () => Vue.ref(true), useCopyInboxFlow: () => copy, useDeleteInboxFlow: () => ({ mutate: vi.fn(), isPending: Vue.ref(false) }),
     }
     const mounted = mountScript(url('InboxFlowLifecycle'), { ...bindings, ...(extra.can ? { useAccess: () => ({ can: extra.can }) } : {}) }, { flow: { ...FLOW, ...flow }, dirty: extra.dirty })
     return { ...mounted, publish, copy }

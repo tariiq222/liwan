@@ -1,3 +1,4 @@
+import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { TIKTOK_SURVEY_QUESTION_MAX, TIKTOK_WELCOME_MAX, automationToDraft, automationWrite } from '../../../composables/inbox/inboxAutomation'
 import { mountScript } from './scriptHarness'
@@ -12,10 +13,12 @@ const automation = (question: string) => ({
   csat: { enabled: true, question, good: 'ممتاز', neutral: 'مقبول', bad: 'سيئ' },
 })
 
-function mount(kind: 'whatsapp' | 'tiktok', auto: Record<string, unknown>) {
+function mount(kind: 'whatsapp' | 'tiktok', auto: Record<string, unknown>, kindOff = false) {
   const save = vi.fn()
   const { state } = mountScript(filename, {
     InboxAutoContentEditor: {},
+    InboxChannelOffNotice: {},
+    useInboxChannelKindOff: () => Vue.ref(kindOff),
     automationToDraft,
     automationWrite,
     TIKTOK_SURVEY_QUESTION_MAX,
@@ -26,6 +29,24 @@ function mount(kind: 'whatsapp' | 'tiktok', auto: Record<string, unknown>) {
 }
 
 describe('InboxChannelAutomationForm', () => {
+  it('sends the stored TikTok welcome back unchanged while TikTok is off, with the edits of the rest', () => {
+    // A stored welcome the editor would rewrite (spaces around the text): a changed text is what the server refuses.
+    const welcome = { enabled: true, idle_days: 0, content: { body: ' أهلًا ' } }
+    const { state, save } = mount('tiktok', { ...automation('كيف كانت تجربتك معنا؟'), welcome }, true)
+    state.draft.away.enabled = true
+    state.draft.away.content.body = 'نعود قريبًا'
+    state.submit()
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ welcome, away: { enabled: true, repeat_hours: 4, content: { body: 'نعود قريبًا' } } }), expect.anything())
+  })
+
+  it('keeps the welcome of a WhatsApp channel editable while WhatsApp is off, since LiwanOS sends it itself', () => {
+    const { state, save } = mount('whatsapp', automation('كيف كانت تجربتك معنا؟'), true)
+    state.draft.welcome.enabled = true
+    state.draft.welcome.content.body = 'أهلًا'
+    state.submit()
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ welcome: { enabled: true, idle_days: 0, content: { body: 'أهلًا' } } }), expect.anything())
+  })
+
   it('refuses to save a TikTok survey whose question exceeds the card-title limit, and says why', () => {
     const { state, save } = mount('tiktok', automation('س'.repeat(TIKTOK_SURVEY_QUESTION_MAX + 5)))
     state.draft.csat.good = 'ممتازة' // a real edit, so only the too-long question can block the save

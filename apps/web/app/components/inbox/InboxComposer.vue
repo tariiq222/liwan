@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { useMediaQuery } from '@vueuse/core'
 import type { InboxAttachment, InboxConversationDetail, InboxReplyCreate, InboxTemplate } from '@liwan/contracts'
+import InboxChannelOffNotice from '@/components/inbox/InboxChannelOffNotice.vue'
 import InboxTemplatePicker from '@/components/inbox/InboxTemplatePicker.vue'
 import { ApiError } from '@/composables/useApi'
 import { useInboxCannedReplies, useInboxTyping, useSendInboxNote, useSendInboxReply, useUploadInboxFile } from '@/composables/inbox/useInbox'
-import { CHANNEL_KIND_FEATURE, channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
-import { useInboxChannelKindWritable } from '@/composables/inbox/inboxFeatures'
+import { useInboxChannelKindOff, useInboxChannelRefusal } from '@/composables/inbox/inboxFeatures'
 import { TWILIO_TEXT_MAX } from '@/composables/inbox/inboxAutomation'
 import { INBOX_CAPTION_MAX, inboxAcceptsCaption, inboxFileSize, inboxUploadAccept, inboxUploadProblem } from '@/composables/inbox/inboxAttachments'
 import { channelCarriesTemplates, inboxComposerActions } from '@/composables/inbox/inboxComposerKind'
@@ -44,10 +44,8 @@ const tiktok = computed(() => kind.value === 'tiktok')
 // TikTok takes images only, and limits them to some country pairs: where it refuses, the attachment control is off.
 const imageBlocked = computed(() => tiktok.value && !props.conversation.image_send_capable)
 const actions = computed(() => inboxComposerActions(kind.value, { commerceReady: !!props.commerceReady, twilio: twilio.value, hasMeta: props.conversation.channel.has_meta }))
-const kindWritable = useInboxChannelKindWritable(() => kind.value)
-// The server's refusal of a send, for a module switched off while the conversation was open.
-const refused = ref(false)
-const channelOff = computed(() => !kindWritable.value || refused.value)
+const channelOff = useInboxChannelKindOff(() => kind.value)
+const channelRefused = useInboxChannelRefusal(() => kind.value)
 const chosenMode = ref<'reply' | 'note'>('reply')
 const mode = computed({
   get: () => (channelOff.value ? 'note' : chosenMode.value),
@@ -390,10 +388,7 @@ async function submit() {
       emit('update:replyTo', null)
     }
   } catch (e) {
-    if (e instanceof ApiError && e.code === 'feature_not_included' && e.details?.feature === CHANNEL_KIND_FEATURE[kind.value]) {
-      refused.value = true
-      return
-    }
+    if (channelRefused(e)) return
     // The draft stays so nothing typed is lost; the server's reason (for example a closed window) is shown translated,
     // and the closed window says the line of this conversation's kind, not one shared sentence for both kinds.
     const key = windowClosedErrorKey(e, kind.value) ?? inboxTikTokErrorKey(e)
@@ -404,7 +399,7 @@ async function submit() {
 
 <template>
   <form class="flex flex-col gap-2.5 border-t border-default bg-default px-4 py-3 md:px-5" data-testid="inbox-composer" @submit.prevent="submit">
-    <UAlert v-if="channelOff" color="neutral" variant="subtle" icon="i-lucide-circle-pause" data-testid="inbox-channel-off" :title="t('inbox.composer.channelOff.title', { kind: t(channelKindLabelKey(kind)) })" :description="t('inbox.composer.channelOff.description')" />
+    <InboxChannelOffNotice :kind="kind" :description="t('inbox.channelOff.conversation')" />
     <div v-if="closedWindow" class="flex flex-col overflow-hidden rounded-card border-[1.5px] border-default bg-default">
       <div
         class="liwan-touch-target-row-actions flex items-center justify-between gap-2 bg-status-info-soft/55 px-3.5 py-2"

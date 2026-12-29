@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { InboxFlow } from '@liwan/contracts'
 import { FLOW_LIMITS, flowResponsesRoute } from '@/composables/inbox/inboxFlow'
+import { useInboxWhatsAppWritable } from '@/composables/inbox/inboxFeatures'
 import {
   useCopyInboxFlow, useDeleteInboxFlow, useDeprecateInboxFlow, useInboxFlowPreviewLink, usePublishInboxFlow,
 } from '@/composables/inbox/useInboxFlows'
@@ -14,7 +15,9 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
 const { can } = useAccess()
-const manage = computed(() => can('inbox.flows.manage'))
+// Every action here goes to Meta, so each needs the WhatsApp module.
+const whatsappWritable = useInboxWhatsAppWritable()
+const manage = computed(() => whatsappWritable.value && can('inbox.flows.manage'))
 // The answers are conversation data: the responses page and the count are for whoever may read conversations.
 const readAnswers = computed(() => can('inbox.conversations.read'))
 const { mutate: openPreview, isPending: previewing } = useInboxFlowPreviewLink()

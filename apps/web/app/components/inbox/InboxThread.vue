@@ -2,7 +2,7 @@
 import { useMediaQuery } from '@vueuse/core'
 import { useInboxProviderError } from '@/composables/inbox/inboxProviderError'
 import type { InboxChannelKind, InboxMessage } from '@liwan/contracts'
-import { useInboxChannelKindWritable } from '@/composables/inbox/inboxFeatures'
+import { useInboxChannelKindWritable, useInboxChannelRefusal } from '@/composables/inbox/inboxFeatures'
 import { useInboxMessages, useReactToInboxMessage, useRetryInboxMessage } from '@/composables/inbox/useInbox'
 import { DELIVERY_ICON, inboxDayKey } from '@/composables/inbox/inboxPresentation'
 import { INBOX_REACTION_EMOJIS } from '@/composables/inbox/inboxReactions'
@@ -18,6 +18,7 @@ const { t, locale } = useI18n()
 const { providerText } = useInboxProviderError()
 const hydrated = useHydrated()
 const kindWritable = useInboxChannelKindWritable(() => props.channelKind)
+const channelRefused = useInboxChannelRefusal(() => props.channelKind)
 const toast = useToast()
 const { items, isLoading, isError, error, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } = useInboxMessages(() => props.conversationId)
 const { mutate: retry, isPending: retrying, variables: retryingId } = useRetryInboxMessage(() => props.conversationId)
@@ -113,7 +114,7 @@ const retryErrorTitle = (e: unknown) => {
   return key ? t(key) : e instanceof Error ? e.message : t('errors.generic')
 }
 function retryMessage(id: number) {
-  retry(id, { onError: e => toast.add({ title: retryErrorTitle(e), color: 'error' }) })
+  retry(id, { onError: e => { if (!channelRefused(e)) toast.add({ title: retryErrorTitle(e), color: 'error' }) } })
 }
 const loadedIds = computed(() => new Set(items.value.map(item => item.id)))
 // Only a message WhatsApp knows can be quoted or reacted to: every inbound one, and an outbound one once sent.
@@ -124,7 +125,7 @@ function quote(item: InboxMessage) {
   emit('reply', { id: item.id, preview: (item.body || t(`inbox.kinds.${item.kind}`)).slice(0, 80) })
 }
 function pickReaction(item: InboxMessage, emoji: string) {
-  react({ messageId: item.id, emoji: item.reactions.agent === emoji ? '' : emoji }, { onError: e => toast.add({ title: e instanceof Error ? e.message : t('errors.generic'), color: 'error' }) })
+  react({ messageId: item.id, emoji: item.reactions.agent === emoji ? '' : emoji }, { onError: e => { if (!channelRefused(e)) toast.add({ title: e instanceof Error ? e.message : t('errors.generic'), color: 'error' }) } })
 }
 // The quoted message is scrolled to and flashed when it is loaded; an older one that is not loaded stays a plain quote.
 // Native offscreen containment initially uses estimated row heights. One paint

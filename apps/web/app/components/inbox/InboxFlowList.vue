@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import InboxFlowState from '@/components/inbox/InboxFlowState.vue'
 import { FLOW_STATUSES, flowsRoute } from '@/composables/inbox/inboxFlow'
+import { useInboxWhatsAppWritable } from '@/composables/inbox/inboxFeatures'
 import { useInboxChannelFlows } from '@/composables/inbox/useInboxFlows'
 import { listPageNumber, useLastPageClamp } from '@/composables/useRouteListFilters'
 
@@ -13,6 +14,7 @@ const router = useRouter()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const { can } = useAccess()
+const whatsappWritable = useInboxWhatsAppWritable()
 const PAGE_SIZE = 50
 const ALL = 'all'
 const status = computed(() => {
@@ -44,7 +46,7 @@ function clear() {
 <template>
   <SharedRecordSection id="flows" variant="list" :title="t('inbox.flows.title')" :description="t('inbox.flows.hint')">
     <template #actions>
-      <UButton v-if="can('inbox.flows.manage')" :to="flowsRoute(props.channelId, route.query, '/new')" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.flows.create')" data-testid="inbox-flow-create" />
+      <UButton v-if="whatsappWritable && can('inbox.flows.manage')" :to="flowsRoute(props.channelId, route.query, '/new')" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.flows.create')" data-testid="inbox-flow-create" />
     </template>
     <div class="px-(--liwan-card-pad) py-3">
       <SharedFilterBar embedded class="w-full" :active-count="Number(!!status) + Number(!!committedSearch.trim())" :disabled="!hydrated" @clear="clear">

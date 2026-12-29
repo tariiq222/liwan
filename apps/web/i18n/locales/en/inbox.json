@@ -304,6 +304,11 @@
       "campaign": "Campaign: {name}",
       "newMessages": "New messages"
     },
+    "channelOff": {
+      "title": "{kind} is not active for this workspace",
+      "conversation": "You can still read the earlier conversation and write internal notes.",
+      "campaigns": "Campaign sending resumes when the channel is active again."
+    },
     "composer": {
       "reply": "Reply",
       "note": "Internal note",
@@ -329,10 +334,6 @@
       "noTemplates": "This channel has no approved templates. Ask a manager to create a template or sync templates.",
       "noTemplatesManage": "This channel has no approved templates.",
       "createTemplate": "Create a template",
-      "channelOff": {
-        "title": "{kind} is not active for this workspace",
-        "description": "You can still read the earlier conversation and write internal notes."
-      },
       "readOnly": "Read only",
       "readOnlyDescription": "You do not have permission to reply to conversations.",
       "attachments": "Add to the reply",

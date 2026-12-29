@@ -253,7 +253,7 @@ it.each([
 })
 
 it.each([
-  ['shortcuts', 'inbox.tiktok'], ['import', 'inbox.tiktok'], ['health', 'inbox.whatsapp'], ['profile', 'inbox.whatsapp'],
+  ['shortcuts', 'inbox.tiktok'], ['import', 'inbox.tiktok'], ['health', 'inbox.whatsapp'],
 ])('the %s page of a kind retained off is read only', async (name, feature) => {
   const page = pages.find(check => check.file === `pages/settings/apps/inbox/channels/[id]/${name}.vue`)!
   const screen = await renderGated({ ...page, retained: [feature] }, true)
