@@ -115,6 +115,9 @@
       "billing": {
         "settings_updated": "Billing settings updated"
       },
+      "billing_source": {
+        "founding_confirmation_reconciled": "Workspace creation confirmation reconciled"
+      },
       "bundle": {
         "created": "Add-on created",
         "deleted": "Add-on draft deleted",
@@ -210,10 +213,12 @@
       },
       "platform_actor": {
         "granted": "Platform center access granted",
-        "revoked": "Platform center access revoked"
+        "revoked": "Platform center access revoked",
+        "all_revoked": "All platform center access revoked"
       },
       "registry": {
-        "recovery_requested": "Workspace registry recovery requested"
+        "recovery_requested": "Workspace registry recovery requested",
+        "closure_recovery_requested": "Workspace route closure recovery requested"
       },
       "restore": {
         "approved": "Restore approved"
@@ -256,7 +261,11 @@
         "suspended": "Subscription suspended",
         "billing_source_activated": "Liwan subscription activated by hand",
         "billing_source_deactivated": "Manual activation removed",
-        "billing_source_founding_mode_changed": "Workspace creation mode of a Liwan subscription changed"
+        "billing_source_founding_mode_changed": "Workspace creation mode of a Liwan subscription changed",
+        "billing_source_founding_retry_approved": "Workspace creation retry approved for a Liwan subscription",
+        "billing_source_founding_retry_refused": "Workspace creation retry refused for a Liwan subscription",
+        "billing_source_founding_retry_requested": "Workspace creation retry requested for a Liwan subscription",
+        "billing_source_founding_retry_stopped": "Workspace creation retry stopped for a Liwan subscription"
       },
       "tenant": {
         "operations": {
