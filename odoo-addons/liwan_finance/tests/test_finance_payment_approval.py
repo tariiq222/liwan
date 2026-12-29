@@ -26,6 +26,35 @@ class TestFinancePaymentApproval(KeyedPost, LiwanFinanceWriteCase):
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
 
+    def api_in_locale(self, locale, method, path, json=None):
+        return self.url_open(
+            path, json=json, method=method,
+            headers={'Content-Type': 'application/json', 'X-Liwan-Ui-Locale': locale},
+        )
+
+    def _early_discount_term(self, computation='excluded'):
+        return self.env['account.payment.term'].create({
+            'name': f'2% within ten days ({computation})',
+            'company_id': self.company.id,
+            'early_discount': True,
+            'early_pay_discount_computation': computation,
+            'discount_days': 10,
+            'discount_percentage': 2,
+            'line_ids': [Command.create({'value': 'percent', 'value_amount': 100, 'nb_days': 30})],
+        })
+
+    def _discounted_invoice(self, term):
+        invoice = self.posted_invoice(self.invoice_body(payment_term_id=term.id))
+        move = self.env['account.move'].browse(invoice['id'])
+        items = move.line_ids.filtered('discount_date')
+        amount = abs(sum(items.mapped('discount_amount_currency')))
+        self.assertTrue(0 < amount < invoice['amount_residual'])
+        return invoice, move, amount
+
+    def _epd_names(self, move, bucket, lang):
+        per_line = move.with_context(lang=lang)._get_invoice_counterpart_amls_for_early_payment_discount_per_payment_term_line()
+        return [vals['name'] for mapping in per_line[bucket].values() for vals in mapping.values()]
+
     def standalone(self):
         return {'payment_type': 'inbound', 'partner_id': self.partner.id, 'amount': 20,
                 'payment_date': '2026-10-19', 'journal_id': self.bank.id}
@@ -86,6 +115,94 @@ class TestFinancePaymentApproval(KeyedPost, LiwanFinanceWriteCase):
         self.assertEqual(result.status_code, 200, result.text)
         self.assertGreater(len(payment.move_id.line_ids), 2)
         self.assertEqual(self.api('GET', f"{INVOICES}/{invoice['id']}").json()['amount_residual'], 0)
+
+    def test_draft_early_discount_registered_in_arabic_posts_in_english_and_without_lang(self):
+        self.env['res.lang']._activate_lang('ar_001')
+        self.env['res.lang']._activate_lang('en_US')
+        term = self._early_discount_term('excluded')
+        invoice_en, move_en, amount_en = self._discounted_invoice(term)
+        invoice_cron, _move_cron, amount_cron = self._discounted_invoice(term)
+        ar_names = self._epd_names(move_en, 'term_lines', 'ar_001')
+        en_names = self._epd_names(move_en, 'term_lines', 'en_US')
+        self.assertTrue(ar_names and en_names)
+        self.assertNotEqual(ar_names, en_names)
+        self.mode()
+
+        created_en = self.api_in_locale('ar', 'POST', PAYMENTS, json=self.pay_body([invoice_en], amount=amount_en))
+        self.assertEqual(created_en.status_code, 201, created_en.text)
+        payment_en = self.env['account.payment'].browse(created_en.json()['id'])
+        self.assertFalse(payment_en.move_id)
+        posted_en = self.api_in_locale('en', 'POST', f'{PAYMENTS}/{payment_en.id}/post')
+        self.assertEqual(posted_en.status_code, 200, posted_en.text)
+        loss_account = self.company.account_journal_early_pay_discount_loss_account_id
+        discount_lines = payment_en.move_id.line_ids.filtered(lambda line: line.account_id == loss_account)
+        self.assertEqual(discount_lines.mapped('name'), en_names)
+        self.assertEqual(self.api('GET', f"{INVOICES}/{invoice_en['id']}").json()['amount_residual'], 0)
+
+        created_cron = self.api_in_locale('ar', 'POST', PAYMENTS, json=self.pay_body([invoice_cron], amount=amount_cron))
+        self.assertEqual(created_cron.status_code, 201, created_cron.text)
+        payment_cron = self.env['account.payment'].with_user(self.manager).with_company(self.company).with_context(
+            lang=False,
+        ).browse(created_cron.json()['id'])
+        self.assertFalse(payment_cron.move_id)
+        payment_cron.action_post()
+        self.assertIn(payment_cron.state, ('in_process', 'paid'))
+        self.assertGreater(len(payment_cron.move_id.line_ids), 2)
+        self.assertEqual(self.api('GET', f"{INVOICES}/{invoice_cron['id']}").json()['amount_residual'], 0)
+
+    def test_draft_vat_included_early_discount_registered_in_arabic_posts_in_english(self):
+        self.env['res.lang']._activate_lang('ar_001')
+        self.env['res.lang']._activate_lang('en_US')
+        en_tax_name = self.sale_vat.with_context(lang='en_US').name
+        ar_tax_name = 'ضريبة المبيعات 15%'
+        self.sale_vat.with_context(lang='ar_001').name = ar_tax_name
+        term = self._early_discount_term('included')
+        invoice, move, amount = self._discounted_invoice(term)
+        ar_base = self._epd_names(move, 'base_lines', 'ar_001')
+        en_base = self._epd_names(move, 'base_lines', 'en_US')
+        ar_tax = self._epd_names(move, 'tax_lines', 'ar_001')
+        en_tax = self._epd_names(move, 'tax_lines', 'en_US')
+        self.assertTrue(ar_base and en_base and ar_tax and en_tax)
+        self.assertNotEqual(ar_base, en_base)
+        self.assertNotEqual(ar_tax, en_tax)
+        self.assertTrue(any(ar_tax_name in label for label in ar_tax))
+        self.assertTrue(any(en_tax_name in label for label in en_tax))
+        self.mode()
+
+        created = self.api_in_locale('ar', 'POST', PAYMENTS, json=self.pay_body([invoice], amount=amount))
+        self.assertEqual(created.status_code, 201, created.text)
+        payment = self.env['account.payment'].browse(created.json()['id'])
+        self.assertFalse(payment.move_id)
+        posted = self.api_in_locale('en', 'POST', f'{PAYMENTS}/{payment.id}/post')
+        self.assertEqual(posted.status_code, 200, posted.text)
+        loss_account = self.company.account_journal_early_pay_discount_loss_account_id
+        self.assertEqual(payment.move_id.line_ids.filtered(lambda line: line.account_id == loss_account).mapped('name'), en_base)
+        self.assertEqual(payment.move_id.line_ids.filtered('tax_repartition_line_id').mapped('name'), en_tax)
+        self.assertEqual(self.api('GET', f"{INVOICES}/{invoice['id']}").json()['amount_residual'], 0)
+
+    def test_draft_early_discount_account_drift_still_refuses_as_stale(self):
+        self.env['res.lang']._activate_lang('ar_001')
+        self.env['res.lang']._activate_lang('en_US')
+        term = self._early_discount_term('excluded')
+        invoice, _move, amount = self._discounted_invoice(term)
+        self.mode()
+
+        created = self.api_in_locale('ar', 'POST', PAYMENTS, json=self.pay_body([invoice], amount=amount))
+        self.assertEqual(created.status_code, 201, created.text)
+        payment = self.env['account.payment'].browse(created.json()['id'])
+        current = self.company.account_journal_early_pay_discount_loss_account_id
+        other_account = self.env['account.account'].search([
+            ('company_ids', 'in', self.company.id), ('account_type', '=', 'expense'), ('id', '!=', current.id),
+        ], limit=1)
+        self.assertTrue(other_account)
+        self.company.account_journal_early_pay_discount_loss_account_id = other_account
+
+        refused = self.api_in_locale('en', 'POST', f'{PAYMENTS}/{payment.id}/post')
+        self.assertRefused(refused, 422, 'payment_intent_stale')
+        payment.invalidate_recordset()
+        self.assertFalse(payment.move_id)
+        self.assertEqual(payment.state, 'draft')
+        self.assertEqual(self.api('GET', f"{INVOICES}/{invoice['id']}").json()['amount_residual'], invoice['amount_residual'])
 
     def test_rate_drift_refuses_without_reconciling_foreign_items(self):
         usd = self.env.ref('base.USD')
