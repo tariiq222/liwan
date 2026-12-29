@@ -17,7 +17,8 @@ from odoo.exceptions import AccessError, UserError
 from odoo.service import common as service_common
 from odoo.tests import new_test_user, tagged
 
-from .write_common import INVOICES, PASSWORD
+from .test_invoice_print_amounts import assert_saudi_riyal_amount
+from .write_common import INVOICES, PASSWORD, PAYMENTS
 from .zatca_common import (
     BUYER_VAT,
     SELLER_VAT,
@@ -281,7 +282,42 @@ class TestZatcaSeller(ZatcaSellerCase):
         unit = page.xpath("//span[@class='liwan-unit-price-value']")[0].text_content().strip()
         self.assertNotEqual(unit, '0.01')
         self.assertAlmostEqual(round(float(unit) * 100, 2), move.amount_untaxed, places=2)
-        self.assertIn(move.currency_id.name, page.xpath("//span[@class='liwan-unit-price']")[0].text_content())
+        assert_saudi_riyal_amount(self, page.xpath("//td[@name='td_price_unit']")[0])
+
+    def test_riyal_symbol_precedes_all_sar_amounts_on_both_invoice_types(self):
+        self.phase_one()
+        self.env['res.lang']._activate_lang('ar_001')
+        for partner in (self.b2b_buyer, self.b2c_buyer):
+            with self.subTest(buyer=partner.company_type):
+                document = self.posted_invoice(self.invoice_body(
+                    partner_id=partner.id, invoice_date=self.today(),
+                    lines=[{
+                        'name': 'Currency presentation', 'quantity': 2, 'price_unit': 100, 'discount': 10,
+                        'tax_ids': self.sale_vat.ids,
+                    }],
+                ))
+                payment = self.api('POST', PAYMENTS, json=self.pay_body(
+                    [document], amount=50, payment_date=self.today(),
+                ))
+                self.assertEqual(payment.status_code, 201, payment.text)
+                move = self.move(document)
+                self.assertGreater(move.amount_residual, 0)
+                self.assertLess(move.amount_residual, move.amount_total)
+                page = self.printed_page(move)
+                for name in ('td_price_unit', 'td_discount', 'td_vat_amount', 'td_vat_excl', 'td_vat_incl'):
+                    cells = page.xpath(f"//td[@name='{name}']")
+                    self.assertEqual(len(cells), 1, name)
+                    assert_saudi_riyal_amount(self, cells[0])
+                totals = page.xpath("//div[@id='total']//td[last()][.//span[contains(@class, 'oe_currency_value')] or .//span[@data-currency='SAR']]")
+                self.assertGreaterEqual(len(totals), 5)
+                for cell in totals:
+                    assert_saudi_riyal_amount(self, cell)
+                paid = page.xpath("//tr[td/i[contains(@class, 'oe_payment_label')]]/td[last()]")
+                self.assertEqual(len(paid), 1)
+                assert_saudi_riyal_amount(self, paid[0])
+                outstanding = paid[0].getparent().xpath("following-sibling::tr[1]/td[last()]")
+                self.assertEqual(len(outstanding), 1)
+                assert_saudi_riyal_amount(self, outstanding[0])
 
     def test_the_saudi_invoice_uses_an_uploaded_logo_without_the_default_placeholder(self):
         self.phase_one()
@@ -308,6 +344,7 @@ class TestZatcaSeller(ZatcaSellerCase):
             page = self.printed_page(self.move(document))
             self.assertFalse(page.xpath("//div[contains(@class, 'liwan-sa-invoice')]"))
             self.assertFalse(page.xpath("//div[@class='liwan-invoice-title']"))
+            self.assertFalse(page.xpath("//span[@data-currency='SAR']|//img[contains(@class, 'liwan-riyal-symbol')]"))
 
     def sellers(self):
         """``(company, seller name, commercial registration)`` of the three levels."""

@@ -58,6 +58,7 @@ from . import (
     purchase_tax,
     recurring_schedule,
     recurring_template,
+    report_monetary,
     res_company,
     res_partner,
     setup_service,

@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Saudi report projections use native tax treatment without changing accounting values."""
+import base64
 import re
 from contextlib import contextmanager
 from decimal import ROUND_HALF_UP, Decimal
@@ -12,6 +13,30 @@ from odoo.exceptions import AccessError
 from odoo.tests import tagged
 
 from .common import LiwanFinanceCase
+
+
+def assert_saudi_riyal_amount(case, cell):
+    """Check the actual currency graphic and its left-to-right order inside a monetary cell."""
+    wrappers = cell.xpath(".//span[@data-currency='SAR' and contains(concat(' ', normalize-space(@class), ' '), ' liwan-currency-amount ')]")
+    case.assertTrue(wrappers, etree.tostring(cell, encoding='unicode'))
+    for wrapper in wrappers:
+        case.assertEqual(wrapper.get('dir'), 'ltr')
+        children = [child for child in wrapper if isinstance(child.tag, str)]
+        case.assertGreaterEqual(len(children), 2)
+        symbol = children[0]
+        case.assertEqual(symbol.tag, 'img')
+        case.assertIn('liwan-riyal-symbol', symbol.get('class', '').split())
+        case.assertEqual(symbol.get('alt'), 'ريال سعودي')
+        case.assertTrue(symbol.get('src', '').startswith('data:image/svg+xml;base64,'))
+        svg = etree.fromstring(base64.b64decode(symbol.get('src').split(',', 1)[1], validate=True))
+        case.assertEqual(etree.QName(svg).localname, 'svg')
+        case.assertTrue(svg.xpath('//*[local-name()="path"]'))
+        values = wrapper.xpath(".//span[contains(concat(' ', normalize-space(@class), ' '), ' oe_currency_value ') or contains(concat(' ', normalize-space(@class), ' '), ' liwan-unit-price-value ') or contains(concat(' ', normalize-space(@class), ' '), ' liwan-discount-value ')]")
+        case.assertEqual(len(values), 1)
+        case.assertRegex(values[0].text_content(), r'\d')
+        case.assertNotIn('SAR', wrapper.text_content())
+        case.assertNotIn('ر.س', wrapper.text_content())
+    case.assertNotRegex(cell.text_content(), r'\bSAR\b')
 
 
 @tagged('liwan', 'post_install', '-at_install')
@@ -98,7 +123,7 @@ class InvoicePrintAmountsCase(LiwanFinanceCase):
 
         self.assertEqual(shown_quantity, Decimal(str(line.quantity)))
         self.assertEqual(shown_percentage, Decimal(str(line.discount)))
-        self.assertIn(invoice.currency_id.name, row.xpath("./td[@name='td_price_unit']")[0].text_content())
+        assert_saudi_riyal_amount(self, row.xpath("./td[@name='td_price_unit']")[0])
         self.assertEqual(printed_net, rounded(Decimal(str(line.price_subtotal))))
         with self.subTest(identity='quantity times unit minus printed discount'):
             self.assertEqual(rounded(shown_quantity * shown_unit - shown_discount), printed_net)
@@ -144,6 +169,16 @@ class InvoicePrintAmountsCase(LiwanFinanceCase):
         values = invoice._liwan_sa_invoice_print_values()[invoice.invoice_line_ids.id]
         self.assertAlmostEqual(values['price_unit_excluded'], 100, places=6)
         self.assertEqual(values['discount_amount_excluded'], 0)
+
+    def test_non_sar_invoice_keeps_its_own_currency_presentation(self):
+        invoice = self.invoice_with_tax(included=True, discount=10)
+        invoice.currency_id = self.env.ref('base.USD')
+        reports = self.env['ir.actions.report'].with_user(self.manager).with_context(allowed_company_ids=self.company.ids)
+        content, _type = reports._render_qweb_html('account.account_invoices', invoice.ids)
+        page = html.fromstring(content)
+        self.assertFalse(page.xpath("//table[@name='invoice_line_table']//span[@data-currency='SAR']|//table[@name='invoice_line_table']//img[contains(@class, 'liwan-riyal-symbol')]"))
+        self.assertIn('USD', page.xpath("//td[@name='td_price_unit']")[0].text_content())
+        self.assertTrue(page.xpath("//td[@name='td_vat_incl']//span[contains(@class, 'oe_currency_value')]"))
 
     def test_posted_printed_line_vat_and_gross_match_native_ubl_allocation(self):
         self.env['res.lang']._activate_lang('ar_001')

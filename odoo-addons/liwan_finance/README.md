@@ -1341,7 +1341,10 @@ non-Arabic customers automatically. Arabic customers also get English when `l10n
 Other document types retain Odoo's native partner language. Saudi customer invoices
 use one LiwanOS presentation for standard and simplified tax invoices: a separate title and reference, clear seller
 and buyer blocks, a compact date strip, an ink table header and a prominent total, and an embedded ZATCA QR. Uploaded company
-logos appear; Odoo's default placeholder does not. Header, body and footer use the deployed Noto Arabic and Latin fonts.
+logos appear; Odoo's default placeholder does not. Header, body and footer use the deployed Noto Arabic and Latin fonts. Every SAR monetary value uses the official Saudi
+riyal symbol to the left of Western digits in one isolated LTR group, including precise unit prices, discounts, tax totals,
+payments and remaining amounts. The symbol is an embedded local SVG, with no network request or currency-data change;
+other currencies and other document types retain their existing formatting.
 Known untranslated stock VAT captions have a scoped Arabic fallback; custom tax-group and fiscal-identifier labels remain data.
 Line unit prices and monetary discounts print excluding VAT, with the original discount percentage retained. Unit prices
 and discounts retain the least precision needed to reproduce the native subtotal through both the printed discount amount
