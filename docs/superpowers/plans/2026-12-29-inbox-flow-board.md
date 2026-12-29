@@ -29,7 +29,7 @@ Path shorthands: `WEB` = `apps/web/app`, `ADDON` = `odoo-addons/liwan_inbox`, `U
 
 | PR | Branch | Tasks | Size and path | Wait for the `inbox-modules` split? |
 | --- | --- | --- | --- | --- |
-| A | `web-flow-board` | 1 | Ordinary | No. It touches only `packages/ui`, one story, `tools/ui_policy.py`, DESIGN.md sections 5 and 6 and `docs/design-system/components.md`; the split edits none of them. |
+| A | `web-inbox-flow-board` | 1 | Ordinary | No. It touches only `packages/ui`, one story, `tools/ui_policy.py`, DESIGN.md sections 5 and 6 and `docs/design-system/components.md`; the split edits none of them. The branch also carries the design and this plan. |
 | B | `inbox-board-layout` | 2 | Sensitive (schema, authorization, isolation): worker, tester, critical reviewer; own PR | Yes. The split holds `ADDON/__manifest__.py` at `19.0.1.35.0` with `migrations/19.0.1.35.0/` uncommitted in its lane (`npm run wt -- check` refuses two lanes on one addon's `migrations/`), and it edits `security/ir.model.access.csv`, `security/inbox_rules.xml` and `docs/api/*.json`. |
 | C | `inbox-flow-board` | 3 to 8 | Ordinary, large; one PR, one commit per task | Yes, and for PRs A and B. The split edits the same files (`modules/inbox/manifest.ts`, `InboxRuleForm.vue`, `InboxDepartmentForm.vue`, `InboxPolicyCard.vue`, `working-hours.vue`, `channels/[id]/index.vue`, `InboxChannelTabs.vue`, `inbox.json`, the inbox mock) and defines the keys the node gates read (`inbox.team`, `inbox.tiktok`). |
 
@@ -98,7 +98,7 @@ A and B can run in parallel with each other (disjoint files). Tasks 3 to 8 run o
 - [ ] **Step 5: Story and registration.** `FlowBoard.stories.ts` with `storyContext('unused', …)` and five stories: default Arabic, panel open, readonly, highlighted path, phone width. Replace `FlowTree` by `FlowBoard` in both `tools/ui_policy.py` lists.
 - [ ] **Step 6: DESIGN.md and the index.** Section 5: replace the `SharedFlowTree` exception with the named pattern «لوحة المسار»: a step is edited in a panel docked inside the board, not an overlay, with explicit Save and Cancel, draft protection and a `?node=` link. Section 6: replace the «المخطط» bullet: when a page uses the board (a page that shows what the system does automatically, step by step), free placement with system-drawn connections, zoom range, column layout under 768px, keyboard rules, no graph library. Update the `components.md` row with the props, events and slots above.
 - [ ] **Step 7: Delete** the three `FlowTree` files.
-- [ ] **Step 8: Check.** `npm -w packages/ui run test && python3 -B tools/ui_policy.py && npm -w apps/web run lint`. Expected: all exit 0, the `flowBoard` suites pass, no `flowTree` suite exists, `rg -n "FlowTree" DESIGN.md docs tools packages apps/web --glob '!node_modules'` prints nothing. `apps/vendor-admin` lint and the RTL story run are left to CI.
+- [ ] **Step 8: Check.** `npm -w packages/ui run test && python3 -B tools/ui_policy.py && npm -w apps/web run lint`. Expected: all exit 0, the `flowBoard` suites pass, no `flowTree` suite exists, `rg -n "FlowTree" DESIGN.md docs tools packages apps/web --glob '!node_modules' --glob '!docs/superpowers/**'` prints nothing. `apps/vendor-admin` lint and the RTL story run are left to CI.
 - [ ] **Step 9: Commit.** `feat(web): add the shared flow board and remove the flow tree`
 
 ---
@@ -306,6 +306,23 @@ The opportunity files import only `WEB/composables/useInboxChannelOpportunityMod
 - [ ] **Step 8: Commit.** `refactor(inbox): say team, drop replaced pages' leftovers`
 
 ---
+
+## Carried from the Task 1 reviews
+
+Found while reviewing Task 1 and left for the task that first needs each one. Each gets a test in that task.
+
+| Finding | Where | Task |
+| --- | --- | --- |
+| A step added and selected in the same tick is never revealed: the new stop has no measured size when the watcher runs, so it can sit under the panel or below the fold. Keep a pending reveal id and run it when the node's rect arrives. | `UI/app/components/shared/data/FlowBoard.vue` (selection watcher, `reveal()`) | 4 |
+| Escape closes the docked panel, or raises the unsaved question, while a popup whose focus stays inside the panel is open (`UInputMenu`, a tooltip trigger). Return early when the event target or an ancestor inside the panel has `aria-expanded="true"` or `data-state="open"`. | `FlowBoard.vue` (Escape handler on the stage) | 4 |
+| `pointing` stays true after a press released outside the viewport, and after a right-click on macOS, so arrow-key focus stops revealing the focused node. Reveal only when the focus target matches `:focus-visible`, or set the flag for button 0 only and clear it in the `buttons === 0` branch. | `FlowBoard.vue` (`onPress`) | 3 |
+| A stale `sizes` entry for a removed node id makes `fit()` frame the old box when the id returns. Delete the entry when the node is removed. | `FlowBoard.vue` (`keepNode`) | 3 |
+| `SharedUnsavedChanges` overwrites the remembered focus element when a second question replaces an open one (browser Back while the dialog is open). Remember focus only when no question is open. | `UI/app/components/shared/form/UnsavedChanges.vue` | 3 |
+| The zoom, fit and arrange group is named with `states.view`. Give it its own key. | `FlowBoard.vue`, `UI/i18n/locales/{ar,en}/ui.json` | 8 |
+| A stop bound to a real `<button>` inside the `#node` slot does not pan, because buttons are excluded from panning. Bind stops to non-button elements. | inbox node content components | 3 |
+| `confirmDiscard()` returns only the reader's answer. The caller clears its draft before pushing a route, or the route guard asks a second time. | inbox board page | 3 |
+
+Not part of this plan: the default-size icon-only segment of `SharedSegmentedControl` may sit about 2px off centre on touch. It predates this work and affects every list page's view switch; it is its own small task.
 
 ## Deleted in this work (one list)
 
