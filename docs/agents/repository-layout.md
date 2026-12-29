@@ -387,7 +387,7 @@ Unmerged branches and local lanes are not tracked here; check live state with
   link, paid and cancelled notes). Feature `inbox.catalog`; capabilities `inbox.catalog.manage` and
   `inbox.orders.manage`. It is a base (`inbox.enabled`, which offers the starting packages `reply`, `service`,
   `selling` and `full`) plus per-tenant modules: `inbox.whatsapp` (with templates), `inbox.tiktok`, `inbox.team`
-  (departments, availability and shifts, automatic distribution), `inbox.automation`, `inbox.campaigns`,
+  (teams, availability and shifts, automatic distribution), `inbox.automation`, `inbox.campaigns`,
   `inbox.catalog`, `inbox.flows` and `inbox.reports`. Company answering hours are base data, open with automation,
   campaigns or team. A channel kind whose module is off neither receives nor sends; its history stays readable.
 - `odoo-addons/liwan_inventory` (Inventory, `/api/v1/inventory`, rank 4) depends on the foundation `liwan_api`,

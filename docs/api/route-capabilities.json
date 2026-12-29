@@ -570,21 +570,6 @@
       "handler": "unlink_conversation_opportunity",
       "no_capability_reason": null
     },
-    "DELETE /api/v1/inbox/departments/{department_id}": {
-      "addon": "liwan_inbox",
-      "auth": "user",
-      "capability_keys": [
-        "inbox.settings.manage"
-      ],
-      "capability_match": "all",
-      "capability_source": "decorator",
-      "feature_keys": [
-        "inbox.enabled",
-        "inbox.team"
-      ],
-      "handler": "delete_department",
-      "no_capability_reason": null
-    },
     "DELETE /api/v1/inbox/flows/{flow_id}": {
       "addon": "liwan_inbox",
       "auth": "user",
@@ -627,6 +612,21 @@
         "inbox.enabled"
       ],
       "handler": "delete_tag",
+      "no_capability_reason": null
+    },
+    "DELETE /api/v1/inbox/teams/{team_id}": {
+      "addon": "liwan_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled",
+        "inbox.team"
+      ],
+      "handler": "delete_team",
       "no_capability_reason": null
     },
     "DELETE /api/v1/inbox/templates/{template_id}": {
@@ -6315,40 +6315,6 @@
       "handler": "list_conversation_tickets",
       "no_capability_reason": null
     },
-    "GET /api/v1/inbox/departments": {
-      "addon": "liwan_inbox",
-      "auth": "user",
-      "capability_keys": [
-        "inbox.conversations.read",
-        "inbox.settings.manage",
-        "inbox.automation.manage",
-        "inbox.channels.manage"
-      ],
-      "capability_match": "any",
-      "capability_source": "decorator",
-      "feature_keys": [
-        "inbox.enabled",
-        "inbox.team"
-      ],
-      "handler": "list_departments",
-      "no_capability_reason": null
-    },
-    "GET /api/v1/inbox/departments/{department_id}/working-hours": {
-      "addon": "liwan_inbox",
-      "auth": "user",
-      "capability_keys": [
-        "inbox.automation.manage"
-      ],
-      "capability_match": "all",
-      "capability_source": "decorator",
-      "feature_keys": [
-        "inbox.enabled",
-        "inbox.automation",
-        "inbox.team"
-      ],
-      "handler": "get_department_hours",
-      "no_capability_reason": null
-    },
     "GET /api/v1/inbox/flows/{flow_id}": {
       "addon": "liwan_inbox",
       "auth": "user",
@@ -6604,6 +6570,40 @@
         "inbox.enabled"
       ],
       "handler": "list_tags",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inbox/teams": {
+      "addon": "liwan_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.conversations.read",
+        "inbox.settings.manage",
+        "inbox.automation.manage",
+        "inbox.channels.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled",
+        "inbox.team"
+      ],
+      "handler": "list_teams",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inbox/teams/{team_id}/working-hours": {
+      "addon": "liwan_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.automation.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled",
+        "inbox.automation",
+        "inbox.team"
+      ],
+      "handler": "get_team_hours",
       "no_capability_reason": null
     },
     "GET /api/v1/inbox/templates/{template_id}": {
@@ -11398,21 +11398,6 @@
       "handler": "patch_conversation",
       "no_capability_reason": null
     },
-    "PATCH /api/v1/inbox/departments/{department_id}": {
-      "addon": "liwan_inbox",
-      "auth": "user",
-      "capability_keys": [
-        "inbox.settings.manage"
-      ],
-      "capability_match": "all",
-      "capability_source": "decorator",
-      "feature_keys": [
-        "inbox.enabled",
-        "inbox.team"
-      ],
-      "handler": "patch_department",
-      "no_capability_reason": null
-    },
     "PATCH /api/v1/inbox/flows/{flow_id}": {
       "addon": "liwan_inbox",
       "auth": "user",
@@ -11470,6 +11455,21 @@
         "inbox.enabled"
       ],
       "handler": "patch_tag",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/inbox/teams/{team_id}": {
+      "addon": "liwan_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled",
+        "inbox.team"
+      ],
+      "handler": "patch_team",
       "no_capability_reason": null
     },
     "PATCH /api/v1/inbox/templates/{template_id}": {
@@ -17327,21 +17327,6 @@
       "handler": "upload_file",
       "no_capability_reason": null
     },
-    "POST /api/v1/inbox/departments": {
-      "addon": "liwan_inbox",
-      "auth": "user",
-      "capability_keys": [
-        "inbox.settings.manage"
-      ],
-      "capability_match": "all",
-      "capability_source": "decorator",
-      "feature_keys": [
-        "inbox.enabled",
-        "inbox.team"
-      ],
-      "handler": "create_department",
-      "no_capability_reason": null
-    },
     "POST /api/v1/inbox/events/{event_id}/retry": {
       "addon": "liwan_inbox",
       "auth": "user",
@@ -17541,6 +17526,21 @@
         "inbox.enabled"
       ],
       "handler": "create_tag",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inbox/teams": {
+      "addon": "liwan_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled",
+        "inbox.team"
+      ],
+      "handler": "create_team",
       "no_capability_reason": null
     },
     "POST /api/v1/integration/crm/leads": {
@@ -20548,7 +20548,7 @@
       "handler": "link_conversation_opportunity",
       "no_capability_reason": null
     },
-    "PUT /api/v1/inbox/departments/{department_id}/working-hours": {
+    "PUT /api/v1/inbox/teams/{team_id}/working-hours": {
       "addon": "liwan_inbox",
       "auth": "user",
       "capability_keys": [
@@ -20561,7 +20561,7 @@
         "inbox.automation",
         "inbox.team"
       ],
-      "handler": "put_department_hours",
+      "handler": "put_team_hours",
       "no_capability_reason": null
     },
     "PUT /api/v1/inbox/working-hours": {

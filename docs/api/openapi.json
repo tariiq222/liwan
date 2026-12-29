@@ -97080,18 +97080,6 @@
                 "maximum": 9007199254740991,
                 "type": "integer"
               },
-              "department_id": {
-                "anyOf": [
-                  {
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
               "kind": {
                 "const": "whatsapp",
                 "type": "string"
@@ -97135,6 +97123,18 @@
                     "type": "string"
                   }
                 ]
+              },
+              "team_id": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -97153,7 +97153,16 @@
                 "maximum": 9007199254740991,
                 "type": "integer"
               },
-              "department_id": {
+              "kind": {
+                "const": "tiktok",
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "team_id": {
                 "anyOf": [
                   {
                     "exclusiveMinimum": 0,
@@ -97164,15 +97173,6 @@
                     "type": "null"
                   }
                 ]
-              },
-              "kind": {
-                "const": "tiktok",
-                "type": "string"
-              },
-              "name": {
-                "maxLength": 128,
-                "minLength": 1,
-                "type": "string"
               }
             },
             "required": [
@@ -97454,31 +97454,6 @@
                   ],
                   "type": "object"
                 },
-                "department": {
-                  "anyOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "id": {
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991,
-                          "type": "integer"
-                        },
-                        "name": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "name"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
                 "health": {
                   "additionalProperties": false,
                   "properties": {
@@ -97756,6 +97731,31 @@
                   ],
                   "type": "string"
                 },
+                "team": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "tiktok_prompts_enabled": {
                   "default": false,
                   "type": "boolean"
@@ -97797,7 +97797,7 @@
                 "name",
                 "kind",
                 "state",
-                "department",
+                "team",
                 "phone_number_id",
                 "connection",
                 "last_error",
@@ -97828,18 +97828,6 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
-          "department_id": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "meta_connection_id": {
             "anyOf": [
               {
@@ -97871,6 +97859,18 @@
           "state": {
             "const": "disabled",
             "type": "string"
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object"
@@ -97956,31 +97956,6 @@
               "status_message"
             ],
             "type": "object"
-          },
-          "department": {
-            "anyOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "id": {
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991,
-                    "type": "integer"
-                  },
-                  "name": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "id",
-                  "name"
-                ],
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "health": {
             "additionalProperties": false,
@@ -98259,6 +98234,31 @@
             ],
             "type": "string"
           },
+          "team": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tiktok_prompts_enabled": {
             "default": false,
             "type": "boolean"
@@ -98300,7 +98300,7 @@
           "name",
           "kind",
           "state",
-          "department",
+          "team",
           "phone_number_id",
           "connection",
           "last_error",
@@ -98436,7 +98436,29 @@
             "items": {
               "additionalProperties": false,
               "properties": {
-                "department": {
+                "has_meta": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "kind": {
+                  "enum": [
+                    "whatsapp",
+                    "tiktok"
+                  ],
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "provider": {
+                  "const": "twilio",
+                  "type": "string"
+                },
+                "team": {
                   "anyOf": [
                     {
                       "additionalProperties": false,
@@ -98460,35 +98482,13 @@
                       "type": "null"
                     }
                   ]
-                },
-                "has_meta": {
-                  "type": "boolean"
-                },
-                "id": {
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991,
-                  "type": "integer"
-                },
-                "kind": {
-                  "enum": [
-                    "whatsapp",
-                    "tiktok"
-                  ],
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "provider": {
-                  "const": "twilio",
-                  "type": "string"
                 }
               },
               "required": [
                 "id",
                 "name",
                 "kind",
-                "department"
+                "team"
               ],
               "type": "object"
             },
@@ -98510,7 +98510,29 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
-          "department": {
+          "has_meta": {
+            "type": "boolean"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "whatsapp",
+              "tiktok"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "const": "twilio",
+            "type": "string"
+          },
+          "team": {
             "anyOf": [
               {
                 "additionalProperties": false,
@@ -98534,35 +98556,13 @@
                 "type": "null"
               }
             ]
-          },
-          "has_meta": {
-            "type": "boolean"
-          },
-          "id": {
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991,
-            "type": "integer"
-          },
-          "kind": {
-            "enum": [
-              "whatsapp",
-              "tiktok"
-            ],
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "provider": {
-            "const": "twilio",
-            "type": "string"
           }
         },
         "required": [
           "id",
           "name",
           "kind",
-          "department"
+          "team"
         ],
         "type": "object"
       },
@@ -99488,31 +99488,6 @@
               }
             ]
           },
-          "department": {
-            "anyOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "id": {
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991,
-                    "type": "integer"
-                  },
-                  "name": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "id",
-                  "name"
-                ],
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -99641,6 +99616,31 @@
             },
             "type": "array"
           },
+          "team": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "unread": {
             "type": "boolean"
           },
@@ -99663,7 +99663,7 @@
           "id",
           "contact",
           "channel",
-          "department",
+          "team",
           "assignee",
           "state",
           "priority",
@@ -99816,31 +99816,6 @@
                     }
                   ]
                 },
-                "department": {
-                  "anyOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "id": {
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991,
-                          "type": "integer"
-                        },
-                        "name": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "name"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
                 "id": {
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
@@ -99966,6 +99941,31 @@
                   },
                   "type": "array"
                 },
+                "team": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "unread": {
                   "type": "boolean"
                 },
@@ -99988,7 +99988,7 @@
                 "id",
                 "contact",
                 "channel",
-                "department",
+                "team",
                 "assignee",
                 "state",
                 "priority",
@@ -100037,18 +100037,6 @@
               }
             ]
           },
-          "department_id": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "priority": {
             "enum": [
               "low",
@@ -100079,6 +100067,18 @@
               "type": "integer"
             },
             "type": "array"
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -100213,31 +100213,6 @@
               }
             ]
           },
-          "department": {
-            "anyOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "id": {
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991,
-                    "type": "integer"
-                  },
-                  "name": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "id",
-                  "name"
-                ],
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -100363,6 +100338,31 @@
             },
             "type": "array"
           },
+          "team": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "unread": {
             "type": "boolean"
           },
@@ -100385,7 +100385,7 @@
           "id",
           "contact",
           "channel",
-          "department",
+          "team",
           "assignee",
           "state",
           "priority",
@@ -100879,267 +100879,6 @@
           "failed"
         ],
         "type": "string"
-      },
-      "InboxDepartmentListSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "assignment_policy": {
-                  "anyOf": [
-                    {
-                      "enum": [
-                        "manual",
-                        "round_robin",
-                        "least_open"
-                      ],
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "id": {
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991,
-                  "type": "integer"
-                },
-                "members": {
-                  "items": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "id": {
-                        "exclusiveMinimum": 0,
-                        "maximum": 9007199254740991,
-                        "type": "integer"
-                      },
-                      "name": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "id",
-                      "name"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
-                },
-                "name": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "id",
-                "name",
-                "members",
-                "assignment_policy"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "total": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "items",
-          "total"
-        ],
-        "type": "object"
-      },
-      "InboxDepartmentSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "assignment_policy": {
-            "anyOf": [
-              {
-                "enum": [
-                  "manual",
-                  "round_robin",
-                  "least_open"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "id": {
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991,
-            "type": "integer"
-          },
-          "members": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "id": {
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991,
-                  "type": "integer"
-                },
-                "name": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "id",
-                "name"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "name": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "members",
-          "assignment_policy"
-        ],
-        "type": "object"
-      },
-      "InboxDepartmentWorkingHoursSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "working_hours": {
-            "anyOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "days": {
-                    "items": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "from": {
-                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$|^24:00$",
-                          "type": "string"
-                        },
-                        "to": {
-                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$|^24:00$",
-                          "type": "string"
-                        },
-                        "weekday": {
-                          "maximum": 6,
-                          "minimum": 0,
-                          "type": "integer"
-                        }
-                      },
-                      "required": [
-                        "weekday",
-                        "from",
-                        "to"
-                      ],
-                      "type": "object"
-                    },
-                    "maxItems": 42,
-                    "type": "array"
-                  },
-                  "holidays": {
-                    "items": {
-                      "additionalProperties": false,
-                      "properties": {
-                        "date_from": {
-                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-                          "type": "string"
-                        },
-                        "date_to": {
-                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-                          "type": "string"
-                        },
-                        "name": {
-                          "maxLength": 128,
-                          "minLength": 1,
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "name",
-                        "date_from",
-                        "date_to"
-                      ],
-                      "type": "object"
-                    },
-                    "maxItems": 100,
-                    "type": "array"
-                  },
-                  "timezone": {
-                    "maxLength": 64,
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "timezone",
-                  "days",
-                  "holidays"
-                ],
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "working_hours"
-        ],
-        "type": "object"
-      },
-      "InboxDepartmentWriteSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "assignment_policy": {
-            "anyOf": [
-              {
-                "enum": [
-                  "manual",
-                  "round_robin",
-                  "least_open"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "member_ids": {
-            "items": {
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991,
-              "type": "integer"
-            },
-            "type": "array"
-          },
-          "name": {
-            "maxLength": 128,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "member_ids",
-          "assignment_policy"
-        ],
-        "type": "object"
       },
       "InboxDirectionSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -111696,25 +111435,6 @@
             },
             "type": "array"
           },
-          "departments": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "exists": {
-                  "type": "boolean"
-                },
-                "name": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "name",
-                "exists"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
           "key": {
             "enum": [
               "clinic",
@@ -111730,12 +111450,6 @@
                 "button": {
                   "type": "string"
                 },
-                "department": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
                 "exists": {
                   "type": "boolean"
                 },
@@ -111750,13 +111464,19 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "team": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
                 "name",
                 "button",
                 "reply",
-                "department",
+                "team",
                 "tags",
                 "exists"
               ],
@@ -111777,7 +111497,7 @@
                   "visibility_policy": {
                     "enum": [
                       "assigned_only",
-                      "department",
+                      "team",
                       "all"
                     ],
                     "type": "string"
@@ -111795,6 +111515,25 @@
             ]
           },
           "tags": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "exists": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "exists"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "teams": {
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -111837,7 +111576,7 @@
         "required": [
           "key",
           "applied",
-          "departments",
+          "teams",
           "tags",
           "canned_replies",
           "welcome",
@@ -112767,7 +112506,7 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
           "agent",
-          "department",
+          "team",
           "channel"
         ],
         "type": "string"
@@ -112779,7 +112518,7 @@
           "by": {
             "enum": [
               "agent",
-              "department",
+              "team",
               "channel"
             ],
             "type": "string"
@@ -112789,14 +112528,14 @@
             "maximum": 9007199254740991,
             "type": "integer"
           },
-          "department_id": {
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991,
-            "type": "integer"
-          },
           "from": {
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
             "type": "string"
+          },
+          "team_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
           },
           "to": {
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
@@ -114182,14 +113921,14 @@
             "maximum": 9007199254740991,
             "type": "integer"
           },
-          "department_id": {
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991,
-            "type": "integer"
-          },
           "from": {
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
             "type": "string"
+          },
+          "team_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
           },
           "to": {
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
@@ -114283,31 +114022,6 @@
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
                   "type": "integer"
-                },
-                "department": {
-                  "anyOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "id": {
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991,
-                          "type": "integer"
-                        },
-                        "name": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "name"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
                 },
                 "flow": {
                   "anyOf": [
@@ -114970,6 +114684,31 @@
                     "type": "object"
                   },
                   "type": "array"
+                },
+                "team": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -114989,7 +114728,7 @@
                 "reply",
                 "resolve",
                 "flow",
-                "department",
+                "team",
                 "assignee",
                 "tags",
                 "priority"
@@ -115104,31 +114843,6 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
-          },
-          "department": {
-            "anyOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "id": {
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991,
-                    "type": "integer"
-                  },
-                  "name": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "id",
-                  "name"
-                ],
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "flow": {
             "anyOf": [
@@ -115791,6 +115505,31 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -115810,7 +115549,7 @@
           "reply",
           "resolve",
           "flow",
-          "department",
+          "team",
           "assignee",
           "tags",
           "priority"
@@ -116016,18 +115755,6 @@
             ]
           },
           "channel_id": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "department_id": {
             "anyOf": [
               {
                 "exclusiveMinimum": 0,
@@ -116665,6 +116392,18 @@
             },
             "maxItems": 20,
             "type": "array"
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -116681,7 +116420,7 @@
           "reply",
           "resolve",
           "flow_id",
-          "department_id",
+          "team_id",
           "assignee_id",
           "tag_ids",
           "priority"
@@ -116733,7 +116472,7 @@
           "visibility_policy": {
             "enum": [
               "assigned_only",
-              "department",
+              "team",
               "all"
             ],
             "type": "string"
@@ -116786,7 +116525,7 @@
           "visibility_policy": {
             "enum": [
               "assigned_only",
-              "department",
+              "team",
               "all"
             ],
             "type": "string"
@@ -116872,6 +116611,267 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "InboxTeamListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "assignment_policy": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "manual",
+                        "round_robin",
+                        "least_open"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "members": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "members",
+                "assignment_policy"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "InboxTeamSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "assignment_policy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual",
+                  "round_robin",
+                  "least_open"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "members": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "members",
+          "assignment_policy"
+        ],
+        "type": "object"
+      },
+      "InboxTeamWorkingHoursSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "working_hours": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "days": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "from": {
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$|^24:00$",
+                          "type": "string"
+                        },
+                        "to": {
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$|^24:00$",
+                          "type": "string"
+                        },
+                        "weekday": {
+                          "maximum": 6,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "weekday",
+                        "from",
+                        "to"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 42,
+                    "type": "array"
+                  },
+                  "holidays": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "date_from": {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                          "type": "string"
+                        },
+                        "date_to": {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                          "type": "string"
+                        },
+                        "name": {
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "date_from",
+                        "date_to"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 100,
+                    "type": "array"
+                  },
+                  "timezone": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "timezone",
+                  "days",
+                  "holidays"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "working_hours"
+        ],
+        "type": "object"
+      },
+      "InboxTeamWriteSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "assignment_policy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual",
+                  "round_robin",
+                  "least_open"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "member_ids": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "member_ids",
+          "assignment_policy"
         ],
         "type": "object"
       },
@@ -119689,7 +119689,7 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
           "assigned_only",
-          "department",
+          "team",
           "all"
         ],
         "type": "string"
@@ -227667,300 +227667,6 @@
         }
       }
     },
-    "/api/v1/inbox/departments": {
-      "get": {
-        "operationId": "liwan_inbox.SettingsController.list_departments.get",
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "422": {
-            "$ref": "#/components/responses/Invalid"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "The departments to pick from; a channel manager reads them for the channel form and writes none.",
-        "tags": [
-          "liwan_inbox"
-        ],
-        "x-liwan": {
-          "addon": "liwan_inbox",
-          "api_handler": true,
-          "auth": "user",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": "inbox",
-          "controller": "SettingsController",
-          "feature_keys": [
-            "inbox.enabled",
-            "inbox.team"
-          ],
-          "feature_operation": "read",
-          "handler": "list_departments",
-          "readonly": true,
-          "route_type": "json2"
-        }
-      },
-      "post": {
-        "operationId": "liwan_inbox.SettingsController.create_department.post",
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "422": {
-            "$ref": "#/components/responses/Invalid"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "create_department",
-        "tags": [
-          "liwan_inbox"
-        ],
-        "x-liwan": {
-          "addon": "liwan_inbox",
-          "api_handler": true,
-          "auth": "user",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": "inbox",
-          "controller": "SettingsController",
-          "feature_keys": [
-            "inbox.enabled",
-            "inbox.team"
-          ],
-          "feature_operation": "write",
-          "handler": "create_department",
-          "readonly": false,
-          "route_type": "json2"
-        }
-      }
-    },
-    "/api/v1/inbox/departments/{department_id}": {
-      "delete": {
-        "operationId": "liwan_inbox.SettingsController.delete_department.delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "department_id",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "422": {
-            "$ref": "#/components/responses/Invalid"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "delete_department",
-        "tags": [
-          "liwan_inbox"
-        ],
-        "x-liwan": {
-          "addon": "liwan_inbox",
-          "api_handler": true,
-          "auth": "user",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": "inbox",
-          "controller": "SettingsController",
-          "feature_keys": [
-            "inbox.enabled",
-            "inbox.team"
-          ],
-          "feature_operation": "write",
-          "handler": "delete_department",
-          "readonly": false,
-          "route_type": "json2"
-        }
-      },
-      "patch": {
-        "operationId": "liwan_inbox.SettingsController.patch_department.patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "department_id",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "422": {
-            "$ref": "#/components/responses/Invalid"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "patch_department",
-        "tags": [
-          "liwan_inbox"
-        ],
-        "x-liwan": {
-          "addon": "liwan_inbox",
-          "api_handler": true,
-          "auth": "user",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": "inbox",
-          "controller": "SettingsController",
-          "feature_keys": [
-            "inbox.enabled",
-            "inbox.team"
-          ],
-          "feature_operation": "write",
-          "handler": "patch_department",
-          "readonly": false,
-          "route_type": "json2"
-        }
-      }
-    },
-    "/api/v1/inbox/departments/{department_id}/working-hours": {
-      "get": {
-        "operationId": "liwan_inbox.AutomationController.get_department_hours.get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "department_id",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "422": {
-            "$ref": "#/components/responses/Invalid"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "get_department_hours",
-        "tags": [
-          "liwan_inbox"
-        ],
-        "x-liwan": {
-          "addon": "liwan_inbox",
-          "api_handler": true,
-          "auth": "user",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": "inbox",
-          "controller": "AutomationController",
-          "feature_keys": [
-            "inbox.enabled",
-            "inbox.automation",
-            "inbox.team"
-          ],
-          "feature_operation": "read",
-          "handler": "get_department_hours",
-          "readonly": false,
-          "route_type": "json2"
-        }
-      },
-      "put": {
-        "operationId": "liwan_inbox.AutomationController.put_department_hours.put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "department_id",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success (serializer-whitelisted shape)."
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "422": {
-            "$ref": "#/components/responses/Invalid"
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "put_department_hours",
-        "tags": [
-          "liwan_inbox"
-        ],
-        "x-liwan": {
-          "addon": "liwan_inbox",
-          "api_handler": true,
-          "auth": "user",
-          "body": "application/json (JSON-RPC style params)",
-          "contract_namespace": "inbox",
-          "controller": "AutomationController",
-          "feature_keys": [
-            "inbox.enabled",
-            "inbox.automation",
-            "inbox.team"
-          ],
-          "feature_operation": "write",
-          "handler": "put_department_hours",
-          "readonly": false,
-          "route_type": "json2"
-        }
-      }
-    },
     "/api/v1/inbox/events/{event_id}/retry": {
       "post": {
         "operationId": "liwan_inbox.ChannelController.retry_event.post",
@@ -229766,6 +229472,300 @@
           ],
           "feature_operation": "write",
           "handler": "patch_tag",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/inbox/teams": {
+      "get": {
+        "operationId": "liwan_inbox.SettingsController.list_teams.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "The teams to pick from; a channel manager reads them for the channel form and writes none.",
+        "tags": [
+          "liwan_inbox"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inbox",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "inbox",
+          "controller": "SettingsController",
+          "feature_keys": [
+            "inbox.enabled",
+            "inbox.team"
+          ],
+          "feature_operation": "read",
+          "handler": "list_teams",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_inbox.SettingsController.create_team.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_team",
+        "tags": [
+          "liwan_inbox"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inbox",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "inbox",
+          "controller": "SettingsController",
+          "feature_keys": [
+            "inbox.enabled",
+            "inbox.team"
+          ],
+          "feature_operation": "write",
+          "handler": "create_team",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/inbox/teams/{team_id}": {
+      "delete": {
+        "operationId": "liwan_inbox.SettingsController.delete_team.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "delete_team",
+        "tags": [
+          "liwan_inbox"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inbox",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "inbox",
+          "controller": "SettingsController",
+          "feature_keys": [
+            "inbox.enabled",
+            "inbox.team"
+          ],
+          "feature_operation": "write",
+          "handler": "delete_team",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_inbox.SettingsController.patch_team.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "patch_team",
+        "tags": [
+          "liwan_inbox"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inbox",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "inbox",
+          "controller": "SettingsController",
+          "feature_keys": [
+            "inbox.enabled",
+            "inbox.team"
+          ],
+          "feature_operation": "write",
+          "handler": "patch_team",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/inbox/teams/{team_id}/working-hours": {
+      "get": {
+        "operationId": "liwan_inbox.AutomationController.get_team_hours.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_team_hours",
+        "tags": [
+          "liwan_inbox"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inbox",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "inbox",
+          "controller": "AutomationController",
+          "feature_keys": [
+            "inbox.enabled",
+            "inbox.automation",
+            "inbox.team"
+          ],
+          "feature_operation": "read",
+          "handler": "get_team_hours",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      },
+      "put": {
+        "operationId": "liwan_inbox.AutomationController.put_team_hours.put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "put_team_hours",
+        "tags": [
+          "liwan_inbox"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inbox",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "inbox",
+          "controller": "AutomationController",
+          "feature_keys": [
+            "inbox.enabled",
+            "inbox.automation",
+            "inbox.team"
+          ],
+          "feature_operation": "write",
+          "handler": "put_team_hours",
           "readonly": false,
           "route_type": "json2"
         }
