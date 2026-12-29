@@ -6,14 +6,21 @@ import { formatDateTime, formatTime } from '@liwan/ui/app/utils/formatDate'
  * the server reads the booking's day in. A zone name the browser's Intl data does not know is read as UTC, as in
  * `formatDate`, so what a view prints and what a form collects stay the same time.
  */
+const zones = new Map<string, string>()
+
 function knownZone(timezone: string): string {
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: timezone })
-    return timezone
-  } catch (error) {
-    if (error instanceof RangeError) return 'UTC'
-    throw error
+  let zone = zones.get(timezone)
+  if (zone === undefined) {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: timezone })
+      zone = timezone
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error
+      zone = 'UTC'
+    }
+    zones.set(timezone, zone)
   }
+  return zone
 }
 
 /**

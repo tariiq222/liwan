@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { bookingDateTime, bookingParts, bookingTime, bookingTimestamp } from '../appointmentTime'
 
 // The booking routes validate the start with `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z` under fullmatch
@@ -45,5 +45,18 @@ describe('a zone the browser does not know', () => {
     expect(bookingTimestamp('2026-12-28', '03:00', 'Mars/Olympus')).toBe(value)
     expect(bookingDateTime(value, 'Mars/Olympus')).toContain('28/12/2026 03:00')
     expect(bookingTime(value, 'Mars/Olympus')).toContain('03:00')
+  })
+})
+
+describe('the zone check', () => {
+  it.each(['Asia/Tokyo', 'Mars/Phobos'])('constructs no formatter on a second call for %s', (zone) => {
+    const first = bookingParts('2026-12-28T03:00:00Z', zone)
+    const construct = vi.spyOn(Intl, 'DateTimeFormat')
+    try {
+      expect(bookingParts('2026-12-28T03:00:00Z', zone)).toEqual(first)
+      expect(construct).not.toHaveBeenCalled()
+    } finally {
+      construct.mockRestore()
+    }
   })
 })
