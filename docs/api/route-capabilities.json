@@ -450,6 +450,22 @@
       "handler": "delete_audience",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/inbox/board/layout": {
+      "addon": "liwan_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.automation.manage",
+        "inbox.settings.manage",
+        "inbox.channels.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled"
+      ],
+      "handler": "delete_layout",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/inbox/campaigns/{campaign_id}": {
       "addon": "liwan_inbox",
       "auth": "user",
@@ -5687,6 +5703,22 @@
         "inbox.enabled"
       ],
       "handler": "list_automation_channels",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inbox/board/layout": {
+      "addon": "liwan_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.automation.manage",
+        "inbox.settings.manage",
+        "inbox.channels.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled"
+      ],
+      "handler": "get_layout",
       "no_capability_reason": null
     },
     "GET /api/v1/inbox/campaigns": {
@@ -11083,6 +11115,22 @@
         "inbox.campaigns"
       ],
       "handler": "patch_audience",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/inbox/board/layout": {
+      "addon": "liwan_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.automation.manage",
+        "inbox.settings.manage",
+        "inbox.channels.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled"
+      ],
+      "handler": "patch_layout",
       "no_capability_reason": null
     },
     "PATCH /api/v1/inbox/campaigns/{campaign_id}": {

@@ -146,6 +146,7 @@ class TestDemoReadOnly(LiwanCatalogCase):
              (f'{INBOX}/departments/{self.department.id}/working-hours', None)),
             same(f'{INBOX}/automation/channels', channel.id),
             (f'{of_channel}/automation', (f'{channels}/automation', None)),
+            same(f'{INBOX}/board/layout'),
             same(f'{INBOX}/rules', rule.id),
             (f'{INBOX}/rules/<int:rule_id>', (f'{INBOX}/rules/{rule.id}', rule.id)),
             same(f'{INBOX}/campaigns', campaign.id),
