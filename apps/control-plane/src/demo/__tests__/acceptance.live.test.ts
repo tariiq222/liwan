@@ -159,7 +159,9 @@ describe.skipIf(!url)('demo acceptance across routes, engine and delivery', { ti
       const session = await sessionRow(pool, demo.session_id)
       needles.push(token, demo.status_secret, mail.code())
       expect((await call(h, 'redeem', { token }, { tenant: session.tenant_id })).status).toBe(200)
-      expect(await call(h, 'quote', { message: 'needle quote text' }, { tenant: session.tenant_id })).toMatchObject({ status: 202 })
+      expect(await call(h, 'quote', {}, { tenant: session.tenant_id })).toMatchObject({ status: 202 })
+      // Previously stored text is still purged; new callbacks cannot submit it.
+      await pool.query("UPDATE demo_quotes SET message='needle quote text'")
       expect(await naming()).toEqual(['demo_quotes', 'demo_requests'])
       crm.failure = undefined
       await ageSession(pool, demo.session_id, '25 hours')
@@ -169,12 +171,13 @@ describe.skipIf(!url)('demo acceptance across routes, engine and delivery', { ti
       await delivery().deliverDue(running)
       expect(await sessionRow(pool, demo.session_id)).toMatchObject({ state: 'dropped' })
       expect(await naming()).toEqual([])
-      expect(crm.references.at(-1)!.reference).toMatchObject({ state: 'ended' })
+      expect(crm.references).toEqual([])
+      expect(crm.leads.at(-1)).toEqual({ key: SETTINGS.crmQuoteKey, form: { name: 'طلب اتصال من تجربة ليوان', email: EMAIL.toLowerCase(), phone: form.mobile } })
       for (const needle of needles) expect(JSON.stringify(logs)).not.toContain(needle)
     } finally { for (const spy of spies) spy.mockRestore() }
   })
 
-  it('brings every outcome to the lead by retry after a CRM outage', async () => {
+  it('keeps failed and busy lifecycle states local throughout a CRM outage', async () => {
     const h = handler({ settings: { ...SETTINGS, maxConcurrent: 1 } })
     const failed = await routedDemo(h)
     const busy = await routedDemo(h, { ...form, email: 'second@needle-company.example.test', mobile: '+966511223345' })
@@ -187,8 +190,11 @@ describe.skipIf(!url)('demo acceptance across routes, engine and delivery', { ti
     crm.failure = undefined
     await due()
     await delivery().deliverDue(running)
-    expect(crm.references.map(sent => [sent.reference.id, sent.reference.state]).sort()).toEqual([[failed.challengeId, 'failed'], [busy.challengeId, 'refused']].sort())
-    expect(await count("commercial_outbox WHERE kind='demo.reference' AND status<>'done'")).toBe(0)
+    expect(crm.references).toEqual([])
+    expect((await pool.query('SELECT id,reference_state FROM demo_requests ORDER BY id')).rows).toEqual([
+      { id: failed.challengeId, reference_state: 'failed' }, { id: busy.challengeId, reference_state: 'refused' },
+    ].sort((a, b) => a.id.localeCompare(b.id)))
+    expect(await count("commercial_outbox WHERE kind='demo.reference'")).toBe(0)
   })
 
   it('writes a registry that the guard and the web server resolve, while demos run and after they end', async () => {

@@ -29,9 +29,11 @@ An environment with both ``LIWAN_RELEASE_REQUIRE_PROOF_URL`` and ``LIWAN_RELEASE
 only with the staging proof that another environment served it (``deploy/release/proof.py``): the proof is fetched before
 the document image is pulled and checked before the run records its first phase, and nothing skips it. An environment
 with ``LIWAN_RELEASE_PROOF_KEY_FILE`` signs the release it serves, at the commit step, into ``LIWAN_RELEASE_PROOF_DIR``.
-A pool on the customer image set (the default) also applies a candidate only with the upstream proof the Liwan host signed
+A pool on the customer image set (the default) also applies a candidate only with the upstream proof the Liwan host signed,
+except for the protected ``LIWAN_RELEASE_STAGING_ROOT=1`` role, which lets customer-image x86 staging sign first without
+incoming proofs and is bound to the verified run. Ordinary pools use the upstream pair
 (``LIWAN_RELEASE_UPSTREAM_PROOF_URL`` and ``LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY``); the Liwan host is the pool on the
-vendor image set (``LIWAN_RELEASE_POOL_IMAGE_SETS``), which waits for nobody and must sign.
+vendor image set (``LIWAN_RELEASE_POOL_IMAGE_SETS``), which skips its own upstream gate and must sign.
 
 The environment name selects the root-only config ``/etc/liwan-release/<name>.env`` (mode 0600). Every phase is written
 to ``run.json`` before it acts, so a killed run resumes from real state: forward up to ``snapshotted``, rollback from
@@ -263,9 +265,12 @@ CONTROL_DB_PORT = ('LIWAN_CONTROL_DB_HOST_PORT', '15432')
 # `highest` (staging) may sign without verifying and says so in the log.
 PROOF_URL_KEY, PROOF_PUBLIC_KEY_KEY = 'LIWAN_RELEASE_REQUIRE_PROOF_URL', 'LIWAN_RELEASE_PROOF_PUBLIC_KEY'
 PROOF_KEY_FILE_KEY, PROOF_DIR_KEY = 'LIWAN_RELEASE_PROOF_KEY_FILE', 'LIWAN_RELEASE_PROOF_DIR'
-# The upstream proof: the Liwan host (the pool on the vendor image set) takes every release before any customer pool and signs
+# Protected release config only: the x86 customer-image staging host may root the proof chain before the company host.
+STAGING_ROOT_KEY = 'LIWAN_RELEASE_STAGING_ROOT'
+# The upstream proof: the Liwan host (the pool on the vendor image set) takes every release before ordinary customer pools and signs
 # it like any signing environment; a pool on the customer image set verifies that signature in the same way, and without the
-# pair it is refused rather than released ungated. Both proofs apply when both pairs are configured.
+# pair it is refused rather than released ungated, except for the explicit staging root above. Both proofs apply when both
+# pairs are configured on an ordinary environment.
 UPSTREAM_PROOF_URL_KEY = 'LIWAN_RELEASE_UPSTREAM_PROOF_URL'
 UPSTREAM_PROOF_PUBLIC_KEY_KEY = 'LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY'
 # After a commit the pre-upgrade snapshots stay for this many hours, so a release that proves bad after customers wrote to it can
@@ -721,6 +726,7 @@ class Releaser:
         tag = explicit_tag(self.shared_env().get(TAG_POLICY_KEY), self.tag)
         credential = Credential.from_environment(self.environ)
         self.set_platform()
+        self.staging_root()  # reject an inconsistent root role before any command or candidate activity
         # Refused before any command, unless a run is unfinished: a pool whose set changed under it must still reach `resume`,
         # which ends or rolls back that run.
         if not self.file('run.json').exists():
@@ -780,6 +786,7 @@ class Releaser:
         and upstream proofs verified before the document image is pulled, and the document itself. The record names the
         image set the candidate was verified for, and ``prepare`` pulls that set, so a config changed after the checks
         cannot pull images the checks did not cover."""
+        staging_root = self.staging_root()
         self.source.fetch(candidate['commit'])
         self.source.refuse_older(candidate, served)
         self.source.require_on_main(candidate)
@@ -791,9 +798,45 @@ class Releaser:
         for gate, raw in fetched:
             self.require_proof(candidate, digest, gate, raw)
         return {**candidate, 'document': document, 'releaseDocumentDigest': digest, 'imageSet': image_set,
+                'stagingRoot': staging_root,
                 'previous': served, 'previousReleaseEnv': self.current_release_env(), 'startedAt': now()}
 
     # --- the proofs ---------------------------------------------------------------------------------------
+    def staging_root(self) -> bool:
+        """The sole customer pool allowed to sign first is explicitly configured x86 staging, never production.
+
+        Only the private release config selects this role. Incoming proof keys contradict it even if half-set; a root
+        cannot quietly change which chain it establishes. Ordinary configurations keep their existing proof rules.
+        """
+        if STAGING_ROOT_KEY not in self.config:
+            return False
+        if self.config[STAGING_ROOT_KEY] != '1':
+            raise ReleaseError('invalid_config', EXIT_REFUSED, f'{STAGING_ROOT_KEY} must be exactly 1 when set')
+        if (self.environment != 'staging' or self.platform != 'linux/amd64'
+                or self.plan.image_set(self.pool.id) != pools.CUSTOMER_SET
+                or self.shared_env().get(TAG_POLICY_KEY) != 'highest'):
+            raise ReleaseError('invalid_config', EXIT_REFUSED,
+                               f'{STAGING_ROOT_KEY}=1 requires environment staging, linux/amd64, '
+                               f'the customer image set and {TAG_POLICY_KEY}=highest')
+        if any(key in self.config for key in (PROOF_URL_KEY, PROOF_PUBLIC_KEY_KEY,
+                                              UPSTREAM_PROOF_URL_KEY, UPSTREAM_PROOF_PUBLIC_KEY_KEY)):
+            raise ReleaseError('invalid_config', EXIT_REFUSED,
+                               f'{STAGING_ROOT_KEY}=1 cannot name staging or upstream proof inputs')
+        if not all(self.config.get(key, '').strip() for key in (PROOF_KEY_FILE_KEY, PROOF_DIR_KEY)):
+            raise ReleaseError('invalid_config', EXIT_REFUSED,
+                               f'{STAGING_ROOT_KEY}=1 requires {PROOF_KEY_FILE_KEY} and {PROOF_DIR_KEY}')
+        return True
+
+    def require_verified_staging_root(self, run: dict) -> None:
+        """A durable verified run cannot acquire or lose permission to root the chain during resume or rebuild."""
+        if run.get('stagingRoot', False) is not self.staging_root():
+            recovery = ('restore its original release config before resuming; this run has opened and cannot roll back'
+                        if run['phase'] in POST_OPEN_PHASES else
+                        'restore its original release config or use rollback to abandon it')
+            raise ReleaseError('staging_root_changed', EXIT_REFUSED,
+                               f'the run of {run["commit"]} was verified with another staging root role; '
+                               f'{recovery}')
+
     def proof_pair(self, gate: ProofGate) -> tuple[str, str] | None:
         """The proof URL and pinned public key a gate names, validated, or None when neither key is set."""
         url, public_key = self.config.get(gate.url_key, ''), self.config.get(gate.public_key_key, '')
@@ -827,8 +870,10 @@ class Releaser:
 
     def upstream_proof_config(self, image_set: str) -> tuple[str, str] | None:
         """The upstream proof pair of a pool that must verify one, or None for the Liwan host. A pool on the customer image set
-        is refused without the pair, so no customer pool takes a commit the Liwan host has not served. The pool on the vendor
-        image set is that host: it never waits for its own proof, and it must be able to sign the release it serves."""
+        is refused without the pair unless it is the strictly validated staging root. The pool on the vendor image set
+        never waits for its own proof, and it must be able to sign the release it serves."""
+        if self.staging_root():
+            return None
         pair = self.proof_pair(UPSTREAM_GATE)
         if image_set == pools.CUSTOMER_SET:
             if pair is None:
@@ -934,6 +979,12 @@ class Releaser:
         if run['phase'] in IMAGE_SET_CHECKED_PHASES:  # a changed image set ends the run, or rolls it back once the stop began
             try:
                 self.require_verified_image_set(run)
+            except ReleaseError as error:
+                self.log(error.detail or error.reason)
+                return self.fail(run, run['phase'], error.reason, error.exit_code)
+        if run['phase'] not in (*ROLLBACK_PHASES, 'rolled_back') and not run.get('emergency'):
+            try:
+                self.require_verified_staging_root(run)
             except ReleaseError as error:
                 self.log(error.detail or error.reason)
                 return self.fail(run, run['phase'], error.reason, error.exit_code)
@@ -1050,6 +1101,7 @@ class Releaser:
     def prepare(self, run: dict) -> None:
         """Checkout with the worker's dependencies, every image by digest, and the disk checks; nothing running changes."""
         self.require_verified_image_set(run)  # the proofs of the record cover one set; no other set is pulled
+        self.require_verified_staging_root(run)
         self.require_plain_runs()  # the end of the run removes a plain dump below it
         self.require_platform()  # a resumed run skipped the gate of `run`: nothing is pulled for a disallowed platform
         self.snapshot_grace_hours()  # a malformed value is refused here, not at the cleanup after customers wrote
@@ -3350,6 +3402,7 @@ SELECT json_build_object('existing', ARRAY(SELECT datname FROM pg_catalog.pg_dat
         approvals = rebuild_recovery.load_plan(restore_plan, self.environment, tag) if restore_plan is not None else None
         credential = Credential.from_environment(self.environ)
         self.set_platform()
+        self.staging_root()
         self.require_platform()
         self.require_worker_fence()
         pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
@@ -3379,6 +3432,7 @@ SELECT json_build_object('existing', ARRAY(SELECT datname FROM pg_catalog.pg_dat
             self.open_source(tag, credential)
             return self.resume(unfinished)
         self.require_verified_image_set(unfinished)  # the proofs cover one set: refuse before any restore or check, nothing changed
+        self.require_verified_staging_root(unfinished)
         if automatic is not None:
             try:
                 waiting = rebuild_recovery.Recovery(self, unfinished, ROOT).restore(
