@@ -86,6 +86,15 @@ describe('motion recipes', () => {
     expect(reduced[2]).toMatch(/animation: none !important;\s*transition: none !important;/)
   })
 
+  it('glides the flow board on the tokens and jumps under reduced motion', () => {
+    const components = strip(read('components.css'))
+    expect(components).toContain('.liwan-flow-world[data-gliding] { transition: transform var(--liwan-motion-panel) var(--liwan-motion-ease); }')
+    expect(components).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.liwan-flow-world\[data-gliding\] \{ transition: none; \}/)
+    // Nothing else on the board moves by itself.
+    expect(motionDeclarations(components).filter(([selector]) => selector.includes('liwan-flow')).map(([, , value]) => value))
+      .toEqual(['transform var(--liwan-motion-panel) var(--liwan-motion-ease)', 'none'])
+  })
+
   it('lifts an interactive card on the tokens and drops the lift under reduced motion', () => {
     const components = strip(read('components.css'))
     expect(components).toMatch(/\.liwan-lift \{\s*transition: transform var\(--liwan-motion-panel\) var\(--liwan-motion-ease\)/)
