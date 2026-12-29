@@ -69,6 +69,13 @@ describe('the units of the message journey', () => {
     expect(find(units, 'general').stops).toEqual(['general', 'department-4'])
   })
 
+  it('lets a demo tenant move what it could move otherwise', () => {
+    for (const options of [{}, { channel: TIKTOK }, { capabilities: ['inbox.settings.manage'] }, { capabilities: ['inbox.automation.manage'] }, { writable: false }]) {
+      const fixed = (demo: boolean) => Object.fromEntries(draw({ ...options, demo }).map(unit => [unit.id, unit.fixed]))
+      expect(fixed(true), JSON.stringify(options)).toEqual(fixed(false))
+    }
+  })
+
   it('hides a rule bound to another channel and keeps channel-less rules', () => {
     const rules = [rule(1, { channel: { id: 2, name: 'Shop' } }), rule(2), rule(3, { channel: { id: 1, name: 'Support' } })]
     expect(ids(draw({ rules })).filter(id => id.startsWith('rule'))).toEqual(['rule-2', 'rule-3'])

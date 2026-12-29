@@ -61,6 +61,19 @@ describe('customer messages base and independent modules', () => {
     expect(parts(identity(['inbox.team'], ['inbox.channels.manage']))).not.toContain('departments')
   })
 
+  it('links to the teams only while the board draws them', () => {
+    const TEAMS = '/inbox/rules?node=general'
+    const tenant = (readable: string[], writable: string[]) => ({ capabilities: ['inbox.settings.manage'], platform: { readable_features: ['inbox.enabled', ...readable], writable_features: writable } })
+    // Switched off and kept for reading: the board draws no team.
+    const off = tenant(['inbox.team'], ['inbox.enabled'])
+    expect(parts(off)).not.toContain('departments')
+    expect(canReach(off, 'inbox.settings.manage', TEAMS)).toBe(false)
+    expect(canReachPath(off, '/inbox/rules')).toBe(true)
+    // A tenant that can only read keeps its modules.
+    expect(parts(tenant(['inbox.team'], []))).toContain('departments')
+    expect(parts(tenant(['inbox.team'], ['inbox.enabled', 'inbox.team']))).toContain('departments')
+  })
+
   it('keeps the automatic messages with the automation module', () => {
     expect(parts(identity(['inbox.automation']))).toContain('auto-messages')
     expect(parts(identity(['inbox.campaigns', 'inbox.team']))).not.toContain('auto-messages')

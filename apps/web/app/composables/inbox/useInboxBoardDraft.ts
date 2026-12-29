@@ -25,3 +25,30 @@ export function useInboxBoardDraft<S, D>(stored: () => S | undefined, toDraft: (
   if (onDirty) watch(dirty, onDirty, { flush: 'sync' })
   return { draft, dirty, reset, changes }
 }
+
+/**
+ * One Save that needs several requests. They run in order and stop at the first refusal: the ones before it stay saved,
+ * and `failure` says whether there were any. Each request settles its own part of the draft.
+ */
+export function boardRequests() {
+  const saving = ref(false)
+  const failure = ref<{ partly: boolean; error: unknown } | null>(null)
+  async function send(requests: readonly (() => Promise<void>)[]): Promise<boolean> {
+    failure.value = null
+    saving.value = true
+    let saved = 0
+    try {
+      for (const request of requests) {
+        await request()
+        saved += 1
+      }
+      return true
+    } catch (error) {
+      failure.value = { partly: saved > 0, error }
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+  return { saving, failure, send }
+}

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import type { MaybeRefOrGetter } from 'vue'
-import { InboxAgentShiftsSchema, type InboxAgentShifts } from '@liwan/contracts'
-import { emptyHoursDraft, hoursToDraft, type HoursDraft } from './inboxAutomation'
+import { computed, ref, type MaybeRefOrGetter } from 'vue'
+import { InboxAgentShiftsSchema, type InboxAgentShifts, type InboxRef } from '@liwan/contracts'
+import { draftToHours, emptyHoursDraft, hoursToDraft, hoursValid, type HoursDraft } from './inboxAutomation'
 import { inboxKeys } from './useInbox'
 
 const shiftsKey = (userId: number) => [...inboxKeys.agents, 'shifts', userId] as const
@@ -39,3 +39,27 @@ export function agentShiftDraft(shifts: InboxAgentShifts): AgentShiftDraft {
   return { hours, stored: JSON.stringify(hours) }
 }
 export const agentShiftEdited = ({ hours, stored }: AgentShiftDraft) => JSON.stringify(hours) !== stored
+
+/**
+ * The shifts a panel edits, by person. Only those of the people it lists, while shifts are on, are part of its draft; an
+ * edit of somebody who left the list waits for them to come back.
+ */
+export function agentShiftDrafts(
+  people: () => readonly InboxRef[], on: () => boolean, save: (shift: { userId: number; body: InboxAgentShifts }) => Promise<InboxAgentShifts>,
+) {
+  const shifts = ref<Record<number, AgentShiftDraft>>({})
+  const edited = computed(() => (on() ? people() : []).flatMap(({ id }) => {
+    const shift = shifts.value[id]
+    return shift && agentShiftEdited(shift) ? [{ userId: id, hours: shift.hours }] : []
+  }))
+  return {
+    shifts,
+    dirty: computed(() => edited.value.length > 0),
+    valid: computed(() => edited.value.every(({ hours }) => hoursValid(hours))),
+    requests: () => edited.value.map(({ userId, hours }) => async () => {
+      const stored = await save({ userId, body: { ranges: draftToHours(hours).days } })
+      shifts.value = { ...shifts.value, [userId]: agentShiftDraft(stored) }
+    }),
+    reset: () => { shifts.value = {} },
+  }
+}

@@ -98,7 +98,7 @@ export const SHORTCUTS: InboxTikTokShortcut[] = [
   { id: 2, kind: 'prompt', sequence: 1, question: null, answer: null, title: 'Book', content: 'Book a visit', audit: 'approved', sync_error: null },
 ] as InboxTikTokShortcut[]
 
-export interface Request { method?: string; body?: Record<string, any> }
+export interface Request { method?: string; body?: Record<string, any>; query?: { limit?: number; offset?: number } }
 export type Refusal = Error | boolean | undefined
 
 function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => Refusal) {
@@ -110,6 +110,7 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
     departmentHours: {} as Record<number, InboxWorkingHours | null>,
     settings: { ...SETTINGS },
     shifts: {} as Record<number, InboxAgentShifts>,
+    agents: [{ id: 8, name: 'Sara', available: true, in_shift: true }] as { id: number; name: string; available: boolean; in_shift: boolean }[],
     rules,
     nodes: [{ key: 'hours', rule_id: null, x: 5, y: 7 }] as { key: string | null; rule_id: number | null; x: number; y: number }[],
     tags: [{ id: 1, name: 'tag 1' }],
@@ -168,7 +169,11 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
         channel.department = server.departments.find(item => item.id === body!.department_id) ?? null
         return { ...channel, connection: { provider: 'meta' } }
       }
-      case 'GET /departments': return list(server.departments)
+      case 'GET /departments': {
+        // The server's page: 50 teams unless more are asked for, and never over 200.
+        const { limit = 50, offset = 0 } = request.query ?? {}
+        return { items: server.departments.slice(offset, offset + Math.min(limit, 200)), total: server.departments.length }
+      }
       case 'POST /departments':
       case 'PATCH /departments/id': {
         const { member_ids, ...fields } = body!
@@ -178,7 +183,7 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
         return saved
       }
       case 'DELETE /departments/id': return void (server.departments = server.departments.filter(item => item.id !== id))
-      case 'GET /agents': return list([{ id: 8, name: 'Sara', available: true, in_shift: true }])
+      case 'GET /agents': return list(server.agents)
       case 'GET /tags': return list(server.tags)
       case 'POST /tags': {
         const tag = { id: 50 + server.tags.length, name: body!.name as string }
@@ -236,6 +241,8 @@ export interface BoardOptions {
   support?: boolean
   /** Modules switched off. */
   off?: readonly string[]
+  /** Modules switched off that stay readable. */
+  retained?: readonly string[]
   /** Features held on top of the usual ones. */
   extra?: readonly string[]
   rules?: InboxRule[]
@@ -247,9 +254,9 @@ export interface BoardOptions {
   parts?: Parts
 }
 
-export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE, writable = true, demo = false, support = false, off = [], extra = [], rules = [rule(1), rule(2), rule(3, 2)], refuse, prepare, parts }: BoardOptions = {}) {
+export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE, writable = true, demo = false, support = false, off = [], retained = [], extra = [], rules = [rule(1), rule(2), rule(3, 2)], refuse, prepare, parts }: BoardOptions = {}) {
   const features = [...FEATURES, ...extra].filter(feature => !off.includes(feature))
-  me.value = { capabilities, company: { id: 1, name: 'Root' }, platform: { readable_features: features, writable_features: writable ? features : [], is_demo: demo }, can_change_approval_settings: !support }
+  me.value = { capabilities, company: { id: 1, name: 'Root' }, platform: { readable_features: features, writable_features: writable ? features.filter(feature => !retained.includes(feature)) : [], is_demo: demo }, can_change_approval_settings: !support }
   const { server, requests } = serve(rules, refuse)
   prepare?.(server)
 

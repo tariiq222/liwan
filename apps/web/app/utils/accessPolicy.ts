@@ -169,6 +169,7 @@ export function canReach(identity: AccessIdentity, capability: string, path?: st
   if (!anyFeatureOpen(identity, rule?.anyFeatures, write)) return false
   const capabilityFeature = rule?.capability === capability ? rule.capabilityFeature : undefined
   const pathFeature = path ? featureForPath(path) : null
+  if (!moduleOpen(identity, rule?.openModule, pathFeature)) return false
   if (capabilityFeature) return hasFeature(identity, capabilityFeature, write) && hasFeature(identity, feature ?? null, write)
   if (!capabilityOpenOn(identity, capability, path, write)) return false
   return hasFeature(identity, pathFeature, write) && hasFeature(identity, feature ?? null, write)
@@ -221,6 +222,10 @@ export function postLoginPath(identity: AccessIdentity, next: unknown): string {
   const target = safeReturnTo(next, fallback, [...destinations(showsSaasOnlyParts(identity)).map(([path]) => path), ...FOUNDATION_RETURN_TO, ...activeManifests().flatMap(manifest => manifest.returnToPaths ?? [])])
   const pathname = new URL(target, 'http://liwan.local').pathname
   return canReachPath(identity, pathname) ? target : fallback
+}
+/** A route rule's `openModule`: readable, and not switched off on a tenant that may write the application. */
+function moduleOpen(identity: AccessIdentity, key: string | undefined, application: string | null): boolean {
+  return !key || (hasFeature(identity, key) && (hasFeature(identity, key, true) || !hasFeature(identity, application, true)))
 }
 /** The settings entry address: it redirects to the first reachable settings page, and every settings page lives beneath it, so it matches only itself. */
 export const SETTINGS_ENTRY_PATH = '/settings'

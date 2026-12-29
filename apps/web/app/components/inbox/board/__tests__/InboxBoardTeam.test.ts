@@ -20,6 +20,15 @@ const withTeam = rule(1, null, { department: reception })
 const firstTime = (screen: Screen, label: string) => findNodes(screen.byId(label)!, node => node.type === 'SharedTimeSelect')[0]!
 const setTime = async (screen: Screen, label: string, value: string) => { (firstTime(screen, label).props['onUpdate:modelValue'] as (value: string) => void)(value); await settle() }
 
+const WORKDAY = { weekday: 0, from: '09:00', to: '17:00' }
+/** Opens Monday in the weekly hours of a person, which starts at the usual working day. */
+const openDay = async (screen: Screen, userId: number) => {
+  const day = findNodes(screen.byId(`inbox-team-member-hours-${userId}`)!, node => node.props['data-testid'] === 'inbox-hours-day-0')[0]!
+  ;(findNodes(day, node => node.type === 'USwitch')[0]!.props['onUpdate:modelValue'] as (value: boolean) => void)(true)
+  await settle()
+}
+const teamless: BoardOptions['prepare'] = (server) => { server.agents = [...server.agents, { id: 12, name: 'Huda', available: true, in_shift: true }] }
+
 describe('teams on the board', () => {
   it('the end node names the channel\'s team with its members, and the general inbox when it has none or team is off', async () => {
     const screen = await open(landing)
@@ -167,6 +176,26 @@ describe('teams on the board', () => {
     expect([savable(screen), screen.errors]).toEqual([false, []])
   })
 
+  it('offers the hours of a member added in the draft, and saves none of one taken out again', async () => {
+    const screen = await at('department-4', { prepare: (server) => { server.settings.agent_shifts_enabled = true } })
+    const pick = async (...ids: number[]) => {
+      const picker = screen.byId('inbox-team-members')!
+      ;(picker.props['onUpdate:modelValue'] as (ids: number[]) => void)(ids)
+      ;(picker.props.onResolve as (people: { id: number; name: string }[]) => void)(ids.map(id => ({ id, name: `person ${id}` })))
+      await settle()
+    }
+    await pick(8, 9, 10)
+    expect(text(screen, 'inbox-board-panel')).toContain('person 10')
+    await screen.click('inbox-team-member-10')
+    await openDay(screen, 10)
+    await pick(8, 9)
+    expect(screen.byId('inbox-team-member-10')).toBeUndefined()
+    expect(savable(screen)).toBe(false)
+    await pick(8, 9, 10)
+    await save(screen)
+    expect(screen.writes()).toEqual([['PATCH', '/departments/4', { member_ids: [8, 9, 10] }], ['PUT', '/agents/10/shifts', { ranges: [WORKDAY] }]])
+  })
+
   it('says that a member who cannot reply has no hours of their own', async () => {
     const screen = await at('department-4', {
       prepare: (server) => { server.settings.agent_shifts_enabled = true },
@@ -182,7 +211,7 @@ describe('teams on the board', () => {
     await screen.set('inbox-team-name', 'Desk')
     await screen.set('inbox-team-hours-own', true)
     await save(screen)
-    expect(text(screen, 'inbox-team-error')).toContain('inboxBoard.team.partlySaved')
+    expect(text(screen, 'inbox-team-error')).toContain('inboxBoard.partlySaved')
     expect(savable(screen)).toBe(true)
     refused = false
     await save(screen)
@@ -290,9 +319,63 @@ describe('distribution', () => {
     expect([savable(screen), screen.errors]).toEqual([false, []])
   })
 
+  it('holds the company\'s member-hours switch and the shifts of agents who are in no team', async () => {
+    const screen = await at('distribution', { prepare: teamless })
+    expect(ofType(screen, 'SharedSettingRow').map(node => node.props.description)).toEqual(['inboxBoard.team.memberHoursHint'])
+    expect(screen.requests.some(([, path]) => path === '/agents')).toBe(false)
+    await screen.set('inbox-team-member-hours', true)
+    // Sara is in a team, whose settings hold her hours.
+    expect([8, 12].map(id => Boolean(screen.byId(`inbox-team-member-${id}`)))).toEqual([false, true])
+    await screen.click('inbox-team-member-12')
+    await openDay(screen, 12)
+    await save(screen)
+    expect(screen.writes()).toEqual([['PATCH', '/api/v1/settings/inbox', { agent_shifts_enabled: true }], ['PUT', '/agents/12/shifts', { ranges: [WORKDAY] }]])
+    expect([savable(screen), screen.errors]).toEqual([false, []])
+  })
+
+  it('keeps a refused shift for another Save and says that the rest was saved', async () => {
+    const screen = await at('distribution', { prepare: teamless, refuse: (path, { method }) => method === 'PUT' && path === '/agents/12/shifts' })
+    await screen.set('inbox-team-member-hours', true)
+    await screen.click('inbox-team-member-12')
+    await openDay(screen, 12)
+    await save(screen)
+    expect(text(screen, 'inbox-distribution-error')).toContain('inboxBoard.partlySaved')
+    expect(savable(screen)).toBe(true)
+  })
+
+  it('says that every agent is in a team, and shows a failed list with a way to ask again', async () => {
+    const on: BoardOptions = { prepare: (server) => { server.settings.agent_shifts_enabled = true } }
+    expect(text(await at('distribution', on), 'inbox-board-panel')).toContain('inboxBoard.distribution.noTeamless')
+    const failed = await at('distribution', { ...on, refuse: path => path === '/agents' })
+    expect(text(failed, 'inbox-board-panel')).not.toContain('inboxBoard.distribution.noTeamless')
+    expect(failed.byId('inbox-team-member-hours')!.props.disabled).toBe(false)
+    const asked = () => failed.requests.filter(([, path]) => path === '/agents').length
+    const before = asked()
+    await (failed.byId('page-state-error')!.props.onRetry as () => unknown)()
+    await settle()
+    expect(asked()).toBeGreaterThan(before)
+  })
+
+  it('counts the members of every team, however many pages of teams there are', async () => {
+    const screen = await at('distribution', {
+      prepare: (server) => {
+        teamless!(server)
+        server.settings.agent_shifts_enabled = true
+        server.departments = [...server.departments, ...Array.from({ length: 200 }, (_, index) => ({ id: 100 + index, name: `team ${index}`, members: index === 199 ? [{ id: 12, name: 'Huda' }] : [], assignment_policy: null }))]
+      },
+    })
+    expect(screen.byId('inbox-team-member-12')).toBeUndefined()
+  })
+
   it('stays open to support: the server fences who sees a conversation, not who it goes to', async () => {
     const screen = await at('distribution', { support: true })
     expect(screen.byId('inbox-assignment')!.props.disabled).toBe(false)
+  })
+
+  it('offers no team settings from a rule while the switched-off module is kept for reading', async () => {
+    const screen = await at('rule-1.then', { retained: ['inbox.team'], rules: [withTeam] })
+    expect(screen.byId('inbox-rule-department')).toBeDefined()
+    expect(screen.byId('inbox-rule-team-settings')).toBeUndefined()
   })
 
   it('with inbox.team off no team stop, card or distribution unit is drawn', async () => {

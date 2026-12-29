@@ -37,7 +37,7 @@ const manifest: AppManifest = {
     parts: [
       { id: 'policy', labelKey: 'inbox.settings.policy.title', icon: 'i-lucide-shield-check', capability: 'inbox.settings.manage' },
       { id: 'presets', labelKey: 'inbox.settings.presets.title', icon: 'i-lucide-wand-sparkles', capability: 'inbox.settings.manage' },
-      { id: 'departments', labelKey: 'inbox.settings.departments.title', icon: 'i-lucide-network', capability: 'inbox.settings.manage', feature: 'inbox.team', to: INBOX_TEAMS_STEP },
+      { id: 'departments', labelKey: 'inbox.settings.departments.title', icon: 'i-lucide-network', capability: 'inbox.settings.manage', to: INBOX_TEAMS_STEP },
       { id: 'agents', labelKey: 'inbox.settings.agents.title', icon: 'i-lucide-user-round-check', capability: 'inbox.settings.manage', anyCapabilities: ['inbox.conversations.assign'], feature: 'inbox.team' },
       { id: 'tags', labelKey: 'inbox.settings.tags.title', icon: 'i-lucide-tags', capability: 'inbox.settings.manage' },
       // Both are steps of the auto-reply board. Company hours open while any module that reads them is on (the route rule of
@@ -106,6 +106,8 @@ const manifest: AppManifest = {
       pattern: /^\/inbox\/rules$/, link: INBOX_HOURS_STEP, capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage'], match: 'any',
       capabilityFeature: 'inbox.enabled', anyFeatures: INBOX_COMPANY_HOURS_FEATURES,
     },
+    // A link to the teams, which the board draws while their module is on.
+    { pattern: /^\/inbox\/rules$/, link: INBOX_TEAMS_STEP, capability: 'inbox.settings.manage', capabilityFeature: 'inbox.enabled', openModule: 'inbox.team' },
     // The auto-reply board holds steps of several modules, so the page needs none: each step follows its own.
     { pattern: /^\/inbox\/rules$/, capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage', 'inbox.channels.manage'], match: 'any', capabilityFeature: 'inbox.enabled' },
     { pattern: /^\/inbox(?:\/|$)/, capability: 'inbox.conversations.read' },

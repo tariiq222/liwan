@@ -4,6 +4,8 @@ import type { InboxRef } from '@liwan/contracts'
 // Who belongs to a team.
 const memberIds = defineModel<number[]>({ required: true })
 const props = defineProps<{ known: InboxRef[]; disabled: boolean; supportReason?: string }>()
+/** The names of everybody chosen, new ones included. */
+const emit = defineEmits<{ resolve: [people: InboxRef[]] }>()
 const { t } = useI18n()
 </script>
 
@@ -18,6 +20,7 @@ const { t } = useI18n()
       :aria-label="t('inboxBoard.team.members')"
       data-testid="inbox-team-members"
       @update:model-value="memberIds = Array.isArray($event) ? $event : []"
+      @resolve="emit('resolve', $event)"
     />
   </UFormField>
 </template>

@@ -7,6 +7,7 @@
     "stepGone": "This step or its channel no longer exists, and your changes to it were not saved.",
     "moveFailed": "Could not save the place of the step",
     "reorderFailed": "Could not change the order of the rules",
+    "partlySaved": "Some changes were saved, the rest were not",
     "edges": {
       "stop": "If the rule does not match",
       "continue": "Whether it matches or not",
@@ -126,11 +127,10 @@
       "ownHoursOn": "The team follows the hours below instead of the company's.",
       "ownHoursOff": "The team follows the company working hours.",
       "memberHours": "Custom hours for members",
-      "memberHoursHint": "One company setting that applies to every team, and a person has the same hours in all their teams. These hours only decide when automatic distribution may pick them. A person without hours always counts as in shift and does not follow the team's hours.",
+      "memberHoursHint": "One company setting that applies to every agent, in a team or not, and a person has the same hours in all their teams. These hours only decide when automatic distribution may pick them. A person without hours always counts as in shift and does not follow the team's hours.",
       "shift": "Hours",
       "memberShift": "Hours of {name}",
       "memberCannotReply": "This member may not reply, so they receive no conversations and have no hours.",
-      "partlySaved": "Some changes were saved, the rest were not",
       "deleteTitle": "Delete the team \"{name}\"?",
       "deleteDescription": "Its conversations stay without a team, and the channels and rules that use it lose it."
     },
@@ -156,7 +156,10 @@
       "releaseHint": {
         "keep": "Conversations stay assigned to them until they return (default).",
         "release": "They are unassigned and assigned again when the customer's next message arrives."
-      }
+      },
+      "teamless": "Agents who are in no team",
+      "teamlessHint": "The hours of a team's members are among the settings of the team.",
+      "noTeamless": "Every agent who may reply is in a team."
     },
     "alert": {
       "label": "First-response alert (minutes)",

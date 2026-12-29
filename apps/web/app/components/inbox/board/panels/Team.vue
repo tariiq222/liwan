@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import type { InboxAssignmentPolicy, InboxDepartment, InboxDepartmentWrite } from '@liwan/contracts'
+import type { InboxAssignmentPolicy, InboxDepartment, InboxDepartmentWrite, InboxRef } from '@liwan/contracts'
 import InboxBoardMemberHours from '@/components/inbox/board/InboxBoardMemberHours.vue'
 import InboxBoardPanelFrame from '@/components/inbox/board/InboxBoardPanelFrame.vue'
 import InboxBoardTeamHours from '@/components/inbox/board/InboxBoardTeamHours.vue'
 import InboxBoardTeamMembers from '@/components/inbox/board/InboxBoardTeamMembers.vue'
 import { draftToHours, hoursToDraft, hoursValid } from '@/composables/inbox/inboxAutomation'
 import { inboxModuleOpen, readsTeamMembers, teamIdOfStop, teamStop } from '@/composables/inbox/inboxBoardNodes'
-import { agentShiftDraft, agentShiftEdited, useSaveInboxAgentShifts, type AgentShiftDraft } from '@/composables/inbox/useInboxAgentShifts'
+import { agentShiftDrafts, useSaveInboxAgentShifts } from '@/composables/inbox/useInboxAgentShifts'
 import { useInboxDepartmentWorkingHours, useSaveInboxDepartmentWorkingHours } from '@/composables/inbox/useInboxAutomation'
-import { useInboxBoardDraft } from '@/composables/inbox/useInboxBoardDraft'
+import { boardRequests, useInboxBoardDraft } from '@/composables/inbox/useInboxBoardDraft'
 import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
 import { ASSIGNMENT_POLICIES, useDeleteInboxDepartment, useInboxDepartments, useInboxSettings, useSaveInboxDepartment, useUpdateInboxSettings } from '@/composables/inbox/useInboxSettings'
 import { saveErrorMessage } from '@/utils/formFeedback'
@@ -38,6 +38,12 @@ const info = useInboxBoardDraft(
   readonly,
 )
 const named = computed(() => !!info.draft.value?.name.trim())
+/** Who is in the team as edited: somebody just added has hours to set too. */
+const picked = ref<InboxRef[]>([])
+const members = computed(() => {
+  const known = new Map([...team.value?.members ?? [], ...picked.value].map(person => [person.id, person]))
+  return (info.draft.value?.member_ids ?? []).flatMap(id => known.get(id) ?? [])
+})
 const INHERIT = 'inherit'
 const policyItems = computed(() => [
   { value: INHERIT, label: t('inboxBoard.team.policyInherit') },
@@ -57,10 +63,8 @@ const settingsQuery = useInboxSettings(readsSettings)
 const memberHours = useInboxBoardDraft(
   () => (readsSettings.value ? settingsQuery.data.value : undefined), ({ agent_shifts_enabled }: { agent_shifts_enabled: boolean }) => ({ agent_shifts_enabled }), readonly,
 )
-const shifts = ref<Record<number, AgentShiftDraft>>({})
-const editedShifts = computed(() => (props.readonly || !memberHours.draft.value?.agent_shifts_enabled
-  ? []
-  : Object.entries(shifts.value).filter(([, shift]) => agentShiftEdited(shift)).map(([userId, shift]) => ({ userId: Number(userId), hours: shift.hours }))))
+const { mutateAsync: saveShifts } = useSaveInboxAgentShifts()
+const { shifts, ...shiftDrafts } = agentShiftDrafts(() => members.value, () => !props.readonly && memberHours.draft.value?.agent_shifts_enabled === true, saveShifts)
 /** Under the team's own hours; also where a switch that is on, or a user without the hours, would leave it out of reach. */
 const showsMemberHours = computed(() => memberHours.draft.value !== null
   && (!editsHours.value || !!hours.draft.value?.own || memberHours.dirty.value || settingsQuery.data.value?.agent_shifts_enabled === true))
@@ -69,14 +73,12 @@ const showsMemberHours = computed(() => memberHours.draft.value !== null
 const { mutateAsync: saveTeam } = useSaveInboxDepartment()
 const { mutateAsync: saveHours } = useSaveInboxDepartmentWorkingHours(() => teamId.value!)
 const { mutateAsync: saveSettings } = useUpdateInboxSettings()
-const { mutateAsync: saveShifts } = useSaveInboxAgentShifts()
 /** The draft became a team of its own, or its team was deleted: nothing is left to guard. */
 const finished = ref(false)
-const dirty = computed(() => !finished.value && (info.dirty.value || hours.dirty.value || memberHours.dirty.value || editedShifts.value.length > 0))
+const dirty = computed(() => !finished.value && (info.dirty.value || hours.dirty.value || memberHours.dirty.value || shiftDrafts.dirty.value))
 watch(dirty, value => emit('update:dirty', value), { flush: 'sync' })
-const valid = computed(() => named.value && (!hours.draft.value?.own || hoursValid(hours.draft.value.own)) && editedShifts.value.every(shift => hoursValid(shift.hours)))
-const saving = ref(false)
-const failure = ref<{ partly: boolean; error: unknown } | null>(null)
+const valid = computed(() => named.value && (!hours.draft.value?.own || hoursValid(hours.draft.value.own)) && shiftDrafts.valid.value)
+const { saving, failure, send } = boardRequests()
 const nameError = computed(() => {
   const error = failure.value?.error as { field?: string; message: string } | undefined
   return error?.field === 'name' ? error.message : undefined
@@ -97,43 +99,23 @@ function requestsOf(id: number): (() => Promise<void>)[] {
     requests.push(async () => hours.reset(await saveHours(own && draftToHours(own))))
   }
   if (memberHours.dirty.value) requests.push(async () => memberHours.reset(await saveSettings(memberHours.changes())))
-  for (const { userId, hours: shift } of editedShifts.value) {
-    requests.push(async () => {
-      const stored = await saveShifts({ userId, body: { ranges: draftToHours(shift).days } })
-      shifts.value = { ...shifts.value, [userId]: agentShiftDraft(stored) }
-    })
-  }
-  return requests
+  return [...requests, ...shiftDrafts.requests()]
+}
+async function create() {
+  const created = await saveTeam({ body: written(info.draft.value!) })
+  finished.value = true
+  emit('saved', teamStop(created.id), null)
 }
 
 async function submit() {
   if (off.value || !dirty.value || !valid.value) return
-  failure.value = null
-  saving.value = true
-  let saved = 0
-  try {
-    if (teamId.value === null) {
-      const created = await saveTeam({ body: written(info.draft.value!) })
-      finished.value = true
-      emit('saved', teamStop(created.id), null)
-    } else {
-      for (const send of requestsOf(teamId.value)) {
-        await send()
-        saved += 1
-      }
-    }
-    toast.add({ title: t('inbox.settings.saved'), color: 'success' })
-  } catch (error) {
-    failure.value = { partly: saved > 0, error }
-  } finally {
-    saving.value = false
-  }
+  if (await send(teamId.value === null ? [create] : requestsOf(teamId.value))) toast.add({ title: t('inbox.settings.saved'), color: 'success' })
 }
 function cancel() {
   info.reset()
   hours.reset()
   memberHours.reset()
-  shifts.value = {}
+  shiftDrafts.reset()
   emit('close')
 }
 
@@ -160,12 +142,12 @@ async function confirmDelete() {
     @cancel="cancel"
     @close="emit('close')"
   >
-    <UAlert v-if="failure && !nameError" role="alert" color="error" variant="subtle" :title="t(failure.partly ? 'inboxBoard.team.partlySaved' : 'app.saveFailed')" :description="messageOf(failure.error)" data-testid="inbox-team-error" />
+    <UAlert v-if="failure && !nameError" role="alert" color="error" variant="subtle" :title="t(failure.partly ? 'inboxBoard.partlySaved' : 'app.saveFailed')" :description="messageOf(failure.error)" data-testid="inbox-team-error" />
     <template v-if="info.draft.value">
       <UFormField :label="t('inbox.settings.name')" required :error="nameError">
         <UInput v-model="info.draft.value.name" class="w-full" maxlength="128" :disabled="off" data-testid="inbox-team-name" />
       </UFormField>
-      <InboxBoardTeamMembers v-if="readsTeamMembers(gate)" v-model="info.draft.value.member_ids" :known="team?.members ?? []" :disabled="off" :support-reason="props.supportReason" />
+      <InboxBoardTeamMembers v-if="readsTeamMembers(gate)" v-model="info.draft.value.member_ids" :known="team?.members ?? []" :disabled="off" :support-reason="props.supportReason" @resolve="picked = $event" />
       <UFormField :label="t('inboxBoard.team.policy')" :description="t('inboxBoard.team.policyHint')">
         <USelect
           :model-value="info.draft.value.assignment_policy ?? INHERIT"
@@ -182,7 +164,7 @@ async function confirmDelete() {
       <InboxBoardTeamHours v-if="hours.draft.value" v-model="hours.draft.value.own" :disabled="off" />
     </SharedPageState>
     <SharedPageState v-if="readsSettings && settingsQuery.error.value && !memberHours.draft.value" :error="settingsQuery.error.value" @retry="settingsQuery.refetch()" />
-    <InboxBoardMemberHours v-if="showsMemberHours && memberHours.draft.value" v-model:enabled="memberHours.draft.value.agent_shifts_enabled" v-model:shifts="shifts" :members="team?.members ?? []" :disabled="off" />
+    <InboxBoardMemberHours v-if="showsMemberHours && memberHours.draft.value" v-model:enabled="memberHours.draft.value.agent_shifts_enabled" v-model:shifts="shifts" :members="members" :empty="t('inboxBoard.team.noMembers')" :disabled="off" />
     <SharedInlineConfirm
       v-if="deleting && team"
       :title="t('inboxBoard.team.deleteTitle', { name: team.name })"

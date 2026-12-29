@@ -5,7 +5,9 @@ import InboxTagCreate from '@/components/inbox/InboxTagCreate.vue'
 import type { RuleDraft, TwilioAutoContentOptions } from '@/composables/inbox/inboxAutomation'
 import { useInboxTeamEnabled, useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
 import { PRIORITIES } from '@/composables/inbox/inboxPresentation'
+import { inboxModuleOpen } from '@/composables/inbox/inboxBoardNodes'
 import { useInboxAgents, useInboxTags } from '@/composables/inbox/useInbox'
+import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
 import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
 
 // What a rule does with the conversation: replies, moves it to a team, assigns it, tags it, sets its priority or resolves
@@ -41,8 +43,9 @@ const teamItems = computed(() => {
   const unlisted = stored && !listed.some(({ id }) => id === stored.id) ? [stored] : []
   return [{ value: NONE, label: t('inbox.automation.rules.noChange') }, ...[...listed, ...unlisted].map(({ id, name }) => ({ value: String(id), label: name }))]
 })
-/** The chosen team, when it has settings to open here. */
-const openableTeam = computed(() => departments.data.value?.items.find(({ id }) => id === draft.value.departmentId))
+/** The chosen team, when the board has its settings: a switched-off module keeps the list readable and draws no team. */
+const { features } = useInboxBoardGate()
+const openableTeam = computed(() => (inboxModuleOpen(features, 'inbox.team') ? departments.data.value?.items.find(({ id }) => id === draft.value.departmentId) : undefined))
 const priorityItems = computed(() => [{ value: NONE, label: t('inbox.automation.rules.noChange') }, ...PRIORITIES.map(value => ({ value, label: t(`inbox.priorities.${value}`) }))])
 const tagItems = computed(() => tags.data.value?.items ?? [])
 // The stored product reply of a TikTok rule is not shown as text: say why the reply is empty.

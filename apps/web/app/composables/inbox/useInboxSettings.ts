@@ -32,6 +32,7 @@ import {
   type InboxTemplateWrite,
 } from '@liwan/contracts'
 import { fileToBase64 } from '../../utils/attachmentFile'
+import { fetchAllPages } from '../../utils/pagedList'
 import { inboxKeys } from './useInbox'
 import { inboxAutomationKeys } from './useInboxAutomation'
 import { useInboxTeamEnabled } from './inboxFeatures'
@@ -99,7 +100,8 @@ export function useInboxDepartments(enabled: MaybeRefOrGetter<boolean> = true) {
     queryKey: inboxSettingsKeys.departments,
     enabled: computed(() => teamOn.value && toValue(enabled)),
     retry: false,
-    queryFn: () => $api('/api/v1/inbox/departments', { schema: InboxDepartmentListSchema }),
+    // Every page: a picker needs them all, and so does telling who is in no team.
+    queryFn: () => fetchAllPages(offset => $api('/api/v1/inbox/departments', { query: { limit: 200, offset }, schema: InboxDepartmentListSchema })),
   })
 }
 

@@ -69,11 +69,13 @@ function stateOf(ctx: InboxBoardGate, readable: boolean, modules: readonly strin
   return ctx.features('inbox.enabled', true) && modules.some(key => ctx.features(key, true)) ? 'open' : 'readonly'
 }
 
-/** What was edited on a settings page, which a demo tenant may not change (`demoPageRestricted`). */
-const formerSettings = (ctx: Pick<InboxBoardContext, 'demo'>, state: InboxBoardState): InboxBoardState => (ctx.demo && state === 'open' ? 'readonly' : state)
-
-/** A step edited on a settings page before: a demo tenant reads its panel and still moves it. */
-const settingsStep = (ctx: InboxBoardContext, state: InboxBoardState) => ({ state: formerSettings(ctx, state), fixed: state !== 'open' })
+/**
+ * A step that was edited on a settings page, which a demo tenant may not change (`demoPageRestricted`): it reads the
+ * panel, and still moves the step, for a place is no setting.
+ */
+function settingsStep(ctx: Pick<InboxBoardContext, 'demo'>, state: InboxBoardState): Pick<InboxBoardUnit, 'state' | 'fixed'> {
+  return { state: ctx.demo && state === 'open' ? 'readonly' : state, fixed: state !== 'open' }
+}
 
 const ruleState = (ctx: InboxBoardGate) => stateOf(ctx, ctx.can(AUTOMATION), ['inbox.automation'])
 
@@ -126,7 +128,7 @@ function hoursUnit(ctx: InboxBoardContext): InboxBoardUnit {
     : ctx.channel.kind === 'tiktok' ? ['away'] : ['welcome', 'away']
   const readsMessages = ctx.can(AUTOMATION)
   return unit(ctx, {
-    id: 'hours', icon: 'i-lucide-clock', component: 'Hours', state: formerSettings(ctx, stateOf(ctx, readsMessages || ctx.can(SETTINGS), INBOX_COMPANY_HOURS_FEATURES)),
+    id: 'hours', icon: 'i-lucide-clock', component: 'Hours', ...settingsStep(ctx, stateOf(ctx, readsMessages || ctx.can(SETTINGS), INBOX_COMPANY_HOURS_FEATURES)),
     stops: ['hours', ...(readsMessages ? messages : [])],
     lockedStops: readsMessages ? [] : messages,
     port: ruleState(ctx) === 'open',
@@ -162,12 +164,12 @@ function ruleUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
 }
 
 function generalUnit(ctx: InboxBoardContext, teams: boolean): InboxBoardUnit {
-  const manageable = ctx.can(SETTINGS) && formerSettings(ctx, stateOf(ctx, true)) === 'open'
+  const step = settingsStep(ctx, ctx.can(SETTINGS) ? stateOf(ctx, true) : 'readonly')
   const landing = teams ? ctx.channel?.department : null
   return unit(ctx, {
-    id: 'general', icon: landing ? 'i-lucide-users' : 'i-lucide-inbox', component: 'General', state: manageable ? 'open' : 'readonly',
+    id: 'general', icon: landing ? 'i-lucide-users' : 'i-lucide-inbox', component: 'General', ...step,
     ...(landing && { label: landing.name, condition: ctx.t('inboxBoard.general.teamCondition') }),
-    stops: ['general', ...(teams ? ctx.teams.map(team => teamStop(team.id)) : []), ...(teams && manageable ? [NEW_TEAM_STOP] : [])],
+    stops: ['general', ...(teams ? ctx.teams.map(team => teamStop(team.id)) : []), ...(teams && step.state === 'open' ? [NEW_TEAM_STOP] : [])],
   })
 }
 
@@ -178,8 +180,8 @@ export function boardUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
   const settings = ctx.can(SETTINGS)
   const units: InboxBoardUnit[] = []
 
-  const start = formerSettings(ctx, stateOf(ctx, boardChannelSource(ctx) !== null))
-  units.push(unit(ctx, { id: 'start', icon: 'i-lucide-message-square-plus', component: 'Start', state: start === 'open' && !ctx.can(CHANNELS) ? 'readonly' : start }))
+  const start = stateOf(ctx, boardChannelSource(ctx) !== null)
+  units.push(unit(ctx, { id: 'start', icon: 'i-lucide-message-square-plus', component: 'Start', ...settingsStep(ctx, start === 'open' && !ctx.can(CHANNELS) ? 'readonly' : start) }))
   if (ctx.channel?.kind === 'tiktok' && inboxModuleOpen(ctx.features, 'inbox.tiktok')) units.push(tiktokUnit(ctx))
   if (ctx.channel && inboxModuleOpen(ctx.features, 'crm.enabled')) {
     const state = stateOf(ctx, ctx.can(CHANNELS) && ctx.can('crm.settings.manage'), ['crm.enabled'])
@@ -187,13 +189,13 @@ export function boardUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
   }
   if (INBOX_COMPANY_HOURS_FEATURES.some(key => inboxModuleOpen(ctx.features, key))) units.push(hoursUnit(ctx))
   if (automation) units.push(...ruleUnits(ctx))
-  if (teams) units.push(unit(ctx, { id: 'distribution', icon: 'i-lucide-shuffle', component: 'Distribution', state: formerSettings(ctx, stateOf(ctx, settings, ['inbox.team'])) }))
+  if (teams) units.push(unit(ctx, { id: 'distribution', icon: 'i-lucide-shuffle', component: 'Distribution', ...settingsStep(ctx, stateOf(ctx, settings, ['inbox.team'])) }))
   units.push(generalUnit(ctx, teams))
   // A rule dropped on the first step after the rules becomes the last one.
   if (automation) units.find(({ id }) => id === (teams ? 'distribution' : 'general'))!.target = ruleState(ctx) === 'open'
   if (automation) units.push(unit(ctx, { id: 'alert', icon: 'i-lucide-bell-ring', component: 'Alert', ...settingsStep(ctx, stateOf(ctx, settings, ['inbox.automation'])) }))
   units.push(unit(ctx, { id: 'autoclose', icon: 'i-lucide-archive', component: 'Autoclose', ...settingsStep(ctx, stateOf(ctx, settings)) }))
-  if (automation && ctx.channel) units.push(unit(ctx, { id: 'survey', icon: 'i-lucide-smile', component: 'Survey', state: formerSettings(ctx, ruleState(ctx)) }))
+  if (automation && ctx.channel) units.push(unit(ctx, { id: 'survey', icon: 'i-lucide-smile', component: 'Survey', ...settingsStep(ctx, ruleState(ctx)) }))
   return units
 }
 

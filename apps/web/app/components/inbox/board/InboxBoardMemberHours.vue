@@ -3,12 +3,23 @@ import type { InboxRef } from '@liwan/contracts'
 import InboxWorkingHoursEditor from '@/components/inbox/InboxWorkingHoursEditor.vue'
 import { agentShiftDraft, agentShiftEdited, useInboxAgentShifts, type AgentShiftDraft } from '@/composables/inbox/useInboxAgentShifts'
 
-// The hours of each member: one switch for the whole company, then the weekly shift of the member that is opened. A shift
-// belongs to the person and not to the team; it only decides when automatic distribution may pick them.
+// The hours of each person listed: one switch for the whole company, then the weekly shift of the one that is opened. A
+// shift belongs to the person and not to a team; it only decides when automatic distribution may pick them.
 const enabled = defineModel<boolean>('enabled', { required: true })
 /** The shifts opened so far, by user, so that an edit survives opening another member. */
 const shifts = defineModel<Record<number, AgentShiftDraft>>('shifts', { required: true })
-const props = defineProps<{ members: InboxRef[]; disabled: boolean }>()
+const props = defineProps<{
+  /** Undefined until they are known. */
+  members: InboxRef[] | undefined
+  /** Who is listed, when it is not the members of the open team. */
+  title?: string
+  hint?: string
+  /** Said when nobody is listed. */
+  empty: string
+  error?: unknown
+  disabled: boolean
+}>()
+const emit = defineEmits<{ retry: [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 
@@ -29,7 +40,12 @@ const cannotReply = computed(() => (query.error.value as { status?: number } | n
       <USwitch v-model="enabled" :aria-label="t('inboxBoard.team.memberHours')" :disabled="props.disabled" data-testid="inbox-team-member-hours" />
     </SharedSettingRow>
     <template v-if="enabled">
-      <p v-if="!props.members.length" class="text-sm text-muted">{{ t('inboxBoard.team.noMembers') }}</p>
+      <div v-if="props.title">
+        <p class="text-sm font-medium text-highlighted">{{ props.title }}</p>
+        <p class="text-xs text-muted">{{ props.hint }}</p>
+      </div>
+      <SharedPageState v-if="!props.members" :loading="!props.error" :error="props.error" @retry="emit('retry')" />
+      <p v-else-if="!props.members.length" class="text-sm text-muted">{{ props.empty }}</p>
       <ul v-else class="flex flex-col divide-y divide-default">
         <li v-for="member in props.members" :key="member.id" class="flex flex-col gap-3 py-2">
           <div class="flex items-center justify-between gap-3">
