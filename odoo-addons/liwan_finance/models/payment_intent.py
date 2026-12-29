@@ -67,14 +67,34 @@ def _withholding_facts(withholding_lines):
     )
 
 
+def _fingerprint_values(values):
+    """The language-independent accounting facts of ``values`` for the intent fingerprint.
+
+    Stock ``account.move._get_invoice_counterpart_amls_for_early_payment_discount`` writes translated display labels
+    (``Early Payment Discount``, ``Early Payment Discount (%s)`` with ``tax.name``, ``Early Payment Discount (Exchange
+    Difference)``) into ``write_off_line_vals[*]['name']``. Stripping ``name`` keeps every accounting fact bound across
+    session languages while leaving ``values`` untouched for journal entry generation.
+    """
+    if not values.get('write_off_line_vals'):
+        return values
+    return {
+        **values,
+        'write_off_line_vals': [
+            {key: value for key, value in line.items() if key != 'name'}
+            for line in values['write_off_line_vals']
+        ],
+    }
+
+
 def _intent_values(payment, lines, values, rate):
+    bound = _fingerprint_values(values)
     remaining = payment.amount
     rows = []
     # Match CE's maturity ordering, including its tie breakers, when an amount is only partial.
     for line in lines.sorted(lambda item: (item.date_maturity or item.date, item.amount_currency, item.balance)):
         amount = min(remaining, abs(line.amount_residual_currency))
         remaining = payment.currency_id.round(remaining - amount)
-        facts = (values, rate, line.move_id.id, line.move_id.move_type, line.move_id.invoice_payment_term_id.id, line.date_maturity,
+        facts = (bound, rate, line.move_id.id, line.move_id.move_type, line.move_id.invoice_payment_term_id.id, line.date_maturity,
                  line.account_id.id, line.partner_id.id, line.discount_date, line.discount_amount_currency)
         rows.append({
             'payment_id': payment.id, 'move_line_id': line.id, 'currency_id': line.currency_id.id,

@@ -13,6 +13,7 @@ import { salesReportTiles } from '@/utils/salesReports'
 const { t, n, locale } = useI18n()
 const toast = useToast()
 const { can } = useAccess()
+const { me } = useMe()
 const { shown: kpisShown } = useKpiVisibility()
 const { hydrated, filterQuery, update } = useRouteListFilters({ fallbackPath: () => SALES_REPORTS_PATH, safeReturnTo: value => safeListReturnTo(SALES_REPORTS_PATH, value), history: 'push' })
 
@@ -25,6 +26,7 @@ useLastPageClamp({ page: () => listPageNumber(state.value.page), total: () => br
 
 const exportCsv = useSalesReportExport()
 function downloadCsv() {
+  if (me.value?.platform?.is_demo) return
   exportCsv.mutate(state.value, { onError: error => toast.add({ title: exportTooLargeMessage(error, t, n) ?? t('sales.reports.exportFailed'), color: 'error' }) })
 }
 const clearAll = () => update(Object.fromEntries(SALES_REPORT_KEYS.filter(key => !['by', 'period'].includes(key)).map(key => [key, undefined])))
@@ -33,7 +35,7 @@ const clearAll = () => update(Object.fromEntries(SALES_REPORT_KEYS.filter(key =>
 <template>
   <SharedPageContainer>
     <SharedPageHeader :title="t('sales.reports.title')" :description="t('sales.reports.description')" kpi-toggle>
-      <template v-if="allowed" #actions>
+      <template v-if="allowed && !me?.platform?.is_demo" #actions>
         <UButton
           color="neutral"
           variant="outline"

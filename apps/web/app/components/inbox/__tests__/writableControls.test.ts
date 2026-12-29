@@ -197,3 +197,93 @@ describe('the canned replies page', () => {
     expect(screen.child('SharedForbiddenState')).toHaveLength(1)
   })
 })
+
+// The server opens company hours to either capability while any of automation, campaigns or team is on.
+describe.each([
+  ['a settings manager on a campaigns-only tenant', 'inbox.settings.manage', ['inbox.automation', 'inbox.team']],
+  ['a settings manager on a team-only tenant', 'inbox.settings.manage', ['inbox.automation', 'inbox.campaigns']],
+  ['an automation manager on a campaigns-only tenant', 'inbox.automation.manage', ['inbox.automation', 'inbox.team']],
+])('company working hours for %s', (_who, capability, featuresOff) => {
+  const page: GatedCase = { file: 'pages/settings/apps/inbox/working-hours.vue', data: { useInboxWorkingHours: hours }, capabilities: [capability], featuresOff }
+
+  it('draws an editable form to a writer and a readonly one to a reader', async () => {
+    const writer = await renderGated(page, true)
+    const reader = await renderGated(page, false)
+    expect(writer.child('InboxWorkingHoursForm').map(found => Boolean(found.attrs.readonly))).toEqual([false])
+    expect(reader.child('InboxWorkingHoursForm').map(found => Boolean(found.attrs.readonly))).toEqual([true])
+  })
+})
+
+it('refuses company working hours with all three modules off', async () => {
+  const screen = await renderGated({ file: 'pages/settings/apps/inbox/working-hours.vue', data: { useInboxWorkingHours: hours }, featuresOff: ['inbox.automation', 'inbox.campaigns', 'inbox.team'] }, true)
+  expect(screen.child('InboxWorkingHoursForm')).toEqual([])
+  expect(screen.child('SharedForbiddenState')).toHaveLength(1)
+})
+
+it('offers no template action and no connection test on a WhatsApp channel while WhatsApp is off', async () => {
+  const page = pages.find(check => check.file === 'pages/settings/apps/inbox/channels/[id]/index.vue')!
+  const screen = await renderGated({ ...page, featuresOff: ['inbox.whatsapp'] }, true)
+  expect(screen.control('inbox-channel-test')).toEqual([])
+  expect(screen.control('inbox-channel-templates')).toEqual([])
+  expect(screen.control('inbox-channel-sync')).toEqual([])
+})
+
+it.each([
+  [[], 1, ['whatsapp', 'tiktok']],
+  [['inbox.tiktok'], 1, ['whatsapp']],
+  [['inbox.whatsapp'], 1, ['tiktok']],
+  [['inbox.whatsapp', 'inbox.tiktok'], 0, []],
+])('the new channel panel with %j off offers the kinds that are on', async (featuresOff, forms, kinds) => {
+  const screen = await renderGated({ file: 'pages/settings/apps/inbox/channels/new.vue', featuresOff }, true)
+  expect(screen.child('InboxChannelForm')).toHaveLength(forms)
+  if (forms) expect(screen.child('InboxChannelForm')[0]!.attrs.kinds).toEqual(kinds)
+  else expect(screen.child('SharedForbiddenState')).toHaveLength(1)
+})
+
+// A module switched off stays readable and stops being writable: the server refuses every change to it.
+it.each([
+  [['inbox.tiktok'], 1, ['whatsapp']],
+  [['inbox.whatsapp'], 1, ['tiktok']],
+  [['inbox.whatsapp', 'inbox.tiktok'], 0, []],
+])('the new channel panel with %j retained off offers the kinds that are writable', async (retained, forms, kinds) => {
+  const screen = await renderGated({ file: 'pages/settings/apps/inbox/channels/new.vue', retained }, true)
+  expect(screen.child('InboxChannelForm')).toHaveLength(forms)
+  if (forms) expect(screen.child('InboxChannelForm')[0]!.attrs.kinds).toEqual(kinds)
+  else expect(screen.child('SharedForbiddenState')).toHaveLength(1)
+})
+
+it.each([
+  ['shortcuts', 'inbox.tiktok'], ['import', 'inbox.tiktok'], ['health', 'inbox.whatsapp'],
+])('the %s page of a kind retained off is read only', async (name, feature) => {
+  const page = pages.find(check => check.file === `pages/settings/apps/inbox/channels/[id]/${name}.vue`)!
+  const screen = await renderGated({ ...page, retained: [feature] }, true)
+  for (const form of page.forms!) {
+    expect(screen.child(form).map(found => Boolean(found.attrs.readonly)), form).toEqual([true])
+  }
+  for (const key of page.offered ?? []) expect(screen.control(key), key).toEqual([])
+  for (const child of page.children ?? []) expect(screen.child(child), child).toEqual([])
+})
+
+it.each([
+  [['inbox.settings.manage'], [], '/settings/apps/inbox'],
+  [['inbox.automation.manage'], [], '/settings/apps/inbox'],
+  [['inbox.automation.manage'], ['inbox.automation'], '/settings/messaging'],
+])('the company hours of %j with %j off go back to a page that opens', async (capabilities, featuresOff, backTo) => {
+  const screen = await renderGated({ file: 'pages/settings/apps/inbox/working-hours.vue', data: { useInboxWorkingHours: hours }, capabilities, featuresOff }, true)
+  expect(screen.child('SharedRecordPage')[0]!.attrs.backTo).toBe(backTo)
+})
+
+it.each([
+  [['inbox.whatsapp'], 1],
+  [['inbox.tiktok'], 1],
+  [['inbox.whatsapp', 'inbox.tiktok'], 0],
+])('the channels card with %j retained off offers to connect while a kind is writable', async (retained, offered) => {
+  const screen = await renderGated({ file: 'components/inbox/InboxChannelsSection.vue', data: { useInboxChannels: empty }, retained }, true)
+  expect(screen.control('inbox-channel-connect')).toHaveLength(offered)
+})
+
+it('offers no sending refresh on a campaign while WhatsApp is retained off', async () => {
+  const page = pages.find(check => check.file === 'pages/inbox/campaigns/[campaignId].vue')!
+  const screen = await renderGated({ ...page, retained: ['inbox.whatsapp'] }, true)
+  expect(screen.child('InboxChannelSending').map(found => Boolean(found.attrs.readonly))).toEqual([true])
+})

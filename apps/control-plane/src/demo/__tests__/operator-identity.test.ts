@@ -11,8 +11,8 @@ const actor: PlatformAuthority = { issuer: 'staff-original', subject: '00000000-
   grant_id: '00000000-0000-4000-8000-000000000001', capability: 'operations.manage' }
 
 /** A transaction-capable database boundary; the real route, authority lookup, mutation and audit code all run. */
-function database(grants: PlatformAuthority[]) {
-  const state = { extended: 0, dropped: false, audits: [] as unknown[][], lockedGrant: false }
+function database(grants: PlatformAuthority[], account: { active: boolean; roles: string[] } = { active: false, roles: [] }) {
+  const state = { extended: 0, dropped: false, audits: [] as unknown[][], lockedGrant: false, lockedAccount: false, platformLookups: 0, accountLookups: 0 }
   let before = structuredClone(state)
   const client = {
     release() {},
@@ -22,9 +22,16 @@ function database(grants: PlatformAuthority[]) {
       if (sql === 'COMMIT') return rows([])
       if (sql === 'ROLLBACK') { Object.assign(state, structuredClone(before)); return rows([]) }
       if (sql.includes('FROM platform_actors')) {
+        state.platformLookups++
         state.lockedGrant = sql.endsWith(' FOR SHARE')
         return rows(grants.filter(grant => grant.grant_id === values[0] && grant.user_id === values[1] && grant.capability === values[2]).map(() => ({ '?column?': 1 })))
       }
+      if (sql.startsWith('SELECT 1 FROM vendor_accounts')) {
+        state.accountLookups++
+        state.lockedAccount = sql.endsWith(' FOR SHARE')
+        return rows(account.active && values[0] === 7 ? [{}] : [])
+      }
+      if (sql.startsWith('SELECT role FROM vendor_account_roles')) return rows(account.roles.map(role => ({ role })))
       if (sql.startsWith('SELECT id,expires_at FROM demo_sessions')) return rows([{ id: 'session', expires_at: expiresAt }])
       if (sql.includes('SET expires_at=expires_at+')) { state.extended++; return rows([{ expires_at: new Date(expiresAt.getTime() + Number(values[1]) * 3_600_000) }]) }
       if (sql.includes("SET state='dropping'")) { state.dropped = true; return rows([{}]) }
@@ -50,6 +57,7 @@ describe.each(actions)('demo %s original platform grant', action => {
     const { pool, state } = database([actor])
     expect(await platformAction(pool, action)).toMatchObject({ status: 200, data: { outcome: action === 'extend' ? 'extended' : 'dropped' } })
     expect(state.lockedGrant).toBe(true)
+    expect(state.accountLookups).toBe(0)
     expect(state.audits).toHaveLength(1)
     expect(state.audits[0]!.slice(1, 5)).toEqual(['platform:00000000-0000-4000-8000-000000000001', `demo.${action === 'extend' ? 'extended' : 'dropped'}`, slug, reason])
   })
@@ -74,5 +82,32 @@ describe.each(actions)('demo %s original platform grant', action => {
     expect(state.extended).toBe(!dryRun && action === 'extend' ? 1 : 0)
     expect(state.dropped).toBe(!dryRun && action === 'drop')
     expect(state.audits.map(row => row[1])).toEqual(dryRun ? [] : ['cli:alice'])
+  })
+})
+
+
+describe('demo console account authority remains separate from platform grants', () => {
+  it('pins the active console account grant and audits the numeric console label', async () => {
+    const { pool, state } = database([], { active: true, roles: ['operations'] })
+    expect(await dropDemo(pool, { operator: 'account:7', accountId: 7, reason }, { slug, clearCooldown: false })).toMatchObject({ outcome: 'dropped' })
+    expect(state.lockedAccount).toBe(true)
+    expect(state.platformLookups).toBe(0)
+    expect(state.audits).toHaveLength(1)
+    expect(state.audits[0]!.slice(1, 5)).toEqual(['account:7', 'demo.dropped', slug, reason])
+  })
+
+  it.each([
+    ['disabled account', { active: false, roles: ['operations'] }],
+    ['removed operations role', { active: true, roles: ['support'] }],
+  ])('refuses %s even when a platform grant has the same numeric metadata', async (_fault, account) => {
+    const { pool, state } = database([actor], account)
+    await expect(dropDemo(pool, { operator: 'account:7', accountId: 7, reason }, { slug, clearCooldown: false })).rejects.toMatchObject({ code: 'forbidden', status: 403 })
+    expect(state).toMatchObject({ extended: 0, dropped: false, audits: [] })
+  })
+
+  it('refuses a stale platform grant even when a console operations role has the same numeric metadata', async () => {
+    const { pool, state } = database([], { active: true, roles: ['operations'] })
+    await expect(platformAction(pool, 'drop')).rejects.toMatchObject({ code: 'forbidden', status: 403 })
+    expect(state).toMatchObject({ extended: 0, dropped: false, audits: [] })
   })
 })

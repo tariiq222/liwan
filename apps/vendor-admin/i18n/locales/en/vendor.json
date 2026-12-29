@@ -1467,7 +1467,8 @@
         "inbox_flows": "Conversation flows",
         "inbox_messages_out": "Outgoing messages",
         "inbox_reports": "Message reports",
-        "inbox_templates": "Message templates",
+        "inbox_team": "Team and distribution",
+        "inbox_tiktok": "TikTok channel",
         "inbox_whatsapp": "WhatsApp channel",
         "inventory_enabled": "Inventory",
         "subscriptions_enabled": "Subscriptions",
@@ -2649,6 +2650,36 @@
           "cancelled": "Cancelled"
         }
       }
+    },
+    "demos": {
+      "title": "Demo platform",
+      "hint": "Temporary isolated workspaces. Staff operations only; no visitor details or entry links are shown.",
+      "warning": "End an abusive demo",
+      "warningDetail": "This requests irreversible closure. Entry links are cancelled now; the existing worker then closes the host and removes its database and files. Cleanup may wait for an in-progress operation. The visitor cooldown stays in place.",
+      "capacity": "Occupied slots: {used} / {limit}",
+      "empty": "No demos on this page",
+      "expires": "Expires",
+      "stop": "End demo",
+      "stopNamed": "End demo {slug}",
+      "confirmTitle": "End {slug}",
+      "reason": "Reason for ending the demo",
+      "confirmSlug": "Type {slug} to confirm",
+      "actionFailed": "The request could not be confirmed. Keep the reason and try again; refresh to check the server state.",
+      "stopRequested": "Closure requested. Cleanup is pending; refresh to follow its state.",
+      "alreadyEnded": "This demo has already ended. Refresh to follow cleanup.",
+      "states": {
+        "provisioning": "Preparing",
+        "active": "Active",
+        "dropping": "Ending",
+        "dropped": "Ended",
+        "failed": "Failed"
+      },
+      "cleanup": {
+        "pending": "Cleanup is pending",
+        "retrying": "Cleanup was interrupted or failed; the worker will retry. Check operational alerts if this persists.",
+        "complete": "Database and file cleanup completed"
+      },
+      "refresh": "Refresh status"
     }
   }
 }

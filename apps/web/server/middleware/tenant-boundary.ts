@@ -1,3 +1,4 @@
+import { assertDemoRequestAllowed } from '../utils/demoRequestPolicy'
 import { releaseProbeRequest } from '../utils/releaseReadiness'
 import { tenantRequest } from '../utils/tenantRequest'
 import { installReleaseContext } from '../utils/releaseRequest'
@@ -24,5 +25,6 @@ export default defineEventHandler((event) => {
   const tenant = event.context.tenant = tenantRequest(event)
   // The host's shape is not enough: a dedicated deployment, or a tenant under such a name, is no demo workspace.
   if (demoOnly && !(tenant && isDemoTarget(tenant))) throw createError({ statusCode: 404 })
+  assertDemoRequestAllowed(event, tenant)
   installReleaseContext(event)
 })

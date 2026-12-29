@@ -16,6 +16,7 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_api.serializers.attachment import MAX_ENCODED_CHARS
 from odoo.addons.liwan_inbox.models.access_service import REPLY
+from odoo.addons.liwan_inbox.models.constants import TEAM_FEATURE
 
 PROVIDER_ID = re.compile(r'^\d{5,32}$')
 CONVERSATION_STATES = ('open', 'pending', 'resolved', 'closed')
@@ -95,6 +96,15 @@ def find_agent(user_id, field, company=None):
     if not user.active or not service._liwan_has_capability(user, REPLY, company=company or request.env.company):
         reject(f'{field} must be an active agent who can reply', field)
     return user.id
+
+
+def require_team_for_department(department_id, current_id):
+    """403 `feature_not_included` when a request links a department other than the stored one while the team module is off.
+
+    Clearing the link, or sending the stored one back, never needs the module.
+    """
+    if department_id and department_id != current_id:
+        request.env['liwan.entitlement.service'].require(TEAM_FEATURE)
 
 
 def not_found():

@@ -6,9 +6,10 @@ INBOX_FEATURE = 'inbox.enabled'
 CHANNELS_LIMIT = 'inbox.channels'
 MESSAGES_OUT_LIMIT = 'inbox.messages_out'
 WHATSAPP_FEATURE = 'inbox.whatsapp'
-# The feature that gates one channel kind, checked on the channel create and on its routes: WhatsApp has its own
-# sub-feature, TikTok follows the application.
-CHANNEL_FEATURES = {'whatsapp': WHATSAPP_FEATURE, 'tiktok': INBOX_FEATURE}
+TIKTOK_FEATURE = 'inbox.tiktok'
+TEAM_FEATURE = 'inbox.team'
+# The module that gates one channel kind, checked on the channel create and on its routes.
+CHANNEL_FEATURES = {'whatsapp': WHATSAPP_FEATURE, 'tiktok': TIKTOK_FEATURE}
 # The channel kinds whose contact address is the number the provider authenticated: a WhatsApp id is the sender's phone,
 # while a TikTok id is an opaque account id.
 AUTHENTICATED_KINDS = ('whatsapp',)
@@ -24,7 +25,6 @@ TIKTOK_ECHO_SETTLE = timedelta(seconds=30)
 # The scopes a TikTok connection must have granted for a channel to work.
 TIKTOK_REQUIRED_SCOPES = ('message.list.read', 'message.list.send', 'user.info.basic')
 AUTOMATION_FEATURE = 'inbox.automation'
-TEMPLATES_FEATURE = 'inbox.templates'
 FLOWS_FEATURE = 'inbox.flows'
 DEFAULT_TIMEZONE = 'Asia/Riyadh'
 

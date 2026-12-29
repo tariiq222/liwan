@@ -13,10 +13,12 @@ const route = useRoute()
 const router = useRouter()
 const sourcePaths = useRecordListPaths(() => props.personal ? ['/account/requests', '/account'] : ['/operations', '/operations/pending', '/operations/monitoring'])
 const { t } = useI18n()
+const { me } = useMe()
 const hydrated = useHydrated()
 const id = computed(() => operationId(route.params.id))
 const query = useOperationRequest(id, !!props.personal)
 const record = query.data
+const mayUpload = computed(() => record.value?.allowed_actions.edit && !me.value?.platform?.is_demo)
 const mutation = useOperationRequestMutation()
 const gate = createOperationSubmitGuard()
 const pending = gate.pending
@@ -59,11 +61,11 @@ async function confirmDecision() {
 }
 async function upload(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]
-  if (!file || disabled.value || !record.value?.allowed_actions.edit) return
+  if (!file || disabled.value || !mayUpload.value) return
   await gate.run(async () => { try { const body = await operationAttachmentBody(file); await mutation.mutateAsync({ action: 'attach', id: record.value!.id, body }); error.value = null } catch (e) { error.value = e } finally { fileField.value?.reset() } })
 }
 async function removeAttachment() {
-  if (disabled.value || !record.value?.allowed_actions.edit || removal.value === null) return
+  if (disabled.value || !mayUpload.value || removal.value === null) return
   const attachmentId = removal.value
   await gate.run(async () => { try { await mutation.mutateAsync({ action: 'removeAttachment', id: record.value!.id, attachmentId }); removal.value = null; error.value = null } catch (e) { error.value = e } })
 }
@@ -103,12 +105,12 @@ const eventKinds = ['submitted', 'approved', 'rejected', 'returned', 'withdrawn'
         <ol v-else class="space-y-3"><OperationStepRow v-for="step in record.steps" :key="step.sequence" :number="step.sequence" :name="step.name" :reviewers="step.reviewers" :status="step.status" :resolver-label="step.resolver_label" /></ol>
       </SharedRecordSection>
       <SharedRecordSection variant="panel" :title="t('operations.attachments')">
-        <template v-if="record.allowed_actions.edit" #actions>
+        <template v-if="mayUpload" #actions>
           <SharedFileField ref="fileField" :label="t('operations.addAttachment')" :aria-label="t('operations.addAttachment')" :show-file-name="false" :disabled="disabled || selected !== null || removal !== null" @change="upload" />
         </template>
         <div class="space-y-3">
           <p v-if="!record.attachments.length" class="text-sm text-muted">{{ t('operations.noAttachments') }}</p>
-          <ul v-else class="divide-y divide-default"><li v-for="attachment in record.attachments" :key="attachment.id" class="flex min-w-0 items-center justify-between gap-2 py-2"><UButton :to="attachment.url" target="_blank" rel="noopener" color="neutral" variant="link" class="min-w-0 text-start" :disabled="disabled" :label="attachment.name" icon="i-lucide-paperclip" /><UButton v-if="record.allowed_actions.edit" color="error" variant="ghost" square class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11" icon="i-lucide-trash-2" :aria-label="t('operations.removeAttachment')" :disabled="disabled" @click="cancel(); removal = attachment.id" /></li></ul>
+          <ul v-else class="divide-y divide-default"><li v-for="attachment in record.attachments" :key="attachment.id" class="flex min-w-0 items-center justify-between gap-2 py-2"><UButton :to="attachment.url" target="_blank" rel="noopener" color="neutral" variant="link" class="min-w-0 text-start" :disabled="disabled" :label="attachment.name" icon="i-lucide-paperclip" /><UButton v-if="mayUpload" color="error" variant="ghost" square class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11" icon="i-lucide-trash-2" :aria-label="t('operations.removeAttachment')" :disabled="disabled" @click="cancel(); removal = attachment.id" /></li></ul>
           <SharedInlineConfirm v-if="removal !== null" :title="t('operations.removeAttachment')" :confirm-label="t('operations.remove')" :pending="pending" :disabled="disabled" @confirm="removeAttachment" @cancel="removal = null" />
         </div>
       </SharedRecordSection>

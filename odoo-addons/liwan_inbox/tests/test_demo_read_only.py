@@ -277,7 +277,7 @@ class TestDemoReadOnly(LiwanCatalogCase):
         self.make_demo()
         before = (channel.state, channel.last_event_at, len(channel.conversation_ids))
         response, events = self.deliver(channel)
-        self.assertError(response, 403, 'forbidden')
+        self.assertError(response, 403, 'feature_not_included')
         self.assertFalse(events)
         channel.invalidate_recordset()
         self.assertEqual((channel.state, channel.last_event_at, len(channel.conversation_ids)), before)

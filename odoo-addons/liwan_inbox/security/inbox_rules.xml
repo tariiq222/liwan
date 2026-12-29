@@ -289,17 +289,32 @@
         <field name="groups" eval="[Command.link(ref('group_cap_inbox_conversations_assign')), Command.link(ref('group_cap_inbox_settings_manage'))]"/>
         <field name="perm_read" eval="False"/>
     </record>
-    <!-- Ranges: a settings manager writes agent shifts only; the automation manager keeps the company and department hours. -->
+    <!-- Ranges and holidays: a settings manager writes the company hours and agent shifts; department hours stay with the
+         automation manager, who writes every row. Reads are not narrowed. -->
     <record id="liwan_inbox_hours_range_shift_rule" model="ir.rule">
-        <field name="name">liwan.inbox.hours.range: settings managers write agent shifts</field>
+        <field name="name">liwan.inbox.hours.range: settings managers write company hours and agent shifts</field>
         <field name="model_id" ref="model_liwan_inbox_hours_range"/>
-        <field name="domain_force">[('agent_id', '!=', False)]</field>
+        <field name="domain_force">['|', ('agent_id', '!=', False), ('settings_id', '!=', False)]</field>
         <field name="groups" eval="[Command.link(ref('group_cap_inbox_settings_manage'))]"/>
         <field name="perm_read" eval="False"/>
     </record>
     <record id="liwan_inbox_hours_range_automation_rule" model="ir.rule">
         <field name="name">liwan.inbox.hours.range: automation managers write every range</field>
         <field name="model_id" ref="model_liwan_inbox_hours_range"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+        <field name="groups" eval="[Command.link(ref('group_cap_inbox_automation_manage'))]"/>
+        <field name="perm_read" eval="False"/>
+    </record>
+    <record id="liwan_inbox_hours_holiday_settings_rule" model="ir.rule">
+        <field name="name">liwan.inbox.hours.holiday: settings managers write company holidays</field>
+        <field name="model_id" ref="model_liwan_inbox_hours_holiday"/>
+        <field name="domain_force">[('settings_id', '!=', False)]</field>
+        <field name="groups" eval="[Command.link(ref('group_cap_inbox_settings_manage'))]"/>
+        <field name="perm_read" eval="False"/>
+    </record>
+    <record id="liwan_inbox_hours_holiday_automation_rule" model="ir.rule">
+        <field name="name">liwan.inbox.hours.holiday: automation managers write every holiday</field>
+        <field name="model_id" ref="model_liwan_inbox_hours_holiday"/>
         <field name="domain_force">[(1, '=', 1)]</field>
         <field name="groups" eval="[Command.link(ref('group_cap_inbox_automation_manage'))]"/>
         <field name="perm_read" eval="False"/>

@@ -129,7 +129,7 @@ class TestDemoSeedReadOnlyApplications(unittest.TestCase):
             key for key, definition in registry.items()
             if definition['type'] == 'boolean' and key.split('.')[0] in ('inbox', 'telephony', 'payments', 'integrations')
         }
-        self.assertEqual(len(seed_demo.DEMO_READ_ONLY_KEYS), 15)
+        self.assertEqual(len(seed_demo.DEMO_READ_ONLY_KEYS), 16)
         self.assertEqual(set(seed_demo.DEMO_READ_ONLY_KEYS), outward)
         features = seed_demo.resolve_demo_features(registry)
         retained = seed_demo.build_profile_policy_vals(features)['retained_read_features']
@@ -143,8 +143,8 @@ class TestDemoSeedReadOnlyApplications(unittest.TestCase):
         self.assertEqual(features['inbox.channels'], seed_demo.EXPECTED_MINIMUM_COUNTS['inbox_channels'])
         self.assertEqual((features['inbox.messages_out'], features['inbox.campaign_recipients']), (0, 0))
 
-    def test_the_admin_holds_the_roles_the_closed_features_do_not_open(self):
-        self.assertLessEqual({'inbox_manager', 'telephony_manager'}, set(seed_demo.ADMIN_EXTRA_ROLES))
+    def test_source_roles_cover_the_closed_applications(self):
+        self.assertLessEqual({'inbox_manager', 'telephony_manager'}, set(seed_demo.VISITOR_SOURCE_ROLES))
 
     def test_the_sample_rows_are_those_of_the_design(self):
         customers = {spec['key'] for spec in seed_demo.DEMO_CUSTOMERS}
@@ -164,9 +164,9 @@ class TestDemoSeedReadOnlyApplications(unittest.TestCase):
 class TestDemoSeedDataQuality(unittest.TestCase):
     def test_users_roster_ibans_mobiles_and_uniqueness(self):
         self.assertEqual(len(seed_demo.DEMO_USERS), 8)
-        admins = [user for user in seed_demo.DEMO_USERS if user['is_admin']]
-        self.assertEqual(len(admins), 1)
-        self.assertEqual(admins[0]['key'], 'admin')
+        visitors = [user for user in seed_demo.DEMO_USERS if user['is_visitor']]
+        self.assertEqual(len(visitors), 1)
+        self.assertEqual(visitors[0]['key'], 'admin')
 
         logins = [user['login'] for user in seed_demo.DEMO_USERS]
         mobiles = [user['mobile'] for user in seed_demo.DEMO_USERS]
@@ -217,6 +217,7 @@ class TestDemoSeedHelpers(unittest.TestCase):
     def test_build_profile_policy_vals_marks_the_workspace_a_demo_without_expiry(self):
         vals = seed_demo.build_profile_policy_vals({'ai.enabled': True}, current_revision=3)
         self.assertIs(vals['is_demo'], True)
+        self.assertIs(vals['support_access_enabled'], False)
         self.assertIs(vals['demo_expires_at'], False)
         self.assertNotIn('commercial_mode', vals)
         self.assertNotIn('entitlement_source', vals)

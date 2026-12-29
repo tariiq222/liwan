@@ -32,6 +32,7 @@ import {
 } from '@liwan/contracts'
 import { fileToBase64 } from '../../utils/attachmentFile'
 import { inboxKeys } from './useInbox'
+import { useInboxTeamEnabled } from './inboxFeatures'
 
 // Same 'inbox' root as the staff keys, so the bus invalidation of ['inbox'] refreshes the settings too.
 export const inboxSettingsKeys = {
@@ -85,11 +86,13 @@ export function useApplyInboxPreset() {
   })
 }
 
+/** The departments belong to the team module: while it is off the server refuses the list, so it is not asked for. */
 export function useInboxDepartments(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
+  const teamOn = useInboxTeamEnabled()
   return useQuery({
     queryKey: inboxSettingsKeys.departments,
-    enabled: computed(() => toValue(enabled)),
+    enabled: computed(() => teamOn.value && toValue(enabled)),
     retry: false,
     queryFn: () => $api('/api/v1/inbox/departments', { schema: InboxDepartmentListSchema }),
   })

@@ -199,9 +199,10 @@ class TestWorkingHoursAccess(AutomationCase):
         self.assertError(self.get('/api/v1/inbox/conversations'), 403, 'forbidden')
         self.assertError(self.get(f'{BASE}/channels'), 403, 'forbidden')
 
-    def test_the_feature_closes_the_routes(self):
+    def test_the_routes_close_with_automation_campaigns_and_team_all_off(self):
         self.login(self.manager)
-        set_probe_feature(self, key='inbox.automation', enabled=False)
+        for key in ('inbox.automation', 'inbox.campaigns', 'inbox.team'):
+            set_probe_feature(self, key=key, enabled=False)
         for method, path, body in self.routes():
             self.assertError(self.api(method, path, body), 403, 'feature_not_included')
 

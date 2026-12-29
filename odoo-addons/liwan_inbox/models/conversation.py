@@ -173,7 +173,7 @@ class LiwanInboxConversation(models.Model):
         if not self._liwan_latest_inbound() or not window_open or throttled:
             return
         channel = self.channel_id
-        if self.state == 'closed' or channel.state == 'disabled' or (
+        if self.state == 'closed' or channel.state == 'disabled' or channel.kind not in channel._liwan_open_kinds() or (
             channel.kind == 'whatsapp' and not channel._liwan_route().send
         ):
             return

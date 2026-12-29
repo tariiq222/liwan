@@ -97,6 +97,7 @@ describe('InboxOrderActions', () => {
     const toasts: Array<{ title: string; color: string }> = []
     const state = run('InboxOrderActions.vue', {
       useToast: () => ({ add: (toast: { title: string; color: string }) => toasts.push(toast) }),
+      useInboxWhatsAppWritable: () => Vue.ref(true),
       useAccess: () => ({ can: () => can }), useMe: () => ({ me: Vue.ref({ id: 1 }) }),
       hasFeature: (_me: unknown, feature: string, write: boolean) => feature === 'payments.enabled' && write && payments,
       useInboxOrder: () => ({ data: Vue.ref(undefined), isPending: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),

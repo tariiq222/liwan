@@ -93,7 +93,7 @@ interface CardFixture {
 }
 
 function overviewOptions({
-  me = { id: 7, name: 'ريم العنزي', company: { id: 1, name: 'شركة الأفق' } } as { id: number; name: string; company: { id: number; name: string } } | null,
+  me = { id: 7, name: 'ريم العنزي', company: { id: 1, name: 'شركة الأفق' } } as { id: number; name: string; platform?: { is_demo: boolean }; company: { id: number; name: string } } | null,
   cards = [] as CardFixture[],
 } = {}) {
   const mapped = cards.map(card => ({
@@ -138,6 +138,12 @@ function renderOverview(params?: Parameters<typeof overviewOptions>[0]) {
 }
 
 describe('account overview page', () => {
+  it('keeps the demo employee profile available without offering identity settings', async () => {
+    const html = await renderOverview({ me: { id: 7, name: 'زائر التجربة', company: { id: 1, name: 'شركة تجريبية' }, platform: { is_demo: true } }, cards: [{ id: 'hr-profile', section: 'profile', to: '/account/profile', data: { value: 'زائر التجربة' } }] })
+    expect(html).toContain('href="/account/profile"')
+    expect(html).not.toContain('href="/account/settings"')
+  })
+
   it('places both employment profile and account settings buttons inside SharedIdentityCard #actions with no standalone footer settings button', async () => {
     const html = await renderOverview({
       cards: [

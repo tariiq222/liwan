@@ -283,6 +283,7 @@ const secondaryActions = computed<RowAction[]>(() => {
         :can-write="canWrite"
         :can-request="canRequest"
         :can-upload="canUpload"
+        :attachments-readonly="me?.platform?.is_demo === true"
       />
     </template>
   </SharedRecordPage>

@@ -12,7 +12,7 @@ import { preserveFailedDraft } from '../../../utils/chatState'
 const filename = new URL('../MessageComposer.vue', import.meta.url).pathname
 
 // The component script is compiled and run against stubbed composables, as the other component tests do.
-function mountComposer() {
+function mountComposer(demo = false) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'message-composer' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const send = vi.fn(async (_body: Record<string, unknown>) => ({}))
@@ -24,7 +24,7 @@ function mountComposer() {
   const chatDrafts = createChatDrafts(() => ({ getItem: k => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: k => void store.delete(k) }))
   const bindings = {
     _defineComponent: Vue.defineComponent, _useModel: () => draft, _mergeModels: (a: object, b: object) => ({ ...a, ...b }), _unref: Vue.unref, ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, onUnmounted: Vue.onUnmounted,
-    ApiError, chatDrafts, useMe: () => ({ me: Vue.ref({ id: 1 }) }), ATTACHMENT_ACCEPT, attachmentProblem, fileToBase64, composerKeyAction, mentionIdsInText, moveHighlight, shouldNotifyTyping, preserveFailedDraft,
+    ApiError, chatDrafts, useMe: () => ({ me: Vue.ref({ id: 1, platform: { is_demo: demo } }) }), ATTACHMENT_ACCEPT, attachmentProblem, fileToBase64, composerKeyAction, mentionIdsInText, moveHighlight, shouldNotifyTyping, preserveFailedDraft,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useToast: () => toast,
     useSendChatMessage: () => ({ mutateAsync: send }), useChatTyping: () => ({ mutate: typing }), useChatMembers: () => ({ data: Vue.ref(members) }),
   }
@@ -40,6 +40,16 @@ const fileInput = (file: File) => ({ target: { files: [file], value: 'x' } }) as
 const keydown = (key: string) => ({ key, shiftKey: false, preventDefault: vi.fn() }) as unknown as KeyboardEvent
 
 describe('MessageComposer', () => {
+  it('keeps demo text chat usable while refusing picked attachments before reading a file', async () => {
+    const { state, draft, send } = mountComposer(true)
+    state.onFile(fileInput(new File(['x'], 'sample.pdf', { type: 'application/pdf' })))
+    expect(state.file.value).toBeNull()
+    expect(state.fileError.value).toBe('errors.codes.demo_upload_disabled')
+    draft.value = 'رسالة نموذجية'
+    await state.submit()
+    expect(send.mock.calls[0]?.[0]).toMatchObject({ body: 'رسالة نموذجية', attachment: undefined })
+  })
+
   it('rejects a file of a wrong type or size before reading it, with a localized error', () => {
     const { state } = mountComposer()
     state.onFile(fileInput(new File(['x'], 'run.exe', { type: 'application/octet-stream' })))

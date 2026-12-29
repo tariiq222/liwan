@@ -2,6 +2,8 @@
 from odoo.tests import tagged
 
 from .catalog_common import CATALOG_ID, FakeMeta, LiwanCatalogCase, meta_response
+from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_inbox.models.constants import WHATSAPP_FEATURE
 from odoo.addons.liwan_payments.tests.common import TAX_INCLUDED
 
 CREATE = {
@@ -119,6 +121,21 @@ class TestCatalogApi(LiwanCatalogCase):
             response = self.api('PATCH', f'/api/v1/inbox/channels/{self.channel.id}/commerce', {'cart_enabled': False})
         self.assertError(response, 422, 'invalid')
         self.assertTrue(self.reload(self.channel).commerce_cart_enabled)
+
+    def test_channel_commerce_shows_the_stored_mirror_while_whatsapp_is_off(self):
+        catalog = self.make_catalog()
+        self.channel.commerce_cart_enabled = True
+        path = f'/api/v1/inbox/channels/{self.channel.id}/commerce'
+        set_probe_feature(self, key=WHATSAPP_FEATURE, enabled=False, retained=True)
+        self.login_user(self.manager)
+        meta = FakeMeta()
+        with meta.patch():
+            response = self.get(path)
+            refused = self.api('PATCH', path, {'cart_enabled': False})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['catalog']['id'], catalog.id)
+        self.assertError(refused, 403, 'feature_not_included')
+        self.assertEqual((meta.calls, self.reload(self.channel).commerce_cart_enabled), ([], True))
 
     def test_catalog_manager_can_read_commerce_without_reply_and_support_cannot(self):
         catalog = self.make_catalog()

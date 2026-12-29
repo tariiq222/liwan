@@ -16,7 +16,7 @@ const messages: Record<string, string> = {
 type Item = { label?: string; to?: string; icon?: string }
 
 /** Mounts the menu with a stand-in dropdown that keeps the items it was given, and returns them. */
-function menuItems(configured: boolean): Item[] {
+function menuItems(configured: boolean, demo = false): Item[] {
   let received: Item[][] = []
   const UDropdownMenu = Vue.defineComponent({
     inheritAttrs: false,
@@ -38,7 +38,7 @@ function menuItems(configured: boolean): Item[] {
     '@/composables/useHelpdeskRequest': { useHelpdeskRequest: () => ({ configured: Vue.ref(configured) }) },
   }
   const globals = {
-    useMe: () => ({ me: Vue.ref({ name: 'سارة', roles: [], company: { id: 1 }, id: 2 }) }),
+    useMe: () => ({ me: Vue.ref({ name: 'سارة', capabilities: ['settings.branding.manage', 'access.roles.manage'], platform: { is_demo: demo }, roles: [], company: { id: 1 }, id: 2 }) }),
     useApi: () => ({ $api: unused }),
     useBus: () => ({ connected: Vue.ref(true) }),
     useToast: () => ({ add: unused }),
@@ -51,6 +51,13 @@ function menuItems(configured: boolean): Item[] {
 }
 
 describe('AppUserMenu feedback row', () => {
+  it('leaves identity administration out of the demo menu and keeps account and logout', () => {
+    const items = menuItems(false, true)
+    expect(items.some(item => item.to === '/account/settings')).toBe(false)
+    expect(items.some(item => item.to === '/account')).toBe(true)
+    expect(items.some(item => item.label === 'تسجيل الخروج')).toBe(true)
+  })
+
   it('offers the feedback page right after security while the product has a desk', () => {
     const items = menuItems(true)
     const labels = items.map(item => item.label)

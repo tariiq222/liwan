@@ -155,18 +155,21 @@ class TestSupportAccess(LiwanApiCase):
                     self._sign_in(user)
                     self.assertIs(self.api('GET', '/api/v1/me').json()['can_change_approval_settings'], expected)
 
+    def _classify_workspace(self, mode, source, demo=False):
+        # Fixture-only classification: the ORM refuses to change it, as it must in production.
+        self.env.cr.execute(
+            'UPDATE liwan_tenant_profile SET commercial_mode=%s, entitlement_source=%s, is_demo=%s, valid_until=NULL, '
+            'commercial_valid_until=NULL WHERE id=%s', [mode, source, demo, self.tenant_profile.id],
+        )
+        self.tenant_profile.invalidate_recordset()
+
     def test_the_switch_works_the_same_in_every_mode(self):
-        """SaaS, on the customer's own servers, and in a demo workspace, whose only administrator may change it too."""
+        """Both ordinary hosting modes retain the same administrator and vendor-support authority."""
         for mode, source, demo in (
-            ('saas', 'control_plane', False), ('non_saas', 'local_policy', False), ('saas', 'control_plane', True),
+            ('saas', 'control_plane', False), ('non_saas', 'local_policy', False),
         ):
             with self.subTest(mode=mode, demo=demo):
-                # Fixture-only classification: the ORM refuses to change it, as it must in production.
-                self.env.cr.execute(
-                    'UPDATE liwan_tenant_profile SET commercial_mode=%s, entitlement_source=%s, is_demo=%s, valid_until=NULL, '
-                    'commercial_valid_until=NULL WHERE id=%s', [mode, source, demo, self.tenant_profile.id],
-                )
-                self.tenant_profile.invalidate_recordset()
+                self._classify_workspace(mode, source, demo)
                 self._sign_in(self.admin)
                 for value in (True, False):
                     response = self._switch(value)
@@ -174,6 +177,28 @@ class TestSupportAccess(LiwanApiCase):
                 self._sign_in(self.support)
                 self.assertIs(self._state()['approval_settings'], False)
                 self.assertEqual(self._switch(True).status_code, 403)
+
+    def test_demo_refuses_support_authorization_changes_without_mutating_authority(self):
+        self._classify_workspace('saas', 'control_plane')
+        self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True}).write({
+            'is_demo': True, 'support_access_enabled': False,
+        })
+        before = (self._stored(), self.tenant_profile.support_access_enabled, self.tenant_profile.policy_revision)
+        assignments = self.env['liwan.access.assignment'].search([('user_id', 'in', (self.admin | self.support).ids)]).ids
+        self._sign_in(self.admin)
+        audits = self.env['liwan.access.audit'].search_count([])
+        self.assertEqual(self.api('GET', PATH).status_code, 403)
+        for enabled in (True, False):
+            response = self.api('PATCH', PATH, {
+                'support_access_enabled': True, 'approval_settings': enabled, 'expected_version': 'unused',
+            })
+            self.assertEqual((response.status_code, response.json()['code']), (403, 'demo_operation_disabled'))
+        for actor in (self.admin, self.support):
+            with self.assertRaises(LiwanAccessRule), self.cr.savepoint():
+                self.env['liwan.access.service'].with_user(actor).sudo()._liwan_set_support_access('unused', True, True)
+        self.assertEqual((self._stored(), self.tenant_profile.support_access_enabled, self.tenant_profile.policy_revision), before)
+        self.assertEqual(self.env['liwan.access.assignment'].search([('user_id', 'in', (self.admin | self.support).ids)]).ids, assignments)
+        self.assertEqual(self.env['liwan.access.audit'].search_count([]), audits)
 
     def test_general_access_switch_is_tenant_wide_and_separate_from_approval_settings(self):
         self._sign_in(self.admin)

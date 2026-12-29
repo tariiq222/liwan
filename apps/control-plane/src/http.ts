@@ -48,6 +48,7 @@ import { isIP } from 'node:net'
 import { clientAddressBucket } from './client-address-bucket.js'
 import { isPublicSiteEndpoint, PUBLIC_CONTACT_BODY_LIMIT, publicSiteHandler } from './public-site/http.js'
 import { DEMO_BODY_LIMIT, demoHandler, isDemoEndpoint } from './demo/http.js'
+import { vendorDemosHttp } from './demo/vendor-http.js'
 import { createCrmClient } from './demo/crm-client.js'
 import { DEMO_MAIL_TIMEOUT_MS } from './demo/mail.js'
 import { demoSmsFromEnv } from './demo/sms.js'
@@ -496,6 +497,8 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
       const platformResponse=await platformHttp(pool,config.platform,{method,pathname,path,raw,headers:req.headers,remoteAddress:req.socket.remoteAddress})
       if(platformResponse)return respond(res,platformResponse.status,platformResponse.data)
       const auth = await authorize(pool, req, upload?.content ?? raw, config)
+      const demosResponse = await vendorDemosHttp(pool, { method, pathname, search: url.search, raw, auth, requireCapability })
+      if (demosResponse) return respond(res, demosResponse.status, demosResponse.data)
       const accountsResponse = await accountsHttp(pool, { method, pathname, raw, auth, requireCapability, fail: (status, code) => new ApiError(status, code, code) })
       if (accountsResponse) {
         if (accountsResponse.data !== undefined) return respond(res, accountsResponse.status, accountsResponse.data)

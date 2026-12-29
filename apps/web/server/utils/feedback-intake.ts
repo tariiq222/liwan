@@ -110,7 +110,7 @@ export async function feedbackSession(event: H3Event, config: FeedbackConfig, ta
 
 /** Feedback is a SaaS feature: a customer-hosted (`non_saas`) install has no vendor to send it to (R8). */
 export function feedbackAvailableTo(me: Me): boolean {
-  return me.commercial?.mode !== 'non_saas'
+  return me.platform?.is_demo !== true && me.commercial?.mode !== 'non_saas'
 }
 
 export function parseFeedbackInput(raw: unknown): FeedbackInput {

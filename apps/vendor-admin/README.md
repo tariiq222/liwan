@@ -13,6 +13,16 @@ the team that may use them. It is a separate Nuxt 4 application from the custome
   `/invoices`, `/audit`, `/team`, `/login` and `/enroll`. The API prefix `/api/vendor/v1/**` names the upstream
   control plane surface, not a page.
 
+### Demo operations
+
+The **منصة التجارب** section on `/operations` is available to owner and operations staff through `vendor.operations.run`.
+`GET /api/vendor/v1/demos?page=1` lists bounded operational data only; visitor details, CRM references and entry handles stay private.
+`POST /api/vendor/v1/demos/{slug}/drop` requires fresh step-up and the strict body `{confirm_slug, reason}` (the slug must match; reason 3–1000 characters).
+The BFF signs these session-authenticated calls to `/v1/demos*`; it never exposes the platform-signature demo routes.
+The server rechecks the staff grant in the transaction and audits its trusted `account:<id>` actor. Ending is idempotent and preserves cooldown.
+Entry handoffs are cancelled immediately; the existing worker subsequently unpublishes the host and deletes its database and files.
+The panel reports pending, retrying and completed cleanup without raw errors. Refresh follows the server state; an in-flight operation or a stopped worker can delay cleanup.
+
 ## How the BFF relates to the control plane
 
 The browser talks only to this app's own server routes (`server/api/**`, the backend for frontend). The BFF holds the

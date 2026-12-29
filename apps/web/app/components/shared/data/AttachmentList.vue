@@ -11,7 +11,7 @@ export interface SharedAttachmentLabels {
 }
 
 // The attachment list of a record: links, an inline delete confirmation and one upload field.
-// It runs no request: the app passes the rows and two async handlers (`uploadFile`, `deleteFile`)
+// Attachment requests belong to the app: the app passes the rows and two async handlers (`uploadFile`, `deleteFile`)
 // that report their own failure through `error`. The handlers are props, not events, so the
 // field is cleared and the delete confirmation closes only once the app has finished.
 const props = withDefaults(defineProps<{
@@ -29,6 +29,9 @@ const props = withDefaults(defineProps<{
 defineEmits<{ retry: [] }>()
 
 const hydrated = useHydrated()
+const { me } = useMe()
+const { t } = useI18n()
+const canChangeFiles = computed(() => props.canWrite && !me.value?.platform?.is_demo)
 const fileField = ref<{ reset: () => void } | null>(null)
 const pendingDeleteId = ref<number | null>(null)
 // Refs read back synchronously, so these are in-flight guards set before the first await.
@@ -37,7 +40,7 @@ const deleteBusy = ref(false)
 
 async function onFileChange(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]
-  if (!file || uploadBusy.value) return
+  if (!canChangeFiles.value || !file || uploadBusy.value) return
   uploadBusy.value = true
   try {
     await props.uploadFile(file)
@@ -49,7 +52,7 @@ async function onFileChange(event: Event) {
 }
 
 async function confirmDelete(id: number) {
-  if (pendingDeleteId.value !== id || deleteBusy.value || !props.canWrite) return
+  if (pendingDeleteId.value !== id || deleteBusy.value || !canChangeFiles.value) return
   deleteBusy.value = true
   try {
     await props.deleteFile(id)
@@ -69,7 +72,7 @@ async function confirmDelete(id: number) {
           <div class="flex items-center gap-2">
             <a :href="attachment.url" target="_blank" rel="noopener" class="min-w-0 flex-1 truncate text-brand-link underline">{{ attachment.name }}</a>
             <UButton
-              v-if="canWrite && pendingDeleteId !== attachment.id"
+              v-if="canChangeFiles && pendingDeleteId !== attachment.id"
               type="button"
               variant="ghost"
               size="sm"
@@ -94,7 +97,7 @@ async function confirmDelete(id: number) {
       </ul>
     </SharedPageState>
 
-    <div v-if="canWrite" class="grid gap-2">
+    <div v-if="canChangeFiles" class="grid gap-2">
       <label :for="uploadId" class="text-sm font-medium text-default">{{ labels.upload }}</label>
       <SharedFileField
         :id="uploadId"
@@ -106,6 +109,7 @@ async function confirmDelete(id: number) {
       />
       <p class="text-xs text-muted">{{ labels.help }}</p>
     </div>
+    <p v-if="canWrite && me?.platform?.is_demo" class="text-xs text-muted">{{ t('errors.codes.demo_upload_disabled') }}</p>
     <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
   </div>
 </template>

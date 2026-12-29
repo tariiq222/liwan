@@ -25,6 +25,7 @@ from odoo.addons.liwan_inbox.models.access_service import (
     READ,
     REPLY,
 )
+from odoo.addons.liwan_inbox.models.constants import TEAM_FEATURE
 from odoo.addons.liwan_inbox.serializers.agent import dump_agent
 
 AGENT = '/api/v1/inbox/agents/<int:user_id>'
@@ -78,7 +79,7 @@ class AgentsController(http.Controller):
 
     @http.route(AGENT, type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
-    @requires_feature('inbox.enabled', operation='write')
+    @requires_feature('inbox.enabled', TEAM_FEATURE, operation='write')
     @requires_capability(REPLY, ASSIGN, match='any')
     def patch_agent(self, user_id, **payload):
         """An agent switches their own status (reply right); anyone else's needs the assign right."""
@@ -91,7 +92,7 @@ class AgentsController(http.Controller):
 
     @http.route(f'{AGENT}/shifts', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
-    @requires_feature('inbox.enabled', operation='read')
+    @requires_feature('inbox.enabled', TEAM_FEATURE, operation='read')
     @requires_capability(MANAGE_SETTINGS)
     def get_shifts(self, user_id, **_):
         user = find_inbox_agent(user_id)
@@ -100,7 +101,7 @@ class AgentsController(http.Controller):
 
     @http.route(f'{AGENT}/shifts', type='json2', auth='user', methods=['PUT'], readonly=False)
     @api_handler
-    @requires_feature('inbox.enabled', operation='write')
+    @requires_feature('inbox.enabled', TEAM_FEATURE, operation='write')
     @requires_capability(MANAGE_SETTINGS)
     def put_shifts(self, user_id, **payload):
         user = find_inbox_agent(user_id)

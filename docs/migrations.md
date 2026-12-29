@@ -279,6 +279,51 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
   إن ظهر صف، يعالج المشغّل سياسته بالإصدار الحالي قبل نافذة الترقية؛ لا يفتح الترحيل أصلاً ولا يحتفظ بقراءة بدلاً عن المالك.
   الإيقاف يسمّي رقم `liwan_tenant_profile` والسياسة والمفتاح. الفحص لا يكتب شيئًا، والتنظيف قابل للتكرار.
 
+- `liwan_inbox` 19.0.1.35.0: القوالب من وحدة واتساب (`inbox.whatsapp`)، وتيك توك (`inbox.tiktok`) والفريق (`inbox.team`) وحدتان
+  مستقلتان. الترحيل لا يوقف الترقية، لكن بوابة الكتالوج في الـcontrol plane ترفض الإصدار لأنه يحذف `inbox.templates` من تطبيق
+  `inbox`: `assertCatalogCompatible` (القاعدة 2) عند حزمة منشورة متاحة تسمّي المفتاح (ومنها حزمة `inbox` المزروعة) أو اشتراك
+  `active` أو `past_due` أو `trialing` مفتوح له، و`assertReleaseCompatible` عند اشتراك مصدر فوترة لم ينتهِ وفيه سطر للتطبيق.
+  يخرج `catalog-sync` بـ`catalog_feature_removed` داخل نافذة الصيانة بعد ترقية عميل الكناري وحده (أو كل العملاء إن قلّوا عن اثنين)، فيتراجع الإصدار كله، ولا تجاوز
+  لذلك ([أمر الإصدار](../deploy/release/README.md)). ولا تغطي البوابتان مساحة مصدرها `manual`: استحقاقها المخزّن يبقى فيه
+  `inbox.templates: true`، وإعادة تسليم المراجعة نفسها لا تجتاز التحقق. يعالجها منح يدوي جديد بعد الإصدار، وهو يفتح أيضًا
+  `inbox.tiktok` و`inbox.team`.
+
+  أثر الترقية بحسب حال العميل قبلها:
+
+  - الرسائل مفعّلة ويستخدم تيك توك أو الفريق: تبقى الوحدة المستخدمة.
+  - الرسائل مفعّلة ولا يستخدم إحداهما: تُغلق حتى تصل سياسة جديدة أو يفعّلها المشغّل.
+  - واتساب مفعّل والقوالب مغلقة: يكسب إدارة القوالب. العكس: يفقد قراءة القوالب.
+  - سياسة توزيع تلقائي محفوظة والأتمتة مغلقة: يبدأ التوزيع، لأن الترحيل يفتح الفريق لمن يستخدمه.
+  - واتساب مغلق ومحتفظ بقراءته: يتوقف الاستقبال والإرسال.
+  - عميل في تجربة: تتبع كل من السياسة الحالية وسياسة ما بعد التجربة `inbox.enabled` الخاص بها.
+
+  شغّل الاستعلام على قاعدة الـcontrol plane. صفوف `bundle` و`subscription` تمنع الإصدار. صفوف `billing_source` كل اشتراك لم ينتهِ،
+  فراجع رموز سطوره على ملف الربط: سطر لتطبيق `inbox` يمنع الإصدار. صفوف `manual` تحتاج منحًا جديدًا بعده.
+
+  ```sql
+  SELECT 'bundle' AS kind, b.id::text AS id, NULL AS detail FROM bundle_revisions b
+   WHERE b.status = 'published' AND b.available
+     AND EXISTS (SELECT 1 FROM jsonb_array_elements(b.selections) item WHERE item -> 'feature_keys' ? 'inbox.templates')
+  UNION ALL
+  SELECT 'subscription', s.id::text, s.state FROM subscriptions s
+    JOIN subscription_revisions r ON r.id = s.applied_revision_id
+   WHERE s.state IN ('active', 'past_due', 'trialing')
+     AND (r.snapshot #> '{entitlement,features,inbox.templates}' = 'true'::jsonb
+          OR EXISTS (SELECT 1 FROM bundle_revisions b CROSS JOIN LATERAL jsonb_array_elements(b.selections) item
+                      WHERE r.snapshot -> 'bundle_revision_ids' ? b.id::text AND item -> 'feature_keys' ? 'inbox.templates'))
+  UNION ALL
+  SELECT 'billing_source', subscription_id::text,
+         (SELECT string_agg(line ->> 'product_code', ', ') FROM jsonb_array_elements(snapshot -> 'lines') line)
+    FROM billing_source_subscriptions WHERE status <> 'ended'
+  UNION ALL
+  SELECT 'manual', state.control_tenant_id::text, NULL FROM entitlement_state state
+    JOIN entitlement_releases release ON release.id = state.applied_release_id
+   WHERE state.source = 'manual' AND state.status <> 'ended'
+     AND release.entitlement #> '{features,inbox.templates}' = 'true'::jsonb;
+  ```
+
+  إن ظهر صف يمنع الإصدار فلا تبدأ نافذة الصيانة قبل معالجته؛ الإصدار لا يملك تجاوزًا.
+
 ## ما لا نفعله
 
 - لا downgrade migrations. التراجع = استرجاع DB + filestore (`python3 -B -m deploy.backup verify`).

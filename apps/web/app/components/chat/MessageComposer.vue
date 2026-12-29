@@ -13,6 +13,7 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
 const { me } = useMe()
+const demo = computed(() => me.value?.platform?.is_demo === true)
 // A parent that must outlive this form (the phone's info panel unmounts it) binds the draft; unbound it stays local.
 const draft = defineModel<string>('draft', { default: '' })
 const file = ref<File | null>(null)
@@ -109,6 +110,7 @@ function onFile(event: Event) {
   const input = event.target as HTMLInputElement
   const selected = input.files?.[0] ?? null
   input.value = ''
+  if (demo.value) { file.value = null; fileError.value = t('errors.codes.demo_upload_disabled'); return }
   if (!selected) return
   // The type and size rules run before the file is read; the server stays the authority.
   const problem = attachmentProblem(selected)
@@ -151,10 +153,10 @@ onUnmounted(() => {
       <UButton type="button" color="neutral" variant="ghost" size="xs" square icon="i-lucide-x" :aria-label="t('chat.removeAttachment', { name: file.name })" :disabled="sending" @click="removeFile" />
     </p>
     <div class="flex items-end gap-2">
-      <UTooltip :text="t('chat.attach')">
+      <UTooltip v-if="!demo" :text="t('chat.attach')">
         <UButton type="button" color="neutral" variant="ghost" square class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11" icon="i-lucide-paperclip" :aria-label="t('chat.attach')" :disabled="!hydrated || sending" @click="fileInput?.click()" />
       </UTooltip>
-      <input ref="fileInput" type="file" class="hidden" tabindex="-1" :accept="ATTACHMENT_ACCEPT" :disabled="!hydrated || sending" @change="onFile">
+      <input v-if="!demo" ref="fileInput" type="file" class="hidden" tabindex="-1" :accept="ATTACHMENT_ACCEPT" :disabled="!hydrated || sending" @change="onFile">
       <UTextarea
         v-model="draft"
         :rows="1"

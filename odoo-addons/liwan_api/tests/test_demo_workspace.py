@@ -108,3 +108,32 @@ class TestDemoWorkspaceApi(LiwanApiCase):
         refused = self.api('POST', '/api/v1/auth/verify', {'code': '123456'})
         self.assertEqual(refused.status_code, 403)
         self.assertEqual(refused.json()['code'], 'demo_expired')
+
+    def test_demo_refuses_privileged_routes_and_keeps_me_and_sample_directory(self):
+        self._make_demo(timedelta(hours=1))
+        self._sign_in()
+        for method, path, body in (
+            ('GET', '/api/v1/admin/users', None),
+            ('GET', '/api/v1/me/devices', None),
+            ('POST', '/api/v1/me/password', {'current': 'api_emp_pass_123', 'new': 'new_demo_password_123'}),
+            ('PATCH', '/api/v1/me/profile', {'lang': 'en_US'}),
+            ('POST', '/api/v1/public/account/password/forgot', {'email': 'demo@example.test'}),
+        ):
+            with self.subTest(method=method, path=path):
+                refused = self.api(method, path, body)
+                self.assertEqual(refused.status_code, 403)
+                self.assertEqual(refused.json()['code'], 'demo_operation_disabled')
+        self.assertEqual(self.api('GET', '/api/v1/me').status_code, 200)
+        self.assertEqual(self.api('PATCH', '/api/v1/me/appearance', {'mode': 'dark'}).status_code, 200)
+
+    def test_demo_rejects_large_business_requests_before_processing(self):
+        self._make_demo(timedelta(hours=1))
+        self._sign_in()
+        refused = self.api('PUT', '/api/v1/setup/progress', {'payload': 'x' * (256 * 1024)})
+        self.assertEqual(refused.status_code, 413)
+        self.assertEqual(refused.json()['code'], 'demo_request_too_large')
+
+    def test_regular_workspace_keeps_own_profile_and_device_reads(self):
+        self._sign_in()
+        self.assertEqual(self.api('GET', '/api/v1/me/devices').status_code, 200)
+        self.assertEqual(self.api('PATCH', '/api/v1/me/profile', {'lang': 'en_US'}).status_code, 200)

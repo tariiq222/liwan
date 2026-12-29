@@ -19,6 +19,7 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
     parse_provider_id,
     parse_text,
     reject,
+    require_team_for_department,
     unique_as_invalid,
 )
 from odoo.addons.liwan_inbox.models.access_service import (
@@ -36,9 +37,9 @@ from odoo.addons.liwan_inbox.models.constants import (
     CHANNEL_USES,
     FLOWS_FEATURE,
     INBOX_FEATURE,
-    TEMPLATES_FEATURE,
     TWILIO_PHONE,
     TWILIO_USE,
+    WHATSAPP_FEATURE,
 )
 from odoo.addons.liwan_inbox.models.integration_registry import CHANNEL_PROVIDERS
 from odoo.addons.liwan_inbox.serializers.settings import (
@@ -50,7 +51,7 @@ from odoo.addons.liwan_inbox.serializers.settings import (
 
 # The channels a page may pick from, by the capability and feature that give a user work on them (reading conversations included).
 WORK_SCOPES = (
-    (READ, INBOX_FEATURE), (MANAGE_TEMPLATES, TEMPLATES_FEATURE), (MANAGE_FLOWS, FLOWS_FEATURE), (MANAGE_AUTOMATION, AUTOMATION_FEATURE), (CATALOG_MANAGE, CATALOG_FEATURE),
+    (READ, INBOX_FEATURE), (MANAGE_TEMPLATES, WHATSAPP_FEATURE), (MANAGE_FLOWS, FLOWS_FEATURE), (MANAGE_AUTOMATION, AUTOMATION_FEATURE), (CATALOG_MANAGE, CATALOG_FEATURE),
 )
 META_FIELDS = {'meta_connection_id', 'meta_phone_number_id'}
 CREATE_FIELDS = {'name', 'kind', 'department_id', 'connection_id', 'phone_number_id'} | META_FIELDS
@@ -110,13 +111,18 @@ def parse_create(payload):
     return values
 
 
-def parse_department(payload, company):
-    """The department values of a payload: a department of `company`, the channel's own company."""
+def parse_department(payload, company, current_id=False):
+    """The department values of a payload: a department of `company`, the channel's own company.
+
+    `current_id` is the department the channel has; naming another one needs the team module.
+    """
     if 'department_id' not in payload:
         return {}
     if payload['department_id'] is None:
         return {'department_id': False}
-    return {'department_id': find_one('liwan.inbox.department', payload['department_id'], 'department_id', company).id}
+    department_id = find_one('liwan.inbox.department', payload['department_id'], 'department_id', company).id
+    require_team_for_department(department_id, current_id)
+    return {'department_id': department_id}
 
 
 def parse_patch(channel, payload):
@@ -125,7 +131,7 @@ def parse_patch(channel, payload):
     if META_FIELDS & payload.keys():
         channel._liwan_require_destination_writer(channel.owner_company_id)
     values = {
-        **parse_department(payload, channel.owner_company_id),
+        **parse_department(payload, channel.owner_company_id, channel.department_id.id),
         **parse_meta_management(payload, channel._liwan_is_twilio(), channel.owner_company_id),
     }
     if 'name' in payload:

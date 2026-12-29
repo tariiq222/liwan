@@ -6,6 +6,14 @@ import { isVendorSupportSession } from './customerCapabilities'
 import { normalizedPath } from './routePath'
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 
+/** Demo administration stays closed even while a cached profile still carries elevated capabilities. */
+export function demoPageRestricted(identity: AccessIdentity, path: string): boolean {
+  if (identity?.platform?.is_demo !== true) return false
+  const target = normalizedPath(path).toLowerCase()
+  return /^\/(?:settings|subscription)(?:\/|$)/.test(target)
+    || /^\/account\/(?:settings|mobile)(?:\/|$)/.test(target)
+}
+
 /** Server capabilities gate navigation; resource authorization remains on the API. */
 export type AccessIdentity = {
   /** UI deployment context captured by useMe in this request; never a server capability grant. */
@@ -142,8 +150,13 @@ function capabilityOpenOn(identity: AccessIdentity, capability: string, path: st
 export function canView(identity: AccessIdentity, capability: string): boolean {
   return hasCapability(identity, capability) && capabilityAllowed(identity, capability, false)
 }
+/** A route rule's `anyFeatures`: the tenant holds at least one of them at this level, or the rule lists none. */
+function anyFeatureOpen(identity: AccessIdentity, keys: readonly string[] | undefined, write: boolean): boolean {
+  return !keys || keys.some(key => hasFeature(identity, key, write))
+}
 /** `feature` is an entry's explicit sub-feature (manifest `feature`), required on top of the capability's own gates. */
 export function canReach(identity: AccessIdentity, capability: string, path?: string, feature?: string): boolean {
+  if (path && demoPageRestricted(identity, path)) return false
   if (path && isPersonalPath(path)) identity = personalIdentity(identity)
   if (capability === INTERNAL_LIWAN_ACCESS && path === '/') return hasCapability(identity, capability)
   if (capability === NOTIFICATION_ACCESS) {
@@ -153,6 +166,7 @@ export function canReach(identity: AccessIdentity, capability: string, path?: st
   const write = path ? pathIsWrite(path) : false
   const rule = path ? ownedRouteRule(path) : undefined
   if (!sectionOpen(identity, rule?.section)) return false
+  if (!anyFeatureOpen(identity, rule?.anyFeatures, write)) return false
   const capabilityFeature = rule?.capability === capability ? rule.capabilityFeature : undefined
   const pathFeature = path ? featureForPath(path) : null
   if (capabilityFeature) return hasFeature(identity, capabilityFeature, write) && hasFeature(identity, feature ?? null, write)
@@ -169,10 +183,12 @@ export function canReach(identity: AccessIdentity, capability: string, path?: st
 export function planDenialCode(identity: AccessIdentity, path: string): 'feature_not_included' | 'tenant_read_only' | 'section_disabled' | null {
   if (isPersonalPath(path)) identity = personalIdentity(identity)
   const capability = requiredCapabilityForPath(path, showsSaasOnlyParts(identity))
-  const capabilityFeature = ownedRouteRule(path)?.capabilityFeature
-  const featuresClosed = (write: boolean) => [capabilityFeature ?? featureForPath(path), requiredFeatureForPath(path)].some(key => !hasFeature(identity, key ?? null, write))
+  const rule = ownedRouteRule(path)
+  const capabilityFeature = rule?.capabilityFeature
+  const featuresClosed = (write: boolean) => !anyFeatureOpen(identity, rule?.anyFeatures, write)
+    || [capabilityFeature ?? featureForPath(path), requiredFeatureForPath(path)].some(key => !hasFeature(identity, key ?? null, write))
   if (featuresClosed(false)) return 'feature_not_included'
-  if (!sectionOpen(identity, ownedRouteRule(path)?.section)) return 'section_disabled'
+  if (!sectionOpen(identity, rule?.section)) return 'section_disabled'
   // A write capability or a write page is open only while the tenant allows writes of its features.
   const writeClosed = (pathIsWrite(path) && featuresClosed(true)) || Boolean(capability && !capabilityFeature && !capabilityOpenOn(identity, capability, path, pathIsWrite(path)))
   if (writeClosed) return identity?.platform?.read_only ? 'tenant_read_only' : 'feature_not_included'
@@ -274,6 +290,7 @@ function settingsCardsOpeningPage(identity: AccessIdentity, path: string): Array
  * claims by prefix but no rule covers still needs that application's feature (never fail-open).
  */
 export function canReachPath(identity: AccessIdentity, path: string): boolean {
+  if (demoPageRestricted(identity, path)) return false
   const normalized = normalizedPath(path)
   if (isPersonalPath(normalized)) identity = personalIdentity(identity)
   if (manifestForPath(normalized)?.membersOnly && isVendorSupportSession(identity)) return false

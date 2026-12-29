@@ -4,12 +4,24 @@ import re
 from functools import partial
 from time import monotonic
 
-from werkzeug.exceptions import NotFound, Unauthorized, abort
+from werkzeug.exceptions import (
+    Forbidden,
+    NotFound,
+    RequestEntityTooLarge,
+    Unauthorized,
+    abort,
+)
 
 from odoo import models
 from odoo.exceptions import AccessDenied
 from odoo.http import SessionExpiredException, request
 
+from .demo_policy import (
+    MAX_REQUEST_BYTES,
+    machine_callback,
+    request_allowed,
+    route_feature_gate,
+)
 from .support_broker_client import TIMEOUT
 
 # Nobody uses Odoo's web client or its generic RPC: the Nuxt app talks to /api/v1
@@ -287,6 +299,36 @@ class LiwanPlatformIrHttp(models.AbstractModel):
     def _pre_dispatch(cls, rule, args):
         super()._pre_dispatch(rule, args)
         httprequest = request.httprequest
+        if (httprequest.path.startswith(API_PREFIXES)
+                and not request.env['liwan.entitlement.service']._liwan_external_comms_allowed()):
+            endpoint = rule.endpoint.func if hasattr(rule.endpoint, 'func') else rule.endpoint
+            operation, keys, match = route_feature_gate(endpoint)
+            service = request.env['liwan.entitlement.service']
+            checks = [service._liwan_feature_write(key) for key in keys]
+            feature_closed = operation == 'write' and bool(checks) and (
+                not any(checks) if match == 'any' else not all(checks)
+            )
+            auth = rule.endpoint.routing.get('auth')
+            machine = machine_callback(auth, rule.rule)
+            allowed = machine or request_allowed(
+                httprequest.path, httprequest.method,
+                restricted=request.env['liwan.access.service']._liwan_demo_visitor(),
+                feature_closed=feature_closed, reading=operation == 'read',
+            )
+            if not allowed:
+                _logger.info('demo operation refused category=request')
+                response = request.make_json_response(
+                    {'code': 'demo_operation_disabled', 'message': request.env._('This operation is unavailable in a demo.')}, status=403,
+                )
+                raise Forbidden(response=response)
+            if not machine:
+                httprequest.max_content_length = min(httprequest.max_content_length or MAX_REQUEST_BYTES, MAX_REQUEST_BYTES)
+            if not machine and (httprequest.content_length or 0) > MAX_REQUEST_BYTES:
+                _logger.info('demo operation refused category=request_size')
+                response = request.make_json_response(
+                    {'code': 'demo_request_too_large', 'message': request.env._('The demo request is too large.')}, status=413,
+                )
+                raise RequestEntityTooLarge(response=response)
         if not httprequest.path.startswith(API_PREFIXES):
             return
         code = UI_LOCALES.get((httprequest.headers.get(UI_LOCALE_HEADER) or '').strip().lower())

@@ -1,3 +1,4 @@
+import { ref } from 'vue'
 import { expect, it } from 'vitest'
 import { load, documentFixture } from '../../../pages/documents/__tests__/helpers'
 it('allows exactly 10 MiB and rejects a larger file without starting a mutation', async () => {
@@ -45,4 +46,12 @@ it('offers rename or new-version choices for a duplicate name and uploads nothin
   view.state.uploadAsVersion(); expect(view.emit).toHaveBeenLastCalledWith('upload', duplicate, { asVersion: true })
   view.state.newName.value = 'a/b.txt'; view.emit.mockClear(); view.state.uploadRenamed()
   expect(view.emit).not.toHaveBeenCalled(); view.stop()
+})
+
+it('hides demo uploads and ignores upload handlers while preserving sample file actions', async () => {
+  const view = await load('app/components/documents/DocumentFiles.vue', { document: documentFixture }, true, { bindings: { useMe: () => ({ me: ref({ platform: { is_demo: true } }) }) } })
+  expect((await view.rendered()).some(node => node.name === 'SharedFileField')).toBe(false)
+  view.state.upload({ target: { files: [{ name: 'sample.txt', size: 1 }], value: '' } })
+  expect(view.emit).not.toHaveBeenCalled()
+  view.stop()
 })

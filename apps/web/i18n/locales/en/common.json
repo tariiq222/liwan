@@ -367,7 +367,9 @@
       "feature_not_included": "This feature is not included in your plan.",
       "tenant_suspended": "Your company’s subscription is suspended, so this session has ended. Contact your company administrator.",
       "demo_expired": "This demo has ended, so this session has ended.",
-      "demo_external_disabled": "This action reaches an outside service, which is switched off in a demo."
+      "demo_external_disabled": "This action reaches an outside service, which is switched off in a demo.",
+      "demo_action_disabled": "This administrative action or data transfer is unavailable in the demo. You can continue using sample business data.",
+      "demo_upload_disabled": "File uploads are unavailable in the demo. You can continue using sample files and records."
     },
     "sectionDisabled": {
       "title": "Section switched off",

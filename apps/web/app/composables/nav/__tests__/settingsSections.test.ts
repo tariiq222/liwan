@@ -154,9 +154,8 @@ describe('settings pages', () => {
 
     expect(canReachPath({ capabilities: [] }, '/settings/messaging')).toBe(false)
     expect(canReachPath({ capabilities: ['pmo.tasks.read'] }, '/settings/messaging')).toBe(false)
-    // settings.company.read and inbox.settings.manage alone never open /settings/messaging.
+    // settings.company.read alone never opens /settings/messaging.
     expect(canReachPath({ capabilities: ['settings.company.read'] }, '/settings/messaging')).toBe(false)
-    expect(canReachPath({ capabilities: ['inbox.settings.manage'] }, '/settings/messaging')).toBe(false)
     for (const cap of [
       'mail.templates.manage',
       'integrations.read',
@@ -166,6 +165,7 @@ describe('settings pages', () => {
       'subscriptions.settings.manage',
       'appointments.bookings.manage',
       'inbox.automation.manage',
+      'inbox.settings.manage',
     ]) {
       expect(canReachPath({ capabilities: [cap] }, '/settings/messaging'), cap).toBe(true)
     }

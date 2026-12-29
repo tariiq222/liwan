@@ -290,8 +290,8 @@ class TestAppointmentsPrivacy(LiwanAppointmentsCase):
         self.env['liwan.tenant.branch'].create({
             'branch_uid': f'privacy-apt-{branch.id}', 'company_id': branch.id, 'operation_id': 'privacy-test',
         })
-        branch_type = self.env['resource.booking.type'].create({
-            'name': 'Branch Consult', 'duration': 0.5, 'company_id': branch.id,
+        branch_type = self.env['resource.booking.type'].with_company(branch).create({
+            'name': 'Branch Consult', 'duration': 0.5,
         })
         branch_combo = self._create_combination(branch, 'Branch Room')
         branch_type.combination_rel_ids = [(0, 0, {'combination_id': branch_combo.id})]
@@ -354,8 +354,8 @@ class TestAppointmentsPrivacy(LiwanAppointmentsCase):
             {'user_id': caller.id, 'role_id': self.env.ref('liwan_appointments.role_appointments_manager').id, 'company_id': self.company.id},
             {'user_id': caller.id, 'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': branch.id},
         ])
-        branch_type = self.env['resource.booking.type'].create({
-            'name': 'Branch Assigned Type', 'duration': 0.5, 'company_id': branch.id,
+        branch_type = self.env['resource.booking.type'].with_company(branch).create({
+            'name': 'Branch Assigned Type', 'duration': 0.5,
         })
         assigned_combo = self._create_combination(branch, 'Caller Room', user=caller)
         other_combo = self._create_combination(branch, 'Other Staff Room', user=self.manager)

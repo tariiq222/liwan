@@ -23,8 +23,8 @@ const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
   '../../commercial/attention.js': ['attention'],
   '../../commercial/catalog-releases.js': ['latestPublishedRelease'],
   '../../commercial/lifecycle.js': ['CommercialHttpError'],
-  // Pure validation of supplied environment values; no database, filesystem or effect call. The demo list exposes only maxConcurrent.
-  '../../config.js': ['demoConfig'],
+  // Shared bounded demo projection; it runs SELECT only and is also exercised with the guarded read-only pool.
+  '../../demo/read.js': ['listDemoSessions'],
   '../../operation-feed.js': ['allOperationCounts', 'allOperations', 'sharedOperationDetail', 'withTenantLabels'],
   '../../service-health.js': ['readHealth'],
   '../../shared/backup-list.js': ['listSharedBackups'],

@@ -13,6 +13,7 @@ import InboxWebhookFields from '@/components/inbox/InboxWebhookFields.vue'
 import { CHANNEL_STATE_TONE } from '@/composables/inbox/inboxPresentation'
 import { useInboxCampaignsEnabled } from '@/composables/inbox/useInboxCampaigns'
 import { useInboxChannel, useTestInboxChannel } from '@/composables/inbox/useInboxSettings'
+import { useInboxWhatsAppWritable } from '@/composables/inbox/inboxFeatures'
 
 // The health of one WhatsApp number as Meta last reported it: metrics, account state, the alert timeline, the webhook
 // subscriptions to set up and the number administration actions. "Refresh now" asks Meta again.
@@ -22,7 +23,8 @@ const { providerText } = useInboxProviderError()
 const hydrated = useHydrated()
 const toast = useToast()
 const { can } = useAccess()
-const manage = computed(() => can('inbox.channels.manage'))
+const whatsappWritable = useInboxWhatsAppWritable()
+const manage = computed(() => whatsappWritable.value && can('inbox.channels.manage'))
 const id = computed(() => {
   const value = Number(route.params.id)
   return Number.isSafeInteger(value) && value > 0 ? value : null

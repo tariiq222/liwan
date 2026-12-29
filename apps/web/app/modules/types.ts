@@ -1,3 +1,4 @@
+import type { Me } from '@liwan/contracts'
 import type { Component, Ref } from 'vue'
 import type { ZodType } from 'zod'
 import type { CallChipSeam } from '@liwan/ui/app/composables/useCallChip'
@@ -230,7 +231,7 @@ export interface AppCallChipHostContext {
     opts?: { method?: string; body?: unknown; query?: Record<string, unknown>; schema?: ZodType<T>; signal?: AbortSignal },
   ) => Promise<T>
   t: (key: string, params?: Record<string, unknown>) => string
-  me: Ref<{ id: number; tz?: string; company: { id: number }; capabilities?: readonly string[] } | null>
+  me: Ref<{ id: number; tz?: string; company: { id: number }; capabilities?: readonly string[]; platform?: Me['platform'] } | null>
   can: (capability: string) => boolean
   currentPath: () => string
   /** Tells the user that an action they took did not happen. */
@@ -451,6 +452,8 @@ export interface AppManifest {
   contextLinks?: (path: string | undefined) => AppContextLink[]  // keyed by rail id via link module in nav
   routeCapabilities?: Array<{
     pattern: RegExp; capability: string; feature?: string; capabilityFeature?: string
+    /** At least one of these features, at the path's read or write level, on top of the capability (the server's `match='any'`). */
+    anyFeatures?: readonly string[]
     /** The tenant's switch (`AppSection.key`) the route needs on top of its capability. */
     section?: string
     /**
@@ -494,6 +497,8 @@ export interface AppManifest {
    * forces read semantics).
    */
   subFeatures?: Record<string, string>
+  /** The sub-features one of which a new connection of this application needs: with none writable, none is offered. */
+  connectFeatures?: readonly string[]
   bell?: { capabilities: string[]; kinds?: AppBellKind[] }
   search?: AppSearchProvider[]
   /** Palette actions (Actions group of the command palette). */
