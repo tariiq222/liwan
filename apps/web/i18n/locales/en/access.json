@@ -34,6 +34,14 @@
         "finance": {
           "title": "Branch access to finance",
           "hint": "When on, finance roles are not inherited into branches; each branch needs an explicit delegation."
+        },
+        "healthcare": {
+          "title": "Branch access to healthcare",
+          "hint": "Off by default. When on, healthcare roles are not inherited into branches; each branch needs an explicit delegation. It does not cover clinical record and prescription permissions, which have their own switch."
+        },
+        "healthcare_records": {
+          "title": "Branch access to clinical records",
+          "hint": "On by default. Keeps only the clinical record and prescription permissions from being inherited into branches; each branch needs an explicit delegation."
         }
       },
       "create": {
@@ -272,7 +280,8 @@
         "tenant": "Tenant data",
         "purchase": "Purchasing",
         "subscriptions": "Subscriptions",
-        "healthcare": "Healthcare"
+        "healthcare": "Healthcare",
+        "queue": "Queue"
       },
       "descriptions": {
         "employee": "Basic access for signing in and using the platform.",
@@ -314,7 +323,9 @@
         "healthcare_prescriber": "Does everything a healthcare practitioner does, and also signs prescriptions.",
         "healthcare_nursing": "Manages visits, reads and writes clinical records without confidential records, and can open the file of a patient outside the care team in an emergency with a written reason.",
         "healthcare_records_officer": "Reads and exports clinical records without confidential records, reads the patient-file access log, and can open the file of a patient outside the care team in an emergency with a written reason.",
-        "healthcare_manager": "Manages the Healthcare settings and reads the patient-file access log and administrative patient data, without clinical content."
+        "healthcare_manager": "Manages the Healthcare settings and reads the patient-file access log and administrative patient data, without clinical content.",
+        "queue_agent": "Issues, calls and serves tickets and follows the queue board.",
+        "queue_manager": "Manages queues, their settings, tickets and reports."
       },
       "clone": "Clone",
       "rowActions": "Actions for role {name}",

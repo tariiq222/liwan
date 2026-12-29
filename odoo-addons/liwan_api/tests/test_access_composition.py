@@ -74,6 +74,9 @@ SUPPORT_GRANTS = {
         'purchase.orders.read', 'purchase.orders.manage', 'purchase.orders.approve', 'purchase.receipts.manage',
         'purchase.settings.manage',
     }),
+    'liwan_queue': frozenset({
+        'queue.board.read', 'queue.tickets.issue', 'queue.tickets.call', 'queue.reports.read', 'queue.settings.manage',
+    }),
     'liwan_sales': frozenset({
         'sales.read', 'sales.quotations.manage', 'sales.orders.confirm', 'sales.discounts.approve',
         'sales.documents.assign', 'sales.reports.read', 'sales.settings.manage',

@@ -24,6 +24,7 @@ class TestAppointmentTypes(LiwanAppointmentsCase):
             'id': self.booking_type.id, 'name': 'Consultation', 'duration_minutes': 30, 'slot_minutes': 30,
             'modifications_deadline_hours': 24, 'own_deadline_hours': None, 'location': None, 'videocall_location': None,
             'resource_calendar_id': self.booking_type.resource_calendar_id.id,
+            'timezone': self.booking_type.resource_calendar_id.tz,
             'combination_ids': [self.combination.id], 'active': True,
         }, body)
         self.assertGreaterEqual(body['total'], 1)

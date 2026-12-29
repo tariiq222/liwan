@@ -125,6 +125,7 @@ function registerUiStubs(
           'data-open': String(props.open),
           'data-dismissible': String(props.dismissible),
           'data-ui-content': ui.content,
+          'data-ui-header': ui.header,
           'data-ui-footer': ui.footer,
           onDismiss: () => emit('update:open', false),
         }, [
@@ -702,6 +703,295 @@ describe('SharedActionModal', () => {
       await Vue.nextTick()
       const dialogAfter = findNode(host, node => node.props['data-testid'] === 'action-modal')!
       expect(dialogAfter.props['data-ui-footer']).toContain('liwan-action-modal-footer-surface')
+    })
+  })
+
+  describe('Phase 3 customization props and declarative skipped status', () => {
+    it('visually hides header with sr-only when hideHeader is true, omits interactive header chrome, and preserves accessible heading and description links', async () => {
+      vi.stubGlobal('useState', () => modalCount)
+      await initRouter('/tasks')
+
+      const ActionModal = loadActionModal()
+      const hideHeader = Vue.ref(true)
+      const steps: ActionStep[] = [
+        { id: 's1', title: 'Step 1' },
+        { id: 's2', title: 'Step 2' },
+      ]
+      const app = hostRenderer.createApp(defineComponent({
+        render: () => h(ActionModal, {
+          title: 'Welcome Title',
+          description: 'Welcome Description',
+          icon: 'i-lucide-sparkles',
+          steps,
+          stepLayout: 'rail',
+          open: true,
+          hideHeader: hideHeader.value,
+        }, {
+          'header-extra': () => h('span', { 'data-testid': 'header-extra-badge' }, 'Beta'),
+          'header-actions': () => h('button', { type: 'button', 'data-testid': 'header-custom-action' }, 'Help'),
+        }),
+      }))
+      registerUiStubs(app)
+      const host = createHostNode()
+      app.mount(host)
+      mountedApps.push(app)
+
+      const dialog = findNode(host, node => node.props['data-testid'] === 'action-modal')!
+      const heading = findNode(host, node => node.type === 'h2')!
+      const description = findNode(host, node => node.type === 'p')!
+      expect(dialog.props['data-ui-header']).toBe('sr-only p-0 border-0 min-h-0')
+      expect(dialog.props['aria-labelledby']).toBe(heading.props.id)
+      expect(dialog.props['aria-describedby']).toBe(description.props.id)
+      // Non-heading chrome is omitted from the sr-only header.
+      expect(findNode(host, node => node.props['data-slot'] === 'action-modal-icon')).toBeUndefined()
+      expect(findNode(host, node => node.props['data-testid'] === 'header-extra-badge')).toBeUndefined()
+      expect(findNode(host, node => node.props['data-slot'] === 'action-modal-rail-progress')).toBeUndefined()
+      expect(findNode(host, node => node.props['data-testid'] === 'header-custom-action')).toBeUndefined()
+      expect(findNode(host, node => node.props['data-testid'] === 'action-modal-close')).toBeUndefined()
+
+      hideHeader.value = false
+      await Vue.nextTick()
+      const dialogVisible = findNode(host, node => node.props['data-testid'] === 'action-modal')!
+      expect(dialogVisible.props['data-ui-header']).toBe('shrink-0 border-b border-default px-4 py-3.5 sm:px-6 min-h-0')
+      expect(findNode(host, node => node.props['data-slot'] === 'action-modal-icon')).toBeTruthy()
+      expect(findNode(host, node => node.props['data-testid'] === 'header-extra-badge')).toBeTruthy()
+      expect(findNode(host, node => node.props['data-slot'] === 'action-modal-rail-progress')).toBeTruthy()
+      expect(findNode(host, node => node.props['data-testid'] === 'header-custom-action')).toBeTruthy()
+      expect(findNode(host, node => node.props['data-testid'] === 'action-modal-close')).toBeTruthy()
+    })
+
+    it('overrides progress (clamped 0..100), progressLabel, progressText, progressTestId, railTestId, step.testId, and closeTestId', async () => {
+      vi.stubGlobal('useState', () => modalCount)
+      await initRouter('/tasks')
+
+      const steps: ActionStep[] = [
+        { id: 's1', title: 'Step 1', testId: 'custom-step-1' },
+        { id: 's2', title: 'Step 2', testId: 'custom-step-2' },
+        { id: 's3', title: 'Step 3' },
+      ]
+      const progress = Vue.ref<number | undefined>(142.4)
+
+      const ActionModal = loadActionModal()
+      const app = hostRenderer.createApp(defineComponent({
+        render: () => h(ActionModal, {
+          title: 'Custom Wizard',
+          open: true,
+          steps,
+          stepLayout: 'rail',
+          linear: false,
+          progress: progress.value,
+          progressLabel: 'Overall completion',
+          progressText: '75% done',
+          progressTestId: 'wizard-progress-text',
+          railTestId: 'wizard-rail',
+          closeTestId: 'wizard-close',
+        }),
+      }))
+      registerUiStubs(app)
+      const host = createHostNode()
+      app.mount(host)
+      mountedApps.push(app)
+
+      const rail = findNode(host, node => node.props['data-slot'] === 'action-modal-rail')!
+      expect(rail.props['data-testid']).toBe('wizard-rail')
+
+      const step1Btn = findNode(host, node => node.props['data-step-id'] === 's1')!
+      const step2Btn = findNode(host, node => node.props['data-step-id'] === 's2')!
+      const step3Btn = findNode(host, node => node.props['data-step-id'] === 's3')!
+      expect(step1Btn.props['data-testid']).toBe('custom-step-1')
+      expect(step2Btn.props['data-testid']).toBe('custom-step-2')
+      expect(step3Btn.props['data-testid']).toBeUndefined()
+
+      expect(findNode(host, node => node.props['data-testid'] === 'wizard-close')).toBeTruthy()
+      expect(findNode(host, node => node.props['data-testid'] === 'action-modal-close')).toBeUndefined()
+
+      const progressTextNode = findNode(host, node => node.props['data-testid'] === 'wizard-progress-text')!
+      expect(textOf(progressTextNode).trim()).toBe('75% done')
+
+      // Clamps > 100 to 100 on both rail and mobile SharedProgress bars.
+      const progressBarsHigh = findNodes(host, node => node.props['data-slot'] === 'progress')
+      expect(progressBarsHigh).toHaveLength(2)
+      expect(progressBarsHigh.every(bar => bar.props['data-value'] === 100)).toBe(true)
+      expect(progressBarsHigh.every(bar => bar.props['aria-label'] === 'Overall completion')).toBe(true)
+
+      // Clamps < 0 to 0.
+      progress.value = -15
+      await Vue.nextTick()
+      const progressBarsLow = findNodes(host, node => node.props['data-slot'] === 'progress')
+      expect(progressBarsLow.every(bar => bar.props['data-value'] === 0)).toBe(true)
+
+      // Rounds fractional values.
+      progress.value = 66.6
+      await Vue.nextTick()
+      const progressBarsMid = findNodes(host, node => node.props['data-slot'] === 'progress')
+      expect(progressBarsMid.every(bar => bar.props['data-value'] === 67)).toBe(true)
+    })
+
+    it('renders #header-actions slot right before the close button with slotContext', async () => {
+      vi.stubGlobal('useState', () => modalCount)
+      await initRouter('/tasks')
+
+      const ActionModal = loadActionModal()
+      const steps: ActionStep[] = [
+        { id: 's1', title: 'Step 1' },
+        { id: 's2', title: 'Step 2' },
+      ]
+      let capturedStep: string | undefined
+      const app = hostRenderer.createApp(defineComponent({
+        render: () => h(ActionModal, {
+          title: 'With Actions',
+          open: true,
+          steps,
+          closeTestId: 'custom-close',
+        }, {
+          'header-actions': (ctx: { step: string }) => {
+            capturedStep = ctx.step
+            return h('button', { type: 'button', 'data-testid': 'header-extra-action' }, 'Help')
+          },
+        }),
+      }))
+      registerUiStubs(app)
+      const host = createHostNode()
+      app.mount(host)
+      mountedApps.push(app)
+
+      expect(capturedStep).toBe('s1')
+      const actionBtn = findNode(host, node => node.props['data-testid'] === 'header-extra-action')
+      const closeBtn = findNode(host, node => node.props['data-testid'] === 'custom-close')
+      expect(actionBtn).toBeTruthy()
+      expect(closeBtn).toBeTruthy()
+
+      const headerContainer = findNode(
+        host,
+        node => node.children.includes(actionBtn!) && node.children.includes(closeBtn!),
+      )!
+      expect(headerContainer).toBeTruthy()
+      expect(headerContainer.children.indexOf(actionBtn!)).toBeLessThan(headerContainer.children.indexOf(closeBtn!))
+    })
+
+    it('renders muted i-lucide-minus badge for externally supplied status="skipped" in both rail and top layouts', async () => {
+      vi.stubGlobal('useState', () => modalCount)
+      await initRouter('/tasks')
+
+      const steps: ActionStep[] = [
+        { id: 's1', title: 'Done', status: 'complete' },
+        { id: 's2', title: 'Skipped', status: 'skipped' },
+        { id: 's3', title: 'Active', status: 'current' },
+      ]
+
+      const ActionModal = loadActionModal()
+
+      // Rail layout
+      const railApp = hostRenderer.createApp(defineComponent({
+        render: () => h(ActionModal, {
+          title: 'Rail Skipped',
+          open: true,
+          steps,
+          step: 's3',
+          stepLayout: 'rail',
+          linear: false,
+        }),
+      }))
+      registerUiStubs(railApp)
+      const railHost = createHostNode()
+      railApp.mount(railHost)
+      mountedApps.push(railApp)
+
+      const skippedRailBtn = findNode(railHost, node => node.props['data-step-id'] === 's2')!
+      expect(skippedRailBtn.props['data-step-status']).toBe('skipped')
+      const skippedBadge = findNode(skippedRailBtn, node => node.props['data-slot'] === 'step-badge')!
+      expect(skippedBadge.props['data-status']).toBe('skipped')
+      expect(String(skippedBadge.props.class)).toContain('bg-muted text-muted')
+      const minusIcon = findNode(skippedBadge, node => node.props['data-icon'] === 'i-lucide-minus')
+      expect(minusIcon).toBeTruthy()
+
+      // Top stepper layout
+      let capturedItems: Array<Record<string, unknown>> = []
+      const topApp = hostRenderer.createApp(defineComponent({
+        render: () => h(ActionModal, {
+          title: 'Top Skipped',
+          open: true,
+          steps,
+          step: 's3',
+          stepLayout: 'top',
+          linear: false,
+        }),
+      }))
+      registerUiStubs(topApp, {
+        onStepperRender(props) {
+          capturedItems = (props.items ?? []) as Array<Record<string, unknown>>
+        },
+      })
+      const topHost = createHostNode()
+      topApp.mount(topHost)
+      mountedApps.push(topApp)
+
+      const skippedItem = capturedItems.find(item => item.value === 's2')!
+      expect(skippedItem.skipped).toBe(true)
+      expect((skippedItem.ui as { trigger?: string })?.trigger).toContain('bg-muted text-muted')
+      const skippedStepperBtn = findNode(topHost, node => node.props['data-stepper-item'] === 's2')!
+      expect(findNode(skippedStepperBtn, node => node.props['data-icon'] === 'i-lucide-minus')).toBeTruthy()
+    })
+
+    it('syncs controlled step when steps populate dynamically without emitting update:step back to step 0', async () => {
+      vi.stubGlobal('useState', () => modalCount)
+      await initRouter('/tasks')
+
+      const ActionModal = loadActionModal()
+      const steps = Vue.ref<ActionStep[] | undefined>(undefined)
+      const controlledStep = Vue.ref<string | undefined>(undefined)
+      const onUpdateStep = vi.fn()
+      const modalRef = Vue.ref<{ activeStep: string; activeIndex: number } | null>(null)
+
+      const app = hostRenderer.createApp(defineComponent({
+        render: () => h(ActionModal, {
+          ref: modalRef,
+          title: 'Dynamic Steps',
+          open: true,
+          steps: steps.value,
+          step: controlledStep.value,
+          stepLayout: 'rail',
+          'onUpdate:step': onUpdateStep,
+        }),
+      }))
+      registerUiStubs(app)
+      const host = createHostNode()
+      app.mount(host)
+      mountedApps.push(app)
+
+      // Set controlled step before steps arrive (e.g. async state loads step id before step definitions).
+      controlledStep.value = 's2'
+      await Vue.nextTick()
+
+      // Populate steps from undefined -> array while controlled step is already 's2'.
+      steps.value = [
+        { id: 's1', title: 'Step 1' },
+        { id: 's2', title: 'Step 2' },
+        { id: 's3', title: 'Step 3' },
+      ]
+      await Vue.nextTick()
+
+      expect(modalRef.value!.activeStep).toBe('s2')
+      expect(modalRef.value!.activeIndex).toBe(1)
+      expect(onUpdateStep).not.toHaveBeenCalled()
+      const step2Btn = findNode(host, node => node.props['data-step-id'] === 's2')!
+      expect(step2Btn.props['aria-current']).toBe('step')
+
+      // Clear back to [] and repopulate while step is set to 's3'.
+      steps.value = []
+      await Vue.nextTick()
+      controlledStep.value = 's3'
+      await Vue.nextTick()
+      steps.value = [
+        { id: 's1', title: 'Step 1' },
+        { id: 's2', title: 'Step 2' },
+        { id: 's3', title: 'Step 3' },
+      ]
+      await Vue.nextTick()
+
+      expect(modalRef.value!.activeStep).toBe('s3')
+      expect(modalRef.value!.activeIndex).toBe(2)
+      expect(onUpdateStep).not.toHaveBeenCalled()
     })
   })
 })

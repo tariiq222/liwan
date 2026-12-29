@@ -36,9 +36,10 @@ test('admin creates a department and an employee, then archives the employee', {
   await app.open('/hr/employees/new');
   await screen.getByLabel('الاسم').fill(employeeName);
   await screen.getByLabel('المسمى الوظيفي').fill('محلل اختبار');
+  await screen.getByRole('button', 'التالي').tap();
   await screen.getByRole('combobox', 'القسم').tap();
   await screen.getByRole('option', departmentName).tap();
-  await screen.getByRole('button', 'حفظ').tap();
+  await screen.getByRole('button', 'إنشاء').tap();
   await expect(browser).toHaveURL(/\/hr\/employees\/\d+$/, slow);
   await expect(screen.getByRole('heading', employeeName)).toBeVisible(slow);
 

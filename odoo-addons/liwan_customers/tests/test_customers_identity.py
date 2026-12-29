@@ -9,12 +9,15 @@ from pathlib import Path
 
 from odoo.tests import tagged
 
-from odoo.addons.liwan_customers.tests.common import CUSTOMERS, CustomersCase
+from odoo.addons.liwan_customers.tests.common import (
+    CUSTOMERS,
+    NOT_FOUND,
+    CustomersCase,
+)
 
 # A 1x1 PNG, and the same bytes named as a JPEG.
 PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='
 LOGO = {'name': 'logo.png', 'mimetype': 'image/png', 'data': PNG}
-NOT_FOUND = 999999999
 
 
 def png_chunk(kind, data):

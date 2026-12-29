@@ -46,7 +46,7 @@ function mount(hydrated = true, pending = false) {
       '@/composables/finance/useFinanceAssets': {
         useCreateFinanceAsset: () => ({ isPending: ref(false) }),
         useUpdateFinanceAsset: () => ({ isPending: ref(pending), mutateAsync: update }),
-        useFinanceAssetProfiles: () => ({ data: ref(null), isPending: ref(false) }),
+        useFinanceAssetProfiles: () => ({ data: ref(null), error: ref(null), isPending: ref(false) }),
       },
       '../invoices/PartnerPicker.vue': { __esModule: true, default: picker },
       '../financeErrors': financeErrors, './assetErrors': assetErrors, './assetDraft': draftModel, './assetMethod': assetMethod,
@@ -61,6 +61,10 @@ function mount(hydrated = true, pending = false) {
   })
   for (const name of ['UForm', 'UFormField', 'SharedFormSection', 'SharedFormActions']) app.component(name, pass)
   for (const name of ['SharedUnsavedChanges', 'UInput', 'UTextarea', 'USelect', 'UAlert', 'SharedDateField']) app.component(name, empty)
+  app.component('SharedPageState', defineComponent({
+    props: { empty: Boolean, emptyText: { type: String, default: '' } },
+    setup: (props, { slots }) => () => props.empty ? h('div', [props.emptyText, slots.emptyAction?.()]) : slots.default?.(),
+  }))
   app.component('UButton', defineComponent({ setup: (_, { attrs }) => () => h('button', attrs) }))
   app.mount(root)
   return { root, app, update, choose, picker: () => pickerProps }

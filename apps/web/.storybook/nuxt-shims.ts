@@ -27,8 +27,16 @@ export function useRequestURL(): URL { return new URL(window.location.href) }
 let router: Router | null = null
 export function __setRouter(r: Router) { router = r }
 export function __getRouter(): Router | null { return router }
+type LanguageCode = 'ar' | 'en'
+let setLocale: ((code: LanguageCode) => Promise<void>) | undefined
+// Preview owns the composer; component language controls use Nuxt's injection.
+export function __setLocaleSetter(setter: (code: LanguageCode) => Promise<void>) { setLocale = setter }
 const nuxtApp = {
   isHydrating: false,
+  $liwanSetLocale: async (code: LanguageCode) => {
+    if (!setLocale) throw new Error('Storybook locale setter is not initialized')
+    await setLocale(code)
+  },
   $financeIdentityGeneration: ref(0),
   payload: {},
   hooks: { hook: () => () => {} },

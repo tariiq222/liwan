@@ -221,7 +221,7 @@ types. One fixture per type is in `packages/contracts/fixtures/events/`.
 ## 7. `SubscriptionSnapshot`
 
 Owned by P3a in `packages/contracts/src/subscriptions/**`. Dates are `YYYY-MM-DD`; timestamps are ISO-8601 UTC with
-`Z`. Every key is always present, except `options` of a line while its bridge lasts and the snapshot's `workspace_slug`,
+`Z`. Every key is always present, except `options` on a line for which no modules have been chosen and the snapshot's `workspace_slug`,
 absent when no address was chosen; "or null" means present with `null`, never absent.
 
 | Key | Type |
@@ -235,7 +235,7 @@ absent when no address was chosen; "or null" means present with `null`, never ab
 | `admin` | `{ name: string, login: string }`; a login set since the address was added is an email of at most 100 characters |
 | `workspace_slug` | string; the workspace address the seller chose: 3 to 30 of `a-z`, `0-9` and single hyphens between them, not digits alone. The key is absent when none was chosen (the control plane generates one), and null only in an event redacted after an erasure. The control plane answers a reserved or taken name with a delivery reason (`workspace_slug_unavailable`, `workspace_slug_invalid`) and holds the founding until it changes. A change after the workspace is reserved is not applied: the team is told |
 | `lines` | `[{ product_code: string, quantity: integer >= 1, free_until: date or null }]`; `free_until` is always present, null when the line has no trial |
-| `lines[].options` | `[string]`, never null: feature keys of the line's application, the full choice of its modules; `[]` means the base alone. Optional during the bridge: a line without the key buys the application whole, and a sender that sent the key keeps sending it (a delivered choice whose key disappears is held, never widened). The subscription's `revision` must rise when the key first appears. The sender emits the keys in a stable order, because a receiver compares the stored snapshot of a revision in order |
+| `lines[].options` | `[string]`, optional: feature keys of the line's application, the full choice of its modules; `[]` means the base alone. A line without the key is the whole application, modules added later included. Once a line carries the key it always carries it: Liwan refuses to clear a choice, and a receiver holds a delivered choice whose key disappears, never widening it. The subscription's `revision` must rise when the key first appears. The sender emits the keys in a stable order, because a receiver compares the stored snapshot of a revision in order |
 | `cycle` | `monthly`, `quarterly`, `yearly` |
 | `status` | `founding`, `active`, `suspended`, `ended` |
 | `founding_ends_on` | date or null |

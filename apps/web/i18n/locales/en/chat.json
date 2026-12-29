@@ -63,6 +63,7 @@
     "searchMessages": "Search messages",
     "muted": "Muted",
     "notifications": "Notifications",
+    "notificationsDefault": "Default",
     "notificationsAll": "All messages",
     "notificationsMentions": "Mentions only",
     "notificationsNone": "Nothing",

@@ -78,20 +78,6 @@ export function createMeetingMinutesForm(value?: Partial<MeetingMinutesFormValue
   }
 }
 
-export function plainTextFromHtml(value: string | null | undefined) {
-  if (!value) return ''
-  return value
-    .replace(/<br\s*\/?>(\n)?/gi, '\n')
-    .replace(/<\/p\s*>/gi, '\n')
-    .replace(/<[^>]*>/g, '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-}
-
 export function normalizeMeetingMinutesText(value: string, maxLength = 50000) {
   return value.replace(/\r\n?/g, '\n').slice(0, maxLength)
 }

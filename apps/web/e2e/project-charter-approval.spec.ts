@@ -72,6 +72,7 @@ test('creating stays simple and explicit charter editing submits to the sponsor 
     await expect(page.getByRole('dialog')).toBeVisible()
     const name = `E2E approval ${Date.now()}`
     await page.getByTestId('project-create-name').fill(name)
+    await page.getByTestId('project-create-next').click()
     await page.getByTestId('project-create-submit').click()
     await expect(page.getByRole('heading',{name,exact:true})).toBeVisible()
     const projectId=Number(new URL(page.url()).pathname.split('/')[2])

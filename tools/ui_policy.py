@@ -54,7 +54,7 @@ LAYER_COMPONENTS = frozenset(
         'StandalonePage', 'SubCard', 'TimelineFrame', 'LinkCard', 'IdentityCard', 'HeaderTags')]
     + ['shared/data/' + name + '.vue' for name in (
         'ChartPanel', 'DataTable', 'FilterBar', 'FilterChip', 'FilterChoice', 'FilterField', 'FilterPopover', 'MetricTile', 'Pagination',
-        'PersonAvatar', 'Progress', 'RecordNumber', 'RowActions', 'SegmentedControl', 'StatusBadge', 'ViewSwitch', 'ListFooter', 'FollowUpTasks')]
+        'PersonAvatar', 'Progress', 'RecordNumber', 'RowActions', 'SegmentedControl', 'StatusBadge', 'ViewSwitch', 'ListFooter', 'FollowUpTasks', 'FlowTree')]
     + ['shared/form/' + name + '.vue' for name in ('DateField', 'ErrorSummary', 'FileField', 'FormActions', 'FormField', 'InlineConfirm', 'InlineText', 'MoneyField', 'MoneyListField', 'OptionCards', 'RichText', 'UnsavedChanges')]
     + ['shell/' + name + '.vue' for name in ('ShellAppTile', 'ShellBreadcrumb', 'ShellCallChip', 'ShellCoreApps', 'ShellFooterBar', 'ShellFrame', 'ShellNavRow', 'ShellNavSection', 'ShellOrgCard', 'ShellPanelRow', 'ShellPanelStatus', 'ShellSidebar', 'ShellSlideOver', 'ShellTabBar', 'ShellTip', 'ShellToolButton', 'ShellTopBar')]
 )
@@ -91,7 +91,7 @@ LOCALE_ROOTS = (
 STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'access/branches/BranchRoleAssignments.vue',
     'auth/LoginCodeStep.vue',
-    'hr/shifts/ShiftSettingsForm.vue',
+    'hr/WorkWeekForm.vue', 'hr/DepartureForm.vue', 'hr/shifts/ShiftSettingsForm.vue',
     'hr/warnings/WarningSettingsForm.vue', 'hr/warnings/WarningTypesCard.vue',
     'hr/insurance/InsuranceSettingsForm.vue', 'hr/insurance/InsuranceProvidersCard.vue',
     'hr/LeaveSettingsForm.vue', 'hr/LeaveApprovalCard.vue',
@@ -116,7 +116,7 @@ STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'shared/layout/ActionModal.vue',
     'shared/layout/StandalonePage.vue',
     'shared/data/DataTable.vue',
-    'shared/layout/ListPage.vue', 'shared/layout/ListCard.vue', 'shared/data/ViewSwitch.vue', 'shared/data/SegmentedControl.vue', 'shared/data/ListFooter.vue', 'shared/data/FollowUpTasks.vue',
+    'shared/layout/ListPage.vue', 'shared/layout/ListCard.vue', 'shared/data/ViewSwitch.vue', 'shared/data/SegmentedControl.vue', 'shared/data/ListFooter.vue', 'shared/data/FollowUpTasks.vue', 'shared/data/FlowTree.vue',
     'shared/layout/BrandWordmark.vue',
     'shared/layout/FormSection.vue', 'shared/form/FormActions.vue', 'shared/form/FormField.vue', 'shared/form/MoneyField.vue', 'shared/form/MoneyListField.vue', 'shared/form/ErrorSummary.vue', 'shared/data/RecordNumber.vue', 'shared/layout/SettingsPage.vue', 'shared/feedback/EmptyState.vue', 'shared/layout/RouteTabs.vue',
     'shared/data/FilterBar.vue', 'shared/form/DateField.vue', 'shared/form/DescriptionEditor.vue', 'meetings/MeetingProjectFilter.vue',
@@ -572,7 +572,6 @@ SEARCH_OVERLAY_OWNER = COMPONENTS + 'shell/GlobalSearch.vue'
 OVERLAY_OWNERS = {
     SEARCH_OVERLAY_OWNER,
     COMPONENTS + 'shell/AppDrawer.vue',
-    COMPONENTS + 'setup/SetupWizardModal.vue',
     UI_COMPONENTS + 'shared/layout/ActionModal.vue',
     UI_COMPONENTS + 'shared/form/UnsavedChanges.vue',
     VENDOR_ADMIN_COMPONENTS + 'AdminMobileNav.vue',
@@ -1644,7 +1643,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     ('pages/hr/shifts/assignments/[assignmentId].vue',
      ('<SharedRecordPage', '<SharedIdentityCard', '<SharedPropertiesPanel', '#aside', '<ShiftAssignmentForm'), ()),
     ('pages/hr/onboarding/new.vue', ('<SharedActionModal', '<SharedUnsavedChanges :dirty="dirty"'), ()),
-    ('components/hr/lifecycle/DepartureForm.vue', ('<SharedUnsavedChanges :dirty="dirty"', '<SharedFormSection panel'), ()),
+    ('components/hr/DepartureForm.vue', ('<SharedUnsavedChanges :dirty="dirty"', '<SharedFormSection panel'), ()),
     ('components/hr/lifecycle/RunCancel.vue', ('<SharedInlineConfirm', '<UTextarea', 'color="error"'), ()),
     ('pages/hr/departments/[departmentId].vue',
      ('<SharedRecordPage', '<SharedIdentityCard', '<SharedPropertiesPanel', '#aside', '/hr/documents/department-'), (re.compile(r'<SharedDataTable\b'),)),

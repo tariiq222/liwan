@@ -335,7 +335,7 @@ def healthy_probes(*, cron: str = '0', error: str | None = None, disk_free: int 
         if error is not None:
             raise alerts.CheckError(error)
         if 'pg_stat_activity' in sql:
-            return '10|100|1'
+            return '10|100'
         if 'to_regclass' in sql:
             return '1'
         return cron if 'ir_cron' in sql else '0'

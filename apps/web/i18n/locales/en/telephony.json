@@ -379,6 +379,7 @@
       "noAnswerHint": "Where the caller goes when the wait runs out or the queue is full.",
       "noAnswerDestination": "Fallback destination",
       "recordingTitle": "Recording",
+      "stepFallback": "Fallback & recording",
       "recordingLabel": "Recording this queue's calls",
       "recording": {
         "policy": "Follow the recording policy",

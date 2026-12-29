@@ -29,9 +29,9 @@ const activeScope = (url, row) => {
 const workDays = ['6', '0', '1', '2', '3']
 const attendances = (from, to) => workDays.map(dayofweek => ({ dayofweek, day_period: 'full_day', hour_from: from, hour_to: to, week_type: null }))
 const schedules = [
-  { id: 1, name: 'دوام صباحي', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 40, active: true, attendances: attendances(8, 16) },
-  { id: 2, name: 'دوام مسائي', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 40, active: true, attendances: attendances(14, 22) },
-  { id: 3, name: 'دوام رمضان', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 30, active: false, attendances: attendances(10, 16) },
+  { id: 1, name: 'دوام صباحي', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 40, active: true, is_default: true, attendances: attendances(8, 16) },
+  { id: 2, name: 'دوام مسائي', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 40, active: true, is_default: false, attendances: attendances(14, 22) },
+  { id: 3, name: 'دوام رمضان', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 30, active: false, is_default: false, attendances: attendances(10, 16) },
 ]
 const shiftAssignments = [
   { id: 1, employee: SARA, schedule: { id: 1, name: schedules[0].name }, date_start: '2026-01-01', date_end: null },
@@ -45,7 +45,6 @@ function shiftsData(route, url) {
   if (route === '/api/v1/hr/shifts/settings') return {
     day_reference: 'company', company_timezone: 'Asia/Riyadh', effective_timezone: 'Asia/Riyadh',
     today: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
-    default_schedule: { id: 7, name: 'دوام الأحد إلى الخميس' },
     revision: 0,
   }
   if (route === '/api/v1/hr/shifts/schedules') {
@@ -197,7 +196,6 @@ function lifecycleData(area, plans, runs, route, url) {
 }
 
 function offboardingData(route, url) {
-  if (route === '/api/v1/hr/offboarding/reasons') return { items: departureReasons, total: departureReasons.length }
   if (route === '/api/v1/hr/offboarding/departures') {
     const q = url.searchParams.get('q') ?? ''
     const cleared = url.searchParams.get('cleared')
@@ -579,6 +577,23 @@ export function hrInsurancePreviewWrite(method, route, body) {
 }
 
 export function hrAreasPreviewData(route, url) {
+  if (route === '/api/v1/hr/departure-reasons') return { items: departureReasons, total: departureReasons.length }
+  const employeeDeparture = route.match(/^\/api\/v1\/hr\/employees\/(\d+)\/departure$/)
+  if (employeeDeparture) {
+    const id = Number(employeeDeparture[1])
+    const departure = departures.find(row => row.employee.id === id)
+    if (departure) {
+      const { clearance, ...record } = departure
+      return record
+    }
+    const employee = [SARA, KHALID, MONA, LAILA].find(row => row.id === id)
+    return employee ? { employee, active: true, departure_date: null, reason: null, description: null } : undefined
+  }
+  if (route === '/api/v1/hr/work-schedule') {
+    const { is_default, ...default_schedule } = schedules.find(row => row.is_default)
+    return { default_schedule, choices: schedules.filter(row => row.active).map(({ id, name }) => ({ id, name })), other_schedule_employee_count: 1 }
+  }
+
   if (route.startsWith('/api/v1/hr/shifts')) return shiftsData(route, url)
   if (route.startsWith('/api/v1/hr/assets')) return assetsData(route, url)
   if (route.startsWith('/api/v1/hr/warning')) return warningsData(route, url)

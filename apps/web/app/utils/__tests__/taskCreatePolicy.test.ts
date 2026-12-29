@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildTaskCreatePayload, parseTaskCreatePreset, plainTextToTaskHtml, taskCreatePresetQuery, validateTaskCreatePolicy } from '../taskCreatePolicy'
+import { buildTaskCreatePayload, parseTaskCreatePreset, taskCreatePresetQuery, validateTaskCreatePolicy } from '../taskCreatePolicy'
 
 const taskFormSource = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../components/pmo/tasks/TaskCreateForm.vue'), 'utf8')
 const projectTaskPageSource = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../pages/projects/[id]/tasks/new.vue'), 'utf8')
@@ -44,10 +44,6 @@ describe('guided task creation policy', () => {
     expect(buildTaskCreatePayload({ name: 'Planned', projectId: 7, milestoneId: 3, plannedStart: '2030-02-01', dateDeadline: '2030-02-28T23:59:00Z' })).toEqual({
       name: 'Planned', project_id: 7, milestone_id: 3, planned_start: '2030-02-01', date_deadline: '2030-02-28T23:59:00Z',
     })
-  })
-
-  it('escapes plain descriptions and preserves line breaks', () => {
-    expect(plainTextToTaskHtml('<script>alert("x")</script>\nDone & signed')).toBe('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;<br>Done &amp; signed')
   })
 
   it('includes optional description and named outputs without changing schedule fields', () => {

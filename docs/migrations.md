@@ -250,6 +250,35 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
    WHERE execution_kind = 'hr_leave' AND state <> 'archived' AND stage_approval_mode = 'per_stage';
   ```
 
+- `liwan_hr` 19.0.1.32.0: الإجازات من أساس الموارد البشرية، والعهد من وحدة المصروفات (`hr.expenses`)، وتبقى العهد مغلقة
+  في إعدادات الشركة ما لم يفعّلها المخوّل. يحذف الترحيل مفتاحي `hr.leave` و`hr.custody` من سياسة الميزات الحالية ومن سياسة
+  ما بعد التجربة إن وجدت ومن قائمة القراءة المحتفظ بها، دون تغيير بصمتي العقد. يحصل عميل HR على الإجازات ولو كانت مغلقة،
+  ويحصل عميل المصروفات على خيار العهد مع بقاء إعداد الشركة كما هو.
+
+  يرفض `pre-validate-modules.py` صفًا يفتح المفتاح المحذوف دون أصله المفتوح، أو يحتفظ بقراءته دون أن يكون الأصل مفتوحًا أو
+  محتفظًا بقراءته في **كل سياسة موجودة** (الحالية وما بعد التجربة). فتح الأصل حاليًا وحده لا يحفظ قراءة بعد تجربة تغلقه.
+  الفحص قبل أي تعديل: ترحيل `post-leave-feature.py` الموسوم في 19.0.1.31.0 يستبدل مفتاح الإجازات من أصل HR، وقد يخفي
+  حالة غير صالحة عند ترقية قاعدة أقدم مباشرة. لذلك يتحقق `pre-32.0` من الصف الأصلي، ثم يحذف `post-merge-modules.py`
+  المفتاحين بعد السكربت الموسوم وقبل `_register_hook`. السكربت الموسوم لا يُعدّل. الاستعلام التالي يجب ألا يعيد أي صف:
+
+  ```sql
+  SELECT profile.id, policy.name, module.key, module.parent
+    FROM liwan_tenant_profile profile
+    CROSS JOIN LATERAL (VALUES ('features', profile.features),
+                               ('post_trial_features', profile.post_trial_features)) policy(name, features)
+    CROSS JOIN (VALUES ('hr.leave', 'hr.enabled'), ('hr.custody', 'hr.expenses')) module(key, parent)
+   WHERE policy.features IS NOT NULL
+     AND ((policy.features -> module.key = 'true'::jsonb
+           AND policy.features -> module.parent IS DISTINCT FROM 'true'::jsonb)
+          OR (COALESCE(profile.retained_read_features, '[]'::jsonb) ? module.key
+              AND NOT (COALESCE(policy.features -> module.parent = 'true'::jsonb, false)
+                       OR COALESCE(profile.retained_read_features, '[]'::jsonb) ? module.parent)))
+   ORDER BY profile.id, policy.name, module.key;
+  ```
+
+  إن ظهر صف، يعالج المشغّل سياسته بالإصدار الحالي قبل نافذة الترقية؛ لا يفتح الترحيل أصلاً ولا يحتفظ بقراءة بدلاً عن المالك.
+  الإيقاف يسمّي رقم `liwan_tenant_profile` والسياسة والمفتاح. الفحص لا يكتب شيئًا، والتنظيف قابل للتكرار.
+
 ## ما لا نفعله
 
 - لا downgrade migrations. التراجع = استرجاع DB + filestore (`python3 -B -m deploy.backup verify`).

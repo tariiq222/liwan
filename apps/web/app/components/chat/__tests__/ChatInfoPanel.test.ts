@@ -82,6 +82,14 @@ describe('ChatInfoPanel', () => {
     view.stop()
   })
 
+  it('labels the notifications select as the default when the member chose no mode', async () => {
+    const { view } = await open()
+    const select = (await view.rendered()).find(node => node.name === 'USelect')!
+    expect(select.props['model-value']).toBeUndefined()
+    expect(select.props.placeholder).toBe('chat.notificationsDefault')
+    view.stop()
+  })
+
   it('offers no rename, no add, no remove and no leave to a read-only tenant', async () => {
     const { view } = await open({ canRemove: true, writable: false })
     expect(view.state.canManage.value).toBe(false)

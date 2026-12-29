@@ -10,6 +10,7 @@ from odoo.tests import new_test_user, tagged
 from .common import LiwanSubscriptionsCase
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_customers.models.privacy_hooks import ACTION_RETAIN
+from odoo.addons.liwan_subscriptions.models import gate
 
 ADDON = Path(__file__).resolve().parents[1]
 WALL_CLOCK = re.compile(r'Date\.today\(|date\.today\(|datetime\.now\(|datetime\.today\(|Datetime\.now\(|Datetime\.today\(|\.utcnow\(')
@@ -120,3 +121,14 @@ class TestPrivacyAndExport(LiwanSubscriptionsCase):
             keys, {'subscriptions', 'subscription_lines', 'subscription_charges', 'subscription_charge_lines', 'subscription_log', 'subscriptions_settings'},
         )
         self.assertIn('liwan.subscription.notice', export._liwan_export_technical_models())
+
+    def test_the_tenant_export_tells_the_base_alone_from_no_choice_of_modules(self):
+        unchosen, base = self.make().line_ids[0], self.make().line_ids[0]
+        with gate.opened('liwan.subscription.line'):
+            base.options = []
+        dataset = next(
+            item for item in self.env['liwan.tenant.export.hooks']._liwan_export_datasets() if item['key'] == 'subscription_lines'
+        )
+        rows, _last, _done = dataset['rows'](0, 100000)
+        exported = {row[0]: row[dataset['header'].index('options')] for row in rows}
+        self.assertEqual((exported[unchosen.id], exported[base.id]), (None, '[]'))

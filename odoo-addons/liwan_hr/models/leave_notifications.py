@@ -40,7 +40,7 @@ class HrLeave(models.Model):
 
         Only the requests the caller reads as leave staff, and none that an approval workflow governs.
         """
-        if not self.env['liwan.entitlement.service']._liwan_leave_writable() or not self.has_access('read'):
+        if not self.env['liwan.entitlement.service']._liwan_feature_write('hr.enabled') or not self.has_access('read'):
             return
         domain = Domain(domain) & Domain('state', 'in', ('confirm', 'validate1'))
         if not self.env.su:

@@ -290,10 +290,10 @@ class PaymentTransaction(models.Model):
             # Interleave the two reserves so a short time budget does not starve overdue work: one
             # overdue inquiry every RECONCILE_OVERDUE_EVERY attempts, the rest from the recent ones.
             if attempted % RECONCILE_OVERDUE_EVERY == 0:
-                queue = overdue or recent
+                reserve = overdue or recent
             else:
-                queue = recent or overdue
-            queried = self.browse(queue.popleft())._liwan_reconcile_checkout()
+                reserve = recent or overdue
+            queried = self.browse(reserve.popleft())._liwan_reconcile_checkout()
             attempted += queried
             # Do not report a backlog to Odoo: it would rerun the action before its 15-minute cadence.
             time_left = Cron._commit_progress(queried)

@@ -479,7 +479,7 @@
     },
     "eos": {
       "title": "End-of-service settlement",
-      "hint": "The end-of-service award, the leave balance and the open deductions of this employee. They enter the departure month's payslip once confirmed.",
+      "hint": "This employee’s settlement: the end-of-service award, leave balance and open deductions. They enter the departure month’s payslip once confirmed.",
       "case": "Award case",
       "casePlaceholder": "Choose the case",
       "cases": {

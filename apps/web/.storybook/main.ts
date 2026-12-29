@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Plugin } from 'vite'
+import { discoverLocaleFiles } from '@liwan/ui/i18n/localeFiles.ts'
 import { buildNuxtImports } from './nuxt-imports.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -17,11 +18,14 @@ configGlobals.defineNuxtConfig ??= c => c
 configGlobals.defineAppConfig ??= c => c
 
 type LayerLocale = { code: string; files: string[]; root: string }
-type LocaleConfig = { code: string; language: string; dir: 'rtl' | 'ltr'; files: string[] }
+type LocaleConfig = { code: string; language: string; dir: 'rtl' | 'ltr' }
 
 // Layer messages merge first (ui, then commercial-ui) so the app's own files win, as @nuxtjs/i18n merges extended layers.
 function i18nMessages(layerLocales: LayerLocale[], locales: LocaleConfig[]): Plugin {
   const id = 'virtual:liwan-i18n'
+  // Stories render components without Nuxt's route-locales plugin. They need
+  // every paired namespace; Nuxt's locale.files contains only the shared shell.
+  const appFiles = discoverLocaleFiles(join(webRoot, 'i18n/locales'), locales.map(locale => locale.code))
   return {
     name: 'liwan:i18n-messages',
     resolveId: source => (source === id ? `\0${id}` : undefined),
@@ -33,7 +37,7 @@ function i18nMessages(layerLocales: LayerLocale[], locales: LocaleConfig[]): Plu
         const layerFiles = layerLocales.filter(layer => layer.code === locale.code).flatMap(layer => layer.files.map(file => ({ root: layer.root, file })))
         const paths = [
           ...layerFiles.map(layer => join(layer.root, 'i18n/locales', layer.file)),
-          ...locale.files.map(file => join(webRoot, 'i18n/locales', file)),
+          ...appFiles[locale.code]!.map(file => join(webRoot, 'i18n/locales', file)),
         ]
         const parts = paths.map((path, fi) => {
           const name = `m${li}_${fi}`

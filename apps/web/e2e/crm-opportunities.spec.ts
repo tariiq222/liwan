@@ -177,6 +177,74 @@ test('a closed record offers no contact editor', async ({ page }) => {
   await expect(page.getByTestId('crm-contact-form')).toHaveCount(0)
 })
 
+const OPPORTUNITY_WIDTHS = [390, 639, 640, 768, 1023, 1024, 1440]
+
+for (const [locale, organizationLabel, tagsLabel] of [['ar', 'المنشأة', 'الوسوم'], ['en', 'Organization', 'Tags']] as const) {
+  test(`visitor organization and tags stay visible on the opportunity route in ${locale}`, async ({ page, baseURL }) => {
+    const { appearance } = await page.request.get('/api/v1/me').then(response => response.json())
+    await page.context().addCookies([{ name: 'liwan-locale', value: locale, url: baseURL! }])
+    try {
+      await page.goto('/crm/opportunities/1?returnTo=%2Fcrm%2Fopportunities%3Fstage_id%3D1')
+      await expect(page.locator('html')).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr')
+      const organization = page.getByTestId('crm-company-name')
+      const tags = page.getByTestId('crm-tags')
+      for (const font_size of ['small', 'medium', 'large']) {
+        for (const mode of ['light', 'dark']) {
+          expect((await page.request.patch('/api/v1/me/appearance', { data: { mode, font_size } })).status()).toBe(200)
+          await page.reload()
+          await expect(page.locator('html')).toHaveAttribute('data-font-size', font_size)
+          await page.evaluate(() => document.fonts.ready.then(() => undefined))
+          await expect.poll(() => page.locator('html').evaluate(element => element.classList.contains('dark'))).toBe(mode === 'dark')
+          for (const width of OPPORTUNITY_WIDTHS) {
+            await page.setViewportSize({ width, height: 900 })
+            await expect(organization).toContainText(organizationLabel)
+            await expect(organization).toContainText('شركة آفاق')
+            await expect(organization.locator('a')).toHaveCount(0)
+            await expect(tags).toContainText(tagsLabel)
+            await expect(tags).toContainText('طلب عرض سعر')
+            await expect(tags).toContainText('Website')
+            // The shell animates its sidebar margin across viewport breakpoints; assert the settled layout.
+            await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+          }
+        }
+      }
+      await page.reload()
+      await expect(organization).toContainText('شركة آفاق')
+      await expect(tags).toContainText('طلب عرض سعر')
+      await page.getByRole('link', { name: locale === 'ar' ? 'رجوع إلى القائمة' : 'Back to the list' }).click()
+      await expect(page).toHaveURL(/\/crm\/opportunities\?stage_id=1$/)
+    } finally {
+      expect((await page.request.patch('/api/v1/me/appearance', { data: appearance })).status()).toBe(200)
+    }
+  })
+
+  test(`empty visitor organization and tags leave no labels in ${locale}`, async ({ page, baseURL }) => {
+    const { appearance } = await page.request.get('/api/v1/me').then(response => response.json())
+    await page.context().addCookies([{ name: 'liwan-locale', value: locale, url: baseURL! }])
+    try {
+      await page.goto('/crm/opportunities/2')
+      await expect(page.locator('main h1')).toHaveText('سارة القحطاني')
+      for (const font_size of ['small', 'medium', 'large']) {
+        expect((await page.request.patch('/api/v1/me/appearance', { data: { font_size } })).status()).toBe(200)
+        await page.reload()
+        await expect(page.locator('html')).toHaveAttribute('data-font-size', font_size)
+        await page.evaluate(() => document.fonts.ready.then(() => undefined))
+        for (const width of OPPORTUNITY_WIDTHS) {
+          await page.setViewportSize({ width, height: 900 })
+          await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+        }
+      }
+      await expect(page.getByTestId('crm-company-name')).toHaveCount(0)
+      await expect(page.getByTestId('crm-tags')).toHaveCount(0)
+      const details = page.locator('[data-slot="properties-panel"]')
+      await expect(details).not.toContainText(organizationLabel)
+      await expect(details).not.toContainText(tagsLabel)
+    } finally {
+      expect((await page.request.patch('/api/v1/me/appearance', { data: appearance })).status()).toBe(200)
+    }
+  })
+}
+
 test('an imported note is shown on the record, read-only', async ({ page }) => {
   await page.goto('/crm/opportunities/1')
   const notes = page.getByTestId('crm-notes')

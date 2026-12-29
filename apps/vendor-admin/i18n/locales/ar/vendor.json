@@ -30,7 +30,9 @@
         "request_id": "معرّف الطلب غير صالح.",
         "page": "رقم الصفحة غير صالح.",
         "admin_name": "أدخل اسم المسؤول.",
-        "admin_login": "أدخل اسم دخول صالحًا للمسؤول."
+        "admin_login": "أدخل اسم دخول صالحًا للمسؤول.",
+        "plan_revision_id": "اختر الباقة.",
+        "cadence": "اختر دورة الفوترة."
       }
     },
     "pagination": {
@@ -334,7 +336,8 @@
         "telephony": "الاتصالات",
         "inventory": "المخزون",
         "subscriptions": "الاشتراكات",
-        "healthcare": "الرعاية الصحية"
+        "healthcare": "الرعاية الصحية",
+        "queue": "صفوف الانتظار"
       },
       "tabs": "أقسام تطبيقات ليوان",
       "applications": "التطبيقات",
@@ -1437,11 +1440,9 @@
         "helpdesk_portal": "بوابة العملاء للدعم",
         "helpdesk_reports": "تقارير الدعم",
         "hr_assets": "عهد الموظفين",
-        "hr_custody": "العهد المالية",
         "hr_enabled": "الموارد البشرية",
-        "hr_expenses": "مطالبات المصروفات",
+        "hr_expenses": "المصروفات والعهد",
         "hr_insurance": "التأمين الطبي",
-        "hr_leave": "الإجازات",
         "hr_offboarding": "إنهاء خدمة الموظفين",
         "hr_onboarding": "تهيئة الموظفين الجدد",
         "hr_payroll": "الرواتب",
@@ -1471,6 +1472,10 @@
         "pmo_enabled": "إدارة المشاريع والمهام",
         "pmo_evm": "إدارة القيمة المكتسبة",
         "projects_max_projects": "أقصى عدد للمشاريع",
+        "queue_display": "شاشة النداء",
+        "queue_enabled": "صفوف الانتظار",
+        "queue_kiosk": "جهاز إصدار التذاكر",
+        "queue_mobile": "التذكرة على الجوال",
         "sales_enabled": "المبيعات",
         "storage_limit_mb": "تخزين المرفقات المحتسبة (م.ب)",
         "tasks_enabled": "المهام",

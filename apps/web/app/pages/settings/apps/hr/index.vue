@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { useVisitedSettingsParts } from '@/composables/settings/useVisitedSettingsParts'
+import WorkWeekForm from '@/components/hr/WorkWeekForm.vue'
+import { useHrWorkSchedule } from '@/composables/useHrWorkSchedule'
 import LeaveApprovalCard from '@/components/hr/LeaveApprovalCard.vue'
 import LeaveSettingsForm from '@/components/hr/LeaveSettingsForm.vue'
 import ShiftSettingsForm from '@/components/hr/shifts/ShiftSettingsForm.vue'
@@ -38,12 +40,8 @@ const { title: domainTitle, description: domainDescription, icon: domainIcon, ti
 const { parts, shows, activeTab, tabItems, inTab } = useSettingsPage('hr')
 const readPart = useVisitedSettingsParts(parts, inTab)
 const { me } = useMe()
-// A tenant missing any module named in the full HR description reads a neutral description; the time tab still narrows for leave-only or shifts-only.
+// A tenant missing any module named in the full HR description reads a neutral description.
 const textKeys = computed(() => hrSettingsTextKeys(me.value))
-const tabs = computed(() => {
-  const timeTab = textKeys.value?.timeTab
-  return timeTab ? tabItems.value.map(tab => tab.key === 'settings-tab-leave' ? { ...tab, label: t(timeTab) } : tab) : tabItems.value
-})
 const payrollJumpItems = computed(() => {
   const query = { ...route.query, tab: 'payroll' }
   return [
@@ -52,6 +50,12 @@ const payrollJumpItems = computed(() => {
     shows('expenses') && { id: 'expenses', label: t('hrExpenses.settings.title'), summary: t('hrExpenses.settings.hint'), icon: 'i-lucide-receipt', to: { query, hash: '#expenses' }, testId: 'hr-settings-jump-expenses' },
   ].filter((item): item is { id: string; label: string; summary: string; icon: string; to: { query: typeof query; hash: string }; testId: string } => Boolean(item))
 })
+const workSchedule = useHrWorkSchedule(() => readPart('work-week'))
+async function reloadWorkSchedule() {
+  const result = await workSchedule.refetch({ throwOnError: true })
+  if (!result.data) throw new Error(t('errors.generic'))
+  return result.data
+}
 const leaveSettings = useHrLeaveSettings(() => readPart('leave'))
 async function reloadLeaveSettings() {
   const response = await leaveSettings.refetch({ throwOnError: true })
@@ -233,9 +237,14 @@ function retry() {
     />
     <SharedForbiddenState v-if="!parts.length" :description="t('errors.forbidden')" />
     <template v-else>
-      <SharedRouteTabs :items="tabs" :ariaLabel="t('hr.settingsGroups.label')" />
+      <SharedRouteTabs :items="tabItems" :ariaLabel="t('hr.settingsGroups.label')" />
 
       <!-- Tab 1: Leave & Shifts -->
+      <section v-if="readPart('work-week')" v-show="inTab('work-week')" id="work-week" class="liwan-settings-anchor">
+        <SharedPageState empty-icon="i-lucide-calendar-days" :loading="workSchedule.isLoading.value" :error="workSchedule.data.value ? null : workSchedule.error.value" :empty="!workSchedule.data.value" @retry="workSchedule.refetch">
+          <WorkWeekForm v-if="workSchedule.data.value" :settings="workSchedule.data.value" :can-edit="can('hr.employees.manage')" :reload-settings="reloadWorkSchedule" />
+        </SharedPageState>
+      </section>
       <section v-if="readPart('leave')" v-show="inTab('leave')" id="leave" class="liwan-settings-anchor grid gap-(--liwan-gap-card)">
         <SharedPageState empty-icon="i-lucide-settings" :loading="leaveSettings.isLoading.value" :error="leaveSettings.error.value" :empty="!leaveSettings.data.value" :keep-content="!!leaveSettings.data.value" @retry="leaveSettings.refetch">
           <LeaveSettingsForm v-if="leaveSettings.data.value" :settings="leaveSettings.data.value" :can-edit="canConfigLeave" :reload-settings="reloadLeaveSettings" />
