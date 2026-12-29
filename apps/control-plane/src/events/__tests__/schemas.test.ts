@@ -57,6 +57,17 @@ describe('catalogue data schemas', () => {
     expect(subscriptionSnapshotSchema.parse(data).lines[0]).not.toHaveProperty('options')
     for (const options of [null, 'fieldwork.maps', [1], { 'fieldwork.maps': true }]) expect(subscriptionSnapshotSchema.safeParse({ ...data, lines: [{ ...line, options }] }).success).toBe(false)
   })
+  it('parses lines with their limit overrides, with an empty map and without one, and refuses any other shape', () => {
+    const [line] = data.lines as Record<string, unknown>[]
+    for (const limits of [{ 'inbox.channels': 2 }, {}]) {
+      const overridden = { ...data, lines: [{ ...line, limits }, line] }
+      expect(subscriptionSnapshotSchema.parse(overridden)).toEqual(overridden)
+    }
+    expect(subscriptionSnapshotSchema.parse(data).lines[0]).not.toHaveProperty('limits')
+    for (const limits of [null, [], { 'inbox.channels': -1 }, { 'inbox.channels': 1.5 }, { 'inbox.channels': 1_000_000_001 }, { 'inbox.channels': '2' }]) {
+      expect(subscriptionSnapshotSchema.safeParse({ ...data, lines: [{ ...line, limits }] }).success, JSON.stringify(limits)).toBe(false)
+    }
+  })
   it('accepts a snapshot with the workspace address the customer chose, null included, and one without the key', () => {
     for (const workspace_slug of ['najd-trading', null]) expect(subscriptionSnapshotSchema.parse({ ...data, workspace_slug })).toEqual({ ...data, workspace_slug })
     expect(subscriptionSnapshotSchema.parse(data)).not.toHaveProperty('workspace_slug')

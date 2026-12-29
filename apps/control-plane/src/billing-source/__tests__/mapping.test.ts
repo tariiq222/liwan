@@ -42,8 +42,15 @@ describe('mapLines', () => {
 
   it('carries the options of every line as they came, with the application the line buys', () => {
     const { mapped } = mapLines(MAPPING, [{ ...line('APP-PEOPLE'), options: ['fieldwork.maps'] }, { ...line('APP-PEOPLE'), options: [] }, line('APP-CRM'), { ...line('USERS-EXTRA'), options: ['fieldwork.maps'] }])
-    expect(mapped.choices).toEqual([{ app: 'people', options: ['fieldwork.maps'] }, { app: 'people', options: [] }, { app: 'crm', options: undefined }, { app: null, options: ['fieldwork.maps'] }])
+    expect(mapped.choices).toEqual([{ app: 'people', options: ['fieldwork.maps'], limits: undefined }, { app: 'people', options: [], limits: undefined },
+      { app: 'crm', options: undefined, limits: undefined }, { app: null, options: ['fieldwork.maps'], limits: undefined }])
     expect(mapped.apps).toEqual(['crm', 'people'])
+  })
+
+  it('carries the limit overrides of every line as they came', () => {
+    const mapping = { ...MAPPING, products: { ...MAPPING.products, 'APP-INBOX': { kind: 'app' as const, app: 'inbox' } } }
+    const { mapped } = mapLines(mapping, [{ ...line('APP-INBOX'), limits: { 'inbox.channels': 2 } }, line('USERS-EXTRA')])
+    expect(mapped.choices).toEqual([{ app: 'inbox', options: undefined, limits: { 'inbox.channels': 2 } }, { app: null, options: undefined, limits: undefined }])
   })
 
   it('never drops or grants an unmapped code, and a pack code on a subscription line counts as unmapped there', () => {
