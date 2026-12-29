@@ -8,6 +8,7 @@ import { loadShared } from '@liwan/ui/test/helpers/renderShared'
 import * as params from '../../../composables/customers/customerListParams'
 import * as people from '../../../composables/usePeople'
 import * as ownerName from '../../../composables/customers/useCustomerOwnerName'
+import { ApiError } from '../../../composables/useApi'
 
 const cleanups: (() => void)[] = []
 afterEach(() => { cleanups.splice(0).forEach(cleanup => cleanup()); vi.unstubAllGlobals() })
@@ -103,7 +104,7 @@ describe('customer directory selected owner', () => {
     await expect.poll(view.label).toBe('Selected owner')
     const refetch = view.client.refetchQueries({ queryKey: ['customers', 'owner-name'] })
     if (outcome === 'excluded') result.resolve([])
-    else result.reject(new Error('403 forbidden'))
+    else result.reject(new ApiError(403, 'forbidden', 'Forbidden'))
     await refetch
     await expect.poll(view.label).toBe('#70')
   })
