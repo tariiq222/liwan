@@ -21,3 +21,15 @@ class LiwanSubscription(models.Model):
             for needed in registry._liwan_feature_requires(key):
                 if needed not in options:
                     invalid('lines', f'{key} requires {needed} in the same list', 'module_requirement_missing')
+
+    @api.model
+    def _liwan_check_line_limits(self, variant, limits):
+        """Accept numbers for registered limits. Replaces the refusal of ``liwan_subscriptions``, so there is no
+        ``super()``. Which application the line's product sells is not judged here, as for the modules."""
+        registry = self.env['liwan.feature.registry']
+        limit_keys = registry._liwan_limit_keys()
+        for key in limits:
+            if key not in limit_keys:
+                if key not in registry._liwan_feature_map():
+                    invalid('lines', f'{key} is not a known limit', 'limit_unknown')
+                invalid('lines', f'{key} is not a limit', 'feature_not_limit')

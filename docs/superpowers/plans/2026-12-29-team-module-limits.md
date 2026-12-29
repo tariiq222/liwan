@@ -183,7 +183,9 @@ Exact copy (entries stay literal dicts; `tools/catalog_check.py` reads them from
 | `projects.max_projects` | عدد المشاريع | Projects |
 | `telephony.extensions` | عدد التحويلات | Extensions |
 
-`inbox.whatsapp` and `inbox.tiktok` both declare `off_warning_ar` «تتوقف القناة في الاتجاهين. رسائل العملاء التي تصل أثناء الإيقاف لا تُحفظ ولا يمكن استرجاعها. تبقى المحادثات السابقة قابلة للقراءة.» and `off_warning_en` "The channel stops in both directions. Customer messages that arrive while it is off are not stored and cannot be recovered. Earlier conversations stay readable."
+`inbox.whatsapp` declares `off_warning_ar` «تتوقف القناة في الاتجاهين. رسائل العملاء التي تصل أثناء الإيقاف لا تُحفظ، وقد لا يمكن استرجاعها. تبقى المحادثات السابقة قابلة للقراءة.» and `off_warning_en` "The channel stops in both directions. Customer messages that arrive while it is off are not stored and may not be recoverable. Earlier conversations stay readable."
+
+`inbox.tiktok` declares `off_warning_ar` «يتوقف استقبال الرسائل والرد من ليوان، وما يصل أثناء الإيقاف لا يُحفظ. بعد إعادة التشغيل يمكن استيراد جزء منه (محادثات آخر 90 يومًا، وأحدث 20 رسالة في كل محادثة). الرسائل التلقائية التي يرسلها تيك توك، مثل الترحيب، تستمر ما لم توقفها قبل إيقاف الوحدة. تبقى المحادثات السابقة قابلة للقراءة.» and `off_warning_en` "Receiving and replying from LiwanOS stops, and messages that arrive while it is off are not stored. After switching it back on, part of them can be imported (conversations of the last 90 days, the 20 newest messages of each). Automatic messages that TikTok sends itself, such as the welcome, continue unless you turn them off before switching the module off. Earlier conversations stay readable."
 
 - [ ] Step 1: failing tests, one per addon: the feature map gives each key of the table its two labels; in inbox, `inbox.whatsapp` and `inbox.tiktok` carry both warnings and no other inbox module carries one.
 - [ ] Step 2: run `npm run test:odoo -- --addons liwan_inbox,liwan_pmo,liwan_telephony`; expected FAIL on the new tests only.
@@ -273,7 +275,8 @@ Layer: vendor web layer (`vendor/web-layer`, folder `platform-center/customers`)
 **Files:**
 - Create: `vendor/web-layer/app/components/platform-center/customers/moduleLimits.ts`, `vendor/web-layer/app/components/platform-center/customers/CustomerModuleLimits.vue`, `vendor/web-layer/tests/moduleLimits.test.ts`
 - Modify: `CustomerModules.vue`, `CustomerModuleLine.vue`, `moduleChoices.ts` (same folder), `vendor/web-layer/i18n/locales/ar/platformCenterModules.json`, `vendor/web-layer/i18n/locales/en/platformCenterModules.json`
-- Test: `vendor/web-layer/tests/moduleChoices.test.ts`, `vendor/web-layer/tests/moduleRender.test.ts`
+- Modify: `vendor/web-layer/app/components/platform-center/customers/profile.ts`; `profileDeliveryConfirmed` must compare the applied policy with each line's `limits` as well as `options`, with a test in `vendor/web-layer/tests/profile.test.ts`.
+- Test: `vendor/web-layer/tests/moduleChoices.test.ts`, `vendor/web-layer/tests/moduleRender.test.ts`, `vendor/web-layer/tests/profile.test.ts`
 
 **Interfaces:**
 - Consumes: `module_catalog.applications[].limits` (Task 4); `PlatformFeature.off_warning_ar/en` and limit labels (Tasks 5, 6); `SubscriptionLineSchema.limits`, `SubscriptionLineWriteSchema.limits`, `SUBSCRIPTION_LIMITS.limitValue` (Task 7); `state.applied.features` for the number the workspace runs now.

@@ -27672,6 +27672,19 @@
                             }
                           ]
                         },
+                        "limits": {
+                          "additionalProperties": {
+                            "maximum": 1000000000,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "propertyNames": {
+                            "maxLength": 64,
+                            "pattern": "^(?:[a-z][a-z0-9_]*\\.)+[a-z][a-z0-9_]*$",
+                            "type": "string"
+                          },
+                          "type": "object"
+                        },
                         "options": {
                           "items": {
                             "maxLength": 64,
@@ -28015,6 +28028,19 @@
                             }
                           ]
                         },
+                        "limits": {
+                          "additionalProperties": {
+                            "maximum": 1000000000,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "propertyNames": {
+                            "maxLength": 64,
+                            "pattern": "^(?:[a-z][a-z0-9_]*\\.)+[a-z][a-z0-9_]*$",
+                            "type": "string"
+                          },
+                          "type": "object"
+                        },
                         "options": {
                           "items": {
                             "maxLength": 64,
@@ -28357,6 +28383,19 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "limits": {
+                          "additionalProperties": {
+                            "maximum": 1000000000,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "propertyNames": {
+                            "maxLength": 64,
+                            "pattern": "^(?:[a-z][a-z0-9_]*\\.)+[a-z][a-z0-9_]*$",
+                            "type": "string"
+                          },
+                          "type": "object"
                         },
                         "options": {
                           "items": {
@@ -168834,6 +168873,19 @@
                     }
                   ]
                 },
+                "limits": {
+                  "additionalProperties": {
+                    "maximum": 1000000000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "propertyNames": {
+                    "maxLength": 64,
+                    "pattern": "^(?:[a-z][a-z0-9_]*\\.)+[a-z][a-z0-9_]*$",
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
                 "options": {
                   "anyOf": [
                     {
@@ -169287,6 +169339,19 @@
                     }
                   ]
                 },
+                "limits": {
+                  "additionalProperties": {
+                    "maximum": 1000000000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "propertyNames": {
+                    "maxLength": 64,
+                    "pattern": "^(?:[a-z][a-z0-9_]*\\.)+[a-z][a-z0-9_]*$",
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
                 "options": {
                   "items": {
                     "maxLength": 64,
@@ -169391,6 +169456,20 @@
         ],
         "type": "object"
       },
+      "SubscriptionLineLimitsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": {
+          "maximum": 1000000000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "propertyNames": {
+          "maxLength": 64,
+          "pattern": "^(?:[a-z][a-z0-9_]*\\.)+[a-z][a-z0-9_]*$",
+          "type": "string"
+        },
+        "type": "object"
+      },
       "SubscriptionLineOptionsSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "items": {
@@ -169421,6 +169500,19 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "limits": {
+            "additionalProperties": {
+              "maximum": 1000000000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "propertyNames": {
+              "maxLength": 64,
+              "pattern": "^(?:[a-z][a-z0-9_]*\\.)+[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            "type": "object"
           },
           "options": {
             "items": {
@@ -169490,6 +169582,19 @@
                 "type": "null"
               }
             ]
+          },
+          "limits": {
+            "additionalProperties": {
+              "maximum": 1000000000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "propertyNames": {
+              "maxLength": 64,
+              "pattern": "^(?:[a-z][a-z0-9_]*\\.)+[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            "type": "object"
           },
           "options": {
             "anyOf": [
@@ -170365,6 +170470,19 @@
                           }
                         ]
                       },
+                      "limits": {
+                        "additionalProperties": {
+                          "maximum": 1000000000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "propertyNames": {
+                          "maxLength": 64,
+                          "pattern": "^(?:[a-z][a-z0-9_]*\\.)+[a-z][a-z0-9_]*$",
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
                       "options": {
                         "items": {
                           "maxLength": 64,
@@ -170882,6 +171000,19 @@
                   "maximum": 9007199254740991,
                   "type": "integer"
                 },
+                "limits": {
+                  "additionalProperties": {
+                    "maximum": 1000000000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "propertyNames": {
+                    "maxLength": 64,
+                    "pattern": "^(?:[a-z][a-z0-9_]*\\.)+[a-z][a-z0-9_]*$",
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
                 "options": {
                   "items": {
                     "maxLength": 64,
@@ -171245,6 +171376,19 @@
                       "type": "null"
                     }
                   ]
+                },
+                "limits": {
+                  "additionalProperties": {
+                    "maximum": 1000000000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "propertyNames": {
+                    "maxLength": 64,
+                    "pattern": "^(?:[a-z][a-z0-9_]*\\.)+[a-z][a-z0-9_]*$",
+                    "type": "string"
+                  },
+                  "type": "object"
                 },
                 "options": {
                   "anyOf": [
@@ -171661,6 +171805,19 @@
                       "type": "null"
                     }
                   ]
+                },
+                "limits": {
+                  "additionalProperties": {
+                    "maximum": 1000000000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "propertyNames": {
+                    "maxLength": 64,
+                    "pattern": "^(?:[a-z][a-z0-9_]*\\.)+[a-z][a-z0-9_]*$",
+                    "type": "string"
+                  },
+                  "type": "object"
                 },
                 "options": {
                   "items": {

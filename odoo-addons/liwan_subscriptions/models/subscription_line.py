@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import re
+
 from odoo import api, fields, models
 
 from .errors import invalid
@@ -11,6 +13,12 @@ MACHINE_LINE_FIELDS = frozenset({'usage_used', 'usage_limit'})
 # in ``packages/contracts/src/subscriptions``, keep them equal.
 OPTION_KEY_MAX = 64
 OPTIONS_MAX = 50
+# The shape of a limit key, its most characters, the largest number of a limit and the most limits of a line:
+# ``SubscriptionLineLimitsSchema`` there, keep them equal.
+LIMIT_KEY = re.compile(r'(?:[a-z][a-z0-9_]*\.)+[a-z][a-z0-9_]*')
+LIMIT_KEY_MAX = 64
+LIMIT_VALUE_MAX = 1_000_000_000
+LIMITS_MAX = 50
 
 
 def sorted_options(keys):
@@ -30,6 +38,19 @@ def check_options(keys):
         invalid('lines', f'a line has at most {OPTIONS_MAX} options')
     if len(set(keys)) != len(keys):
         invalid('lines', 'an option appears once in a line')
+
+
+def check_limits(limits):
+    """422 on ``lines`` unless ``limits`` is a map of at most ``LIMITS_MAX`` limit keys to whole numbers; 0 is none allowed."""
+    if not isinstance(limits, dict):
+        invalid('lines', 'limits must be a map of limit keys to numbers')
+    if len(limits) > LIMITS_MAX:
+        invalid('lines', f'a line has at most {LIMITS_MAX} limits')
+    for key, value in limits.items():
+        if len(key) > LIMIT_KEY_MAX or not LIMIT_KEY.fullmatch(key):
+            invalid('lines', f'a limit key is lower-case segments joined by dots, at most {LIMIT_KEY_MAX} characters')
+        if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= LIMIT_VALUE_MAX:
+            invalid('lines', f'a limit must be an integer from 0 to {LIMIT_VALUE_MAX}')
 
 
 class OptionKeys(fields.Json):
@@ -60,6 +81,9 @@ class LiwanSubscriptionLine(GatedMixin, models.Model):
     # The modules chosen for the application of the product, as feature keys such as ``hr.payroll``. Null: no choice was made, and
     # the line is the whole application with every module added later. ``[]``: the base alone.
     options = OptionKeys()
+    # The numbers set for limits of the application of the product, as limit key such as ``inbox.channels`` to whole number. Null:
+    # none was set, and every limit is the application's own.
+    limits = fields.Json()
     usage_used = fields.Float()
     usage_limit = fields.Float()
 
@@ -73,6 +97,12 @@ class LiwanSubscriptionLine(GatedMixin, models.Model):
         for line in self:
             if line.options is not False:
                 check_options(line.options)
+
+    @api.constrains('limits')
+    def _check_limits(self):
+        for line in self:
+            if line.limits is not False:
+                check_limits(line.limits)
 
     def write(self, vals):
         refuse_machine_write(self, vals, MACHINE_LINE_FIELDS)
