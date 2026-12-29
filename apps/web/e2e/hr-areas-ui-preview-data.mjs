@@ -1,6 +1,7 @@
 // Synthetic rows for the five employee-lifecycle HR areas (shifts, assets, recruitment, onboarding,
 // offboarding) of the isolated mock (MODULE_UI_PREVIEW=1). Shapes follow packages/contracts/src/hr.
-// Reads only, except the administrative warnings and the medical insurance (below), which keep state like the payroll preview. Row 1 of each list is the row the specs open.
+// Reads only, except the shift request decisions and the administrative warnings and the medical insurance (below); the
+// last two keep state like the payroll preview. Row 1 of each list is the row the specs open.
 const OPS = { id: 1, name: 'إدارة العمليات' }
 const PEOPLE = { id: 2, name: 'الموارد البشرية' }
 const SARA = { id: 1, name: 'سارة محمد' }
@@ -8,6 +9,7 @@ const KHALID = { id: 2, name: 'خالد الشمري' }
 const MONA = { id: 3, name: 'منى القحطاني' }
 const LAILA = { id: 4, name: 'ليلى الدوسري' }
 const AHMAD = { id: 1, name: 'أحمد العتيبي' }
+const PEOPLE_MANAGER = { id: 2, name: 'نوف الحربي' }
 
 const page = (items, url) => {
   const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0) || 0)
@@ -38,6 +40,16 @@ const shiftAssignments = [
   { id: 2, employee: KHALID, schedule: { id: 2, name: schedules[1].name }, date_start: '2026-03-01', date_end: '2026-12-31' },
   { id: 3, employee: MONA, schedule: { id: 1, name: schedules[0].name }, date_start: null, date_end: null },
 ]
+const shiftRequest = (id, employee, state, decision = {}) => ({
+  id, employee, requested_by: AHMAD, date_start: '2027-01-03', date_end: null, note: 'دوام مسائي من الأحد إلى الخميس', state,
+  rejection_reason: null, decided_by: null, decided_at: null, assignment_id: null, created_at: '2026-12-20T09:00:00Z', ...decision,
+})
+const decided = { decided_by: PEOPLE_MANAGER, decided_at: '2026-12-21T09:00:00Z' }
+const shiftRequests = [
+  shiftRequest(1, SARA, 'pending'),
+  shiftRequest(2, KHALID, 'applied', { ...decided, assignment_id: 2 }),
+  shiftRequest(3, MONA, 'rejected', { ...decided, rejection_reason: 'لا يوجد بديل في هذه الفترة' }),
+]
 const onDate = (row, day) => (!row.date_start || row.date_start <= day) && (!row.date_end || row.date_end >= day)
 function shiftsData(route, url) {
   // The current mock company's calendar and signed-in user's timezone are Asia/Riyadh.
@@ -59,8 +71,23 @@ function shiftsData(route, url) {
     return page(shiftAssignments.filter(row => (!employee || row.employee.id === employee)
       && (!schedule || row.schedule.id === schedule) && (!day || onDate(row, day))), url)
   }
+  if (route === '/api/v1/hr/shifts/requests') return page(shiftRequests, url)
+  if (route.startsWith('/api/v1/hr/shifts/requests/')) return rowOf(shiftRequests, route, '/api/v1/hr/shifts/requests')
   if (route === '/api/v1/hr/shifts/me') return page(shiftAssignments.filter(row => row.employee.id === SARA.id), url)
   return undefined
+}
+
+/** The decision on a waiting request; the mock keeps no state, so the list shows the seeded rows again. */
+export function hrShiftRequestsPreviewWrite(method, route, body) {
+  const decision = route.match(/^\/api\/v1\/hr\/shifts\/requests\/(\d+)\/(apply|reject)$/)
+  if (method !== 'POST' || !decision) return undefined
+  const row = shiftRequests.find(item => item.id === Number(decision[1]))
+  if (!row) return { status: 404, body: { code: 'not_found', message: 'الطلب غير موجود.' } }
+  if (row.state !== 'pending') return { status: 409, body: { code: 'shift_request_decided', message: 'سبق البت في هذا الطلب.' } }
+  const change = decision[2] === 'apply'
+    ? { state: 'applied', assignment_id: 1 }
+    : { state: 'rejected', rejection_reason: String(body.reason ?? '') }
+  return { status: 200, body: { ...row, ...decided, ...change } }
 }
 
 // ---- Assets ----

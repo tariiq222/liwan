@@ -138,7 +138,7 @@ The request belongs to `liwan_hr` (HR has no fitting request today, and a bridge
 - HR reads with `hr.shifts.read`, applies (choosing a schedule) or rejects (with a reason) with `hr.shifts.manage`.
   Applying uses the same code as creating an assignment, with the same overlap refusal. A decided request cannot be
   decided again. Nobody applies their own; vendor support decides nothing.
-- Company `hr.shifts.manage` holders get a bell on a new request. The requester sees its state on the agent's row.
+- Company `hr.shifts.manage` holders get a bell on a new request, but not the requester nor the employee concerned. The requester sees its state on the agent's row.
 - The requester needs `inbox.settings.manage` and sees only their own requests.
 
 ## Four design checks

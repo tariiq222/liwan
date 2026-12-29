@@ -59,6 +59,14 @@ describe('hr leave bell rows', () => {
     expect(hrBellHref({ kind: 'hr.insurance_plan_expiring' })).toBe('/hr/insurance')
   })
 
+  it('a shift request row opens /hr/shifts/requests/<request_id> and is worded with the employee\'s name', () => {
+    const asked = { id: 6, kind: 'hr.shift_change_requested', request_id: 12, title: 'Noura', created_at: '2026-10-29T09:00:00Z', is_read: false }
+    expect(hrBellTitle(asked, translator(arHr))).toBe('طلب تغيير دوام Noura')
+    expect(hrBellTitle(asked, translator(enHr))).toBe('Schedule change requested for Noura')
+    expect(hrBellHref(asked)).toBe('/hr/shifts/requests/12')
+    expect(canReachPath({ capabilities: ['hr.employees.read', 'hr.shifts.read'], platform: { readable_features: ['hr.enabled', 'hr.shifts'], writable_features: [] } }, '/hr/shifts/requests/12')).toBe(true)
+  })
+
   it('falls back to the plain title for a row that breaks the contract', () => {
     expect(hrBellTitle({ ...row('hr.leave_approved'), leave_id: 'x' }, translator(enHr))).toBe('2026-11-02 - 2026-11-03')
   })
@@ -72,6 +80,6 @@ describe('hr leave bell rows', () => {
     expect(hrBellHref({ kind: 'hr.leave_approved' })).toBeNull()
     // A custom role with only hr.employees.read still gets the bell for its own warnings.
     expect(manifest.bell?.capabilities).toEqual(['hr.employees.read'])
-    expect(manifest.bell?.kinds?.map(kind => kind.kind)).toEqual(['hr.leave_approved', 'hr.leave_refused', 'hr.leave_awaits_first_approval', 'hr.leave_awaits_final_approval', 'hr.onboarding_step', 'hr.warning_issued', 'hr.insurance_plan_expiring'])
+    expect(manifest.bell?.kinds?.map(kind => kind.kind)).toEqual(['hr.leave_approved', 'hr.leave_refused', 'hr.leave_awaits_first_approval', 'hr.leave_awaits_final_approval', 'hr.onboarding_step', 'hr.warning_issued', 'hr.insurance_plan_expiring', 'hr.shift_change_requested'])
   })
 })

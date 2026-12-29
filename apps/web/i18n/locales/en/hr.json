@@ -473,7 +473,8 @@
       "leaveAwaitsFinalApproval": "A leave request ({dates}) is waiting for your final approval",
       "onboardingStep": "An onboarding step was assigned to you: {step}",
       "warningIssued": "An administrative warning was issued to you: {type}",
-      "insurancePlanExpiring": "The insurance plan \"{plan}\" is about to expire"
+      "insurancePlanExpiring": "The insurance plan \"{plan}\" is about to expire",
+      "shiftChangeRequested": "Schedule change requested for {employee}"
     },
     "lifecycleErrors": {
       "manager_missing": "Set the employee's manager on the employee page first, then try again.",
