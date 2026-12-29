@@ -104,9 +104,10 @@ function reader(t, f) {
   return { take: limit => { const bytes = socket.read(Math.min(limit, socket.readableLength)); return bytes ? bytes.length : 0 } }
 }
 /** Every slot of the tenant is free and none was given back twice: exactly two downloads fit. */
-async function assertAllSlotsFree(f) {
+async function assertAllSlotsFree(f, { moving = false } = {}) {
   const open = [await f.open(), await f.open()]
   assert.deepEqual(open.map(reply => reply.status), [200, 200])
+  if (moving) await until(() => open.every(reply => reply.body.length > 0 && !reply.res.destroyed && !reply.res.readableEnded), 'both downloads must be moving and stay open')
   assert.equal((await f.open()).status, 429)
   for (const reply of open) reply.req.destroy()
   await until(() => !f.leases().length, 'the leases must close with their downloads')
@@ -226,8 +227,9 @@ for (const kind of kinds) {
     // A slow one lives on while bytes move.
     answer = (_req, res) => { res.writeHead(200, streamed); let sent = 0; const timer = setInterval(() => { res.write('.'); if (++sent === 8) { clearInterval(timer); res.end() } }, 50) }
     assert.equal((await finished(await f.open())).body, '........')
-    answer = held([])
-    await assertAllSlotsFree(f)
+    // Recount while bytes move: an idle fixture may correctly lose its slot within this test's 150ms limit.
+    answer = endless([])
+    await assertAllSlotsFree(f, { moving: true })
   })
 }
 
