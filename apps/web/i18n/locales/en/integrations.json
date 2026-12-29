@@ -145,7 +145,7 @@
       "copy": "Copy",
       "copied": "Copied.",
       "webhooks": "Receiving addresses",
-      "webhooksHint": "Put each address in the provider's settings so it can send us events.",
+      "webhooksHint": "Add these addresses in the provider’s settings if the connection requires manual setup.",
       "test": "Test connection",
       "tested": "Connection tested.",
       "disable": "Switch off",
