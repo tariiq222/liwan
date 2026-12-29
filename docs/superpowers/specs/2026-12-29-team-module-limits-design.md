@@ -1,6 +1,6 @@
 # Per-customer limits and switch-off warnings in the team customer file
 
-Date: 2026-12-29. Status: draft for owner approval.
+Date: 2026-12-29. Status: approved by the owner (2026-12-29).
 
 Base: the «الاشتراك والوحدات» card of the team customer file (`vendor/web-layer/app/components/platform-center/customers/CustomerModules.vue`),
 which is on branch `codex/tools-integrate-liwan-admin` (PR 1574) and not on `main`. Implementation starts after PR 1574 merges.
@@ -85,11 +85,13 @@ confirmation that is not true for channels.
 - **Write contract.** Omitted keeps the stored overrides; present replaces them; `{}` clears them. The snapshot and served
   line leave the key out when empty, so existing subscriptions change no body and no revision.
 - **Control plane.** `lines[].limits` is accepted by the snapshot schema (`events/catalogue.ts`), carried by
-  `billing-source/mapping.ts`, merged over `mapping.platform_limits` in `billing-source/release-compiler.ts`, and listed in
-  `billing-archive/registry.ts`. The subscription write refuses a bad shape and a key that is not a registered
-  application limit. Which application a product buys is known only to the control plane, so another application's limit
-  or a derived key holds the subscription with a clear cause after the save, as a bad module choice does; the card cannot
-  produce one. Lines of one application that disagree on a key hold it too.
+  `billing-source/mapping.ts`, merged over `mapping.platform_limits` in `billing-source/release-compiler.ts`, and listed
+  in `billing-archive/registry.ts`. The subscription write refuses a bad shape; the vendor layer's hook (the base
+  refuses every override) refuses a key that is not a registered limit. Odoo cannot tell an application limit from a
+  platform one, so a platform key passes the write and is held by the control plane. Which application a product buys is
+  known only to the control plane, so another application's limit or a derived key holds the subscription with a clear
+  cause after the save, as a bad module choice does; the card cannot produce one. Lines of one application that disagree
+  on a key hold it too.
 - **Platform read.** `module_catalog.applications[]` also lists the application's limit keys
   (`platform/read/subscriptions.ts` in contracts and control plane), so the card needs no list of its own.
 - **Card.** `CustomerModules.vue` / `CustomerModuleLine.vue` render limit fields and warnings from that data. No component
