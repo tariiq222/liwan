@@ -1025,6 +1025,13 @@ msgstr "الميزة %(key)s أصلها غير معروف: %(parent)s"
 #. module: liwan_platform
 #. odoo-python
 #: code:addons/liwan_platform/models/feature_registry.py:0
+msgid ""
+"liwan_platform: feature %(key)s has a switch-off warning but no parent"
+msgstr "الميزة %(key)s لها تحذير إيقاف وليس لها أصل"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
 msgid "liwan_platform: feature %(key)s has invalid type"
 msgstr "الميزة %(key)s نوعها غير صالح"
 
@@ -1033,6 +1040,19 @@ msgstr "الميزة %(key)s نوعها غير صالح"
 #: code:addons/liwan_platform/models/feature_registry.py:0
 msgid "liwan_platform: feature %(key)s has requires but no parent"
 msgstr "الميزة %(key)s تعتمد على غيرها وليس لها أصل"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid ""
+"liwan_platform: feature %(key)s needs both off_warning_ar and off_warning_en"
+msgstr "الميزة %(key)s تحتاج off_warning_ar وoff_warning_en معًا"
+
+#. module: liwan_platform
+#. odoo-python
+#: code:addons/liwan_platform/models/feature_registry.py:0
+msgid "liwan_platform: limit %(key)s needs both label_ar and label_en"
+msgstr "الحد %(key)s يحتاج label_ar وlabel_en معًا"
 
 #. module: liwan_platform
 #. odoo-python
