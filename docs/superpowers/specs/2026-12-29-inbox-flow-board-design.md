@@ -59,8 +59,9 @@ Nodes, top to bottom in the default arrangement:
    (`models/automation.py`): the away message goes out outside hours; the welcome
    message goes out on a new conversation (or after `welcome_idle_days`), inside hours
    and also outside hours when the away message is off or empty. Each node states its
-   condition in words. TikTok channels and form responses, where LiwanOS sends neither,
-   show the nodes as not applicable.
+   condition in words. On TikTok channels LiwanOS sends the away message but not the
+   welcome; form responses get neither. A node that does not apply to the selected channel says
+   so.
 3. One group per rule, in evaluation order. A group holds three nodes in a row: when it
    runs, what it does, what happens after (`stop` or continue).
 4. End: where a conversation lands when no rule moved it. A new conversation starts in
@@ -89,6 +90,12 @@ schedule, not one per department. When the tenant has HR, a member's working tim
 HR's (owner decision 2026-12-29 in the modules split): the board then shows it
 read-only with a "request a change" action, once the `liwan_hr_inbox` bridge exists.
 
+Correction after planning (owner, 2026-12-29): member hours are shown as the engine has
+them today. `agent_shifts_enabled` is one company-wide switch, an agent has one weekly
+shift, an agent with no shift is always in shift, and shifts affect automatic distribution
+only. A member does not inherit the team's hours; inheritance would be new engine behaviour
+and is left to the `liwan_hr_inbox` bridge design.
+
 Six more steps of the same journey are on the board (owner, 2026-12-29: all six). All
 exist in the system today; the board is a new place to edit them.
 
@@ -99,10 +106,10 @@ exist in the system today; the board is a new place to edit them.
 | Distribution | after the rules | `assignment_policy` (manual, round robin, fewest open) and `unavailable_release` | policy card in the app settings |
 | First-reply alert | after the team inbox | `first_response_alert_minutes`, 0 is off | policy card |
 | Auto-close | before the survey | `auto_close_hours`, 0 is never | policy card |
-| New tag | inside the rule's action tab | create a tag while picking tags | tags section |
+| New tag | inside the rule's action tab | create a tag while picking tags, for users with `inbox.settings.manage` | tags section |
 
-The policy card keeps visibility and retention, and the tags section keeps rename and
-delete; the options above leave those pages. A department's own distribution policy is
+The policy card keeps visibility and retention, and the tags section keeps add, rename
+and delete; the options above leave those pages. A department's own distribution policy is
 edited in the department's settings on the board.
 
 A channel picker sits above the board. Rules with no channel show for every channel;
@@ -159,8 +166,11 @@ automation and their own pages are removed. Each node follows its own feature an
 capability, on the server as today: rule groups and the tester need `inbox.automation`
 and `inbox.automation.manage`; departments need `inbox.settings.manage`; working hours
 keep their current gate until the modules split moves them. A node whose feature is
-off is not drawn. A user without the node's manage capability sees it read-only and
-cannot drag it. Node positions are written by anyone who may manage rules.
+off is not drawn. The board opens for a user who holds any of `inbox.automation.manage`,
+`inbox.settings.manage` or `inbox.channels.manage`, and those users may write node
+positions. A user who can read a node's data but not manage it sees a read-only panel and
+cannot drag that node; where the read route itself needs the manage capability, the node is
+a locked title with no panel.
 
 ### Backend
 
@@ -189,7 +199,7 @@ would bring more than is used; a dependency would also need approval under
 | --- | --- |
 | Options as settings | Nothing new varies between companies. The board edits settings that already exist (rules, hours, automatic messages, departments). Node positions are layout, per company. |
 | Links between applications | One: the opportunity node belongs to the `liwan_crm_inbox` bridge and is drawn through the bridge's web slot only when both features are on (R3); the inbox board imports nothing from CRM. Otherwise none. Everything is inside `liwan_inbox` and the inbox folders of `apps/web`; the shared board lives in `packages/ui`. |
-| Base and modules | Nodes follow the module that owns them, per the split approved on 2026-12-29: rule groups and the tester need `inbox.automation`; working hours and departments need `inbox.team`. A node whose module is off is not drawn and its endpoints stay gated on the server. With `inbox.automation` off the page is not reachable, as today. |
+| Base and modules | Nodes follow the module that owns them, per the split approved on 2026-12-29: rule groups and the tester need `inbox.automation`; working hours and departments need `inbox.team`. A node whose module is off is not drawn and its endpoints stay gated on the server. With `inbox.automation` off the page still opens for the other nodes; company hours work without automation only after the modules split. |
 | Architecture and clean code | Board component in `packages/ui`; inbox node content and panels in the inbox component folder; position storage in `liwan_inbox`. Replaced pages are deleted, not kept beside the board. A new node type is one content component plus one panel, with no change to the board. |
 
 ## One pattern (owner decision 2026-12-29)
