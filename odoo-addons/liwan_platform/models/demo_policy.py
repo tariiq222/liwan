@@ -26,10 +26,10 @@ def capability_allowed(key):
         return False
     if 'zatca' in parts and parts[-1] != 'read':
         return False
-    return not (parts[0] in OUTWARD_DOMAINS and parts[-1] not in {'read', 'use'})
+    return not (parts[0] in OUTWARD_DOMAINS and parts[-1] not in {'read', 'read_all', 'use'})
 
 
-def request_allowed(path, method):
+def request_allowed(path, method, *, restricted=True, feature_closed=False, reading=False):
     """Close sensitive routes including routes that rely on ownership instead of a capability."""
     parts = path.strip('/').split('/')
     if parts[:2] != ['api', 'v1']:
@@ -45,16 +45,43 @@ def request_allowed(path, method):
         }
     if parts[0] == 'auth':
         return parts[-1] in {'device', 'verify', 'channels', 'logout'}
+    # An explicitly closed declared feature is already an absolute refusal; preserve its owning gate's response.
+    if feature_closed:
+        return True
     names = {name for part in parts for name in (part.split('.')[0], *part.split('.')[0].split('-'))}
-    if names & SENSITIVE_PARTS:
-        return False
-    if method not in READ_METHODS:
-        if 'settings' in parts or parts[-1] in {'attachments', 'avatar', 'logo'}:
+    protected_names = names & SENSITIVE_PARTS
+    if not restricted:
+        # Existing OAuth service refuses the demo before a provider call and preserves its documented error.
+        protected_names -= {'oauth'}
+    if protected_names:
+        if restricted or method not in READ_METHODS:
+            return False
+    if method not in READ_METHODS and not reading:
+        if (restricted and 'settings' in parts) or parts[-1] in {'attachments', 'avatar', 'logo'}:
             return False
         if parts[0] == 'hr' and parts[-1] == 'documents':
             return False
-        if names & {'send', 'sending', 'test-send'}:
-            return False
-        if parts[0] in OUTWARD_DOMAINS or 'zatca' in parts:
-            return False
+        if restricted and not feature_closed:
+            if names & {'send', 'sending', 'test-send'} or parts[0] in OUTWARD_DOMAINS or 'zatca' in parts:
+                return False
     return True
+
+
+def route_feature_gate(endpoint):
+    """Tenant-only routes explicitly carry None instead of a list of feature keys."""
+    return (
+        getattr(endpoint, '_liwan_feature_operation', None),
+        tuple(getattr(endpoint, '_liwan_feature_keys', None) or ()),
+        getattr(endpoint, '_liwan_feature_match', 'all'),
+    )
+
+
+PUBLIC_CALLBACK_ROUTES = frozenset({
+    '/api/v1/public/integrations/hooks/<string:provider>/<int:connection_id>/<string:kind>',
+    '/api/v1/public/payments/hooks/<string:code>/<string:kind>',
+})
+
+
+def machine_callback(auth, route):
+    """Only existing registered machine authorizers/callbacks, whose handlers still validate the proof."""
+    return auth in {'inbox_hook', 'integration_key', 'bearer'} or (auth == 'public' and route in PUBLIC_CALLBACK_ROUTES)

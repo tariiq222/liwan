@@ -8,7 +8,12 @@ from odoo import models
 from odoo.exceptions import AccessDenied
 from odoo.http import SessionExpiredException, request
 
-from .demo_policy import MAX_REQUEST_BYTES, request_allowed
+from .demo_policy import (
+    MAX_REQUEST_BYTES,
+    machine_callback,
+    request_allowed,
+    route_feature_gate,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -211,14 +216,29 @@ class LiwanPlatformIrHttp(models.AbstractModel):
         httprequest = request.httprequest
         if (httprequest.path.startswith(API_PREFIXES)
                 and not request.env['liwan.entitlement.service']._liwan_external_comms_allowed()):
-            if not request_allowed(httprequest.path, httprequest.method):
+            endpoint = rule.endpoint.func if hasattr(rule.endpoint, 'func') else rule.endpoint
+            operation, keys, match = route_feature_gate(endpoint)
+            service = request.env['liwan.entitlement.service']
+            checks = [service._liwan_feature_write(key) for key in keys]
+            feature_closed = operation == 'write' and bool(checks) and (
+                not any(checks) if match == 'any' else not all(checks)
+            )
+            auth = rule.endpoint.routing.get('auth')
+            machine = machine_callback(auth, rule.rule)
+            allowed = machine or request_allowed(
+                httprequest.path, httprequest.method,
+                restricted=request.env['liwan.access.service']._liwan_demo_visitor(),
+                feature_closed=feature_closed, reading=operation == 'read',
+            )
+            if not allowed:
                 _logger.info('demo operation refused category=request')
                 response = request.make_json_response(
                     {'code': 'demo_operation_disabled', 'message': request.env._('This operation is unavailable in a demo.')}, status=403,
                 )
                 raise Forbidden(response=response)
-            httprequest.max_content_length = min(httprequest.max_content_length or MAX_REQUEST_BYTES, MAX_REQUEST_BYTES)
-            if (httprequest.content_length or 0) > MAX_REQUEST_BYTES:
+            if not machine:
+                httprequest.max_content_length = min(httprequest.max_content_length or MAX_REQUEST_BYTES, MAX_REQUEST_BYTES)
+            if not machine and (httprequest.content_length or 0) > MAX_REQUEST_BYTES:
                 _logger.info('demo operation refused category=request_size')
                 response = request.make_json_response(
                     {'code': 'demo_request_too_large', 'message': request.env._('The demo request is too large.')}, status=413,

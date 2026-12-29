@@ -967,7 +967,9 @@ def _step_users(env, root, branch):
         else:
             role_keys = spec['roles']
         _assign_roles(env, user, role_keys, companies, roles_by_key)
+        access._liwan_clear_branch_cache()
         user._liwan_sync_capability_groups()
+        access._liwan_clear_branch_cache()
         with access._liwan_mobile_guard():
             user._liwan_access_write({
                 'liwan_mobile': access._liwan_normalize_mobile(spec['mobile']),
@@ -2288,7 +2290,7 @@ def _verify_read_only_applications(env, admin):
     assert entitlement.get('inbox.campaign_recipients') == 0
 
     capabilities = env['liwan.access.service']._liwan_capability_keys(admin, company=admin.company_id)
-    assert {'inbox.conversations.read', 'telephony.use', 'integrations.read', 'payments.orders.read'} <= capabilities
+    assert {'inbox.conversations.read', 'telephony.use', 'telephony.calls.read_all', 'integrations.read', 'payments.orders.read'} <= capabilities
 
     for model in ('liwan.inbox.channel', 'liwan.integration.connection'):
         assert not env[model].search_count([('state', '=', 'connected')]), f'a {model} is connected'

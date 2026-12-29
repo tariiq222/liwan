@@ -18,6 +18,10 @@ class TestDemoSafety(DemoCase):
         })
         cls.employee._liwan_mark_access_managed()
         cls.employee._liwan_sync_capability_groups()
+        cls.env['ir.model.data'].create({
+            'module': 'liwan_platform', 'name': 'demo_visitor',
+            'model': 'res.users', 'res_id': cls.employee.id, 'noupdate': True,
+        })
 
     def test_demo_caps_remove_administration_even_for_an_existing_admin_role_and_sudo(self):
         access = self.env['liwan.access.service'].with_user(self.employee)
@@ -93,3 +97,12 @@ class TestDemoSafety(DemoCase):
                 operation()
         visitor_customer.write({'name': 'Changed sample company'})
         self.assertEqual(customer.name, 'Changed sample company')
+
+    def test_demo_binding_survives_role_revocation_without_preserving_revoked_authority(self):
+        self._make_demo()
+        service = self.env['liwan.access.service'].with_user(self.employee)
+        self.assertTrue(service._liwan_demo_visitor())
+        self.env['liwan.access.assignment'].search([('user_id', '=', self.employee.id)]).unlink()
+        self.assertTrue(service._liwan_demo_visitor())
+        self.assertFalse(service._liwan_has_capability(self.employee, 'access.users.grant'))
+        self.assertFalse(service.with_context(liwan_demo_read=True)._liwan_has_capability(self.employee, 'access.roles.manage'))
