@@ -12,7 +12,12 @@ from odoo.tools import SQL
 
 from .batch import process_each
 from .channel import INVALID
-from .constants import INBOX_FEATURE, TIKTOK_SHORTCUT_BATCH, TIKTOK_SHORTCUT_CRON
+from .constants import (
+    INBOX_FEATURE,
+    TIKTOK_FEATURE,
+    TIKTOK_SHORTCUT_BATCH,
+    TIKTOK_SHORTCUT_CRON,
+)
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.adapters import errors, tiktok
 
@@ -119,7 +124,8 @@ class LiwanInboxTikTokShortcut(models.Model):
     @api.model
     def _liwan_run_pushes(self):
         """Cron: push every queued item to TikTok, committing after each."""
-        if not self.env['liwan.entitlement.service']._liwan_feature_write(INBOX_FEATURE):
+        entitlement = self.env['liwan.entitlement.service']
+        if not (entitlement._liwan_feature_write(INBOX_FEATURE) and entitlement._liwan_feature_write(TIKTOK_FEATURE)):
             return
         process_each(
             self.search([('audit', '=', 'draft'), ('sync_error', '=', False)], order='id', limit=TIKTOK_SHORTCUT_BATCH),

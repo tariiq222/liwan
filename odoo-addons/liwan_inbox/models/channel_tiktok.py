@@ -15,6 +15,7 @@ from odoo import api, fields, models
 
 from .batch import process_each
 from .channel import INVALID
+from .constants import TIKTOK_FEATURE
 from .tiktok_shortcut import AUDIT_STATUSES, AUTO_TYPES, ENABLED_FIELDS
 from .tiktok_sync import ACTIVE_STATES
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -149,7 +150,7 @@ class LiwanInboxChannel(models.Model):
         if not entitlement._liwan_external_comms_allowed():
             return
         self.env['liwan.inbox.tiktok.unbind']._liwan_run_unbinds()
-        if not entitlement._liwan_may_act_outward():
+        if not (entitlement._liwan_may_act_outward() and entitlement._liwan_feature_write(TIKTOK_FEATURE)):
             return
         channels = self.search([
             ('kind', '=', 'tiktok'), ('state', 'in', ('connected', 'error')), ('tiktok_bound', '=', False),
@@ -216,8 +217,9 @@ class LiwanInboxChannel(models.Model):
     def _liwan_tiktok_push_welcome(self):
         """Push the welcome record to TikTok's own WELCOME_MESSAGE (D10); LiwanOS never sends that message itself."""
         self.ensure_one()
-        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
-            return  # A demo keeps the welcome row only: it is pushed from plain writes, which must not fail.
+        entitlement = self.env['liwan.entitlement.service']
+        if not (entitlement._liwan_external_comms_allowed() and entitlement._liwan_feature_write(TIKTOK_FEATURE)):
+            return  # A demo or a tenant without TikTok keeps the welcome row only: plain writes push it and must not fail.
         credentials = self._liwan_credentials()
         try:
             if not self.welcome_enabled:

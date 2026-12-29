@@ -8,7 +8,7 @@ from odoo import api, fields, models
 
 from .access_service import MANAGE_CHANNELS
 from .batch import process_each
-from .constants import MAX_ATTEMPTS, PURGE_BATCH
+from .constants import MAX_ATTEMPTS, PURGE_BATCH, WHATSAPP_FEATURE
 from .health_constants import (
     ACCOUNT_STATES,
     ALERT_REASON_LENGTH,
@@ -297,13 +297,19 @@ class LiwanInboxChannelHealth(models.Model):
     # cron
 
     @api.model
+    def _liwan_may_pull_whatsapp(self):
+        """Whether a cron may read from the provider for WhatsApp channels: the tenant acts outward and has the module."""
+        entitlement = self.env['liwan.entitlement.service']
+        return entitlement._liwan_may_act_outward() and entitlement._liwan_feature_write(WHATSAPP_FEATURE)
+
+    @api.model
     def _liwan_run_health(self):
         """Refresh the health of every connected channel (6-hourly), least recently checked first.
 
         A run cut short by the cron budget refreshes the never-checked channels first, then the oldest readings; the
         refreshed rows move to the end, so the same tail cannot starve on every run.
         """
-        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+        if not self._liwan_may_pull_whatsapp():
             return
         base = [('kind', '=', 'whatsapp'), ('state', 'in', CHECKED_STATES), ('connection_id.state', '!=', 'disabled')]
         never = self.search(base + [('health_checked_at', '=', False)], order='id')
@@ -315,13 +321,13 @@ class LiwanInboxChannelHealth(models.Model):
     @api.model
     def _liwan_run_analytics(self):
         """Pull Meta's cost and template analytics of every connected channel (daily)."""
-        if self.env['liwan.entitlement.service']._liwan_may_act_outward():
+        if self._liwan_may_pull_whatsapp():
             self.env['liwan.inbox.meta.analytics']._liwan_run()
 
     @api.model
     def _liwan_run_analytics_requested(self):
         """Pull the analytics of the channels whose manager asked for a sync now."""
-        if self.env['liwan.entitlement.service']._liwan_may_act_outward():
+        if self._liwan_may_pull_whatsapp():
             self.env['liwan.inbox.meta.analytics']._liwan_run_requested()
 
     @api.model
