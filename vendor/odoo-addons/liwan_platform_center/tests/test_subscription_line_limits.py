@@ -2,6 +2,13 @@
 """The limits the Liwan team may set for a subscription line: registered limits, whatever application they belong to."""
 from odoo.tests import tagged
 
+from .test_subscription_line_options import (
+    APPLICATION,
+    SEATS,
+    STAFF,
+    UNKNOWN,
+    probe_definitions,
+)
 from odoo.addons.liwan_subscriptions.serializers.snapshot import dump_snapshot
 from odoo.addons.liwan_subscriptions.serializers.subscription import dump_subscription
 from odoo.addons.liwan_subscriptions.tests.common import (
@@ -9,14 +16,6 @@ from odoo.addons.liwan_subscriptions.tests.common import (
     SUBSCRIPTIONS,
     SubscriptionEventsCase,
     line_limits,
-)
-
-from .test_subscription_line_options import (
-    APPLICATION,
-    SEATS,
-    STAFF,
-    UNKNOWN,
-    probe_definitions,
 )
 
 

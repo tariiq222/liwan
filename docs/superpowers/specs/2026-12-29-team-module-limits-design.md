@@ -72,7 +72,7 @@ confirmation that is not true for channels.
 - The removal confirmation lists each removed module and, under it, its warning. The existing general sentence (access
   stops at once, existing data stays readable) stays unchanged.
 - `inbox.whatsapp` and `inbox.tiktok` declare: the channel stops in both directions; customer messages arriving while it is
-  off are not stored and cannot be recovered; old conversations stay readable. The two differ: TikTok's warning says part of
+  off are not stored; old conversations stay readable. The two differ: TikTok's warning says part of
   the messages can be imported after switching on, and that TikTok's own automatic messages continue unless turned off first;
   WhatsApp's warning says the messages may not be recoverable.
 

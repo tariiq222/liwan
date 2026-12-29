@@ -275,7 +275,8 @@ Layer: vendor web layer (`vendor/web-layer`, folder `platform-center/customers`)
 **Files:**
 - Create: `vendor/web-layer/app/components/platform-center/customers/moduleLimits.ts`, `vendor/web-layer/app/components/platform-center/customers/CustomerModuleLimits.vue`, `vendor/web-layer/tests/moduleLimits.test.ts`
 - Modify: `CustomerModules.vue`, `CustomerModuleLine.vue`, `moduleChoices.ts` (same folder), `vendor/web-layer/i18n/locales/ar/platformCenterModules.json`, `vendor/web-layer/i18n/locales/en/platformCenterModules.json`
-- Test: `vendor/web-layer/tests/moduleChoices.test.ts`, `vendor/web-layer/tests/moduleRender.test.ts`
+- Modify: `vendor/web-layer/app/components/platform-center/customers/profile.ts`; `profileDeliveryConfirmed` must compare the applied policy with each line's `limits` as well as `options`, with a test in `vendor/web-layer/tests/profile.test.ts`.
+- Test: `vendor/web-layer/tests/moduleChoices.test.ts`, `vendor/web-layer/tests/moduleRender.test.ts`, `vendor/web-layer/tests/profile.test.ts`
 
 **Interfaces:**
 - Consumes: `module_catalog.applications[].limits` (Task 4); `PlatformFeature.off_warning_ar/en` and limit labels (Tasks 5, 6); `SubscriptionLineSchema.limits`, `SubscriptionLineWriteSchema.limits`, `SUBSCRIPTION_LIMITS.limitValue` (Task 7); `state.applied.features` for the number the workspace runs now.
