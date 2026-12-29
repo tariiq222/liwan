@@ -1,0 +1,1 @@
+The operational restore hold defaults to false for every existing and new profile. No identity is guessed, backfilled or changed; binding metadata remains empty until an explicitly validated offline restore holds a candidate. Existing policy, usage, support permissions and sessions are unchanged by installation or upgrade.

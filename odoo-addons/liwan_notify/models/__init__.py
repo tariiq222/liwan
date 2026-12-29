@@ -15,6 +15,7 @@ from . import (
     notify_registry,
     notify_service,
     res_users,
+    restore_handover,
     stock_mail_cleanup,
     storage_limit_notification,
     support_approval_notification,

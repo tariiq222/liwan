@@ -2302,7 +2302,7 @@
     {
       "addon": "liwan_notify",
       "file": "odoo-addons/liwan_notify/models/mail_mail.py",
-      "line": 83,
+      "line": 113,
       "class": "LiwanMailMail",
       "model": "mail.mail",
       "method": "_postprocess_sent_message",
@@ -2315,6 +2315,25 @@
           "decorators": [],
           "params": "self, success_pids, success_emails, failure_reason ~ False, failure_type ~ None",
           "body_sha256": "7562adc3be279a63"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_notify",
+      "file": "odoo-addons/liwan_notify/models/mail_mail.py",
+      "line": 210,
+      "class": "LiwanMailMail",
+      "model": "mail.mail",
+      "method": "_send",
+      "stock": [
+        {
+          "module": "mail",
+          "file": "addons/mail/models/mail_mail.py",
+          "line": 769,
+          "class": "MailMail",
+          "decorators": [],
+          "params": "self, auto_commit ~ False, raise_exception ~ False, smtp_session ~ None, alias_domain_id ~ False, mail_server ~ False, post_send_callback ~ None",
+          "body_sha256": "9cf9126f834152ae"
         }
       ]
     },
@@ -2399,7 +2418,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/account_move.py",
-      "line": 81,
+      "line": 108,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_compute_invoice_default_sale_person",
@@ -2420,7 +2439,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/account_move.py",
-      "line": 99,
+      "line": 128,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_compute_access_url",
@@ -2448,7 +2467,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_provider.py",
-      "line": 366,
+      "line": 400,
       "class": "PaymentProvider",
       "model": "payment.provider",
       "method": "_toggle_post_processing_cron",
@@ -2469,7 +2488,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_provider.py",
-      "line": 399,
+      "line": 458,
       "class": "PaymentProvider",
       "model": "payment.provider",
       "method": "_send_api_request",
@@ -2488,7 +2507,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_provider.py",
-      "line": 416,
+      "line": 481,
       "class": "PaymentProvider",
       "model": "payment.provider",
       "method": "_log_request",
@@ -2507,7 +2526,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_provider.py",
-      "line": 423,
+      "line": 488,
       "class": "PaymentProvider",
       "model": "payment.provider",
       "method": "_parse_response_error",
@@ -2535,7 +2554,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_provider.py",
-      "line": 434,
+      "line": 499,
       "class": "PaymentProvider",
       "model": "payment.provider",
       "method": "_log_response",
@@ -2977,7 +2996,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction_moyasar.py",
-      "line": 44,
+      "line": 45,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_get_specific_rendering_values",
@@ -3005,7 +3024,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction_moyasar.py",
-      "line": 127,
+      "line": 128,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_extract_amount_data",
@@ -3033,7 +3052,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction_moyasar.py",
-      "line": 135,
+      "line": 136,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_apply_updates",
@@ -3061,7 +3080,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 39,
+      "line": 64,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_compute_access_url",
@@ -3089,7 +3108,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 294,
+      "line": 319,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_send_order_confirmation_mail",
@@ -3108,7 +3127,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 299,
+      "line": 324,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_create_upsell_activity",
@@ -3127,7 +3146,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 304,
+      "line": 329,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_action_cancel",
@@ -4009,7 +4028,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 87,
+      "line": 86,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_prepare_product_base_line_for_taxes_computation",
@@ -4028,7 +4047,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 155,
+      "line": 139,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_post",
@@ -4092,7 +4111,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 246,
+      "line": 231,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_invoice_paid_hook",
@@ -4120,7 +4139,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 270,
+      "line": 262,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_reconcile_post_hook",
