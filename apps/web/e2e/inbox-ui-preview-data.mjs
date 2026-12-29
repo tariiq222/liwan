@@ -278,9 +278,9 @@ function seed() {
       csat: { enabled: false, question: 'كيف كانت تجربتك معنا؟', good: 'ممتاز', neutral: 'مقبول', bad: 'سيئ' },
     }]]),
     rules: [
-      { id: 1, sequence: 10, channel: null, flow: null, name: 'حجز موعد', active: true, match_kind: 'contains', keywords: ['حجز', 'موعد'], option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true,
+      { id: 1, company_id: 1, sequence: 10, channel: null, flow: null, name: 'حجز موعد', active: true, match_kind: 'contains', keywords: ['حجز', 'موعد'], option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true,
         reply: { body: 'يسعدنا حجز موعدك، ما اليوم الأنسب لك؟' }, resolve: false, department: { id: 1, name: 'الاستقبال' }, assignee: null, tags: [{ id: 2, name: 'حجز' }], priority: null },
-      { id: 2, sequence: 20, channel: null, flow: null, name: 'شكوى عاجلة', active: true, match_kind: 'starts_with', keywords: ['شكوى'], option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: false,
+      { id: 2, company_id: 1, sequence: 20, channel: null, flow: null, name: 'شكوى عاجلة', active: true, match_kind: 'starts_with', keywords: ['شكوى'], option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: false,
         reply: null, resolve: false, department: null, assignee: null, tags: [{ id: 1, name: 'شكوى' }], priority: 'urgent' },
     ],
     // Where the company placed the steps of the auto-reply board.
@@ -960,6 +960,7 @@ function ruleFromWrite(input, current) {
   const channel = 'channel_id' in input ? refId(input.channel_id, state.channels) : current?.channel ?? null
   return {
     id: current?.id ?? state.ids.rule++,
+    company_id: 1,
     sequence: current?.sequence ?? Math.max(0, ...state.rules.map(item => item.sequence)) + 10,
     channel: channel ? { id: channel.id, name: channel.name } : null,
     flow: 'flow_id' in input ? flowRef(input.flow_id) : current?.flow ?? null,

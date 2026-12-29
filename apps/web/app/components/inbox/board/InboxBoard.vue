@@ -59,17 +59,17 @@ const failure = computed(() => missing.value.find(source => source.error)?.error
 const retry = () => { for (const source of missing.value) void source.refetch() }
 
 const channelItems = computed(() => (channels.data.value ?? []).map(({ id, name, kind }) => ({ value: id, label: name, icon: CHANNEL_KIND_ICON[kind] })))
-const channel = computed(() => {
-  const offered = channels.data.value ?? []
-  return offered.find(({ id }) => id === parsePositiveId(route.query.channel)) ?? offered[0] ?? null
-})
+const channelOf = (id: number | null) => channels.data.value?.find(offered => offered.id === id)
+/** The channel of an address that names none: the first one offered, kept while it is offered, whatever comes before it later. */
+const firstChannel = ref<number | null>(null)
+watch(() => channelOf(firstChannel.value)?.id ?? channels.data.value?.[0]?.id ?? null, (id) => { firstChannel.value = id }, { immediate: true, flush: 'sync' })
+const channel = computed(() => channelOf(parsePositiveId(route.query.channel)) ?? channelOf(firstChannel.value) ?? null)
 const context = computed<InboxBoardContext>(() => ({
   t, features, can,
   channel: channel.value,
   teams: teams.data.value?.items ?? [],
   rules: rules.data.value?.items ?? [],
-  // The rule list does not say which company a rule belongs to, and in the root company it also holds the branches' rules.
-  rulesPlaceable: !(me.value?.is_root_company && me.value.companies.length > 1),
+  companyId: me.value?.company.id,
   draftAfter: draftAfterOf(route.query),
 }))
 const units = computed(() => boardUnits(context.value))
@@ -129,8 +129,10 @@ async function closePanel(close: () => void) {
 /* A link to a step or a channel that is not on this board: cleaned without a trace in the history. */
 const knownChannel = computed(() => route.query.channel === undefined || firstQuery(route.query.channel) === String(channel.value?.id))
 const stale = computed(() => hydrated.value && ready.value && (!knownChannel.value || (route.query.node !== undefined && stop.value === null)))
-watch(panelKey, () => {
-  if (dirty.value && stale.value) toast.add({ title: t('inboxBoard.stepGone'), color: 'warning' })
+watch([panelKey, () => route.fullPath], ([key, path], [previousKey, previousPath]) => {
+  if (key === previousKey) return
+  // The reader moves by the address, and the guard asked on the way; under the same address somebody else took the step away.
+  if (dirty.value && path === previousPath) toast.add({ title: t('inboxBoard.stepGone'), color: 'warning' })
   dirty.value = false
 })
 watch(stale, async (isStale) => {

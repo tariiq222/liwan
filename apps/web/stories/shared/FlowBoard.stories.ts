@@ -25,7 +25,7 @@ const edgesOf = (nodes: SampleNode[]): FlowBoardEdge[] => nodes.slice(1).map((no
 const meta = {
   title: 'Shared/FlowBoard',
   component: FlowBoard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/inbox/board/InboxBoard.vue:179', 'لوحة المسار: خطوات ينفّذها النظام تلقائيًا، تُسحب بحرية ويرسم النظام وصلاتها، وتُحرَّر الخطوة في لوحة مثبّتة داخلها. المكوّن لا يحفظ شيئًا: الترتيب والمواضع وحقول اللوحة من المستدعي. تحت 768px عمود واحد ولوحة بالعرض الكامل.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/inbox/board/InboxBoard.vue:181', 'لوحة المسار: خطوات ينفّذها النظام تلقائيًا، تُسحب بحرية ويرسم النظام وصلاتها، وتُحرَّر الخطوة في لوحة مثبّتة داخلها. المكوّن لا يحفظ شيئًا: الترتيب والمواضع وحقول اللوحة من المستدعي. تحت 768px عمود واحد ولوحة بالعرض الكامل.') },
   args: { nodes: arabic, edges: edgesOf(arabic), positions: {}, label: 'مسار الرسالة الواردة', readonly: false, highlighted: null, selected: null },
   render: args => ({
     components: { FlowBoard, EmptyState },

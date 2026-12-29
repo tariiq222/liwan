@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { InboxBoardLayoutSchema, type InboxBoardLayout, type InboxBoardNode } from '@liwan/contracts'
 import type { FlowBoardPoint } from '@liwan/ui/app/utils/flowBoard'
 import { ruleIdOfUnit, ruleUnitId } from './inboxBoardNodes'
+import { inboxAutomationKeys } from './useInboxAutomation'
 
 const LAYOUT = '/api/v1/inbox/board/layout'
 const layoutKey = ['inbox', 'board-layout'] as const
@@ -47,11 +48,13 @@ export function useInboxBoardLayout(onError: (error: unknown) => void) {
       return before
     },
     onSuccess: (layout) => { if (last()) show(layout) },
-    onError: (error, _node, before) => {
+    onError: (error, node, before) => {
       if (last()) {
         show(before)
         void qc.invalidateQueries({ queryKey: layoutKey })
       }
+      // The rule may be gone; the board must not keep drawing it.
+      if (node?.rule_id) void qc.invalidateQueries({ queryKey: inboxAutomationKeys.rules })
       onError(error)
     },
   })

@@ -40,6 +40,8 @@ export const FLOW_BOARD_GAP = 64
 export const FLOW_BOARD_DRAG_THRESHOLD = 4
 export const FLOW_BOARD_MIN_ZOOM = 0.4
 export const FLOW_BOARD_MAX_ZOOM = 1.6
+/** The smallest zoom whose text is still read without zooming in. */
+export const FLOW_BOARD_READABLE_ZOOM = 0.75
 /** The air between the board's edge and what it frames or reveals. */
 const FLOW_BOARD_PADDING = 32
 /** The shortest pull of a connector away from its node, so that close or reversed nodes still get a curve. */
@@ -93,6 +95,18 @@ export function fitView(rects: readonly FlowBoardRect[], viewport: FlowBoardSize
     1,
   )
   return { x: freeWidth / 2 - (left + width / 2) * scale, y: FLOW_BOARD_PADDING - top * scale, scale }
+}
+
+/**
+ * The view a board opens with: `rects` in their full width from the top, however far down they run. When that would make
+ * the text too small to read, it stays readable and centres the topmost rect.
+ */
+export function firstView(rects: readonly FlowBoardRect[], viewportWidth: number, panelWidth: number): FlowBoardView {
+  const whole = fitView(rects, { width: viewportWidth, height: Number.POSITIVE_INFINITY }, panelWidth)
+  if (whole.scale >= FLOW_BOARD_READABLE_ZOOM) return whole
+  const top = rects.reduce((highest, rect) => (rect.y < highest.y ? rect : highest))
+  const scale = FLOW_BOARD_READABLE_ZOOM
+  return { x: (viewportWidth - panelWidth) / 2 - (top.x + top.width / 2) * scale, y: FLOW_BOARD_PADDING - top.y * scale, scale }
 }
 
 /** Zooms by `factor` within the allowed range and keeps the board point under `at` (a viewport point) where it is. */

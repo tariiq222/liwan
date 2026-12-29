@@ -113136,6 +113136,11 @@
                     }
                   ]
                 },
+                "company_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
                 "department": {
                   "anyOf": [
                     {
@@ -113826,6 +113831,7 @@
               },
               "required": [
                 "id",
+                "company_id",
                 "sequence",
                 "channel",
                 "name",
@@ -113950,6 +113956,11 @@
                 "type": "null"
               }
             ]
+          },
+          "company_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
           },
           "department": {
             "anyOf": [
@@ -114641,6 +114652,7 @@
         },
         "required": [
           "id",
+          "company_id",
           "sequence",
           "channel",
           "name",

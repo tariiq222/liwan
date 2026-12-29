@@ -571,6 +571,16 @@ describe('SharedFlowBoard', () => {
     expect(onScreen(world, 0, 0)[0]).toBe((VIEWPORT.width - PANEL_WIDTH) / 2)
   })
 
+  it('opens at a readable scale from the top, and the fit button frames everything', async () => {
+    const board = await mount({ positions: { end: { x: 0, y: 5000 } } })
+    const world = board.slot('flow-world')[0]!
+    const scale = () => Number.parseFloat(world.props.style['--flow-scale'])
+    expect(scale()).toBe(1)
+    expect(onScreen(world, 0, 0)).toEqual([500, 32])
+    await board.click(board.all(node => node.props['data-value'] === 'fit')[0]!)
+    expect(scale()).toBe(flowBoard.FLOW_BOARD_MIN_ZOOM)
+  })
+
   it('leaves the panel side free in a right-to-left board', async () => {
     const board = await mount({ selected: 'end' }, { dir: 'rtl' })
     await board.click(board.all(node => node.props['data-value'] === 'fit')[0]!)

@@ -148,7 +148,7 @@ const additionsAfter = (id: string) => (props.readonly ? [] : connections.value.
 const panelWidth = () => panel.value?.offsetWidth ?? 0
 /** On a phone the open panel covers the drawing. */
 const covered = computed(() => compact.value && selected.value !== null)
-const { view, fit: frame, zoomBy } = useFlowBoardView(viewport, () => ({
+const { view, start: frameStart, fit: frameAll, zoomBy } = useFlowBoardView(viewport, () => ({
   rects: [...rects.value.values()],
   panelWidth: covered.value ? 0 : panelWidth(),
   direction: direction.value,
@@ -171,19 +171,20 @@ function reveal(nodeId: string | undefined) {
 }
 
 // Framing waits for every drawn node to be measured, so a caller may change the nodes and call `fit()` at once.
-const fitRequested = ref(true)
+const framing = ref<'start' | 'all' | null>('start')
 const measured = computed(() => viewportVisible.value && props.nodes.length > 0 && props.nodes.every(node => sizes.value[node.id]))
-watch([fitRequested, measured], () => {
-  if (!fitRequested.value || !measured.value) return
-  fitRequested.value = false
-  frame()
+watch([framing, measured], () => {
+  if (!framing.value || !measured.value) return
+  if (framing.value === 'start') frameStart()
+  else frameAll()
+  framing.value = null
   if (selected.value !== null) reveal(nodeOf(selected.value))
 }, { flush: 'post' })
-watch(compact, () => { fitRequested.value = true })
+watch(compact, () => { framing.value = 'start' })
 
 function fit() {
   gliding.value = true
-  fitRequested.value = true
+  framing.value = 'all'
 }
 defineExpose({ fit })
 

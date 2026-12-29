@@ -32,6 +32,7 @@ def dump_channel_automation(channel):
 def dump_rule(rule):
     return {
         'id': rule.id,
+        'company_id': rule.company_id.id,
         'sequence': rule.sequence,
         'channel': dump_ref(rule.channel_id),
         'name': rule.name,

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   FLOW_BOARD_MAX_ZOOM,
   FLOW_BOARD_MIN_ZOOM,
+  FLOW_BOARD_READABLE_ZOOM,
   connectorPath,
+  firstView,
   fitView,
   resolvePositions,
   revealRect,
@@ -74,6 +76,26 @@ describe('fitView', () => {
     expect(view.x + 200 * view.scale).toBe(350)
     expect(view.y + 200 * view.scale).toBeGreaterThan(0)
     expect(view.y + 600 * view.scale).toBeLessThan(2000)
+  })
+})
+
+describe('firstView', () => {
+  const step = (x: number, y: number) => ({ x, y, width: 200, height: 40 })
+
+  it('fits the width and lets the height run on, from the top', () => {
+    const tall = firstView([step(-100, 200), step(-100, 9000)], 1000, 300)
+    expect(tall).toEqual({ x: 350, y: 32 - 200, scale: 1 })
+    const wide = firstView([step(0, 0), step(900, 500)], 1000, 0)
+    expect(wide.scale).toBeCloseTo((1000 - 64) / 1100)
+    expect(wide.x + 550 * wide.scale).toBeCloseTo(500)
+  })
+
+  it('never shrinks below a readable scale, and then centres the topmost node', () => {
+    expect(FLOW_BOARD_READABLE_ZOOM).toBe(0.75)
+    const view = firstView([step(9000, 800), step(400, 100)], 1000, 0)
+    expect(view.scale).toBe(0.75)
+    expect(view.x + 500 * 0.75).toBe(500)
+    expect(view.y + 100 * 0.75).toBe(32)
   })
 })
 

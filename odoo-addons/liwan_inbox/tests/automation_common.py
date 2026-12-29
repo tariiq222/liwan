@@ -13,7 +13,7 @@ BASE = '/api/v1/inbox'
 WA_ID = '966501112222'
 # Every key of the contract's InboxRuleSchema and InboxChannelAutomationSchema blocks.
 RULE_KEYS = {
-    'id', 'sequence', 'channel', 'name', 'active', 'match_kind', 'keywords', 'option_id', 'flow', 'flow_field_key',
+    'id', 'company_id', 'sequence', 'channel', 'name', 'active', 'match_kind', 'keywords', 'option_id', 'flow', 'flow_field_key',
     'flow_answer_value', 'hours', 'stop', 'reply', 'resolve', 'department', 'assignee', 'tags', 'priority',
 }
 RULE_BODY = {

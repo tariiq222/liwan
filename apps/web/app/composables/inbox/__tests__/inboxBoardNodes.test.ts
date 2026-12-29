@@ -17,7 +17,7 @@ const MANAGE = ['inbox.automation.manage', 'inbox.settings.manage', 'inbox.chann
 const WHATSAPP = { id: 1, name: 'Support', kind: 'whatsapp' } as const
 const TIKTOK = { id: 2, name: 'Shop', kind: 'tiktok' } as const
 const rule = (id: number, extra: Partial<InboxRule> = {}): InboxRule => ({
-  id, sequence: id * 10, channel: null, flow: null, name: `rule ${id}`, active: true, match_kind: 'any', keywords: [], option_id: null,
+  id, company_id: 1, sequence: id * 10, channel: null, flow: null, name: `rule ${id}`, active: true, match_kind: 'any', keywords: [], option_id: null,
   flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true, department: null, assignee: null, tags: [],
   priority: null, ...extra,
 })
@@ -29,7 +29,7 @@ function context({ off = [], writable = true, capabilities = MANAGE, ...rest }: 
     t: (key, values) => (values ? `${key} ${JSON.stringify(values)}` : key),
     features: (key, write = false) => FEATURES.includes(key) && !off.includes(key) && (writable || !write),
     can: capability => capabilities.includes(capability),
-    channel: WHATSAPP, teams: [{ id: 4 }], rules: [rule(1), rule(2)], rulesPlaceable: true, draftAfter: undefined,
+    channel: WHATSAPP, teams: [{ id: 4 }], rules: [rule(1), rule(2)], companyId: 1, draftAfter: undefined,
     ...rest,
   }
 }
@@ -100,7 +100,7 @@ describe('the units of the message journey', () => {
   it('marks a unit readonly without its manage capability and locked without its read capability', () => {
     const states = (...capabilities: string[]) => Object.fromEntries(draw({ capabilities }).map(unit => [unit.id, unit.state]))
     expect(states('inbox.settings.manage')).toEqual({
-      'start': 'locked', 'opportunity': 'locked', 'hours': 'open', 'rule-1': 'locked', 'rule-2': 'locked', 'distribution': 'open', 'general': 'open',
+      'start': 'locked', 'opportunity': 'locked', 'hours': 'open', 'rules': 'locked', 'distribution': 'open', 'general': 'open',
       'alert': 'open', 'autoclose': 'open', 'survey': 'locked',
     })
     expect(states('inbox.automation.manage')).toMatchObject({ 'start': 'readonly', 'hours': 'open', 'rule-1': 'open', 'distribution': 'locked', 'general': 'readonly', 'alert': 'locked', 'survey': 'open' })
@@ -114,10 +114,18 @@ describe('the units of the message journey', () => {
     expect(find(draw(), 'hours').lockedStops).toEqual([])
   })
 
-  it('keeps a rule group in place when the session also reads the rules of its branches', () => {
-    const units = draw({ rulesPlaceable: false })
-    expect(find(units, 'rule-1')).toMatchObject({ state: 'open', fixed: true, port: true, target: true })
-    expect(find(units, 'hours').fixed).toBe(false)
+  it('keeps the rule group of a branch in place, and only that one', () => {
+    const units = draw({ rules: [rule(1), rule(2, { company_id: 2 })] })
+    expect(find(units, 'rule-1').fixed).toBe(false)
+    expect(find(units, 'rule-2')).toMatchObject({ state: 'open', fixed: true, port: true, target: true })
+  })
+
+  it('draws one locked title for the rules a user may not read, between the hours and the distribution', () => {
+    const units = draw({ rules: [], capabilities: ['inbox.settings.manage'] })
+    expect(ids(units)).toEqual(['start', 'opportunity', 'hours', 'rules', 'distribution', 'general', 'alert', 'autoclose', 'survey'])
+    expect(find(units, 'rules')).toMatchObject({ state: 'locked', stops: [], fixed: true })
+    expect(ids(draw({ rules: [], capabilities: ['inbox.settings.manage'], off: ['inbox.automation'] }))).not.toContain('rules')
+    expect(ids(draw({ rules: [] }))).not.toContain('rules')
   })
 
   it('draws the draft after its rule, first without one, and only for a rule manager', () => {
@@ -136,6 +144,7 @@ describe('the words on the board', () => {
     const asked = new Set<string>()
     const ctx = context({ channel: TIKTOK, draftAfter: 1, t: (key) => { asked.add(key); return key } })
     boardEdges(boardUnits(ctx), ctx)
+    boardUnits({ ...ctx, can: () => false })
     const has = (key: string) => typeof key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], messages) === 'string'
     expect(asked.size).toBeGreaterThan(10)
     expect([...asked].filter(key => !has(key))).toEqual([])

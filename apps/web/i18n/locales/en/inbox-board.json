@@ -4,7 +4,7 @@
     "channel": "Channel",
     "noChannel": "No channel is available to you, so the channel steps are not shown.",
     "locked": "You do not have permission to view the settings of this step.",
-    "stepGone": "This step no longer exists, and your changes to it were not saved.",
+    "stepGone": "This step or its channel no longer exists, and your changes to it were not saved.",
     "moveFailed": "Could not save the place of the step",
     "reorderFailed": "Could not change the order of the rules",
     "edges": {
@@ -28,6 +28,10 @@
       "hours": {
         "title": "Working hours",
         "condition": "Decide whether the message arrived inside or outside working hours."
+      },
+      "rules": {
+        "title": "Auto-reply rules",
+        "condition": "Tried in order on every message."
       },
       "new": {
         "title": "New rule",

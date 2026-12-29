@@ -51,7 +51,7 @@ const newChannel: GatedCase = {
 }
 const ruleLists = { useInboxAutomationChannels: empty, useInboxDepartments: empty, useInboxTags: empty, useInboxAgents: empty }
 const storedRule = (department: typeof conversation.department | null) => ({
-  id: 2, name: 'rule', active: true, sequence: 1, channel: null, flow: null, match_kind: 'any', keywords: [], option_id: null,
+  id: 2, company_id: 1, name: 'rule', active: true, sequence: 1, channel: null, flow: null, match_kind: 'any', keywords: [], option_id: null,
   flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true, department, assignee: null, tags: [], priority: null,
 })
 const ruleForm = (rule?: ReturnType<typeof storedRule>): GatedCase => ({

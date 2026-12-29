@@ -42,7 +42,7 @@ const item = {
   price: 10, currency: 'SAR', sync_state: 'synced', review_status: 'approved', sync_error: null, review_reason: null, last_synced_at: null,
 }
 const rule = (id: number) => ({
-  id, name: `rule ${id}`, active: true, sequence: id, channel: null, flow: null, match_kind: 'any', keywords: [], option_id: null,
+  id, company_id: 1, name: `rule ${id}`, active: true, sequence: id, channel: null, flow: null, match_kind: 'any', keywords: [], option_id: null,
   flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true, department: null, assignee: null, tags: [], priority: null,
 })
 const flow = {

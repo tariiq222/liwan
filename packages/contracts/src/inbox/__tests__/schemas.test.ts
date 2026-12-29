@@ -334,13 +334,15 @@ describe('automation schemas', () => {
 
   it('validates the read rule schema with flow answer fields', () => {
     const readRule = {
-      id: 10, sequence: 1, channel: null, name: 'Hours', active: true, match_kind: 'contains', keywords: ['hours'],
+      id: 10, company_id: 1, sequence: 1, channel: null, name: 'Hours', active: true, match_kind: 'contains', keywords: ['hours'],
       option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true,
       reply: { body: '9-5' }, resolve: false, flow: null, department: null, assignee: null, tags: [], priority: null,
     }
     expect(InboxRuleSchema.parse(readRule)).toEqual(readRule)
     const { flow_field_key: _key, ...missingFieldKey } = readRule
     expect(InboxRuleSchema.safeParse(missingFieldKey).success).toBe(false)
+    const { company_id: _company, ...missingCompany } = readRule
+    expect(InboxRuleSchema.safeParse(missingCompany).success).toBe(false)
   })
 
   it('validates working hours ranges', () => {

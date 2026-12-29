@@ -238,7 +238,7 @@ describe('rules on a submitted form', () => {
     hours: 'any', stop: true, reply: { body: 'Thanks' }, resolve: false, department_id: null, assignee_id: null, tag_ids: [], priority: null,
   }
   const READ_RULE = {
-    id: 12, sequence: 1, channel: null, name: 'On form', active: true, match_kind: 'flow', keywords: [], option_id: null,
+    id: 12, company_id: 1, sequence: 1, channel: null, name: 'On form', active: true, match_kind: 'flow', keywords: [], option_id: null,
     flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: { body: 'Thanks' }, resolve: false,
     flow: { id: 3, name: 'Visit' }, department: null, assignee: null, tags: [], priority: null,
   }

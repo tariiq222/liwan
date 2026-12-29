@@ -25,8 +25,8 @@ export interface InboxBoardContext {
   teams: readonly { id: number }[]
   /** In evaluation order, the ones of other channels included. */
   rules: readonly InboxRule[]
-  /** False while the list also holds rules of branch companies: the layout stores the rules of the working company only. */
-  rulesPlaceable: boolean
+  /** The company the session works in: the layout stores its rules only, and a parent also reads those of its branches. */
+  companyId: number | undefined
   /** The rule a new one is drafted after, null for the first place; undefined while no draft is open. */
   draftAfter: number | null | undefined
 }
@@ -123,12 +123,14 @@ function hoursUnit(ctx: InboxBoardContext): InboxBoardUnit {
 
 function ruleUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
   const state = ruleState(ctx)
+  // Without the right to read them nobody can say how many there are, only that they run here.
+  if (state === 'locked') return [unit(ctx, { id: 'rules', icon: 'i-lucide-git-branch', component: 'Rules', state })]
   const manageable = state === 'open'
   const units = drawnRules(ctx).map(rule => unit(ctx, {
     id: ruleUnitId(rule.id), icon: 'i-lucide-git-branch', component: 'Rule', state,
     label: rule.name, condition: ruleCondition(ctx, rule), muted: !rule.active,
     stops: RULE_PARTS.map(part => `${ruleUnitId(rule.id)}.${part}`),
-    fixed: !manageable || !ctx.rulesPlaceable, port: manageable, target: manageable,
+    fixed: !manageable || rule.company_id !== ctx.companyId, port: manageable, target: manageable,
   }))
   if (manageable && ctx.draftAfter !== undefined) {
     const after = ctx.draftAfter

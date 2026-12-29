@@ -41,7 +41,7 @@ const LOADED: Record<string, unknown> = {
 const FEATURES = ['inbox.enabled', 'inbox.whatsapp', 'inbox.tiktok', 'inbox.team', 'inbox.automation', 'inbox.campaigns']
 const MANAGE = ['inbox.automation.manage', 'inbox.settings.manage', 'inbox.channels.manage']
 const rule = (id: number, channel: number | null = null): InboxRule => ({
-  id, sequence: id * 10, channel: channel === null ? null : { id: channel, name: `channel ${channel}` }, flow: null, name: `rule ${id}`, active: true,
+  id, company_id: 1, sequence: id * 10, channel: channel === null ? null : { id: channel, name: `channel ${channel}` }, flow: null, name: `rule ${id}`, active: true,
   match_kind: 'any', keywords: [], option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true,
   department: null, assignee: null, tags: [], priority: null,
 })
@@ -55,21 +55,21 @@ afterEach(() => {
   $api.mockReset()
 })
 
-interface MountOptions { path?: string; capabilities?: readonly string[]; writable?: boolean; companies?: number; rules?: InboxRule[]; refuse?: (path: string, request: Request) => boolean }
+interface MountOptions { path?: string; capabilities?: readonly string[]; writable?: boolean; rules?: InboxRule[]; refuse?: (path: string, request: Request) => boolean }
 
-async function mount({ path = '/inbox/rules', capabilities = MANAGE, writable = true, companies = 1, rules = [rule(1), rule(2), rule(3, 2)], refuse }: MountOptions = {}) {
+async function mount({ path = '/inbox/rules', capabilities = MANAGE, writable = true, rules = [rule(1), rule(2), rule(3, 2)], refuse }: MountOptions = {}) {
   me.value = {
-    capabilities, is_root_company: true, companies: Array.from({ length: companies }, (_, index) => ({ id: index + 1, name: `company ${index}` })),
+    capabilities, company: { id: 1, name: 'Root' },
     platform: { readable_features: FEATURES, writable_features: writable ? FEATURES : [] },
   }
-  const server = { rules, nodes: [{ key: 'hours', rule_id: null, x: 5, y: 7 }] as { key: string | null; rule_id: number | null; x: number; y: number }[] }
+  const server = { channels: [{ id: 1, name: 'WhatsApp', kind: 'whatsapp', department: null }, { id: 2, name: 'TikTok', kind: 'tiktok', department: null }], rules, nodes: [{ key: 'hours', rule_id: null, x: 5, y: 7 }] as { key: string | null; rule_id: number | null; x: number; y: number }[] }
   const requests: [method: string, path: string, body?: unknown][] = []
   $api.mockImplementation(async (target: string, request: Request = {}) => {
     const method = request.method ?? 'GET'
     requests.push([method, target.replace('/api/v1/inbox', ''), ...(request.body ? [request.body] : [])] as never)
     await Promise.resolve()
     if (refuse?.(target, request)) throw new Error('the server said no')
-    if (target.endsWith('/channels/work')) return list([{ id: 1, name: 'WhatsApp', kind: 'whatsapp', department: null }, { id: 2, name: 'TikTok', kind: 'tiktok', department: null }])
+    if (target.endsWith('/channels/work')) return list(server.channels)
     if (target.endsWith('/rules')) return list(server.rules)
     if (target.endsWith('/rules/reorder')) return list(server.rules = (request.body!.ids as number[]).map(id => server.rules.find(item => item.id === id)!))
     if (target.endsWith('/departments')) return list([{ id: 4, name: 'Reception', members: [], assignment_policy: null }])
@@ -363,11 +363,55 @@ describe('the auto-reply board', () => {
     expect(nodeOf(settings, 'hours')).toMatchObject({ state: 'open', fixed: false })
   })
 
-  it('a rule group stays in place in a root company with branches, whose rules the list also holds', async () => {
-    const root = await mount({ companies: 2 })
-    expect(nodeOf(root, 'rule-1').fixed).toBe(true)
-    expect(nodeOf(root, 'general').fixed).toBe(false)
-    expect(nodeOf(await mount(), 'rule-1').fixed).toBe(false)
+  it('only the rule group of another company stays in place', async () => {
+    const screen = await mount({ rules: [rule(1), { ...rule(2), company_id: 2 }] })
+    expect(nodeOf(screen, 'rule-1').fixed).toBe(false)
+    expect(nodeOf(screen, 'rule-2').fixed).toBe(true)
+  })
+
+  it('keeps the shown channel and the draft when the list comes back in another order', async () => {
+    const screen = await mount({ path: '/inbox/rules?node=hours' })
+    await screen.makeDirty()
+    screen.server.channels = [{ id: 7, name: 'New', kind: 'whatsapp', department: null }, ...screen.server.channels]
+    await screen.queries.invalidateQueries({ queryKey: ['inbox', 'channels'] })
+    await settle()
+    expect(screen.byId('inbox-board-channel')!.props.items).toHaveLength(3)
+    expect(screen.byId('inbox-board-channel')!.props['model-value']).toBe(1)
+    expect(screen.panel.mounts).toBe(1)
+    expect(screen.toast).not.toHaveBeenCalled()
+    // The draft is still guarded.
+    await screen.act('update:selected', 'welcome')
+    expect(screen.byId('question')).toBeTruthy()
+  })
+
+  it.each(['/inbox/rules?node=hours', '/inbox/rules?channel=1&node=hours'])('says so when the shown channel goes with an unsaved draft (%s)', async (path) => {
+    const screen = await mount({ path })
+    await screen.makeDirty()
+    screen.server.channels = screen.server.channels.slice(1)
+    await screen.queries.invalidateQueries({ queryKey: ['inbox', 'channels'] })
+    await settle()
+    expect(screen.toast).toHaveBeenCalledExactlyOnceWith({ title: 'inboxBoard.stepGone', color: 'warning' })
+    expect(screen.byId('inbox-board-channel')!.props['model-value']).toBe(2)
+    expect(screen.query()).toEqual({ node: 'hours' })
+    expect(screen.byId('question')).toBeFalsy()
+  })
+
+  it('agreeing to drop a draft for another step is not reported as a loss', async () => {
+    const screen = await mount({ path: '/inbox/rules?node=hours' })
+    await screen.makeDirty()
+    await screen.act('update:selected', 'welcome')
+    await screen.answer(true)
+    expect(screen.panel.props.stop).toBe('welcome')
+    expect(screen.toast).not.toHaveBeenCalled()
+  })
+
+  it('a refused move of a rule reads the rules again, so a deleted one goes', async () => {
+    const screen = await mount({ refuse: (path, request) => path.endsWith('/layout') && request.method === 'PATCH' })
+    screen.server.rules = [rule(2)]
+    await screen.act('move', 'hours', { x: 1, y: 1 })
+    expect(ruleOrder(screen)).toEqual(['rule-1', 'rule-2'])
+    await screen.act('move', 'rule-1', { x: 1, y: 1 })
+    expect(ruleOrder(screen)).toEqual(['rule-2'])
   })
 
   it('a locked step says why and opens nothing', async () => {

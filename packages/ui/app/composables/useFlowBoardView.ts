@@ -1,8 +1,8 @@
 import { useEventListener } from '@vueuse/core'
 import { ref, type Ref } from 'vue'
-import { FLOW_BOARD_DRAG_THRESHOLD, fitView, zoomAt, type FlowBoardPoint, type FlowBoardRect, type FlowBoardView } from '../utils/flowBoard'
+import { FLOW_BOARD_DRAG_THRESHOLD, firstView, fitView, zoomAt, type FlowBoardPoint, type FlowBoardRect, type FlowBoardSize, type FlowBoardView } from '../utils/flowBoard'
 
-/** What `fit` frames, read when it runs. */
+/** What `start` and `fit` frame, read when they run. */
 export interface FlowBoardContent {
   /** The drawn nodes, in physical board coordinates. */
   rects: readonly FlowBoardRect[]
@@ -100,14 +100,17 @@ export function useFlowBoardView(viewport: Readonly<Ref<HTMLElement | null>>, co
     view.value = zoomAt(view.value, factor, { x: viewport.value.clientWidth / 2, y: viewport.value.clientHeight / 2 })
   }
 
-  function fit() {
-    const { rects, panelWidth, direction, widthOnly } = content()
-    if (!viewport.value || !rects.length) return
-    const size = { width: viewport.value.clientWidth, height: widthOnly ? Number.POSITIVE_INFINITY : viewport.value.clientHeight }
-    const framed = fitView(rects, size, panelWidth)
+  function frame(framed: (content: FlowBoardContent, size: FlowBoardSize) => FlowBoardView) {
+    const shown = content()
+    if (!viewport.value || !shown.rects.length) return
+    const next = framed(shown, { width: viewport.value.clientWidth, height: viewport.value.clientHeight })
     // The panel is docked at the inline end, which is the left side of a right-to-left board.
-    view.value = direction === 'rtl' ? { ...framed, x: framed.x + panelWidth } : framed
+    view.value = shown.direction === 'rtl' ? { ...next, x: next.x + shown.panelWidth } : next
   }
+  /** The first view: readable, from the top. */
+  const start = () => frame(({ rects, panelWidth }, { width }) => firstView(rects, width, panelWidth))
+  /** Everything at once. */
+  const fit = () => frame(({ rects, panelWidth, widthOnly }, { width, height }) => fitView(rects, { width, height: widthOnly ? Number.POSITIVE_INFINITY : height }, panelWidth))
 
-  return { view, fit, zoomBy }
+  return { view, start, fit, zoomBy }
 }

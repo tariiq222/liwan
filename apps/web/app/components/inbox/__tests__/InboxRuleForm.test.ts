@@ -10,7 +10,7 @@ import { renderTemplate } from './scriptHarness'
 
 const filename = new URL('../InboxRuleForm.vue', import.meta.url).pathname
 const STORED: InboxRule = {
-  id: 4, sequence: 10, channel: null, flow: null, name: 'حجز', active: true, match_kind: 'contains', keywords: ['حجز'], option_id: null,
+  id: 4, company_id: 1, sequence: 10, channel: null, flow: null, name: 'حجز', active: true, match_kind: 'contains', keywords: ['حجز'], option_id: null,
   flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true,
   reply: { body: 'تفضل' }, resolve: false, department: null, assignee: null, tags: [], priority: null,
 }

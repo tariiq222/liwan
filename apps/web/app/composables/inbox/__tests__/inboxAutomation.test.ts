@@ -139,7 +139,7 @@ describe('channel automation draft', () => {
 
 describe('rule draft', () => {
   const rule: InboxRule = {
-    id: 4, sequence: 10, channel: { id: 1, name: 'واتساب' }, flow: null, name: 'حجز', active: true, match_kind: 'contains', keywords: ['حجز'], option_id: null,
+    id: 4, company_id: 1, sequence: 10, channel: { id: 1, name: 'واتساب' }, flow: null, name: 'حجز', active: true, match_kind: 'contains', keywords: ['حجز'], option_id: null,
     flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true,
     reply: { body: 'تفضل' }, resolve: false, department: { id: 2, name: 'المبيعات' }, assignee: null, tags: [{ id: 1, name: 'حجز' }], priority: 'high',
   }
