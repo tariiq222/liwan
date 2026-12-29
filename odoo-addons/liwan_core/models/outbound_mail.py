@@ -1,7 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import email.policy
+import hashlib
 import logging
 import threading
+from contextvars import ContextVar
+from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
@@ -9,8 +12,26 @@ from odoo import api, models
 from odoo.tools import config
 
 from . import mail_layout
+from .sms_gateway import _signin_delivery_valid
 
 _logger = logging.getLogger(__name__)
+
+
+_SIGNIN_MAIL = ContextVar('liwan_signin_mail', default=None)
+
+
+@dataclass(frozen=True, repr=False)
+class _SigninMailDelivery:
+    scope: object
+    message: object
+    digest: bytes
+
+
+def _signin_mail_allowed(env, message):
+    delivery = _SIGNIN_MAIL.get()
+    return (type(delivery) is _SigninMailDelivery and delivery.message is message
+            and delivery.digest == hashlib.sha256(message.as_bytes()).digest()
+            and _signin_delivery_valid(env, delivery.scope, 'email', str(message['To'])))
 
 
 class OutboundMailNotConfigured(ValueError):
@@ -61,7 +82,7 @@ class LiwanOutboundMail(models.AbstractModel):
         return message
 
     @api.model
-    def _liwan_send_after_commit(self, label, uid, build, on_sent=None, on_failed=None):
+    def _liwan_send_after_commit(self, label, uid, build, on_sent=None, on_failed=None, *, signin_scope=None):
         """Send the message ``build(env)`` returns from a daemon thread, once the request has committed.
 
         The postcommit hook only starts the thread, so a slow SMTP server never changes how long the request
@@ -76,7 +97,13 @@ class LiwanOutboundMail(models.AbstractModel):
             try:
                 with registry.cursor() as cr:
                     env = api.Environment(cr, uid, {})
-                    env['ir.mail_server'].send_email(build(env))
+                    message = build(env)
+                    delivery = _SigninMailDelivery(signin_scope, message, hashlib.sha256(message.as_bytes()).digest()) if signin_scope else None
+                    delivery_token = _SIGNIN_MAIL.set(delivery)
+                    try:
+                        env['ir.mail_server'].send_email(message)
+                    finally:
+                        _SIGNIN_MAIL.reset(delivery_token)
                     if on_sent:
                         on_sent(env)
             except Exception as error:  # noqa: BLE001 - a thread must not die silently, whatever the cause
