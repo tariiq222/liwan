@@ -90,7 +90,7 @@ candidate commit on every run and removes the image afterwards.
 | `LIWAN_RELEASE_TAG_POLICY=highest` (staging) | the commit of the highest `release/19.0.X.Y.Z` tag (compared by version, not by text) |
 | `LIWAN_RELEASE_TAG_POLICY=explicit` (production) | the commit of the one tag given with `--tag release/19.0.X.Y.Z`; it never picks the highest tag itself |
 
-Every environment in the current implementation shares every rule below; its name and its tag policy come from its config file and shared env file, not from code. Staging and every customer pool run on x86_64 (owner decision 2026-12-17); the dedicated company and primary-CP host is ARM in the approved target (owner decision 2026-12-29).
+The tag policy comes from the shared environment. Only a protected staging-root configuration for the exact staging environment may sign first while using ordinary images. Staging and every customer pool run on x86_64 (owner decision 2026-12-17); the dedicated company and primary-CP host is ARM in the approved target (owner decision 2026-12-29).
 
 The production job command is `release.py run --environment production --tag <tag>`. Without `--tag` an `explicit` environment refuses
 with `RESULT: refused tag_required`; a tag that does not match `release/19.0.X.Y.Z` is refused as
@@ -125,20 +125,20 @@ host today. The compose stack runs `liwan-odoo:<commit>` and `liwan-web:<commit>
 registry image `prepare` pulls and retags to those names. The `customer` set pulls every build whose reference does not end in `-vendor`; the
 `vendor` set pulls the same list with `liwan-odoo` and `liwan-web` replaced by their vendor builds, and its record
 `releases/<commit>.json` names those registry images. A document with no vendor build at all gives a vendor pool the customer
-images under the same names (it still signs and still skips the upstream gate), so the Liwan host can root the chain before the
-first vendor build exists. With any vendor build the set is exactly the two it maps, never a partial one: otherwise the pool
+images under the same names. That historical fallback ends when vendor builds are registered. It is not a safe
+long-term configuration for a staging host with multiple workspaces. With any vendor build the set is exactly the two it maps, never a partial one: otherwise the pool
 refuses the document (`document_images_mismatch`), a vendor build with no twin to replace included. A customer pool never pulls, tags or
 records a vendor image. The document must still list exactly every published build, vendor ones included
 (`document_images_mismatch` otherwise), and the digest the proof signs covers all of them, so a changed vendor digest voids
 the signed proof. The vendor images sit in the document's top-level `images` and `platforms` like the proxy and the egress image;
 the release manifest inside it keeps its four image keys.
 
-The Liwan host is the host whose pool runs the `vendor` set. It takes every release before any customer pool and signs it
-like any signing environment (`LIWAN_RELEASE_PROOF_KEY_FILE`, `LIWAN_RELEASE_PROOF_DIR`). A pool on the `customer` set must
+The Liwan host is the host whose pool runs the `vendor` set. After staging acceptance, it takes the release before customer production and signs it
+like any signing environment (`LIWAN_RELEASE_PROOF_KEY_FILE`, `LIWAN_RELEASE_PROOF_DIR`). A production pool on the `customer` set must
 hold the pair `LIWAN_RELEASE_UPSTREAM_PROOF_URL` and `LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY` for that host and fetches its
 proof of the candidate beside the staging proof, before the document image is pulled; both proofs apply when both pairs are
 configured, and each must sign exactly the candidate's tag, commit and document digest. Without the pair the pool is refused
-`RESULT: refused upstream_proof_not_configured`, so no customer pool takes a commit the Liwan host has not served. The
+`RESULT: refused upstream_proof_not_configured`, so customer production cannot take a commit the Liwan host has not served. The
 vendor pool never waits for itself: it skips the gate, is refused `liwan_host_not_signing` unless it can sign, and is refused
 `invalid_config` when it also names the upstream pair. The run record names the image set it was verified for
 (`imageSet`); every phase before the upgrade (`verified` to `snapshotted`, and the wait of a `rebuild`) refuses `image_set_changed`
@@ -980,6 +980,7 @@ The last log line of every run starts with `RESULT:`.
 | `RESULT: refused upstream_proof_missing` | 2 | the Liwan host's proof of the candidate could not be fetched (not served yet, 404, DNS, TLS, redirect, timeout, 5xx); nothing changed |
 | `RESULT: refused upstream_proof_invalid` | 2 | the Liwan host's proof arrived but does not sign this tag, commit and document digest (a changed vendor digest is one); nothing changed |
 | `RESULT: refused liwan_host_not_signing` | 2 | a pool of the `vendor` image set lacks `LIWAN_RELEASE_PROOF_KEY_FILE` or `LIWAN_RELEASE_PROOF_DIR`; nothing changed |
+| `staging_root_changed` | phase dependent | The protected role no longer matches the verified run. Restore the exact verified config before retrying. Before the stop the run refuses. With snapshots the normal rollback applies. After opening, forward work remains incomplete. A rebuild waiting on restores refuses a changed role before touching them. Never edit the journal to force a match. |
 | `RESULT: refused image_set_changed` | 2 | the pool's image set changed (or the run record names none) since the candidate was verified, in `verified`, `quiescing` or `captured`; nothing was stopped. In `verified` the run ends and the next one verifies the candidate for the new set. In `quiescing` and `captured` it also leaves a failed record, so the next run says `nothing to do: <commit> failed before (image_set_changed)` until `rollback` clears it. In the wait of a `rebuild` nothing is recorded and the run stays: set the pool back and repeat the call, or `rollback` |
 | `RESULT: rolled back image_set_changed` | 4 | the same change found at `stopping` or `snapshotted` of a run that has a served release: the previous release is served again and a failed record is left (clear it with `rollback`) |
 | `RESULT: halted image_set_changed` | 4 | the same change found at `stopping` or `snapshotted` of a first deploy (no previous release): the halt record is written; run `rollback` to clear it |
@@ -1242,36 +1243,41 @@ driver resumes the run at `committed`, writes the permit and starts the worker. 
 
 ## First rollout of the image sets (one time)
 
-A host applies a candidate with the release command of the release it already serves, so a candidate whose document the
-served command cannot read must not exist. This change therefore ships every mechanism (the image sets, the upstream proof,
-the `target` of a build, the vendor stages of the two Dockerfiles, the twin rules of `deploy/image_pins.py`) and none of the
-vendor artifacts: `deploy/production-images.json` has no vendor entry or vendor build, the release document lists no vendor
-image, and the publish workflow builds no vendor image. Every pool pulls what it pulled before.
+A host applies a candidate using its **served** release command. A new flag in a candidate does not change the
+driver that installs it. The approved order for the managed service is staging first. The existing proof gates
+still apply to every production operation. There is no production authorization in the staging path.
 
-1. Land this change. Its release is applied by the command each host already serves; the document is the one the old command
-   reads. After that release every host runs the new command.
-2. Before that release is applied, configure every host for the new command, whose config the old command ignores:
-   - the Liwan host is a vendor-set pool at once: `LIWAN_RELEASE_POOL_IMAGE_SETS=<its pool id>:vendor`, its signing pair
-     (`LIWAN_RELEASE_PROOF_KEY_FILE`, `LIWAN_RELEASE_PROOF_DIR`) and no upstream pair. A document with no vendor build runs the
-     customer images on it, so it roots the proof chain from the first release that carries this command, before the vendor
-     images exist;
-   - an existing Liwan host that holds `LIWAN_RELEASE_TAG_POLICY=explicit` changes the policy to `highest` in the same edit that removes its staging pair, or the old command refuses it as `invalid_config`;
-   - every other host (staging and every customer pool) gets the upstream pair `LIWAN_RELEASE_UPSTREAM_PROOF_URL` and
-     `LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY`, because the new command refuses a customer pool without it.
-3. A separate follow-up change (V4b) activates the artifacts, after one release has carried the new command and after the
-   vendor layer exists: two entries in `deploy/production-images.json` (`odoo-vendor` and `web-vendor`) and two builds
-   (`liwan-odoo-vendor` and `liwan-web-vendor`, each the twin of its customer build with `"target": "vendor"`). Create the private GHCR
-   packages `liwan-odoo-vendor` and `liwan-web-vendor` by hand first: `deploy/ci/publish.sh packages` fails until they exist.
-   The release that carries V4b is applied by the already-upgraded command. The vendor builds join the same uniform document:
-   the publish job builds them on both legs, so their arm64 digests exist for an Arm Liwan host (see
-   [arm64 vendor host](#arm64-vendor-host-owner-decision-2026-12-22)).
+1. **Staging.** Only the isolated x86 test host named `staging` may opt into `LIWAN_RELEASE_STAGING_ROOT=1` in
+   its protected release configuration. Use `customer` images, the `highest` tag policy and the staging signing
+   key and proof directory. Configure neither incoming proof pair. Never use this role for real customers,
+   the company or a demo host. Omission leaves the previous gate policy in force.
+2. **Demo.** After a successful staging acceptance for the exact served release, the separate demo operator can
+   use that approved version for new trials. A signed serving proof alone does not assert acceptance or authorize a
+   deployment. Preserve existing sessions until expiry and cleanup.
+3. **Company.** With separate owner authorization, use the dedicated ARM host and `vendor` images. Under the
+   approved sequence configure the `explicit` policy with the staging proof pair, the company's own signing pair
+   and no self-referencing upstream pair. Verify the exact release before customers can take it.
+4. **Customer production.** With its own approval use `explicit` and `customer` images. Require both staging
+   and company proofs for the same tag, commit and release document. Do not remove either gate or reuse a
+   signing key as its own verification key.
 
-Ordering across hosts is an owner decision to confirm. A customer-set pool waits for the Liwan host's proof, and staging is a
-customer-set pool, so staging waits for the Liwan host and the chain is Liwan host, then staging, then every customer pool.
-The Liwan host therefore must not require a staging proof itself: it is on the `vendor` set, sits first in the chain and takes
-no staging key pair, or the two gates would wait for each other. That also means it cannot hold
-`LIWAN_RELEASE_TAG_POLICY=explicit`, which needs a staging pair to name its tag: it must be `highest`. This is an owner decision
-to confirm.
+### Transition from an earlier driver
+
+- Inventory the **served** code, the actual image set, receipt and signing configurations, release journal and active
+  sessions before creating a tag. A historical staging host may say `vendor` because releases with no vendor builds
+  fell back to ordinary images. Once a release includes vendor twins, that setting would install private code on
+  every workspace on the host. Refuse that combination before the hook can run.
+- If the installed driver does not support the staging role, deliver the role-aware driver first in a release with
+  **no vendor twins**, using the existing verified gates. Do not change a live pool's config mid-run. If its existing
+  gates cannot accept a customer-only intermediate release, stop for a reviewed bootstrap and rollback plan.
+- After the intermediate release commits, with no open run or recovery, verify both the driver and the signature.
+  Prepare the protected staging configuration as one operation with the customer image set and the staging role
+  together. Confirm effective configuration, permissions and signing capability before considering the image builds.
+  Keep a protected copy of the preceding configuration, never credentials in source. A rollback to an older driver
+  must also restore the configuration that driver understands, before any new operation.
+- Register private `liwan-odoo-vendor` and `liwan-web-vendor` builds only after the staging transition is proved.
+  Check both architectures, private package permissions and exact platform digests. An image built for the company
+  does not authorize enabling the center on a shared host. Preserve the old console through its role and operating-day gates.
 
 ## arm64 vendor host (owner decision 2026-12-22)
 
@@ -1297,15 +1303,15 @@ The implementation allows the Liwan vendor pool to run `linux/arm64` or `linux/a
   leg took 21 to 28 minutes. QEMU emulation was rejected: it is 4 to 10 times slower and would build the arm64 binaries
   under emulation.
 
-What "Liwan first" proves on the Liwan host, whatever its architecture: the commit, the exact document bytes (the proof signs
+What the company proof establishes for customer production: the commit, the exact document bytes (the proof signs
 their `sha256`), the module upgrade and the data migration on real Liwan data, and the arm64 builds, because the host runs
 them. It does not prove the amd64 binaries that customers pull. Those are first run by the publish job's checks (`image.sh`
 smoke tests and scan on the amd64 runner) and by staging, which is an amd64 customer-set pool. On an Arm Liwan host the proof
 chain therefore tests the code and the data path, not the amd64 images themselves.
 
-What the owner does on the Arm host later: install Docker and configure its pool as a vendor pool, as in step 2 of
+After separate approval, configure the company ARM host as a vendor pool as in step 3 of
 [First rollout of the image sets](#first-rollout-of-the-image-sets-one-time): `LIWAN_RELEASE_POOL_IMAGE_SETS=<its pool id>:vendor`,
-the signing pair `LIWAN_RELEASE_PROOF_KEY_FILE` and `LIWAN_RELEASE_PROOF_DIR`, and no upstream pair. The images arrive by
+the staging proof pair, `explicit` tag policy, its own signing pair `LIWAN_RELEASE_PROOF_KEY_FILE` and `LIWAN_RELEASE_PROOF_DIR`, and no upstream pair. The images arrive by
 digest from the document, and the host takes the `linux/arm64` one.
 
 ## Config
@@ -1358,20 +1364,20 @@ for at that deadline, so a server that drips its headers cannot hold the run and
 (`staging_proof_invalid`). The tests of the signer, the transport and every accepted outcome are in
 `deploy/release/test_proof.py`.
 
-The image sets and the upstream proof add three keys to the same file. `LIWAN_RELEASE_POOL_IMAGE_SETS` is a comma list of
+The image set and upstream proof belong in the protected release file. `LIWAN_RELEASE_POOL_IMAGE_SETS` is a comma list of
 `<pool>:<customer|vendor>`: a pool it does not name runs `customer`, and an unknown set, a pool the environment does not
 declare, a duplicate or a malformed entry is `RESULT: refused invalid_pools` before anything stops. `LIWAN_RELEASE_UPSTREAM_PROOF_URL`
 and `LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY` are a pair with the same format and checks as the staging pair (an HTTPS base URL
 ending in `/_liwan/release-proof/`, pinned public key files, never this environment's own signing key), naming where the Liwan host
-publishes its proof and the key that signs it. A pool on the `customer` set needs the pair; a pool on the `vendor` set must not
+publishes its proof and the key that signs it. Except for the explicit staging root, a pool on the `customer` set needs the pair; a pool on the `vendor` set must not
 have it and needs the signing pair `LIWAN_RELEASE_PROOF_KEY_FILE` and `LIWAN_RELEASE_PROOF_DIR` instead.
 
-**Operator step before the first release that carries this change:** every existing host config of a customer pool needs the
-two upstream keys, because the new command refuses a customer pool without them as `upstream_proof_not_configured`. Add them
-to `/etc/liwan-release/<env>.env` (mode 0600) before that release is applied; the command a host runs at that moment is the one
-of the release it already serves, which does not need the keys, and the next run is made by the new command, which does. The
-Liwan host's own config sets `LIWAN_RELEASE_POOL_IMAGE_SETS=default:vendor` (its pool id) at once, keeps its signing pair and has no
-upstream keys ("First rollout of the image sets").
+Set `LIWAN_RELEASE_STAGING_ROOT=1` only in the protected `staging.env` of a role-aware driver. Leave it absent
+everywhere else. Follow the [verified order and transition](#first-rollout-of-the-image-sets-one-time).
+The verified run stores `stagingRoot` as a boolean. Runs without the field predate this role and are treated as non-root.
+Never switch roles during an unfinished journal. The role must be absent outside this one staging configuration.
+Wrong environment, policy, image set or architecture, incomplete signing credentials and incoming proof settings are
+configuration errors. Rollback remains a separate recovery action under its existing rules.
 
 The first deploy of a host skips the backup, so a host can pass its first release and fail its second on any of the items
 below. Each one ends the run with `RESULT: rolled back backup_failed`; the job log carries the symptom line.
