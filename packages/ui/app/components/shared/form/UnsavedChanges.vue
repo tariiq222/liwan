@@ -24,6 +24,8 @@ const props = withDefaults(defineProps<{
 const pendingPath = ref<string | null>(null)
 /** Answers the caller waiting on `confirmDiscard`. */
 const answer = ref<((discard: boolean) => void) | null>(null)
+/** The open question is about continuing on the page and not about leaving it; kept while the dialog closes. */
+const staysOnPage = ref(false)
 const leaving = ref(false)
 let returnFocus: HTMLElement | null = null
 
@@ -43,6 +45,7 @@ function rememberFocus() {
 function guard(to: { fullPath: string }) {
   if (!props.dirty || leaving.value || departure.confirmed) return true
   settle(false)
+  staysOnPage.value = false
   rememberFocus()
   pendingPath.value = to.fullPath
   return false
@@ -60,6 +63,7 @@ function settle(discarded: boolean) {
 function confirmDiscard(): Promise<boolean> {
   if (!props.dirty) return Promise.resolve(true)
   stay()
+  staysOnPage.value = true
   rememberFocus()
   return new Promise((resolve) => { answer.value = resolve })
 }
@@ -125,14 +129,14 @@ const dialogContent = computed<NonNullable<ModalProps['content']> & { 'data-test
 </script>
 
 <template>
-  <UModal :open="pendingPath !== null || answer !== null" :title="$t('app.unsavedChangesTitle')" :description="$t('app.unsavedChanges')" :close="false"
+  <UModal :open="pendingPath !== null || answer !== null" :title="$t('app.unsavedChangesTitle')" :description="staysOnPage ? $t('app.unsavedChangesContinue') : $t('app.unsavedChanges')" :close="false"
     :content="dialogContent"
     :ui="{ content: 'z-[150] max-w-md', overlay: 'z-[149]' }"
     @update:open="open => { if (!open && !leaving) stay() }">
     <template #footer>
       <div class="flex w-full flex-wrap justify-end gap-2">
-        <UButton type="button" color="neutral" variant="outline" :disabled="leaving" @click="stay">{{ $t('app.stay') }}</UButton>
-        <UButton type="button" :disabled="leaving" @click="discard">{{ $t('app.discardAndLeave') }}</UButton>
+        <UButton type="button" color="neutral" variant="outline" :disabled="leaving" @click="stay">{{ staysOnPage ? $t('app.keepEditing') : $t('app.stay') }}</UButton>
+        <UButton type="button" :disabled="leaving" @click="discard">{{ staysOnPage ? $t('app.discardChanges') : $t('app.discardAndLeave') }}</UButton>
       </div>
     </template>
   </UModal>

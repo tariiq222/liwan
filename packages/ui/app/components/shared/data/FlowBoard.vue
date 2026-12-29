@@ -322,8 +322,9 @@ function onEscape(event: KeyboardEvent) {
   close()
 }
 
-/* Dragging: a node to a new place, or a connection from a port to a node. */
-interface Press { kind: 'node' | 'port'; id: string; pointerId: number; x: number; y: number; origin: FlowBoardPoint; moved: boolean }
+/* Dragging: a node to a new place, or a connection from a port to a node. A drag from a node that stays in place (`still`) pans
+   the board (useFlowBoardView) and is followed here only to keep its click from opening the node. */
+interface Press { kind: 'node' | 'port' | 'still'; id: string; pointerId: number; x: number; y: number; origin: FlowBoardPoint; moved: boolean }
 let press: Press | undefined
 /** A pointer is down, so a focus change is its doing and moves no view. */
 let pointing = false
@@ -384,6 +385,7 @@ function onPointermove(event: PointerEvent) {
     // Not before: a captured pointer would take the click away from the stop.
     viewport.value!.setPointerCapture(event.pointerId)
   }
+  if (press.kind === 'still') return
   if (press.kind === 'port') return dragLoose(event, press.id)
   const { scale } = view.value
   dragged.value = {
@@ -503,7 +505,7 @@ onBeforeUnmount(() => observer?.disconnect())
               :data-highlighted="isHighlighted(node.id) || undefined"
               :data-measuring="!sizes[node.id] || undefined"
               :style="nodePlacement(node.id)"
-              @pointerdown="canDrag(node) && startPress($event, 'node', node)"
+              @pointerdown="startPress($event, canDrag(node) ? 'node' : 'still', node)"
             >
               <SubCard :dir="direction" v-bind="ownStop(node.id)" class="liwan-flow-card">
                 <slot name="node" :node="node" :selected="selected" :highlighted="isHighlighted(node.id)" :stop="stopOf(node.id)">
@@ -555,7 +557,7 @@ onBeforeUnmount(() => observer?.disconnect())
         mode="actions"
         icon-only
         size="sm"
-        class="absolute start-3 bottom-3 [&_button]:justify-center"
+        class="absolute start-3 bottom-3"
         :label="t('states.view')"
         :items="controls"
         :inert="covered"

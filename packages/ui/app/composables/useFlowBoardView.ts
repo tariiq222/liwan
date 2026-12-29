@@ -1,6 +1,6 @@
 import { useEventListener } from '@vueuse/core'
 import { ref, type Ref } from 'vue'
-import { fitView, zoomAt, type FlowBoardPoint, type FlowBoardRect, type FlowBoardView } from '../utils/flowBoard'
+import { FLOW_BOARD_DRAG_THRESHOLD, fitView, zoomAt, type FlowBoardPoint, type FlowBoardRect, type FlowBoardView } from '../utils/flowBoard'
 
 /** What `fit` frames, read when it runs. */
 export interface FlowBoardContent {
@@ -13,8 +13,8 @@ export interface FlowBoardContent {
   widthOnly: boolean
 }
 
-/** Presses that start here belong to a node or a control, never to the background. */
-const NOT_BACKGROUND = '[data-node-id], button'
+/** Presses that start here drag a node or a connection, or work a control; every other one may pan. */
+const NOT_PANNING = '[data-draggable], [data-slot="flow-port"], button'
 /** `WheelEvent.deltaMode` of a wheel that reports lines, and the pixels one line stands for. */
 const DELTA_LINE = 1
 const LINE_PIXELS = 16
@@ -23,13 +23,16 @@ const MAX_WHEEL_ZOOM_STEP = 50
 const WHEEL_ZOOM_SPEED = 0.01
 
 /**
- * The view of a flow board: a drag on the background and the wheel pan, ctrl or meta with the wheel (which is also what a
- * trackpad pinch sends) and two pointers zoom. A press on a node or a control is left to the board.
+ * The view of a flow board: the wheel pans, and so does a drag from the background or from a node that stays in place (on a
+ * phone the nodes cover most of the board). Ctrl or meta with the wheel, which is also what a trackpad pinch sends, and two
+ * pointers zoom.
  */
 export function useFlowBoardView(viewport: Readonly<Ref<HTMLElement | null>>, content: () => FlowBoardContent) {
   const view = ref<FlowBoardView>({ x: 0, y: 0, scale: 1 })
   /** The last place of every pressed pointer, in viewport coordinates. */
   const pointers = new Map<number, FlowBoardPoint>()
+  /** Where a press that may pan began; the pan itself starts past the drag threshold. */
+  let panOrigin: FlowBoardPoint | undefined
   let panning = false
 
   function toViewport(event: MouseEvent): FlowBoardPoint {
@@ -55,18 +58,28 @@ export function useFlowBoardView(viewport: Readonly<Ref<HTMLElement | null>>, co
     if (event.button !== 0) return
     // A first finger starts afresh, whatever became of an earlier one that was released out of sight.
     if (event.isPrimary) pointers.clear()
-    pointers.set(event.pointerId, toViewport(event))
-    panning = pointers.size === 1 && !(event.target as HTMLElement).closest(NOT_BACKGROUND)
-    // Until the press is known to be a gesture, the pointer stays with its target, which still needs its click.
-    if (panning || pointers.size > 1) for (const id of pointers.keys()) viewport.value!.setPointerCapture(id)
+    const at = toViewport(event)
+    pointers.set(event.pointerId, at)
+    panning = false
+    panOrigin = pointers.size === 1 && !(event.target as HTMLElement).closest(NOT_PANNING) ? at : undefined
+    // Until one pointer is known to be a gesture, it stays with its target, which still needs its click.
+    if (pointers.size > 1) for (const id of pointers.keys()) viewport.value!.setPointerCapture(id)
   })
 
   useEventListener(viewport, 'pointermove', (event: PointerEvent) => {
     const before = pointers.get(event.pointerId)
     if (!before) return
+    // It was released outside the board before it became a gesture.
+    if (event.buttons === 0) return release(event)
     const now = toViewport(event)
     pointers.set(event.pointerId, now)
     if (panning) pan(now.x - before.x, now.y - before.y)
+    else if (panOrigin) {
+      if (Math.hypot(now.x - panOrigin.x, now.y - panOrigin.y) < FLOW_BOARD_DRAG_THRESHOLD) return
+      panning = true
+      viewport.value!.setPointerCapture(event.pointerId)
+      pan(now.x - panOrigin.x, now.y - panOrigin.y)
+    }
     else if (pointers.size === 2) {
       const other = [...pointers].find(([id]) => id !== event.pointerId)![1]
       const distance = (point: FlowBoardPoint) => Math.hypot(point.x - other.x, point.y - other.y)
@@ -75,10 +88,12 @@ export function useFlowBoardView(viewport: Readonly<Ref<HTMLElement | null>>, co
     }
   })
 
-  useEventListener(viewport, ['pointerup', 'pointercancel'], (event: PointerEvent) => {
+  function release(event: PointerEvent) {
     pointers.delete(event.pointerId)
+    panOrigin = undefined
     panning = false
-  })
+  }
+  useEventListener(viewport, ['pointerup', 'pointercancel'], release)
 
   function zoomBy(factor: number) {
     if (!viewport.value) return

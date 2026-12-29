@@ -7,6 +7,7 @@
     "close": "إغلاق",
     "create": "إنشاء",
     "discardAndLeave": "المغادرة بدون حفظ",
+    "discardChanges": "تجاهل التغييرات",
     "finish": "إنهاء",
     "flow": {
       "zoomIn": "تكبير",
@@ -17,6 +18,7 @@
       "portHint": "اسحب إلى خطوة لتأتي بعد هذه"
     },
     "hideKpis": "إخفاء المؤشرات",
+    "keepEditing": "متابعة التعديل",
     "kpis": "المؤشرات",
     "list": {
       "name": "الاسم",
@@ -65,6 +67,7 @@
     "toggleKpis": "إخفاء/إظهار المؤشرات",
     "unsaved": "غير محفوظ",
     "unsavedChanges": "إذا غادرت الآن، لن تُحفظ التغييرات.",
+    "unsavedChangesContinue": "لن تُحفظ التغييرات إذا تابعت.",
     "unsavedChangesTitle": "تغييرات غير محفوظة",
     "unsavedCount": "تغييرات غير محفوظة: {n}",
     "viewOnly": "عرض فقط"

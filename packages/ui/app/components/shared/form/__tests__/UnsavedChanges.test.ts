@@ -308,6 +308,19 @@ describe('SharedUnsavedChanges for one draft over several places', () => {
     expect(router.currentRoute.value.fullPath).toBe('/board?node=rule-1.when')
   })
 
+  it('asks about continuing for confirmDiscard and about leaving for a departure', async () => {
+    const draft = await mountDraft({})
+    const texts = () => [draft.dialog()!.props.title, draft.dialog()!.props.description, ...findNodes(draft.dialog()!, node => node.type === 'button').map(node => node.children[0]?.text)]
+    const kept = draft.guard.confirmDiscard()
+    await Vue.nextTick()
+    expect(texts()).toEqual(['app.unsavedChangesTitle', 'app.unsavedChangesContinue', 'app.keepEditing', 'app.discardChanges'])
+    await draft.stay()
+    await kept
+
+    await router.push({ path: '/other' })
+    expect(texts()).toEqual(['app.unsavedChangesTitle', 'app.unsavedChanges', 'app.stay', 'app.discardAndLeave'])
+  })
+
   it('answers an open question when another departure replaces it or the draft becomes clean', async () => {
     const draft = await mountDraft({})
     const replaced = draft.guard.confirmDiscard()

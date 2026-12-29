@@ -39,9 +39,11 @@ Object.assign(prototype, {
     return findNodes(this, isStop)
   },
   closest(this: Node, selector: string) {
-    const matches = selector.split(', ').map(part => (part === 'button'
-      ? (node: Node) => node.type === 'button'
-      : (node: Node) => node.props?.[part.slice(1, -1)] !== undefined))
+    // A tag, `[name]` or `[name="value"]`.
+    const matches = selector.split(', ').map((part) => {
+      const [, name, value] = part.match(/^\[([\w-]+)(?:="([^"]+)")?\]$/) ?? []
+      return (node: Node) => (name ? node.props?.[name] !== undefined && (value === undefined || node.props[name] === value) : node.type === part)
+    })
     for (let node: Node | null = this; node; node = node.parent as Node | null) if (matches.some(match => match(node!))) return node
     return null
   },
@@ -400,6 +402,37 @@ describe('SharedFlowBoard', () => {
       expect(Number.parseFloat(world.props.style['--flow-scale'])).toBeLessThan(scale)
     }
     expect(board.emitted).toEqual([])
+  })
+
+  it.each([
+    { name: 'on a phone', props: {}, options: { wide: false }, stop: 'rule.when' },
+    { name: 'in a readonly board', props: { readonly: true }, options: {}, stop: 'rule.when' },
+    { name: 'on a fixed node', props: {}, options: {}, stop: 'start' },
+  ])('a drag from a node that stays in place pans the board $name, and a tap still opens it', async ({ props, options, stop }) => {
+    const board = await mount(props, options)
+    const world = board.slot('flow-world')[0]!
+    const before = onScreen(world, 0, 0)
+    await board.drag(board.stop(stop), [500, 300], [502, 302])
+    expect(board.emitted).toEqual([['select', stop]])
+    expect(captured.size).toBe(0)
+
+    board.emitted.length = 0
+    board.state.selected = null
+    await flush()
+    expect(onScreen(world, 0, 0)).toEqual(before)
+    await board.drag(board.stop(stop), [500, 300], [510, 280], [530, 240])
+    expect(onScreen(world, 0, 0)).toEqual([before[0] + 30, before[1] - 60])
+    expect(captured.has(1)).toBe(true)
+    expect(board.emitted).toEqual([])
+  })
+
+  it('a node being dragged and a port do not pan the board', async () => {
+    const board = await mount()
+    const world = board.slot('flow-world')[0]!
+    const before = onScreen(world, 0, 0)
+    await board.drag(board.stop('rule.when'), [500, 300], [560, 330])
+    await board.drag(board.slot('flow-port')[0]!, [500, 300], [560, 330])
+    expect(onScreen(world, 0, 0)).toEqual(before)
   })
 
   it('a drag from a port onto a target emits connect; a drop anywhere else emits nothing', async () => {
