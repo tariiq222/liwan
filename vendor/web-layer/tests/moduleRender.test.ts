@@ -1,5 +1,7 @@
 import { resolve } from 'node:path'
 import { test } from 'vitest'
+import { SubscriptionLineSchema, SubscriptionSetLinesSchema } from '@liwan/contracts'
+import { subscriptionLinesReview } from '../../../apps/web/app/composables/subscriptions/subscriptionsDraft'
 import assert from 'node:assert/strict'
 import * as Vue from 'vue'
 import { renderShared } from '../../../packages/ui/test/helpers/renderShared'
@@ -39,16 +41,15 @@ test('the compiled module line renders base pricing together with eleven editabl
 })
 
 test('a pending signed state hides false unmapped cards and the read-only warning', async () => {
-  const line = { id: 1, product_id: 10, product_code: 'APP', product_name: 'Application', quantity: 1, unit_price: 0, free_until: null, options: [] }
+  const line = { id: 1, product_id: 10, product_code: 'APP', product_name: 'Application', quantity: 1, unit_price: 0, free_until: null, options: [], usage_used: 0, usage_limit: 0 }
   const passthroughLine = Vue.defineComponent({ setup: () => () => Vue.h('div', 'unmapped-card') })
-  const parse = { safeParse: (value: unknown) => ({ success: true, data: value }) }
   const options = {
     globals: { useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1 } }) }), useAccess: () => ({ can: () => true }), useApi: () => ({ $api: async () => {} }) },
     modules: {
       '@tanstack/vue-query': { useQuery: () => ({ data: Vue.ref([]), isSuccess: Vue.ref(true), isError: Vue.ref(false), isFetching: Vue.ref(false) }) },
-      '@liwan/contracts': { SubscriptionLineSchema: parse, SubscriptionSetLinesSchema: parse },
+      '@liwan/contracts': { SubscriptionLineSchema, SubscriptionSetLinesSchema },
       '~/composables/subscriptions/useSubscriptions': { useSubscriptionAction: () => ({}) },
-      '~/composables/subscriptions/subscriptionsDraft': { SUBSCRIPTION_REASON_MAX: 500 },
+      '~/composables/subscriptions/subscriptionsDraft': { SUBSCRIPTION_REASON_MAX: 500, subscriptionLinesReview },
       '~/utils/formFeedback': { saveErrorMessage: () => '' },
       '@/utils/formatCurrency': { formatCurrency: String },
       './CustomerModuleLine.vue': { __esModule: true, default: passthroughLine },

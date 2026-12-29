@@ -94,8 +94,10 @@ class SubscriptionsController(http.Controller):
     @requires_feature(FEATURE, operation='write')
     @requires_capability(MANAGE)
     def set_lines(self, subscription_id, **payload):
-        lines, reason = parse_set_lines(payload)
-        return dump_subscription(_subscription(subscription_id)._liwan_set_lines(lines, reason))
+        lines, reason, revision, reviewed = parse_set_lines(payload)
+        return dump_subscription(_subscription(subscription_id)._liwan_set_lines(
+            lines, reason, expected_revision=revision, expected_lines=reviewed,
+        ))
 
     @http.route(f'{ITEM}/cycle', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler

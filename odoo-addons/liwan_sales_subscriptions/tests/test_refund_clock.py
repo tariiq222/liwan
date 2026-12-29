@@ -476,6 +476,7 @@ class TestRefundClockWithFinance(FailedDeliveryMoves, FinanceDealCase):
         subscription = self.opened(order)
         subscription.with_user(self.seller)._liwan_set_lines(
             [{'product_id': self.seats.id, 'quantity': 2, 'unit_price': 100.0}], 'two seats are enough',
+         expected_revision=subscription.with_user(self.seller).revision, expected_lines=subscription.with_user(self.seller)._liwan_reviewed_lines(),
         )
         subscription, bill = self.first_bill(order)
         self.assertEqual((bill.amount_total, bill.amount_residual, self.money_left(subscription)), (230.0, 0.0, 115.0))

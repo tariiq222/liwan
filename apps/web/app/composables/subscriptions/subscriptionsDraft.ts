@@ -165,3 +165,14 @@ export function cyclePriceErrors(prices: readonly CyclePriceDraft[]): number[] {
 }
 
 export const cyclePricesBody = (prices: readonly CyclePriceDraft[]) => prices.map(entry => ({ product_id: entry.productId, unit_price: Number(entry.price) }))
+
+/** The original reviewed editable state, never reconstructed from a subsequent preflight read. */
+export function subscriptionLinesReview(subscription: Pick<Subscription, 'revision' | 'lines'>) {
+  return {
+    expected_revision: subscription.revision,
+    expected_lines: subscription.lines.map(line => ({
+      id: line.id, product_id: line.product_id, quantity: line.quantity, unit_price: line.unit_price,
+      free_until: line.free_until, options: line.options ? [...line.options] : null,
+    })),
+  }
+}

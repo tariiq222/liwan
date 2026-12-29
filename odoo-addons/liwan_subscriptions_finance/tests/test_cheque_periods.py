@@ -579,7 +579,7 @@ class TestNamedPeriods(PeriodCase):
             self.go_to(33)
             subscription.with_user(self.manager)._liwan_set_lines([
                 {'product_id': self.crm.id, 'quantity': 5, 'unit_price': 0.0},
-            ], 'free for now')
+            ], 'free for now', expected_revision=subscription.with_user(self.manager).revision, expected_lines=subscription.with_user(self.manager)._liwan_reviewed_lines())
             self.env.invalidate_all()
             self.assertEqual((subscription.status, self.offered(subscription)), ('founding', period_json(self.days(SECOND))))
             self.settle(subscription, 'cover', SECOND)

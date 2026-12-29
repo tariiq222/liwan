@@ -308,7 +308,8 @@
         "overdue": "A payment is overdue. Settle it first, then stop renewal.",
         "not_stopped": "Renewal is not stopped.",
         "not_editable": "Lines change in a founding or active subscription only.",
-        "other": "The current status of the subscription does not allow this. Refresh the page and check its status."
+        "other": "The current status of the subscription does not allow this. Refresh the page and check its status.",
+        "revision_changed": "The subscription changed since your review. Close the editor, refresh, and review the current lines before saving."
       },
       "invalid": {
         "unchanged": "This is the current value. Choose a different one.",

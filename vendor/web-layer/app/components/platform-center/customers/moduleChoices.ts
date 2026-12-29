@@ -1,3 +1,5 @@
+import type { SubscriptionSetLines } from '@liwan/contracts'
+
 /** Subscription module choices are distinct from the observed workspace policy. */
 export type ModuleDefinition = { key: string; parent: string; requires: string[] }
 type ChoiceLine = { options?: unknown; id?: number; product_code?: string | null }
@@ -74,14 +76,17 @@ export function moduleDraftLines(lines: DraftLine[], changes: ReadonlyMap<number
 type ParseSchema = { safeParse: (value: unknown) => { success: boolean; data?: unknown } }
 function record(value: unknown): Record<string, unknown> | null { return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null }
 /** Both schemas must preserve empty and nonempty choices; stripping an option is unsafe. */
-export function moduleContractSupported(readSchema: ParseSchema, writeSchema: ParseSchema, line: Record<string, unknown>): boolean {
+export function moduleContractSupported(readSchema: ParseSchema, writeSchema: ParseSchema, line: Record<string, unknown>, review: Pick<SubscriptionSetLines, 'expected_revision' | 'expected_lines'>): boolean {
   return [[], ['module.probe']].every(options => {
     const read = readSchema.safeParse({ ...line, options })
-    const write = writeSchema.safeParse({ reason: 'Module choice', lines: [{ product_id: line.product_id, quantity: line.quantity, unit_price: line.unit_price, free_until: line.free_until, options }] })
+    const write = writeSchema.safeParse({ ...review, reason: 'Module choice', lines: [{ product_id: line.product_id, quantity: line.quantity, unit_price: line.unit_price, free_until: line.free_until, options }] })
     const readOptions = record(read.data)?.options
     const writtenLines = record(write.data)?.lines
     const writeOptions = Array.isArray(writtenLines) ? record(writtenLines[0])?.options : undefined
-    return read.success && write.success && JSON.stringify(readOptions) === JSON.stringify(options) && JSON.stringify(writeOptions) === JSON.stringify(options)
+    const written = record(write.data)
+    return read.success && write.success && written?.expected_revision === review.expected_revision
+      && JSON.stringify(written.expected_lines) === JSON.stringify(review.expected_lines)
+      && JSON.stringify(readOptions) === JSON.stringify(options) && JSON.stringify(writeOptions) === JSON.stringify(options)
   })
 }
 type ModuleApplication = { id: string; name_ar: string; name_en: string; modules: ModuleDefinition[] }

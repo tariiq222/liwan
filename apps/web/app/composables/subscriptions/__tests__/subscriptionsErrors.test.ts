@@ -10,6 +10,7 @@ describe('subscriptionRefusalKey', () => {
   })
 
   it('words a state conflict by its reason, and any other conflict in general terms', () => {
+    expect(subscriptionRefusalKey(conflict('revision_changed'))).toBe('subscriptions.errors.conflict.revision_changed')
     expect(subscriptionRefusalKey(conflict('nothing_due'))).toBe('subscriptions.errors.conflict.nothing_due')
     expect(subscriptionRefusalKey(conflict('customer_has_live_subscription'))).toBe('subscriptions.errors.conflict.customer_has_live_subscription')
     expect(subscriptionRefusalKey(conflict('illegal_transition'))).toBe('subscriptions.errors.conflict.other')

@@ -591,11 +591,18 @@ Capabilities: `subscriptions.read`; `subscriptions.manage` (create, edit, lines,
 Routes (`/api/v1/subscriptions`, session API, `{items, total}` lists, structured 403/404/409/422): GET list (`status`,
 `customer_id`, `seller_id`, `q`, paging); POST create (when `user_id` is omitted, the salesperson defaults to the customer's
 responsible user, `res.partner.user_id`, if they are an internal user of the company who reads subscriptions, otherwise the
-caller); GET, PATCH `/{id}`; GET `/{id}/log`; PUT `/{id}/lines` (every line, with the reason; `options` as in
+caller); GET, PATCH `/{id}`; GET `/{id}/log`; PUT `/{id}/lines` (every desired line, the reason and mandatory
+`expected_revision` and `expected_lines`; `options` as in
 [The modules of a line](#the-modules-of-a-line)); POST `/{id}/cycle`,
 `/founding-end`, `/renewal/stop`, `/renewal/resume`, `/activate`, `/cover`, `/end`; GET and PUT `/settings`. The detail carries
 `today`, the day the server judges by, and `settle_period`, whose `period_start` and `period_end` the bodies of `/activate` and
 `/cover` name. `product_id` on the wire is the product service's id; `customer_id` is the customer's.
+
+The line edit is atomic: `expected_lines` contains the complete reviewed line set, each with `id`, `product_id`, `quantity`,
+`unit_price`, `free_until` and `options` (the reviewed selection or `null`). Under the subscription lock the server compares
+both the revision and the full reviewed values before running due timers or changing lines. A stale revision or any changed
+reviewed value, including a price-only change, returns HTTP 409 `conflict` with `details.reason='revision_changed'` and writes
+none of the proposed edit. Refresh and review the current lines before retrying.
 
 ## Assumed defaults that need the owner
 
@@ -637,10 +644,20 @@ retain their contracts and gain the same direct-write deadline protection.
 `_liwan_founding_financial_permission()` returns `{allowed, reason}` separately from refund entitlement; actual refund/end
 callers must hold the subscription lock, or use `_liwan_require_founding_financial_permission()`, before acting. Issued,
 consumed, publishing, provisional delivered and closing rows remain held without a time limit. Refund entitlement and its existing one-time team
-notices continue while held, including prepaid/unsettled money. Settlement reports record their financial facts while
-terminal/cutoff service activation is held. `_liwan_founding_financial_fact()` handles an already-executed refund: retain the
-fact, move outstanding authority to closing and postpone termination until the closure receipt. Existing financial facts
-are never undone to satisfy an interlock.
+notices continue while held, including prepaid/unsettled money. Service activation and new period coverage are held for
+**every unconfirmed execution**, including issued, consumed and publishing, not only provisional delivery or terminal intent.
+Settlement reports retain the payment fact and original settlement time with pending coverage; neither a payment nor a free
+timer activates service before confirmation. After timely confirmation, trusted billing/timer reconciliation awards pending
+coverage once without another payment report. Already-earned active coverage stays intact; ordinary delivered active
+workspaces with no managed execution, and confirmed executions, retain normal renewal eligibility.
+
+`_liwan_founding_financial_fact()` handles an already-executed refund under the source lock: record failed delivery and start
+or preserve its original failure clock **before** moving outstanding authority to closing. All subscriptions of a grouped
+refund receive that fact before accounting follow-up. Termination still waits for the closure receipt. The recorded refund
+and outbound payment survive a refused post-accounting clock listener, whose cause is retried by the finishing cron without
+another payout; neither the refund mark nor later subscriptions' marks are cleared while a credit note or that listener still
+waits. Replaying closing with its existing failed-delivery clock preserves the episode. Existing financial facts are never
+undone to satisfy an interlock.
 
 The binding fields that can contain a customer-derived hostname/resource are machine-only; ordinary subscription readers
 can read authority state for the financial permission check, not the physical binding. No PII is added to logs or diagnostic

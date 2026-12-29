@@ -1,6 +1,9 @@
 import { test } from 'vitest'
+import { SubscriptionLineSchema, SubscriptionSetLinesSchema } from '@liwan/contracts'
 import assert from 'node:assert/strict'
 import { moduleChoice, moduleClosure, moduleChange, moduleRows, moduleReadOnlyReason, moduleDraftLines, moduleContractSupported } from '../app/components/platform-center/customers/moduleChoices.ts'
+
+const review = { expected_revision: 2, expected_lines: [{ id: 1, product_id: 8, quantity: 1, unit_price: 0, free_until: null, options: null }] }
 
 const modules = [{ key: 'test.a', parent: 'test.enabled', requires: [] }, { key: 'test.b', parent: 'test.enabled', requires: ['test.a'] }]
 
@@ -54,9 +57,9 @@ test('unknown pre-existing choices survive unrelated line changes', () => {
 test('schema support requires options to survive parsing rather than being silently stripped', () => {
   const accepts = { safeParse: (value: unknown) => ({ success: true, data: value }) }
   const strips = { safeParse: () => ({ success: true, data: {} }) }
-  assert.equal(moduleContractSupported(accepts, accepts, { product_id: 8, quantity: 1, unit_price: 0, free_until: null }), true)
-  assert.equal(moduleContractSupported(strips, accepts, {}), false)
-  assert.equal(moduleContractSupported(accepts, strips, {}), false)
+  assert.equal(moduleContractSupported(accepts, accepts, { product_id: 8, quantity: 1, unit_price: 0, free_until: null }, review), true)
+  assert.equal(moduleContractSupported(strips, accepts, {}, review), false)
+  assert.equal(moduleContractSupported(accepts, strips, {}, review), false)
 })
 
 test('mapping requires one exact code and quantity and a unique application catalog entry', async () => {
@@ -100,5 +103,33 @@ test('ambiguous duplicate module keys cannot become an editable replacement', ()
 test('schema support also rejects a parser that discards nonempty module choices', () => {
   const accepts = { safeParse: (value: unknown) => ({ success: true, data: value }) }
   const emptiesRead = { safeParse: (value: unknown) => ({ success: true, data: { ...(value as object), options: [] } }) }
-  assert.equal(moduleContractSupported(emptiesRead, accepts, {}), false)
+  assert.equal(moduleContractSupported(emptiesRead, accepts, {}, review), false)
+})
+
+
+test('the real strict contract permits an eligible editor with the full reviewed subscription state', () => {
+  const line = { id: 1, product_id: 8, product_code: 'APP', product_name: 'Application', quantity: 1, unit_price: 0, free_until: null, usage_used: 0, usage_limit: 0 }
+  const fullReview = { ...review, expected_lines: [...review.expected_lines, { id: 2, product_id: 9, quantity: 3, unit_price: 12.34567, free_until: '2027-01-01', options: [] }] }
+  const submitted: unknown[] = []
+  const realWrite = { safeParse: (value: unknown) => { submitted.push(value); return SubscriptionSetLinesSchema.safeParse(value) } }
+  const supported = moduleContractSupported(SubscriptionLineSchema, realWrite, line, fullReview)
+  assert.equal(supported, true)
+  assert.equal(moduleReadOnlyReason({ id: 4, revision: 2, status: 'active', charges: [] }, { subscription_id: 4, revision: 2, source: 'billing_source', mapping_available: true, module_catalog: {} }, true, supported), null)
+  assert.equal(submitted.length, 2)
+  for (const value of submitted) {
+    const body = SubscriptionSetLinesSchema.parse(value)
+    assert.equal(body.expected_revision, 2)
+    assert.deepEqual(body.expected_lines, fullReview.expected_lines)
+  }
+})
+test('the real contract deliberately refuses a malformed review and a parser that strips the review', () => {
+  const line = { id: 1, product_id: 8, product_code: 'APP', product_name: 'Application', quantity: 1, unit_price: 0, free_until: null, usage_used: 0, usage_limit: 0 }
+  for (const malformed of [{ ...review, expected_revision: 0 }, { ...review, expected_lines: [] }, { ...review, expected_lines: [{ ...review.expected_lines[0]!, id: 0 }] }]) {
+    assert.equal(moduleContractSupported(SubscriptionLineSchema, SubscriptionSetLinesSchema, line, malformed), false)
+  }
+  const stripsReview = { safeParse: (value: unknown) => {
+    const parsed = SubscriptionSetLinesSchema.safeParse(value)
+    return parsed.success ? { success: true, data: { reason: parsed.data.reason, lines: parsed.data.lines } } : parsed
+  } }
+  assert.equal(moduleContractSupported(SubscriptionLineSchema, stripsReview, line, review), false)
 })

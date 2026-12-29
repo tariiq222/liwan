@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/vue-query'
 import { PlatformFeatureListSchema, ProductPickListSchema, SubscriptionLineSchema, SubscriptionSchema, SubscriptionSetLinesSchema, type Subscription } from '@liwan/contracts'
 import type { PlatformSubscriptionState } from '@liwan/commercial-contracts/platform/read'
 import { useSubscriptionAction } from '~/composables/subscriptions/useSubscriptions'
-import { SUBSCRIPTION_REASON_MAX } from '~/composables/subscriptions/subscriptionsDraft'
+import { SUBSCRIPTION_REASON_MAX, subscriptionLinesReview } from '~/composables/subscriptions/subscriptionsDraft'
 import { saveErrorMessage } from '~/utils/formFeedback'
 import { formatCurrency } from '@/utils/formatCurrency'
 import CustomerModuleLine from './CustomerModuleLine.vue'
@@ -26,7 +26,7 @@ const registryRead = useQuery({
 })
 // Each mounted session owns its query client. Revocation hides cached registry data immediately.
 const registry = computed(() => can('settings.company.read') && registryRead.isSuccess.value ? registryRead.data.value?.items ?? [] : [])
-const supported = computed(() => props.subscription.lines.length > 0 && moduleContractSupported(SubscriptionLineSchema, SubscriptionSetLinesSchema, { ...props.subscription.lines[0]! }))
+const supported = computed(() => props.subscription.lines.length > 0 && moduleContractSupported(SubscriptionLineSchema, SubscriptionSetLinesSchema, { ...props.subscription.lines[0]! }, subscriptionLinesReview(props.subscription)))
 const baseReadOnly = computed(() => moduleReadOnlyReason(props.subscription, props.state, can('subscriptions.manage'), supported.value))
 const matchingState = computed(() => props.state?.subscription_id === props.subscription.id && props.state.revision === props.subscription.revision ? props.state : null)
 const awaitingState = computed(() => props.pending && !matchingState.value)
@@ -56,6 +56,7 @@ const busy = ref(false)
 const failure = ref<unknown>(null)
 const stale = ref(false)
 let baseline = ''
+let reviewed: ReturnType<typeof subscriptionLinesReview> | null = null
 let owner = 0
 function fingerprint() {
   const state = props.state
@@ -82,8 +83,8 @@ const removed = computed(() => entries.value.flatMap(({ line, application }) => 
 watch([() => props.subscription.id, () => props.subscription.customer.id, () => me.value?.id, () => me.value?.company.id, () => can('subscriptions.manage')], () => { owner++; close(); busy.value = false })
 watch(() => fingerprint(), value => { if (editing.value && baseline !== value) stale.value = true })
 onBeforeUnmount(() => { owner++ })
-function close() { editing.value = false; changes.value = new Map(); prices.value = new Map(); reason.value = ''; confirm.value = false; failure.value = null; stale.value = false }
-function start() { if (!hydrated.value || readOnly.value || busy.value || !pricingAvailable.value || pricingInvalid.value) return; close(); baseline = fingerprint(); editing.value = true }
+function close() { reviewed = null; editing.value = false; changes.value = new Map(); prices.value = new Map(); reason.value = ''; confirm.value = false; failure.value = null; stale.value = false }
+function start() { if (!hydrated.value || readOnly.value || busy.value || !pricingAvailable.value || pricingInvalid.value) return; close(); baseline = fingerprint(); reviewed = subscriptionLinesReview(props.subscription); editing.value = true }
 function price(productId: number, value: string) {
   if (!editing.value || busy.value || stale.value || readOnly.value || !pricingAvailable.value || pricingInvalid.value) return
   const base = entries.value.find(entry => entry.line.product_id === productId && plans.value.has(entry.line.id))
@@ -108,9 +109,10 @@ function choose(lineId: number, keys: string[]) {
   confirm.value = false
 }
 async function save() {
-  if (!ready.value || fingerprint() !== baseline || (removed.value.length > 0 && !confirm.value)) return
+  if (!reviewed || !ready.value || fingerprint() !== baseline || (removed.value.length > 0 && !confirm.value)) return
   const token = owner
   const subscription = props.subscription
+  const review = reviewed
   busy.value = true
   failure.value = null
   try {
@@ -118,12 +120,12 @@ async function save() {
     const latest = await $api(`/api/v1/subscriptions/${subscription.id}`, { schema: SubscriptionSchema })
     if (token !== owner || !can('subscriptions.manage')) return
     if (fingerprint() !== baseline || !moduleSubscriptionCurrent(subscription, latest)) { stale.value = true; return }
-    const body = SubscriptionSetLinesSchema.parse({ reason: reason.value.trim(), lines: modulePricingDraft(subscription.lines, entries.value, plans.value, changes.value, prices.value, subscription.currency) })
+    const body = SubscriptionSetLinesSchema.parse({ ...review, reason: reason.value.trim(), lines: modulePricingDraft(subscription.lines, entries.value, plans.value, changes.value, prices.value, subscription.currency) })
     const saved = await mutation.mutateAsync({ id: subscription.id, action: 'lines', body })
     if (token !== owner || !can('subscriptions.manage') || props.subscription.id !== subscription.id || props.subscription.customer.id !== subscription.customer.id || saved.id !== subscription.id || saved.customer.id !== subscription.customer.id) return
     close()
     emit('saved')
-  } catch (error) { if (token === owner) failure.value = error }
+  } catch (error) { if (token === owner) { failure.value = error; if ((error as { status?: number }).status === 409) stale.value = true } }
   finally { if (token === owner) busy.value = false }
 }
 </script>
