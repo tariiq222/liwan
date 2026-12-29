@@ -4,7 +4,7 @@ import type { DemoRefusal, DemoStart } from '@liwan/commercial-contracts'
 import { completeOutbox, enqueueOutbox, leaseOutboxRow } from '../commercial/outbox.js'
 import { transaction } from '../db.js'
 import { raiseDemoAlert } from './alerts.js'
-import { CrmError, type CrmClient, type LeadForm } from './crm-client.js'
+import { CrmError, submitRegistrationLead, type CrmClient, type RegistrationContact } from './crm-client.js'
 import { clearVisitor, DEMO_INTAKE_KIND, lockAllocation, pendingReferenceAllowed, setReference } from './transitions.js'
 
 // A submitted form becomes a lead (design 1.2, R1 to R3): the request and its outbox row are stored first, then the intake is asked,
@@ -33,15 +33,15 @@ const refusalOf = (field: string | undefined): DemoRefusal =>
  * form the intake will never take. Throws `CrmError` when the intake could not answer: the row stays and is retried.
  */
 export async function submitIntake(pool: Pool, crm: CrmClient, key: string, job: IntakeJob, signal?: AbortSignal): Promise<DemoRefusal | undefined> {
-  const form = (await pool.query<LeadForm>(
-    "SELECT name,email,mobile AS phone,company,page_url FROM demo_requests WHERE id=$1 AND intake_state='pending' AND purged_at IS NULL", [job.requestId])).rows[0]
+  const form = (await pool.query<RegistrationContact>(
+    "SELECT email,mobile AS phone FROM demo_requests WHERE id=$1 AND intake_state='pending' AND purged_at IS NULL", [job.requestId])).rows[0]
   if (!form) {
     await completeOutbox(pool, job.outboxId)
     return
   }
   let leadId: number
   try {
-    leadId = await crm.submitLead(key, { name: form.name, email: form.email, phone: form.phone, company: form.company, ...(form.page_url ? { page_url: form.page_url } : {}) }, signal)
+    leadId = await submitRegistrationLead(crm, key, form, signal)
   } catch (error) {
     if (!(error instanceof CrmError)) throw error
     if (error.code === 'http_404') await raiseDemoAlert(pool, 'crm_refused', error.code)
