@@ -7,8 +7,18 @@
     "close": "Close",
     "create": "Create",
     "discardAndLeave": "Leave without saving",
+    "discardChanges": "Discard changes",
     "finish": "Finish",
+    "flow": {
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "fit": "Fit to view",
+      "arrange": "Arrange automatically",
+      "addStep": "{action}, after \"{step}\"",
+      "portHint": "Drag to a step to place it after this one"
+    },
     "hideKpis": "Hide key figures",
+    "keepEditing": "Keep editing",
     "kpis": "Key figures",
     "list": {
       "name": "Name",
@@ -57,6 +67,7 @@
     "toggleKpis": "Hide or show key figures",
     "unsaved": "Unsaved",
     "unsavedChanges": "If you leave now, your changes will not be saved.",
+    "unsavedChangesContinue": "Your changes will not be saved if you continue.",
     "unsavedChangesTitle": "Unsaved changes",
     "unsavedCount": "Unsaved changes: {n}",
     "viewOnly": "View only"
