@@ -27,7 +27,8 @@ class LiwanPaymentsService(models.AbstractModel):
         them still waits. It is locked first, so an hourly run never marks a refund as due while it is finished."""
         subscriptions = orders.liwan_subscription_id._liwan_lock()
         for subscription in subscriptions:
-            subscription._liwan_payment_given_back(refunded=True)
+            # Seal authority outside the retryable follow-up: a refused listener must never permit late confirmation.
+            subscription._liwan_founding_financial_fact()
         super()._liwan_finish_one_refund(orders, refund)
         if orders.transaction_ids._liwan_done_refunds().filtered('liwan_invoice_cause'):
             return
@@ -35,3 +36,4 @@ class LiwanPaymentsService(models.AbstractModel):
             _cleared, error = refund[:1]._liwan_attempt(subscription._liwan_payment_given_back)
             if error:
                 refund._liwan_wait(self._liwan_invoice_cause_of(error))
+                return

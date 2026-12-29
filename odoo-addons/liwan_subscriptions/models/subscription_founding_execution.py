@@ -138,23 +138,23 @@ class LiwanSubscriptionFoundingAuthority(models.Model):
             conflict('founding_execution_held', 'founding execution must be proved stopped before refund or termination')
 
     def _liwan_founding_financial_fact(self):
-        """A refund already happened outside this permission gate: keep the fact, require stopped evidence before end.
+        """Record failed delivery and seal authority for money already returned, under the source lock.
 
-        Called only by the trusted billing report, under the subscription lock; no employee/browser may fabricate it.
+        Only trusted billing calls this hook. The failure episode precedes closing; repeats preserve its original clock.
         """
         execution = self._liwan_founding_execution_record()
         if execution and execution.state not in ('confirmed', 'closed'):
+            # Start/preserve the source clock before closing, whose generic delivery gate permits no later write.
             self._liwan_abort_founding_delivery()
-            execution._liwan_move('closing')
+            if execution.state != 'closing':
+                execution._liwan_move('closing')
             return False
         return True
 
     def _liwan_founding_service_held(self):
-        """Financial settlement is recorded while terminal founding intent/cutoff prevents service activation."""
+        """Record settlement, but award no new coverage before managed founding is finally confirmed."""
         execution = self._liwan_founding_execution_record()
-        return bool(execution and execution.state != 'confirmed' and (
-            execution.state in ('delivered', 'closing', 'closed') or self.refund_due_at or self._liwan_founding_expired(execution)
-        ))
+        return bool(execution and execution.state != 'confirmed')
 
     def _liwan_founding_clock_invalid(self, execution=None):
         started = self.delivery_failed_at

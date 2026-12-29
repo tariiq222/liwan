@@ -56,6 +56,89 @@ class FoundingExecutionCase(SubscriptionEventsCase):
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')
 class TestFoundingExecution(FoundingExecutionCase):
 
+    def early_execution(self, subscription, stage):
+        bound, grant = self.issue(subscription)
+        for action in {'issued': (), 'consumed': ('consume',), 'publishing': ('consume', 'publish')}[stage]:
+            self.assertTrue(self.execute(subscription, action, bound, grant)['ok'])
+        self.assertEqual(subscription._liwan_founding_execution_record().state, stage)
+        return bound, grant
+
+    def confirm_execution(self, subscription, stage, bound, grant):
+        for action in {'issued': ('consume', 'publish'), 'consumed': ('publish',), 'publishing': ()}[stage]:
+            self.assertTrue(self.execute(subscription, action, bound, grant)['ok'])
+        self.assertTrue(self.execute(subscription, 'deliver', bound, grant, workspace_url='https://acme.example.sa')['ok'])
+        self.assertTrue(self.execute(subscription, 'confirm', bound, grant)['ok'])
+
+    def test_early_execution_records_payment_without_awarding_coverage_until_confirmed(self):
+        for active in (False, True):
+            for stage in ('issued', 'consumed', 'publishing'):
+                with self.subTest(active=active, stage=stage):
+                    subscription = self.active(founding_in=0) if active else self.make(founding_in=0)
+                    if active:
+                        self.today = subscription.renewal_date
+                    # Invoice exists before the authority: an in-flight payment can still arrive under the hold.
+                    charge = self.bill(subscription)
+                    covered, status = subscription.paid_until, subscription.status
+                    activations = subscription.log_ids.filtered(lambda row: row.to_status == 'active')
+                    bound, grant = self.early_execution(subscription, stage)
+                    self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), 'applied')
+                    settled_on = charge.settled_on
+                    self.assertEqual((charge.settlement, charge.coverage_pending), ('paid', True))
+                    self.assertEqual((subscription.paid_until, subscription.status), (covered, status))
+                    self.assertEqual(subscription.delivery_state, 'pending')
+                    self.assertEqual(subscription.log_ids.filtered(lambda row: row.to_status == 'active'), activations)
+                    self.assertIsNone(subscription._liwan_due_charge(ahead=True))
+                    self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), 'already')
+                    subscription._liwan_run_row_timers()
+                    self.assertEqual((subscription.paid_until, subscription.status), (covered, status))
+                    self.confirm_execution(subscription, stage, bound, grant)
+                    self.assertEqual(subscription.paid_until, covered, 'confirmation does not read financial records')
+                    for _run in range(2):
+                        subscription._liwan_run_row_timers()
+                    self.assertEqual((subscription.status, subscription.paid_until), ('active', charge.period_end))
+                    self.assertFalse(charge.coverage_pending)
+                    self.assertEqual(charge.settled_on, settled_on)
+                    self.assertEqual(len(subscription.log_ids.filtered(lambda row: row.kind == 'payment' and row.trigger == 'invoice_paid' and row.charge_id == charge)), 1)
+                    self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), 'already')
+                    self.assertGreater(subscription._liwan_due_charge(ahead=True)['period_start'], charge.period_end)
+
+    def test_early_execution_holds_free_timer_activation_until_confirmed(self):
+        for stage in ('issued', 'consumed', 'publishing'):
+            with self.subTest(stage=stage):
+                subscription = self.make(founding_in=0, lines=[{'product_id': self.crm.id, 'quantity': 1, 'unit_price': 0}])
+                bound, grant = self.early_execution(subscription, stage)
+                for _run in range(2):
+                    subscription._liwan_run_row_timers()
+                self.assertEqual(subscription.status, 'founding')
+                self.assertFalse(subscription.paid_until or subscription.charge_ids)
+                self.confirm_execution(subscription, stage, bound, grant)
+                for _run in range(2):
+                    subscription._liwan_run_row_timers()
+                self.assertEqual((subscription.status, len(subscription.charge_ids), subscription.charge_ids.settlement), ('active', 1, 'free'))
+                self.assertEqual(subscription.paid_until, subscription.charge_ids.period_end)
+                self.assertEqual(len(subscription.log_ids.filtered(lambda row: row.to_status == 'active')), 1)
+
+    def test_delivered_active_workspaces_keep_ordinary_and_confirmed_renewal_eligibility(self):
+        for managed in (False, True):
+            with self.subTest(managed=managed):
+                subscription = self.active(founding_in=0)
+                if managed:
+                    bound, grant = self.early_execution(subscription, 'issued')
+                    self.confirm_execution(subscription, 'issued', bound, grant)
+                else:
+                    subscription._liwan_apply_delivery('delivered', self.moment, workspace_url='https://acme.example.sa')
+                self.assertEqual((subscription.status, subscription.delivery_state), ('active', 'delivered'))
+                self.assertFalse(subscription._liwan_founding_service_held())
+                covered = subscription.paid_until
+                self.today = subscription.renewal_date
+                self.assertEqual(subscription._liwan_due_charge()['period_start'], covered + timedelta(days=1))
+                charge = self.bill(subscription)
+                self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), 'applied')
+                self.assertFalse(charge.coverage_pending)
+                self.assertEqual((subscription.status, subscription.paid_until), ('active', charge.period_end))
+                self.assertGreater(subscription.paid_until, covered)
+                self.assertEqual(subscription._liwan_report_invoice_paid(charge.invoice_id), 'already')
+
     def provisional_charge(self):
         subscription = self.make(founding_in=0)
         charge = self.bill(subscription)
