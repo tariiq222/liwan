@@ -48,13 +48,16 @@ def _check_references(values):
         _require_existing('crm.tag', values['tag_ids'], 'tag_ids')
 
 
-def _check_human_check(values, intake=None):
-    """A web form needs the Turnstile check, a server intake has none, and creating a form needs a connected account.
+def _check_policies(values, intake=None):
+    """The fixed mode determines its human check and whether it can receive sales requests.
 
     ``intake`` is the stored intake of a patch; a create has none and starts from ``off``. The mode never changes and
     the stored check follows it, so only a create can turn the check on.
     """
     mode = values.get('mode') or intake.mode
+    allow_sales_requests = values.get('allow_sales_requests', intake.allow_sales_requests if intake else False)
+    if allow_sales_requests and mode != 'server':
+        raise ApiError(422, 'invalid', 'sales requests require a server intake', field='allow_sales_requests')
     human_check = values.get('human_check') or (intake.human_check if intake else 'off')
     if mode == 'web_form' and human_check != 'turnstile':
         raise ApiError(422, 'invalid', 'a web form intake needs the Turnstile human check', field='human_check')
@@ -96,7 +99,7 @@ class CrmIntakeController(http.Controller):
     def create_intake(self, **payload):
         _revision, values = parse_intake_body(payload, creating=True)
         _check_references(values)
-        _check_human_check(values)
+        _check_policies(values)
         created = request.env[MODEL].create({**_stored_values(values), 'company_id': request.env.company.id})
         return request.make_json_response(_dump(created), status=201)
 
@@ -119,7 +122,7 @@ class CrmIntakeController(http.Controller):
         if revision != intake.revision:
             raise ApiError(409, 'conflict', STALE)
         _check_references(values)
-        _check_human_check(values, intake)
+        _check_policies(values, intake)
         intake.write({**_stored_values(values), 'revision': revision + 1})
         return _dump(intake)
 

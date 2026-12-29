@@ -58,7 +58,7 @@ class LiwanCrmDistribution(models.AbstractModel):
         )
 
     @api.model
-    def _liwan_assign(self, leads, mode=None, agent=None):
+    def _liwan_assign(self, leads, mode=None, agent=None, *, notify=True):
         """Set ``user_id`` on ``leads`` by ``mode`` (default: the lead company's setting).
 
         ``manual`` changes nothing. ``on_import`` assigns ``agent`` (422 unless eligible; no
@@ -80,7 +80,8 @@ class LiwanCrmDistribution(models.AbstractModel):
                 self._liwan_assign_chosen(company_leads, company, agent)
             elif effective == 'round_robin':
                 self._liwan_assign_round_robin(company_leads, company)
-            company_leads.filtered(lambda lead: lead.user_id != agents_before[lead.id])._liwan_notify_assigned()
+            if notify:
+                company_leads.filtered(lambda lead: lead.user_id != agents_before[lead.id])._liwan_notify_assigned()
 
     @api.model
     def _liwan_assign_chosen(self, leads, company, agent):

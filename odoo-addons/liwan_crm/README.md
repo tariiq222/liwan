@@ -161,3 +161,13 @@ price outside the company's policy is the tenant's own decision (403 `support_ca
 The upgrade also takes it out of the leads (open ones go back to the distribution), the distribution
 pools, the intake owners, the stock Sales team and the followers; where nobody may assign an open one, it tells the tenant's
 administrators.
+
+### Explicit sales requests from a trusted server
+
+A settings manager may enable **Receive sales requests** (`allow_sales_requests`, default `false`) on a `server` intake in the company's CRM intake settings. The setting does not change any existing opportunity. A `web_form` intake or publishable key cannot use it. Enable it on **both** the demo registration intake and its separate quote intake, use secret keys bound to their own intake, and configure the source and distribution owner there. Keys and deployment configuration stay server-side.
+
+Registration still sends only `{name, company, email, phone}` and creates or matches a normal opportunity. An explicit quote sends those original values plus `sales_request: {id, company, activity, contact}`. `id` is the stable quote UUID; `contact` is `registered` or `alternate`. Only `alternate` also sends `contact_name` and E.164 `contact_mobile`. Quote text fields are 1–120 characters; there is no free message or page URL in this form. The alternate is unverified request contact data, never a login or replacement identity.
+
+An accepted, linked request returns HTTP 202 `{status: "received", lead_id}`. A saved identity conflict returns HTTP 202 `{status: "review"}` without a lead ID. This is a terminal manual-review receipt, not an ordinary delivery to a lead. The conflict appears only to company CRM assigners in the existing opportunities page; **Conflict handled** acknowledges review without linking records. Registration conflicts are handled there as well. Normal intakes keep their original matching policies.
+
+A new quote raises native priority, schedules a call now while preserving an earlier due time and triggers the existing distribution cron after commit. That cron sends one internal sales alert to the eligible owner, or to eligible assignment managers. No external communication is sent. A completed sales call or closure clears hot priority; history remains. A retry of the same UUID returns its existing result and never reheats the opportunity or duplicates its alert. Changed data under a previously accepted UUID is refused. Only the detail response includes history; opportunity list responses keep `sales_requests` empty. Customer privacy operations scope alternate contacts separately from the original registration.

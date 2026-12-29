@@ -19,6 +19,7 @@ const UCheckbox = Vue.defineComponent({
 })
 const stubs = {
   ...DEFAULT_STUBS, UCheckbox,
+  SharedSubCard: Vue.defineComponent({ setup: (_, { attrs, slots }) => () => Vue.h('div', attrs, slots.default?.()) }),
   SharedBrandWordmark: Vue.defineComponent({ setup: () => () => Vue.h('span', 'LiwanOS') }),
   ShellAppTile: Vue.defineComponent({ props: ['app', 'icon'], setup: props => () => Vue.h('span', { 'data-app': props.app, 'data-icon': props.icon }) }),
 }
@@ -37,8 +38,11 @@ function options(translations = ar, hydrated = Vue.ref(true)) {
 
 describe('SetupDemoAppsView', () => {
   it.each([['Arabic', ar], ['English', en]] as const)('warns before app selection in %s without offering business setup', async (_locale, translations) => {
-    const html = await renderShared(file, { applications, initialPins: [] }, {}, options(translations))
+    const html = await renderShared(file, { applications, initialPins: [], timeRemaining: '23:45', canRequestQuote: true }, {}, options(translations))
     expect(html).toContain(translations.setup.demoApps.title)
+    expect(html).toContain('23:45')
+    expect(html).toContain('data-testid="setup-demo-quote"')
+    expect(html).toContain('dir="ltr"')
     expect(html).toContain(translations.setup.welcome.demoTitle)
     expect(html).toContain(translations.setup.welcome.demoDescription)
     expect(html).toContain('role="alert"')

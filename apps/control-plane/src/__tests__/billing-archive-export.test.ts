@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
 import os from 'node:os'
@@ -41,6 +42,26 @@ suite('billing archive export', () => {
     expect((await readdir(dir)).sort()).toEqual(['README.txt', 'SHA256SUMS', 'index.html', 'index.txt', 'manifest.json', 'receipts', 'schema.json', 'tables'])
     // owner only: no group or other permission bit on the folder, its sub-folders or any file
     for (const entry of ['', 'tables', 'receipts', ...await listFiles(dir)]) expect((await stat(path.join(dir, entry))).mode & 0o077, entry).toBe(0)
+  })
+
+  it('excludes structured demo quote details and registration identity from every exported file', async () => {
+    const requestId = randomUUID()
+    const personal = ['Demo Archive Visitor', 'Demo Archive Company', 'demo-archive@example.test', '+966599999991', 'Demo Quote Company', 'Demo Quote Activity', 'Alternate Demo Contact', '+966599999992']
+    await fx.pool.query(`INSERT INTO demo_requests(id,email_key,name,company,email,mobile,lang)
+      VALUES($1,$2,$3,$4,$5,$6,'ar')`, [requestId, Buffer.alloc(32, 7), ...personal.slice(0, 4)])
+    try {
+      await fx.pool.query(`INSERT INTO demo_quotes(id,request_id,structured,company,activity,contact,contact_name,contact_mobile)
+        VALUES($1,$2,true,$3,$4,'alternate',$5,$6)`, [randomUUID(), requestId, ...personal.slice(4)])
+      const { dir, manifest } = await exportArchive({ url: fx.readerUrl, out: target() })
+      expect(manifest.tables).not.toHaveProperty('demo_quotes')
+      expect(manifest.tables).not.toHaveProperty('demo_requests')
+      for (const file of await listFiles(dir)) {
+        expect(file).not.toMatch(/^tables\/demo_/)
+        const text = await readFile(path.join(dir, file), 'utf8')
+        for (const value of personal) expect(text, `${file} exports demo personal data`).not.toContain(value)
+      }
+      expect((await verifyArchive(dir)).failures).toEqual([])
+    } finally { await fx.pool.query('DELETE FROM demo_requests WHERE id=$1', [requestId]) }
   })
 
   it('prints the manifest hash, one line per anomaly kind and a count of null references, never each of them', async () => {

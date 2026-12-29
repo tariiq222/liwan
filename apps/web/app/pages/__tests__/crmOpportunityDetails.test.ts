@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
-import { CrmOpportunitySchema } from '@liwan/contracts'
+import { CrmOpportunitySchema, type CrmSalesRequest } from '@liwan/contracts'
 import { loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import { crmPreviewData } from '../../../e2e/crm-ui-preview-data.mjs'
 import * as crmOpportunity from '../../utils/crmOpportunity'
@@ -21,20 +21,22 @@ import en from '../../../i18n/locales/en/crm.json'
 const file = resolve(import.meta.dirname, '../crm/opportunities/[id].vue')
 const emptyComponent = { __esModule: true, default: Vue.defineComponent({ setup: () => () => null }) }
 const recordPage = Vue.defineComponent({ inheritAttrs: false, setup: (_, { slots }) => () => Vue.h('main', slots.aside?.()) })
-const none = () => ({ data: Vue.ref(null), error: Vue.ref(null), isPending: Vue.ref(false), read: Vue.ref(false), write: Vue.ref(false) })
+const none = () => ({ data: Vue.ref(null), error: Vue.ref(null), isPending: Vue.ref(false), read: Vue.ref(false), write: Vue.ref(false), items: Vue.ref([]), hasNextPage: Vue.ref(false), isFetchingNextPage: Vue.ref(false) })
 
-async function render(locale: 'ar' | 'en', company_name: string, tags: { id: number; name: string }[]) {
-  const record = CrmOpportunitySchema.parse({ ...crmPreviewData('/api/v1/crm/opportunities/1', new URL('http://mock.test')), company_name, tags })
+async function render(locale: 'ar' | 'en', company_name: string, tags: { id: number; name: string }[], sales_requests: CrmSalesRequest[] = [], sales_hot = false) {
+  const record = CrmOpportunitySchema.parse({ ...crmPreviewData('/api/v1/crm/opportunities/1', new URL('http://mock.test')), company_name, tags, sales_requests, sales_hot })
   const messages = Object.fromEntries(Object.entries((locale === 'ar' ? ar : en).crm.opportunities.record).map(([key, value]) => [`crm.opportunities.record.${key}`, value]))
-  const modules = Object.fromEntries([
+  const modules: Record<string, { __esModule: boolean; default: Vue.Component }> = Object.fromEntries([
     'CustomerConflictStep', 'CustomerLinkBlock',
   ].map(name => [`@/components/customers/${name}.vue`, emptyComponent]))
-  for (const name of ['CrmOpportunityCallForm', 'CrmOpportunityCallLog', 'CrmOpportunityContactForm', 'CrmOpportunityConversations', 'CrmOpportunityMeetings', 'CrmOpportunityOrders', 'CrmOpportunityLostForm', 'CrmOpportunitySaleForm', 'CrmOpportunityTasks', 'CrmSourceChip', 'LeadReferences']) modules[`@/components/crm/opportunity/${name}.vue`] = emptyComponent
+  for (const name of ['CrmOpportunityCallForm', 'CrmOpportunityCallLog', 'CrmOpportunityContactForm', 'CrmOpportunityConversations', 'CrmOpportunityMeetings', 'CrmOpportunityOrders', 'CrmOpportunityLostForm', 'CrmOpportunitySaleForm', 'CrmOpportunityTasks', 'CrmSourceChip', 'LeadReferences', 'CrmSalesRequestDetails']) modules[`@/components/crm/opportunity/${name}.vue`] = emptyComponent
+  modules['@/components/crm/opportunity/CrmSalesRequestDetails.vue'] = { __esModule: true, default: loadShared(resolve(import.meta.dirname, '../../components/crm/opportunity/CrmSalesRequestDetails.vue')) }
   return renderShared(file, {}, {}, {
     messages,
     stubs: {
       ...Object.fromEntries(['SharedForbiddenState', 'SharedRowActions', 'USelect', 'UInputNumber', 'SharedPersonPicker', 'UPopover', 'SharedMetricTile', 'SharedRecordHero', 'SharedUnsavedChanges', 'SharedRecordSection', 'SharedFormActions'].map(name => [name, emptyComponent.default])),
-      SharedRecordPage: recordPage,
+      SharedRecordPage: sales_requests.length ? Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('main', [slots.summary?.(), slots.default?.(), slots.aside?.()]) }) : recordPage,
+      ...(sales_requests.length ? { SharedRecordHero: Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', slots.meta?.()) }), SharedRecordSection: Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('section', slots.default?.()) }) } : {}),
       SharedPropertiesPanel: loadShared('PropertiesPanel'),
       SharedPropertyRow: loadShared('PropertyRow'),
       SharedCustomFieldRows: emptyComponent.default,
@@ -91,4 +93,32 @@ describe('opportunity visitor details on the record route', () => {
       expect(html).not.toContain('crm-tags')
     })
   }
+})
+
+
+it('shows quote and alternate contact without replacing the original registration identity', async () => {
+  const html = await render('ar', '', [], [{
+    id: 1, request_id: '550e8400-e29b-41d4-a716-446655440000', kind: 'quote', state: 'linked',
+    registration_name: 'Original Visitor', registration_email: 'original@example.com', registration_phone: '+966501234567',
+    registration_company: 'Original Company', company: 'Requested Company', activity: 'Retail Activity', contact: 'alternate',
+    contact_name: 'Alternate Person', contact_mobile: '+447700900123', created_at: '2026-12-29T12:00:00Z',
+  }])
+  for (const value of ['Original Visitor', 'original@example.com', '+966501234567', 'Original Company', 'Requested Company', 'Retail Activity', 'Alternate Person', '+447700900123']) expect(html).toContain(value)
+})
+
+it('calls the active alternate contact from the primary follow-up and returns to original after handling', async () => {
+  const quote: CrmSalesRequest = {
+    id: 1, request_id: '550e8400-e29b-41d4-a716-446655440000', kind: 'quote', state: 'linked',
+    registration_name: 'Visitor', registration_email: 'original@example.com', registration_phone: '+966501234567',
+    registration_company: 'Original Company', company: 'Requested Company', activity: 'Retail', contact: 'alternate',
+    contact_name: 'Alternate Person', contact_mobile: '+447700900123', created_at: '2026-12-29T12:00:00Z',
+  }
+  const active = await render('ar', '', [], [quote], true)
+  expect(active).toMatch(/href="tel:\+447700900123"[^>]+data-testid="crm-phone"/)
+  expect(active).toContain('Alternate Person')
+  const handled = await render('ar', '', [], [quote], false)
+  expect(handled).not.toMatch(/href="tel:\+447700900123"[^>]+data-testid="crm-phone"/)
+  expect(handled).toContain('data-testid="crm-phone"')
+  const redacted = await render('ar', '', [], [{ ...quote, contact_name: null, contact_mobile: null }], true)
+  expect(redacted).not.toContain('data-testid="crm-phone"')
 })

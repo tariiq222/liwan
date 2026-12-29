@@ -83,3 +83,10 @@ describe('CrmDashboardDueList', () => {
     expect(await render({ items: [], total: 0, error: new Error('x') })).toContain('failed')
   })
 })
+
+it('opens the selected contact detail instead of dialing the registrant for a hot request', async () => {
+  const html = await render({ items: [{ ...item, sales_hot: true, sales_requests: [] }] })
+  expect(html).not.toContain('tel:0501234567')
+  expect(html).toContain('crm.salesRequest.openContact')
+  expect(html).toContain('/crm/opportunities/1')
+})

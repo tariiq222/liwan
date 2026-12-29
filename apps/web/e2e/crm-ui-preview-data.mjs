@@ -134,7 +134,7 @@ const withWinFlags = row => Object.defineProperties(row, {
   can_quote: { get: () => salesCrmWinByOrder() && salesCrmCanQuote(), enumerable: true },
 })
 const seedOpportunities = () => {
-  const base = { email: '', company_name: '', tags: [], notes: '', lost_reason: null, customer: null, package: null, list_price: 0, discount_percent: 0, final_price: 0, expected_revenue: 0, probability: 0, attempt_count: 0, next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, active: true, status: 'pending', won_at: null, references: [] }
+  const base = { email: '', company_name: '', tags: [], notes: '', lost_reason: null, customer: null, package: null, list_price: 0, discount_percent: 0, final_price: 0, expected_revenue: 0, probability: 0, attempt_count: 0, next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, sales_hot: false, sales_requests: [], active: true, status: 'pending', won_at: null, references: [] }
   const row = (id, contact_name, phone, stageId, userId, sourceId, extra = {}) => withWinFlags({
     ...base, id, contact_name, phone, stage: ref(seedLists().stages, stageId), user: mockUserRef(userId), source: ref(seedLists().sources, sourceId),
     properties: propertiesOf(SEED_PROPERTIES), created_at: seededCreatedAt(id), ...extra,
@@ -400,7 +400,7 @@ function sell(lead, body) {
   if (discount > settings.values.discount_max_percent) return { status: 403, body: { code: 'forbidden', message: 'crm.discount.approve capability is required' } }
   Object.assign(lead, {
     status: 'won', won_at: iso(0), stage: ref(lists.stages, wonStage().id), package: { id: pack.id, name: pack.name }, list_price: pack.price,
-    discount_percent: discount, final_price: body.final_price, expected_revenue: body.final_price, next_call_at: null, needs_manager: false,
+    discount_percent: discount, final_price: body.final_price, expected_revenue: body.final_price, next_call_at: null, needs_manager: false, sales_hot: false, sales_requests: [],
   })
   return undefined
 }
@@ -423,7 +423,7 @@ function crmOpportunityWrite(method, path, body) {
       id: Math.max(0, ...opportunities.map(item => item.id)) + 1, contact_name: body.contact_name, phone, email: body.email ?? '', company_name: '', tags: [], notes: '',
       stage: ref(lists.stages, firstStage().id), user: mockUserRef('user_id' in body ? body.user_id : 2), source: ref(lists.sources, body.source_id),
       package: null, lost_reason: null, customer: null, status: 'pending', list_price: 0, discount_percent: 0, final_price: 0, expected_revenue: 0, probability: 0, attempt_count: 0,
-      next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, active: true, created_at: iso(0), won_at: null, properties: propertiesOf(settings.values.lead_properties), references: [],
+      next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, sales_hot: false, sales_requests: [], active: true, created_at: iso(0), won_at: null, properties: propertiesOf(settings.values.lead_properties), references: [],
     })
     opportunities.unshift(created)
     return { status: 200, body: created }
@@ -456,7 +456,7 @@ function crmOpportunityWrite(method, path, body) {
   if (method !== 'POST' || !action) return undefined
   if (action === 'reopen') {
     if (lead.status === 'won' || (lead.active && !lead.needs_manager)) return { status: 409, body: { code: 'conflict', message: 'only a lost or flagged opportunity can be reopened' } }
-    Object.assign(lead, { status: 'pending', active: true, lost_reason: null, needs_manager: false, attempt_count: 0, next_call_at: null, cycle: lead.cycle + 1, stage: ref(lists.stages, firstStage().id) })
+    Object.assign(lead, { status: 'pending', active: true, lost_reason: null, needs_manager: false, sales_hot: false, sales_requests: [], attempt_count: 0, next_call_at: null, cycle: lead.cycle + 1, stage: ref(lists.stages, firstStage().id) })
     return { status: 200, body: lead }
   }
   if (lead.status !== 'pending') return closed
@@ -592,7 +592,7 @@ function commitImport(body, checked) {
     opportunities.unshift(withWinFlags({
       id: nextId, contact_name: item.name, phone: item.phone, email: item.email, company_name: '', tags: [], notes: item.notes, stage: ref(lists.stages, firstStage().id), user: mockUserRef(agentId),
       source: ref(lists.sources, body.source_id), package: null, lost_reason: null, customer: null, status: 'pending', list_price: 0, discount_percent: 0, final_price: 0,
-      expected_revenue: 0, probability: 0, attempt_count: 0, next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, active: true, created_at: iso(0), won_at: null,
+      expected_revenue: 0, probability: 0, attempt_count: 0, next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, sales_hot: false, sales_requests: [], active: true, created_at: iso(0), won_at: null,
       properties: propertiesOf(settings.values.lead_properties), references: [],
     }))
   }

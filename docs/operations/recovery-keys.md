@@ -7,8 +7,8 @@ splits that layout nor proves that all three target roles have recoverable files
 CP key on customer hosts merely to satisfy this collector. Inventory the required material by role, back up the necessary
 DB/files/config encrypted to existing Riyadh storage, escrow keys independently and rehearse each restore before relying
 on the new topology. The public demo planned beside the website at OVH uses disposable DB/files excluded from permanent
-backups; never clone or migrate them. Conversion creates a clean paid Saudi workspace. Only registration email/mobile and
-demo-source identification go to ARM CRM through a scoped API. Existing broader intake/lifecycle code is not this target.
+backups. Never clone or migrate them. Conversion creates a clean paid Saudi workspace. See the [Saudi CRM rules](environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Keep the intake keys on the server.
 Commercial/company/customer/primary-CP recovery material stays Saudi-only. No resource or transfer is authorized here.
 
 A backup artifact is encrypted, and a restored control database is useless without the rings that seal its stored values. If the host is lost, the keys on it are lost too. `deploy/recovery_bundle.py` collects the whole recovery set into one passphrase-encrypted file, kept off the host, and proves that file can open a real backup.

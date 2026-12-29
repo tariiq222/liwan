@@ -13,7 +13,7 @@ and whether the caller may write it. CRM names no other application.
 """
 from psycopg2.errors import UniqueViolation
 
-from odoo import api, models
+from odoo import api, fields, models
 from odoo.exceptions import UserError
 
 from .visibility import ASSIGN_CAPABILITY
@@ -189,6 +189,15 @@ class CrmLeadFlow(models.Model):
             return new
         return self.env['crm.stage'].search([('is_won', '=', False)], limit=1)
 
+    def _liwan_reset_followup_values(self):
+        """A fresh sales request stays due through restart or reassignment until an actual call is recorded."""
+        self.ensure_one()
+        values = dict(CLEARED_FOLLOW_UP)
+        if self.liwan_sales_hot:
+            now = fields.Datetime.now()
+            values['liwan_next_call_at'] = min(self.liwan_next_call_at, now) if self.liwan_next_call_at else now
+        return values
+
     def _liwan_restart(self, cycles=0):
         """Back to the first stage with a fresh attempt count, for the same agent when still eligible.
 
@@ -203,7 +212,7 @@ class CrmLeadFlow(models.Model):
             'liwan_cycle': self.liwan_cycle + cycles,
             'liwan_attempt_count': 0,
             'liwan_recycle_at': False,
-            **CLEARED_FOLLOW_UP,
+            **self._liwan_reset_followup_values(),
         })
         distribution = self.env['liwan.crm.distribution']
         if agent in distribution._liwan_eligible_agents(self.company_id):
@@ -237,7 +246,7 @@ class CrmLeadFlow(models.Model):
         self._liwan_require_assigner(user)
         self._liwan_require_open()
         self.env['liwan.crm.distribution']._liwan_assign(self, mode='on_import', agent=agent)
-        self.write({'liwan_attempt_count': 0, **CLEARED_FOLLOW_UP})
+        self.write({'liwan_attempt_count': 0, **self._liwan_reset_followup_values()})
 
     def _liwan_notify_assigned(self):
         """Tell each agent about the opportunities given to them, unless they did it themselves.

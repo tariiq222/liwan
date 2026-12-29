@@ -21,8 +21,8 @@ Staging is on-demand for tests/acceptance and may simulate demos with isolated s
 trials must remain in place until actual expiry/cleanup and pending work are confirmed; no drain, release interruption or
 idle stop before clearance. The current command drops demos and does not implement standalone OVH hosting or admission
 routing. A destination's active sessions drain there before deletion; exactly one destination admits new visitors. Keep a
-stable entry and scoped CRM/API delivery into ARM for registration email/mobile plus demo source only. Existing broader
-intake/lifecycle behavior still needs narrowing and verification. Never clone/migrate trial DBs or fall back into customers;
+stable entry. See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Never clone/migrate trial DBs or fall back into customers. A
 paid conversion creates a clean new Saudi workspace with no demo content. No resource, transfer or production action is
 authorized here. The old console remains protected until role
 acceptance and seven actual operating days of the unified interface, followed by a separately authorized retirement.
@@ -895,9 +895,8 @@ The approved target is a complete standalone public service beside the Liwan web
 signup, verification, per-trial temporary DB/files, 24-hour expiry and cleanup. Hosting remains movable; a separately limited
 domestic destination, including production, requires future explicit approval and fail-closed limits. No implicit fallback
 enters customer workloads. Provider/service and cost approval, privacy/transfer assessment, resource limits, purge and log
-safeguards precede deployment. Only registration email/mobile and demo-source identification go to ARM CRM over a stable
-scoped API; no other profile, files, activity, quotes or free text. The broader intake/lifecycle mechanism currently in code
-is not the approved payload. Conversion creates a brand-new clean paid Saudi workspace and transfers no demo content.
+safeguards precede deployment. See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Conversion creates a brand-new clean paid Saudi workspace and transfers no demo content.
 
 The destructive behavior below is the **current co-located implementation**, not standalone packaging or a hosting selector.
 Staging is on-demand isolated acceptance only, and can simulate the service with synthetic data. Existing protected staging

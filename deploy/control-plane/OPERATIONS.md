@@ -16,8 +16,8 @@ Retire the old console only after role acceptance and seven actual operating day
 separately authorized retirement action. All three roles require encrypted DB/files/config backup and recovery evidence
 from existing Riyadh storage; the harness proves neither these artifacts nor achieved RPO/RTO. Only the standalone demo
 has a bounded foreign-placement design exception; company/commercial/customer/primary-CP data and permanent backups stay
-Saudi-only. Stable scoped API delivery sends only registration email/mobile plus demo source to ARM CRM. The current
-broader intake/lifecycle mechanism still needs narrowing/verification. Never clone/migrate trial DBs, fall back into
+Saudi-only. See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Never clone/migrate trial DBs, fall back into
 customers or interrupt original-destination sessions, including protected staging trials, before expiry/cleanup. Paid
 conversion creates a clean new Saudi workspace. No standalone hosting selector/transport is implemented here.
 

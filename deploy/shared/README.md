@@ -7,8 +7,8 @@ isolated services under the topology's cost, privacy/transfer, resource, purge a
 publication/effect commands below are co-located implementation details; they do not implement a cross-host CP/executor
 transport. Keep vendor payload out of customer images and do not expose CP DB or Docker credentials to bridge the split. Standalone
 demo packaging/admission selection is not implemented here: one destination admits new visitors; original sessions drain
-in place. Stable scoped CRM/API delivery into Saudi Arabia sends only registration email/mobile and demo source; the
-current broader mechanism needs narrowing/verification. Never clone/migrate demo DBs or fall back into customers. Paid
+in place. See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Never clone/migrate demo DBs or fall back into customers. Paid
 conversion creates a clean new Saudi workspace with no demo content.
 
 > Historical checkpoint: the commands, results, branch and unmerged status below
@@ -765,8 +765,8 @@ by a real shared deployment.
 
 The demo routes below describe the current co-located implementation. The approved public target is a standalone full
 visitor service beside the website at OVH, not a dependency on the commercial CP or staging uptime. Hosting/session
-routing and the registration-only CRM payload are still implementation gates. Only registration email/mobile and demo
-source go to ARM CRM; no content, activity, quotes or free text. Paid conversion creates a clean Saudi workspace.
+routing remain implementation gates. See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Paid conversion creates a clean Saudi workspace.
 
 There is no self sign-up and no public price list: the team creates every customer. Add `deploy/stack/compose.yml` after the shared overlay to
 serve the few public pages on the prospect host: the "find my workspace" page (`/find-workspace`, with the widget settings it reads at

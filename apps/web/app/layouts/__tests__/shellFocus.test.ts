@@ -36,6 +36,7 @@ function loadLayout(route: { path: string }) {
     useCallChipHost: () => undefined,
     // The shell's own components are not under test here.
     AppDrawer: {}, AppSidebar: {}, AppTabBar: {}, AppTopBar: {}, SettingsMobileNav: {}, SetupWizardModal: {}, SlideOverHost: {}, ShellNoticeBar: {},
+    useSetupWizard: () => ({ openWizard: () => undefined }),
     useShellNotice: () => ({ notice: Vue.ref(null), dismiss: () => undefined }),
     usePageHeaderTitle: () => Vue.ref(null),
     shellBreadcrumb: () => [],
