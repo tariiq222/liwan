@@ -102,6 +102,30 @@ class AccountMove(models.Model):
         currency = self.currency_id
         increment = Decimal(str(currency.rounding))
         minimum_digits = max(2, currency.decimal_places)
+        # The posted tax journal lines own global rounding allocation, just as they do in Saudi UBL. GCC's stored
+        # price_total - price_subtotal can differ by a cent. Project only ordinary VAT rows with one shared tax base;
+        # retention and special/prepayment rows keep their stock presentation.
+        rounded_base_lines, _tax_lines = self._get_rounded_base_and_tax_lines()
+        rounded_line_totals = {}
+        for base_line in rounded_base_lines:
+            record = base_line['record']
+            details = base_line['tax_details']
+            taxes_data = details['taxes_data']
+            if not record or record.display_type != 'product' or base_line.get('special_type'):
+                continue
+            if any(item['tax'].l10n_sa_is_retention or item['tax'].amount_type != 'percent' for item in taxes_data):
+                continue
+            categories = {(item['tax'].amount, item['tax'].l10n_sa_exemption_reason_code) for item in taxes_data}
+            if len(categories) > 1 or any(
+                currency.compare_amounts(item['base_amount_currency'], details['total_excluded_currency'])
+                for item in taxes_data
+            ):
+                continue
+            vat_amount = sum(item['tax_amount_currency'] for item in taxes_data)
+            rounded_line_totals[record.id] = {
+                'vat_amount': vat_amount,
+                'amount_included': details['total_excluded_currency'] + vat_amount,
+            }
         quantity_digits = self.env['decimal.precision'].precision_get('Product Unit')
         percentage_digits = self.env['decimal.precision'].precision_get('Discount')
 
@@ -164,6 +188,9 @@ class AccountMove(models.Model):
                 'discount_amount_excluded': discount_amount,
                 'discount_amount_digits': discount_amount_digits,
                 'tax_reasons': reasons,
+                **rounded_line_totals.get(line.id, {
+                    'vat_amount': line.l10n_gcc_invoice_tax_amount, 'amount_included': line.price_total,
+                }),
             }
         return values
 

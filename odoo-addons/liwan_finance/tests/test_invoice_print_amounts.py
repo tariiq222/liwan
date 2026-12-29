@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from decimal import ROUND_HALF_UP, Decimal
 from unittest.mock import patch
 
-from lxml import html
+from lxml import etree, html
 
 from odoo import Command
 from odoo.exceptions import AccessError
@@ -144,6 +144,70 @@ class InvoicePrintAmountsCase(LiwanFinanceCase):
         values = invoice._liwan_sa_invoice_print_values()[invoice.invoice_line_ids.id]
         self.assertAlmostEqual(values['price_unit_excluded'], 100, places=6)
         self.assertEqual(values['discount_amount_excluded'], 0)
+
+    def test_posted_printed_line_vat_and_gross_match_native_ubl_allocation(self):
+        self.env['res.lang']._activate_lang('ar_001')
+        self.assertEqual(self.company.tax_calculation_rounding_method, 'round_globally')
+        invoice = self.invoice_with_tax(included=True, price_unit=0.06, quantity=1, discount=10)
+        invoice.invoice_line_ids.write({'name': 'Small inclusive unit', 'sequence': 10})
+        tax_ids = invoice.invoice_line_ids.tax_ids.ids
+        invoice.write({'invoice_line_ids': [
+            Command.create({
+                'name': name, 'sequence': sequence, 'price_unit': price, 'quantity': quantity, 'discount': discount,
+                'tax_ids': [Command.set(tax_ids)],
+            })
+            for sequence, name, price, quantity, discount in (
+                (20, 'Repeating inclusive unit', 250, 6, 10),
+                (30, 'Small inclusive batch', 0.01, 100, 10),
+                (40, 'Fully discounted inclusive unit', 115, 1, 100),
+            )
+        ]})
+        invoice.action_post()
+        self.assertAlmostEqual(invoice.amount_tax, 176.21, places=2)
+        self.assertAlmostEqual(invoice.amount_total, 1350.95, places=2)
+        financial_fields = ['state', 'amount_untaxed', 'amount_tax', 'amount_total', 'write_date']
+        before = invoice.read(financial_fields)
+
+        # Stock UBL uses the move's globally allocated base/tax lines. Export locally without sending or signing.
+        xml_content, _identity_errors = self.env['account.edi.xml.ubl_21.zatca']._export_invoice(invoice)
+        namespaces = {
+            'cac': 'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2',
+            'cbc': 'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2',
+        }
+        ubl_lines = etree.fromstring(xml_content).findall('cac:InvoiceLine', namespaces)
+        self.assertEqual(len(ubl_lines), 4)
+        native_vat = [Decimal(line.findtext('cac:TaxTotal/cbc:TaxAmount', namespaces=namespaces)) for line in ubl_lines]
+        native_gross = [Decimal(line.findtext('cac:TaxTotal/cbc:RoundingAmount', namespaces=namespaces)) for line in ubl_lines]
+        self.assertEqual(native_vat[1], Decimal('176.08'))
+        self.assertEqual(native_gross[1], Decimal('1349.99'))
+
+        reports = self.env['ir.actions.report'].with_user(self.manager).with_context(allowed_company_ids=self.company.ids)
+        content, _type = reports._render_qweb_html('account.account_invoices', invoice.ids)
+        rows = html.fromstring(content).xpath("//tr[td[@name='td_price_unit']]")
+        self.assertEqual(len(rows), 4)
+        printed_vat, printed_gross, printed_net = [], [], []
+        for position, row in enumerate(rows):
+            vat = self.rendered_decimal(row, "./td[@name='td_vat_amount']/span")
+            gross = self.rendered_decimal(row, "./td[@name='td_vat_incl']/span")
+            net = self.rendered_decimal(row, "./td[@name='td_vat_excl']/span")
+            printed_vat.append(vat)
+            printed_gross.append(gross)
+            printed_net.append(net)
+            with self.subTest(line=position + 1):
+                self.assertEqual(vat, native_vat[position])
+                self.assertEqual(gross, native_gross[position])
+                self.assertEqual(net + vat, gross)
+        self.assertEqual(sum(printed_vat), Decimal('176.21'))
+        self.assertEqual(sum(printed_gross), Decimal('1350.95'))
+        quantum = Decimal(str(invoice.currency_id.rounding))
+        for printed, native in (
+            (printed_vat, invoice.amount_tax), (printed_gross, invoice.amount_total),
+            (printed_net, invoice.amount_untaxed),
+        ):
+            self.assertEqual(sum(printed), Decimal(str(native)).quantize(quantum, rounding=ROUND_HALF_UP))
+        invoice.invalidate_recordset()
+        self.assertEqual(invoice.read(financial_fields), before)
+        self.assertEqual(self.company.tax_calculation_rounding_method, 'round_globally')
 
     def test_configured_export_reason_uses_stock_localized_narration(self):
         field = self.env['account.tax']._fields['l10n_sa_exemption_reason_code']

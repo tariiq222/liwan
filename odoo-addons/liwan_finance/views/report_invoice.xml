@@ -171,6 +171,14 @@
             </t>
             <t t-else="">$0</t>
         </xpath>
+        <xpath expr="//td[@name='td_vat_amount']/span" position="replace">
+            <span t-if="liwan_sa_invoice" class="text-nowrap" t-out="liwan_sa_line_values[line.id]['vat_amount']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/>
+            <t t-else="">$0</t>
+        </xpath>
+        <xpath expr="//td[@name='td_vat_incl']/span" position="replace">
+            <span t-if="liwan_sa_invoice" class="text-nowrap" t-out="liwan_sa_line_values[line.id]['amount_included']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/>
+            <t t-else="">$0</t>
+        </xpath>
         <xpath expr="//td[@name='account_invoice_line_name']" position="inside">
             <div t-if="liwan_sa_invoice and not hide_prices" class="small text-muted" name="liwan_sa_tax_reasons">
                 <t t-foreach="liwan_sa_line_values[line.id]['tax_reasons']" t-as="tax_reason">

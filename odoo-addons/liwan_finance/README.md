@@ -1348,7 +1348,9 @@ and discounts retain the least precision needed to reproduce the native subtotal
 and percentage (up to 10 decimal places), with the currency shown separately. Gross and discount values also retain their
 native currency rounding. If no pair fits the bounded precision, both native projections print at full precision without a
 synthetic adjustment or refusing the report. Tax-treatment
-reasons accompany zero-rated or exempt lines. These print values come from Odoo's tax engine without changing the invoice.
+reasons accompany zero-rated or exempt lines. These print values come from Odoo's tax engine without changing the invoice. Ordinary sales-line VAT and VAT-inclusive
+amounts use the native allocation rounded against posted tax lines, as Saudi UBL does. Retention, special/prepayment
+lines and incompatible tax bases retain their stock display.
 This presentation does not change bills, credit notes, debit
 notes, the localization's monetary calculations, legal-document warnings or payment visibility. A draft or cancelled invoice
 is 422 `not_posted`, an invoice of another company 404, a missing `finance.invoices.read` 403, a missing or
