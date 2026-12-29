@@ -29,6 +29,7 @@ python3 -B -m deploy.release.demo_rollout offer \
   --state-dir /var/lib/liwan-demo-rollout \
   --candidate /var/lib/liwan-demo-rollout/candidate.json \
   --proof /var/lib/liwan-demo-rollout/staging-proof.json \
+  --staging-acceptance /var/lib/liwan-demo-rollout/staging-acceptance.json \
   --public-key /etc/liwan-demo/staging.pub
 
 python3 -B -m deploy.release.demo_rollout reconcile \
@@ -58,8 +59,36 @@ The staging proof is the existing signed JSON document. `proof.require` verifies
 against the pinned key and binds that exact tag, commit and digest. This CLI additionally requires the
 signed `environment` to equal `staging`. Obtain the digest from the actual release document bytes with
 `proof.document_digest`, not by reserializing JSON. An offer is an already approved release input; a
-staging signature proves staging success, not the owner's deployment approval. The CLI has no independent
-GitHub/tag lookup and cannot establish that approval itself.
+staging signature establishes only that staging served this exact identity; it does not prove that smoke
+or acceptance checks passed, and it is not the owner's deployment approval. The CLI additionally requires
+`--staging-acceptance`, a separate private local receipt produced by a trusted local test runner only after
+confirming the source identity and passing smoke and acceptance checks for that exact release:
+
+```json
+{
+  "contract": 1,
+  "environment": "staging",
+  "release": {
+    "tag": "release/19.0.0.0.42",
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "releaseDocumentDigest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  },
+  "smoke": "passed",
+  "acceptance": "passed",
+  "sourceConfirmed": true
+}
+```
+
+These are the only allowed fields. Both checks must say `passed`, source confirmation must be boolean
+`true`, and the release and environment must match exactly. The receipt must satisfy the same private-file
+and trusted-parent requirements as other local JSON inputs. The Python API also requires its private
+file path through `Store.offer(..., acceptance_receipt=path)`; omitting it is refused even with a valid
+serving proof. A remote response, owner assertion or copied example is not an acceptance receipt. The
+trusted runner must write it after actual checks pass; this tool validates the receipt, not those tests.
+There is **no integrated receipt producer or automated staging acceptance runner supplied here**. Until
+that runner is connected and verified, obtaining its authentic local output and checking source provenance
+remain a manual operator boundary. These example values are illustrative and establish no test result.
+The CLI has no independent GitHub/tag lookup and cannot establish release approval or source ancestry itself.
 
 Numeric ordering reuses `source.release_version`/`tag_order`, so `...10` follows `...9`. Older offers are
 refused even when their signatures are valid. A repeated identical highest offer is harmless; a changed
@@ -122,7 +151,12 @@ stage, set `stageReceipt` to `{"operationId":"<stage operation id>","status":"re
 smoke must all be true, with zero candidate trial counts, before the CLI proposes switching. A failed check
 preserves the confirmed admission and returns `wait`. A missing stage receipt also waits. If a stage fails
 and cleanup is fully verified, report a null release, zero counts, `emptyConfirmed: true` and a matching
-`failed_clean` receipt. The latest queue can then take that empty slot with a new operation id.
+`failed_clean` receipt. The latest queue can then take that empty slot with a new operation id. The journal
+remembers the consumed failure while the new stage is pending, so a restart or a fresh snapshot still
+showing the previous durable failure repeats the same new operation safely. A matching clean failure
+also cancels an outstanding switch proposal **only when actual admissions remain on the previous target**.
+It cannot cancel an actually admitted release, and a missing/unknown receipt never establishes failure.
+A terminally canceled switch cannot be confirmed later; a stale admission receipt is refused.
 
 After the admissions adapter atomically applies a switch, copy the decision's entire `target` object into
 the next snapshot's `admission`. Only that exact receipt confirms the journal's new admission. A proposed

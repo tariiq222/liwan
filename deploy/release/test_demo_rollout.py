@@ -60,7 +60,8 @@ class RolloutTests(unittest.TestCase):
         identity = candidate(number)
         body = proof.sign({**(signed or identity), 'environment': environment,
                            'at': '2027-01-15T08:00:00+00:00'}, self.private, run=RUN)
-        return self.store.offer(identity, body, [self.public], run=RUN)
+        return self.store.offer(identity, body, [self.public],
+                                acceptance_receipt=self.acceptance_receipt(identity), run=RUN)
 
     def reconcile(self):
         result = self.store.reconcile(self.inventory, now=NOW)
@@ -130,7 +131,8 @@ class RolloutTests(unittest.TestCase):
         alternate = candidate(10) | {'commit': 'f' * 40}
         body = proof.sign({**alternate, 'environment': 'staging', 'at': 'now'}, self.private, run=RUN)
         with self.assertRaisesRegex(demo_rollout.RolloutError, 'release_identity_conflict'):
-            self.store.offer(alternate, body, [self.public], run=RUN)
+            self.store.offer(alternate, body, [self.public],
+                             acceptance_receipt=self.acceptance_receipt(alternate), run=RUN)
         self.assertEqual(self.reconcile()['queued'], candidate(10))
 
     def test_signed_wrong_environment_and_wrong_tag_commit_or_digest_never_queue(self):
@@ -347,7 +349,8 @@ class RolloutTests(unittest.TestCase):
         output = io.StringIO()
         with redirect_stdout(output):
             result = demo_rollout.main(['offer', '--state-dir', str(second_root), '--candidate', str(candidate_path),
-                                        '--proof', str(proof_path), '--public-key', str(self.public)])
+                                        '--proof', str(proof_path), '--public-key', str(self.public),
+                                        '--staging-acceptance', str(self.acceptance_receipt(candidate(1)))])
         self.assertEqual(result, 0)
         self.assertEqual(json.loads(output.getvalue())['queued'], candidate(1))
 
@@ -453,6 +456,129 @@ class RolloutTests(unittest.TestCase):
                 self.store.reconcile(self.inventory, now=NOW)
         result = self.store.reconcile(self.inventory, now=NOW)
         self.assertEqual(result['action'], 'stage_empty_slot')
+
+    def test_failed_clean_retry_repeats_after_restart_with_previous_failure_receipt(self):
+        self.activate(1)
+        self.offer(2)
+        stage = self.reconcile()
+        self.offer(3)
+        slot = self.inventory['slots'][1]
+        slot['stageReceipt'] = {'operationId': stage['target']['operationId'], 'status': 'failed_clean'}
+        retry = self.reconcile()
+        self.store = demo_rollout.Store(self.root)
+        for _ in range(3):
+            self.assertEqual(self.reconcile()['target'], retry['target'])
+        self.ready(retry)
+        self.assertEqual(self.reconcile()['action'], 'switch_new_admissions')
+
+    def test_clean_failure_after_switch_proposal_retires_switch_and_retries_latest(self):
+        self.activate(1)
+        self.offer(2)
+        stage = self.reconcile()
+        slot = self.ready(stage)
+        obsolete = self.reconcile()['target']
+        self.offer(3)
+        slot.update(empty_slot('demo-b'))
+        slot['stageReceipt'] = {'operationId': stage['target']['operationId'], 'status': 'failed_clean'}
+        retry = self.reconcile()
+        self.assertEqual(retry['action'], 'stage_empty_slot')
+        self.assertEqual(retry['target']['release'], candidate(3))
+        self.assertEqual(retry['admission']['release'], candidate(1))
+        self.assertEqual(self.reconcile()['target'], retry['target'])
+        self.inventory['admission'] = obsolete
+        with self.assertRaisesRegex(demo_rollout.RolloutError, 'admission_receipt_conflict'):
+            self.reconcile()
+
+    def test_actual_active_switch_receipt_prevents_treating_failure_as_not_applied(self):
+        self.activate(1)
+        self.offer(2)
+        stage = self.reconcile()
+        slot = self.ready(stage)
+        switched = self.reconcile()['target']
+        self.inventory['admission'] = switched
+        slot['active'] = 1
+        self.assertEqual(self.reconcile()['admission'], switched)
+        slot.update(empty_slot('demo-b'))
+        slot['stageReceipt'] = {'operationId': stage['target']['operationId'], 'status': 'failed_clean'}
+        before = (self.root / 'state.json').read_bytes()
+        with self.assertRaisesRegex(demo_rollout.RolloutError, 'admission_slot_missing'):
+            self.reconcile()
+        self.assertEqual((self.root / 'state.json').read_bytes(), before)
+
+    def acceptance_receipt(self, release):
+        path = self.root / ('acceptance-' + release['commit'] + '.json')
+        path.write_text(json.dumps({'contract': 1, 'environment': 'staging', 'release': release,
+                                    'smoke': 'passed', 'acceptance': 'passed', 'sourceConfirmed': True}))
+        path.chmod(0o600)
+        return path
+
+    def test_serving_proof_without_successful_local_staging_acceptance_cannot_offer(self):
+        body = proof.sign({**candidate(1), 'environment': 'staging', 'at': 'now'}, self.private, run=RUN)
+        before = (self.root / 'state.json').read_bytes()
+        with self.assertRaisesRegex(demo_rollout.RolloutError, 'staging_acceptance_missing'):
+            self.store.offer(candidate(1), body, [self.public], run=RUN)
+        with self.assertRaisesRegex(demo_rollout.RolloutError, 'staging_acceptance_missing'):
+            self.store.offer(candidate(1), body, [self.public],
+                             acceptance_receipt=self.root / 'missing.json', run=RUN)
+        self.assertEqual((self.root / 'state.json').read_bytes(), before)
+
+    def test_staging_acceptance_requires_exact_release_passed_checks_and_confirmed_source(self):
+        body = proof.sign({**candidate(1), 'environment': 'staging', 'at': 'now'}, self.private, run=RUN)
+        path = self.acceptance_receipt(candidate(1))
+        valid = json.loads(path.read_text())
+        invalid = [valid | {'release': candidate(1) | {field: candidate(2)[field]}}
+                   for field in ('tag', 'commit', 'releaseDocumentDigest')]
+        invalid += [valid | {'release': candidate(2)}, valid | {'environment': 'production'},
+                   valid | {'smoke': 'failed'}, valid | {'acceptance': 'failed'},
+                   valid | {'sourceConfirmed': False}, valid | {'sourceConfirmed': 1},
+                   valid | {'contract': True}, valid | {'extra': 'unchecked'},
+                   {key: value for key, value in valid.items() if key != 'acceptance'}]
+        for damaged in invalid:
+            path.write_text(json.dumps(damaged))
+            with self.subTest(receipt=damaged), self.assertRaisesRegex(demo_rollout.RolloutError,
+                                                                       'staging_acceptance_invalid'):
+                self.store.offer(candidate(1), body, [self.public], acceptance_receipt=path, run=RUN)
+        path.write_text(json.dumps(valid))
+        path.chmod(0o644)
+        with self.assertRaisesRegex(demo_rollout.RolloutError, 'file_untrusted'):
+            self.store.offer(candidate(1), body, [self.public], acceptance_receipt=path, run=RUN)
+        path.chmod(0o600)
+        accepted = self.store.offer(candidate(1), body, [self.public], acceptance_receipt=path, run=RUN)
+        self.assertEqual(accepted['queued'], candidate(1))
+
+    def test_missing_failure_receipt_after_switch_proposal_cannot_restage_or_clear_switch(self):
+        self.activate(1)
+        self.offer(2)
+        stage = self.reconcile()
+        slot = self.ready(stage)
+        self.reconcile()
+        slot.update(empty_slot('demo-b'))
+        before = (self.root / 'state.json').read_bytes()
+        with self.assertRaisesRegex(demo_rollout.RolloutError, 'switch_slot_missing'):
+            self.reconcile()
+        self.assertEqual((self.root / 'state.json').read_bytes(), before)
+
+    def test_cli_refuses_invalid_staging_acceptance_before_queueing(self):
+        candidate_path, proof_path = self.root / 'candidate.json', self.root / 'proof.json'
+        candidate_path.write_text(json.dumps(candidate(1)))
+        proof_path.write_bytes(proof.sign({**candidate(1), 'environment': 'staging', 'at': 'now'}, self.private, run=RUN))
+        candidate_path.chmod(0o600)
+        proof_path.chmod(0o600)
+        receipt = self.acceptance_receipt(candidate(1))
+        args = ['offer', '--state-dir', str(self.root), '--candidate', str(candidate_path),
+                '--proof', str(proof_path), '--public-key', str(self.public), '--staging-acceptance', str(receipt)]
+        valid = json.loads(receipt.read_text())
+        for bad in (valid | {'release': candidate(2)}, valid | {'smoke': 'failed'},
+                    valid | {'environment': 'production'}):
+            receipt.write_text(json.dumps(bad))
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(demo_rollout.main(args), 2)
+            self.assertEqual(json.loads(output.getvalue())['reason'], 'staging_acceptance_invalid')
+        receipt.unlink()
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(demo_rollout.main(args), 2)
+        self.assertIsNone(self.reconcile()['queued'])
 
     def test_cli_uses_local_files_and_outputs_machine_readable_refusal_without_secret_content(self):
         inventory = self.root / 'inventory.json'

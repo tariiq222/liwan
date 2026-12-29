@@ -128,14 +128,35 @@ def read_input(path):
         os.close(fd)
 
 
+def require_acceptance(path, candidate):
+    require(isinstance(path, (str, os.PathLike)), 'staging_acceptance_missing')
+    try:
+        receipt = parse_json(read_input(path))
+    except FileNotFoundError:
+        reason = 'staging_acceptance_missing'
+        raise RolloutError(reason) from None
+    require(isinstance(receipt, dict) and set(receipt) == {
+        'contract', 'environment', 'release', 'smoke', 'acceptance', 'sourceConfirmed'}
+        and type(receipt['contract']) is int and receipt['contract'] == 1
+        and receipt['environment'] == 'staging' and receipt['release'] == candidate
+        and receipt['smoke'] == 'passed' and receipt['acceptance'] == 'passed'
+        and receipt['sourceConfirmed'] is True, 'staging_acceptance_invalid')
+
+
 def validate_state(state):
-    fields = {'contract', 'revision', 'bindings', 'highest', 'queued', 'admission', 'stage', 'switch',
+    fields = {'contract', 'revision', 'bindings', 'emptyReceipts', 'highest', 'queued', 'admission', 'stage', 'switch',
               'sequence', 'inventoryDigest', 'decision'}
     require(isinstance(state, dict) and set(state) == fields and type(state['contract']) is int
             and state['contract'] == 1 and integer(state['revision']), 'state_invalid')
     bindings = state['bindings']
     require(isinstance(bindings, dict) and len(bindings) == 2
             and all(isinstance(slot, str) and SLOT_NAME.fullmatch(slot) for slot in bindings), 'state_invalid')
+    receipts = state['emptyReceipts']
+    require(isinstance(receipts, dict) and receipts.keys() == bindings.keys(), 'state_invalid')
+    for receipt in receipts.values():
+        require(receipt is None or (isinstance(receipt, dict) and set(receipt) == {'operationId', 'status'}
+                and receipt['status'] == 'failed_clean' and isinstance(receipt['operationId'], str)
+                and TOKEN.fullmatch(receipt['operationId'])), 'state_invalid')
     for value in [state['highest'], state['queued'], *bindings.values()]:
         if value is not None:
             identity(value)
@@ -247,20 +268,30 @@ def decide(state, inventory, slots):
             state['queued'] = None
     for name, binding in state['bindings'].items():
         slot = slots[name]
+        receipt = slot['stageReceipt']
+        previous = state['emptyReceipts'][name]
         if binding is None:
-            require(slot['release'] is None and slot['stageReceipt'] is None, 'slot_unbound')
+            require(slot['release'] is None and (receipt is None or receipt == previous), 'slot_unbound')
         elif slot['release'] != binding:
             require(slot['release'] is None, 'slot_release_conflict')
             require(admission is None or name != admission['slot'], 'admission_slot_missing')
-            require(switch is None or name != switch['slot'], 'switch_slot_missing')
-            if stage is None or name != stage['slot']:
-                state['bindings'][name] = None
-            else:
-                receipt = slot['stageReceipt']
-                require(receipt is None or receipt['operationId'] == stage['operationId'], 'stage_receipt_conflict')
-                if receipt is not None and receipt['status'] == 'failed_clean':
+            if stage is not None and name == stage['slot']:
+                terminal = {'operationId': stage['operationId'], 'status': 'failed_clean'}
+                require(switch is None or receipt == terminal, 'switch_slot_missing')
+                require(receipt is None or receipt == previous or receipt == terminal, 'stage_receipt_conflict')
+                if receipt == terminal:
+                    # Actual admission was checked above: this switch was never applied.
                     state['bindings'][name] = None
-                    state['stage'] = stage = None
+                    state['emptyReceipts'][name] = receipt
+                    state['stage'] = state['switch'] = stage = switch = None
+            else:
+                require(switch is None or name != switch['slot'], 'switch_slot_missing')
+                require(receipt is None, 'stage_receipt_conflict')
+                state['bindings'][name] = None
+        else:
+            state['emptyReceipts'][name] = None
+        if receipt is None:
+            state['emptyReceipts'][name] = None
     if stage is not None:
         slot = slots[stage['slot']]
         if slot['release'] is None:
@@ -377,19 +408,21 @@ class Store:
                 stream.flush()
                 os.fsync(stream.fileno())
             os.fsync(directory)
-            state = {'contract': 1, 'revision': 0, 'bindings': dict.fromkeys(sorted(slots)), 'highest': None,
+            state = {'contract': 1, 'revision': 0, 'bindings': dict.fromkeys(sorted(slots)),
+                     'emptyReceipts': dict.fromkeys(sorted(slots)), 'highest': None,
                      'queued': None, 'admission': None, 'stage': None, 'switch': None,
                      'sequence': 0, 'inventoryDigest': None, 'decision': None}
             self._write(directory, state)
             return {'contract': 1, 'action': 'initialized', 'slots': sorted(slots), 'stateRevision': 0}
 
-    def offer(self, candidate, raw_proof, public_keys, *, run=RUN):
+    def offer(self, candidate, raw_proof, public_keys, *, acceptance_receipt=None, run=RUN):
         candidate = identity(copy.deepcopy(candidate))
         require(isinstance(raw_proof, bytes) and len(raw_proof) <= proof.MAX_PROOF_BYTES, 'proof_invalid')
         parse_json(raw_proof)  # reject ambiguous JSON before the shared signature verifier
         payload = proof.require(raw_proof, tag=candidate['tag'], commit=candidate['commit'],
                                 digest=candidate['releaseDocumentDigest'], public_key_files=public_keys, run=run)
         require(payload['environment'] == 'staging', 'proof_environment_invalid')
+        require_acceptance(acceptance_receipt, candidate)
         with self.locked() as directory:
             state = self._state(directory)
             highest = state['highest']
@@ -443,6 +476,7 @@ def main(argv=None, *, now=None):
         elif action == 'offer':
             command.add_argument('--candidate', required=True)
             command.add_argument('--proof', required=True)
+            command.add_argument('--staging-acceptance', required=True)
             command.add_argument('--public-key', action='append', required=True)
         else:
             command.add_argument('--inventory', required=True)
@@ -452,7 +486,8 @@ def main(argv=None, *, now=None):
         if args.action == 'init':
             result = store.initialize(args.slot)
         elif args.action == 'offer':
-            result = store.offer(parse_json(read_input(args.candidate)), read_input(args.proof), args.public_key)
+            result = store.offer(parse_json(read_input(args.candidate)), read_input(args.proof), args.public_key,
+                                 acceptance_receipt=args.staging_acceptance)
         else:
             result = store.reconcile(parse_json(read_input(args.inventory)), now=now)
     except (RolloutError, proof.ProofError, OSError) as error:
