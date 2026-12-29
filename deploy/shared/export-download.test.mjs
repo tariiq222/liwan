@@ -7,7 +7,6 @@ import { join } from 'node:path'
 import { createGuard, sessionCodec } from './guard.mjs'
 import { createDedicatedGuard } from './dedicated_guard.mjs'
 import { connect } from 'node:net'
-import { once } from 'node:events'
 
 // Offline: the guards are real, Odoo's worker port, its evented port and Nuxt are loopback servers.
 const token = 'synthetic-download-proxy-'.repeat(3)
@@ -108,7 +107,7 @@ function reader(t, f) {
 async function assertAllSlotsFree(f, { moving = false } = {}) {
   const open = [await f.open(), await f.open()]
   assert.deepEqual(open.map(reply => reply.status), [200, 200])
-  if (moving) await Promise.all(open.map(({ res }) => once(res, 'data')))
+  if (moving) await until(() => open.every(reply => reply.body.length > 0 && !reply.res.destroyed && !reply.res.readableEnded), 'both downloads must be moving and stay open')
   assert.equal((await f.open()).status, 429)
   for (const reply of open) reply.req.destroy()
   await until(() => !f.leases().length, 'the leases must close with their downloads')
