@@ -14,6 +14,7 @@ from odoo import fields, http
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import ApiError, requires_feature
+from odoo.addons.liwan_api.serializers.common import iso
 from odoo.addons.liwan_integrations_sa.controllers.integration import integration_route
 from odoo.addons.liwan_integrations_sa.controllers.pull import (
     parse_pull_query,
@@ -32,6 +33,7 @@ FEATURE = 'subscriptions.enabled'
 SCOPE_READ = 'subscriptions.read'
 SCOPE_DELIVERY = 'subscriptions.delivery.write'
 SCOPE_USAGE = 'subscriptions.usage.write'
+SCOPE_FOUNDING = 'subscriptions.founding.execute'
 
 # The limit of the zod schemas (``SUBSCRIPTION_LIMITS``): keep them equal.
 REASON_MAX = 500
@@ -126,6 +128,28 @@ def _subscription(subscription_id):
 
 
 class SubscriptionsIntegrationController(http.Controller):
+
+    @integration_route(f'{ITEM}/founding-execution', scope=SCOPE_FOUNDING, methods=['POST'])
+    @requires_feature(FEATURE, operation='write')
+    def write_founding_execution(self, subscription_id, **payload):
+        refuse_bound_key()
+        try:
+            answer = _subscription(subscription_id)._liwan_founding_execution(payload)
+        except ValueError as error:
+            raise ApiError(422, 'invalid', 'invalid founding execution request') from error
+        return request.make_json_response(answer, headers=[('Cache-Control', 'no-store')])
+
+    @integration_route(f'{ITEM}/founding-retry-eligibility', scope=SCOPE_READ, methods=['GET'])
+    @requires_feature(FEATURE, operation='read')
+    def read_founding_retry_eligibility(self, subscription_id, **_):
+        refuse_bound_key()
+        subscription = _subscription(subscription_id)
+        decision = subscription._liwan_founding_retry_eligibility()
+        return request.make_json_response({
+            'subscription_id': subscription.id, 'revision': subscription.revision,
+            'allowed': decision['allowed'], 'reason': decision['reason'],
+            'checked_at': iso(decision['checked_at']), 'retry_before': iso(decision['retry_before']),
+        }, headers=[('Cache-Control', 'no-store')])
 
     @integration_route(f'{ITEM}/delivery', scope=SCOPE_DELIVERY, methods=['PUT'])
     @requires_feature(FEATURE, operation='write')

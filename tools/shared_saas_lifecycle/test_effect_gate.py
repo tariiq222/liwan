@@ -1160,6 +1160,13 @@ def founding_request(**over):
         'logo': {'contentType': 'image/png', 'dataBase64': 'iVBORw0KGgo='}})
     request['job'] = {**request['job'], 'foundingSha256': DIGEST}
     request.update(over)
+    if request['action'] == 'apply':
+        request['foundingExecution'] = {
+            'binding': {'subscription_id': 1, 'source_revision': 1, 'job_id': UUID_A, 'request_id': request['job']['requestId'],
+                        'control_tenant_id': request['controlTenantId'], 'attempt_id': request['attemptId'], 'fence': request['fence'],
+                        'payload_digest': request['payloadDigest'], 'founding_digest': request['job']['foundingSha256'],
+                        'database': request['job']['binding']['database'], 'filestore': request['job']['binding']['filestore'], 'host': request['host']},
+            'grant': {'execution_id': UUID_B, 'generation': 1, 'deadline_at': None}}
     return request
 
 

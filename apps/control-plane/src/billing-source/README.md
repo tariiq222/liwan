@@ -642,7 +642,7 @@ must subscribe to every event type of the company, or other types look like gaps
 | Key | Process | Validation |
 | --- | --- | --- |
 | `LIWAN_BILLING_SOURCE_MAPPING` | control API, shared worker | absolute path; the file parses with the mapping schema; requires `LIWAN_SOURCE_URL` |
-| `LIWAN_BILLING_SOURCE_KEY` [SECRET] | shared worker only | `^liwan_sk_[A-Za-z0-9_-]{43}$` (a `liwan_pk_` key is refused); distinct from every service key and from `LIWAN_EVENTS_SECRET`; requires the mapping. Scopes on the Liwan side: `subscriptions.read`, `subscriptions.delivery.write`, `subscriptions.usage.write`, `finance.paid_invoices.read` |
+| `LIWAN_BILLING_SOURCE_KEY` [SECRET] | shared worker only | `^liwan_sk_[A-Za-z0-9_-]{43}$` (a `liwan_pk_` key is refused); distinct from every service key and from `LIWAN_EVENTS_SECRET`; requires the mapping. Scopes on the Liwan side: `subscriptions.read`, `subscriptions.delivery.write`, `subscriptions.usage.write`, `subscriptions.founding.execute`, `finance.paid_invoices.read` |
 | `LIWAN_BILLING_SOURCE_INVOICES_FROM` | control API, shared worker (the same value) | a real UTC timestamp ending in `Z`, no default. A malformed value is refused wherever the configuration loads; a missing one is refused by `requireInvoiceCutoff` in the processes that apply paid invoices (`main.ts`, the event handler factory, `shared-worker-main.ts` before it starts anything, `runner.ts`). The CLI applies none and still runs without it |
 | `LIWAN_BILLING_SOURCE_PULL_INTERVAL_SEC` | shared worker | integer 60 to 3600, default 300; both feeds |
 | `LIWAN_BILLING_SOURCE_ALERT_AFTER_MIN` | shared worker | integer 5 to 1440, default 30: how long a hold, a held credit, a failing pull or write-back waits before its issue opens |
@@ -881,3 +881,29 @@ After the reservation:
 Erasing. The deletion of a workspace calls `eraseSnapshot`, which replaces the snapshot's personal values with Liwan's own mask, and the
 chosen address, and sets `erased_at`. `applySnapshot` masks whatever arrives for such a row before it compares or stores it, so the next pull
 neither restores the values nor opens `revision_conflict`.
+
+### Admission, handover and closure
+
+The shared worker needs the secret scope `subscriptions.founding.execute` for founding and for closure. Keep it available
+when new founding is switched off. A missing scope, a stale identity or loss of the authority leaves the execution held.
+The [subscription authority](../../../../odoo-addons/liwan_subscriptions/README.md#durable-founding-execution-authority-local-190170)
+owns the decision. Treat its deadline as exclusive. A retry cannot reset the continuous failure clock.
+
+1. Bind the original job, subscription revision, attempt, fence, immutable payload and physical destination before requesting
+   authority. A second worker cannot consume a different generation. An interrupted response never authorizes a new effect.
+2. Verify the physical result and proposed route. A provisional delivery permits this publication only. Read back the
+   actual enabled route and active registration under publication serialization before asking the source to confirm.
+3. Treat a lost reply as uncertain. Read the exact source state. Never reconstruct a permit from a pending registry
+   file or use the arrival time of a retry as evidence of on-time delivery.
+4. For closure, publish denial, verify the disabled route and obtain the matching stopped receipt. Verify denial again
+   before sending the receipt to the source. Without both proofs, keep the hold even after 72 hours. Record a refund
+   already performed outside the system independently of permission to request another payment.
+5. Escalate a surviving per-destination `.pending` writer record or an older runtime gate to the operator. Preserve the
+   database, filestore, journal, gate and admission records. Inspect the worker, effect units, database sessions and
+   delegated container commands. Merely waiting out the lease or stopping the client cannot establish that writing ended.
+   Do not remove the records to make a retry pass.
+
+An exact later status can prove the source had already confirmed before the deadline even when both immediate replies
+were lost. If the route was disabled in the meantime, the worker records `confirmed_held` and an audit event under
+`billing_source.founding_confirmation_reconciled`. Keep access disabled for manual reconciliation. The audit records the
+original delivery. It authorizes neither a new execution nor a refund. Do not use registry recovery to turn it back on.

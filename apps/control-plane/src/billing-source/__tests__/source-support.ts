@@ -13,11 +13,13 @@ export async function seedSubscription(pool: Pool, input: { id: number; tenantId
 /** A source client whose calls the test controls; they answer empty pages, `applied: true` and no logo until told otherwise. */
 export function stubClient() {
   const client = {
+    foundingExecution: vi.fn<SourceClient['foundingExecution']>(async () => { throw new SourceError('http_404') }),
     pullPage: vi.fn<SourceClient['pullPage']>(async () => ({ items: [], total: 0 })),
     pullPaidInvoices: vi.fn<SourceClient['pullPaidInvoices']>(async () => ({ items: [], total: 0 })),
     putDelivery: vi.fn<SourceClient['putDelivery']>(async () => true),
     putUsage: vi.fn<SourceClient['putUsage']>(async () => true),
     getLogo: vi.fn<SourceClient['getLogo']>(async () => { throw new SourceError('http_404') }),
+    getFoundingRetryEligibility: vi.fn<SourceClient['getFoundingRetryEligibility']>(async () => { throw new SourceError('http_404') }),
   }
   return client satisfies SourceClient
 }

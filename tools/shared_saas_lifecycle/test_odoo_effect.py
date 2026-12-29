@@ -424,13 +424,22 @@ class FoundingTests(unittest.TestCase):
     def request(self, root, **over):
         config = {'schemaVersion': 1, 'projectName': 'liwan-shared-founding', 'composeFile': str(root / 'compose.json'),
                   'envFile': str(root / 'runtime.env'), 'stateDir': str(root), 'domainSuffix': 'example.test'}
-        return {'action': 'apply', 'config': config, 'host': 'tenant.example.test', 'companyName': 'Company', 'payloadDigest': 'b' * 64,
+        value = {'action': 'apply', 'config': config, 'host': 'tenant.example.test', 'companyName': 'Company', 'payloadDigest': 'b' * 64,
                 'businessKey': 'key', 'controlTenantId': '3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b',
                 'attemptId': '1b4e28ba-2fa1-41d2-883f-0016d3cca427', 'fence': 1,
                 'admin': {'name': 'Customer administrator', 'login': 'owner@example.test'}, 'founding': founding_payload(),
                 'job': {'operation': 'provision', 'requestId': '687674dc-5789-4a99-b151-12d69f010cc3', 'foundingSha256': self.FIXTURE_SHA256,
                         'binding': {'database': self.DATABASE, 'filestore': self.DATABASE},
                         'policy': {'modules': self.MODULES}}, **over}
+        if value['action'] == 'apply' and 'foundingSha256' in value['job']:
+            value['foundingExecution'] = {
+                'binding': {'subscription_id': 1, 'source_revision': 1, 'job_id': '33333333-3333-4333-8333-333333333333',
+                    'request_id': value['job']['requestId'], 'control_tenant_id': value['controlTenantId'],
+                    'attempt_id': value['attemptId'], 'fence': value['fence'], 'payload_digest': value['payloadDigest'],
+                    'founding_digest': value['job']['foundingSha256'], 'database': self.DATABASE,
+                    'filestore': self.DATABASE, 'host': value['host']},
+                'grant': {'execution_id': '44444444-4444-4444-8444-444444444444', 'generation': 1, 'deadline_at': None}}
+        return value
 
     def state_root(self):
         directory = tempfile.TemporaryDirectory()
@@ -520,6 +529,7 @@ class FoundingTests(unittest.TestCase):
     def run_effect(self, root, request, admin_row, *, password_step=True):
         commands, out = [], io.StringIO()
         runner = self.runner(root, request, admin_row, commands, password_step)
+        runner.permit = lambda stage: odoo_effect.emit({'permit': stage})
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
                 unittest.mock.patch.object(odoo_effect, 'permit', lambda stage: odoo_effect.emit({'permit': stage})), \
                 unittest.mock.patch.object(odoo_effect, 'require_identity', lambda _output: None), \
@@ -529,10 +539,11 @@ class FoundingTests(unittest.TestCase):
                 unittest.mock.patch.object(odoo_effect, 'parse_snapshot', lambda *args, **kwargs: {'policy_revision': 1}), \
                 unittest.mock.patch.object(odoo_effect, 'parse_credentials', lambda *args, **kwargs: None):
             if request['action'] == 'apply':
-                runner.apply()
+                runner.apply_owned()
             else:
                 odoo_effect.emit({'result': runner.observe()})
-        return json.loads(out.getvalue().splitlines()[-1])['result'], commands, out.getvalue()
+        results = [event['result'] for line in out.getvalue().splitlines() if 'result' in (event := json.loads(line))]
+        return results[-1], commands, out.getvalue()
 
     def test_skipped_names_reach_the_result_the_completion_file_and_the_observation(self):
         root = self.state_root()
@@ -558,7 +569,7 @@ class FoundingTests(unittest.TestCase):
                 root = self.state_root()
                 request = self.request(root)
                 if not founded:
-                    del request['founding'], request['job']['foundingSha256']
+                    del request['founding'], request['job']['foundingSha256'], request['foundingExecution']
                 # The row the generated script prints when its commit raises, handed to the real `apply`.
                 row, _writes, _admin, _roles = AdministratorScriptTests('run_script').run_script(
                     founding=request.get('founding'), failing='commit')
@@ -580,7 +591,7 @@ class FoundingTests(unittest.TestCase):
     def test_a_request_without_founding_keeps_its_result_file_and_observation(self):
         root = self.state_root()
         request = self.request(root)
-        del request['founding'], request['job']['foundingSha256']
+        del request['founding'], request['job']['foundingSha256'], request['foundingExecution']
         row = {'verified': True, 'uid': 2}
         result, commands, _out = self.run_effect(root, request, row)
         self.assertEqual(result, {'applied': True})
@@ -847,7 +858,9 @@ class RuntimeWriterCodeTests(unittest.TestCase):
             runner = object.__new__(odoo_effect.Runner)
             runner.root = Path(raw).resolve()
             runner.config = {'projectName': self.PROJECT}
-            runner.request = {'attemptId': 'one', 'fence': 1, 'payloadDigest': 'a' * 64}
+            runner.request = {'attemptId': 'one', 'fence': 1, 'payloadDigest': 'a' * 64, 'job': {'operation': 'provision'}}
+            runner.database = 'liwan_scratch_' + 'a' * 32
+            runner.current_container = runner.child = None
             seen = []
             def command(args, **_):
                 seen.append(1)
@@ -868,7 +881,9 @@ class RuntimeWriterCheckOrderTests(unittest.TestCase):
         runner = object.__new__(odoo_effect.Runner)
         runner.root = Path(root).resolve()
         runner.config = {'projectName': self.PROJECT}
-        runner.request = {'attemptId': 'one', 'fence': 1, 'payloadDigest': 'a' * 64}
+        runner.request = {'attemptId': 'one', 'fence': 1, 'payloadDigest': 'a' * 64, 'job': {'operation': 'provision'}}
+        runner.database = 'liwan_scratch_' + 'a' * 32
+        runner.current_container = runner.child = None
         runner.command = lambda args, **_: '\n'.join(containers)
         runner.apply = lambda: calls.append('effect')
         return runner

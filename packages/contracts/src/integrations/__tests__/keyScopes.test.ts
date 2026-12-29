@@ -8,6 +8,12 @@ describe('integration key scope routes', () => {
     expect(list.items[0]?.binding_model).toBe('crm.lead.intake')
   })
 
+  it('accepts the registered secret-only founding execution scope in settings', () => {
+    const item = { key: 'subscriptions.founding.execute', browser_safe: false, binding_model: null, needs_customer: false }
+    expect(IntegrationKeyScopeListSchema.parse({ items: [item], total: 1 }).items).toEqual([item])
+    expect(IntegrationKeyScopeListSchema.safeParse({ items: [{ ...item, extra: true }], total: 1 }).success).toBe(false)
+  })
+
   it('refuses an unknown scope, a missing field and an extra field', () => {
     const item = { key: 'subscriptions.read', browser_safe: false, binding_model: null, needs_customer: false }
     expect(IntegrationKeyScopeListSchema.safeParse({ items: [{ ...item, key: 'made.up' }], total: 1 }).success).toBe(false)

@@ -31,6 +31,11 @@
         <field name="model_id" ref="model_liwan_subscription_notice"/>
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
+    <record id="liwan_subscription_founding_execution_company_rule" model="ir.rule">
+        <field name="name">liwan.subscription.founding.execution: multi-company</field>
+        <field name="model_id" ref="model_liwan_subscription_founding_execution"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
     <!-- The machine identity of the integration keys reads the customers of the subscriptions its key may pull, whose
          profile the snapshot carries, and no other contact. A group rule: what another application opens to the same
          identity adds to it, and the company rule of contacts still applies on top. -->

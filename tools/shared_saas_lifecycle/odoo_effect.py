@@ -7,6 +7,8 @@ claim validation. Interrupted attempts can only be independently observed.
 """
 from __future__ import annotations
 from contextlib import suppress
+from datetime import datetime, timezone
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -17,6 +19,7 @@ import signal
 import subprocess
 import sys
 import threading
+from uuid import uuid4
 
 from deploy.backup.tenant_restore import AI_TENANT_SCHEMA
 from deploy.backup.errors import NamedRefusalError
@@ -25,7 +28,9 @@ from deploy.release.tenant_template import AI_SETUP_TIMEOUT_SECONDS, BUILD_CONTA
 
 from tools.liwan_cli.managed_verify import ERROR_CODES, VerificationError, build_policy_script, build_snapshot_script, parse_snapshot
 from tools.shared_saas_lifecycle.catalog_source import CatalogSourceError, resolve_catalog_path
-from tools.shared_saas_lifecycle.effect_schema import FOUNDING_SKIPPABLE, ODOO_EFFECT_MAX_REQUEST
+from tools.shared_saas_lifecycle.effect_schema import (
+    FOUNDING_SKIPPABLE, ODOO_EFFECT_MAX_REQUEST, SchemaError, require_founding_execution,
+)
 from tools.liwan_cli.managed_credentials import build_credentials_script, parse_credentials
 from tools.liwan_cli.managed_policy import POLICY_ERROR_CODES, PolicyError, parse_create_policy
 
@@ -134,36 +139,109 @@ def install_termination_handler(runner):
 GATE_NAME = 'runtime-gate'
 
 
+class RuntimeLock:
+    """One live actor across admission, final cleanup and stopped-receipt persistence."""
+    def __init__(self, root):
+        self.path = no_symlink(Path(root)) / 'runtime-gate.lock'
+        self.fd = None
+
+    def acquire(self):
+        no_symlink(self.path)
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            raise EffectError('runtime_requires_intervention') from None
+        self.fd = fd
+
+    def release(self):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+
 class RuntimeGate:
     """Persistent project-wide ownership. Never reclaimed after unknown failure."""
     def __init__(self, root, identity):
         self.root = no_symlink(Path(root))
         self.path = self.root / GATE_NAME
         self.identity = identity
+        self.lock = RuntimeLock(self.root)
 
-    def acquire(self):
+    def acquire(self, admit=None):
+        self.lock.acquire()
         try:
+            if self.path.exists():
+                raise EffectError('runtime_requires_intervention')
+            if admit is not None:
+                admit()
             self.path.mkdir(mode=0o700)
-        except OSError:
+        except Exception as error:
+            self.release_lock()
+            if not isinstance(error, OSError):
+                raise
             raise EffectError('runtime_requires_intervention') from None
-        reserve(self.path / 'owner.json', self.identity)
+        try:
+            reserve(self.path / 'owner.json', self.identity)
+            fd = os.open(self.root, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except Exception:
+            self.release_lock()
+            raise
 
-    def complete(self):
+    def release_lock(self):
+        self.lock.release()
+
+    def complete(self, *, release_lock=True):
         no_symlink(self.path)
-        if json.loads((self.path / 'owner.json').read_text()) != self.identity:
+        if not same_json(json.loads((self.path / 'owner.json').read_text()), self.identity):
             raise EffectError('runtime_ownership_lost')
         history = self.root / 'runtime-gate-history'
         history.mkdir(mode=0o700, exist_ok=True)
         no_symlink(history)
         destination = history / self.identity['attemptId']
+        no_symlink(destination)
         if destination.exists():
             raise EffectError('runtime_completion_conflict')
         self.path.rename(destination)
-        fd = os.open(self.root, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        for directory in (history, self.root):
+            fd = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        if release_lock:
+            self.release_lock()
+
+
+def utc_now():
+    return datetime.now(timezone.utc)
+
+
+def same_json(left, right):
+    """JSON types are part of identity (Python otherwise equates True and 1)."""
+    return json.dumps(left, sort_keys=True, separators=(',', ':')) == json.dumps(right, sort_keys=True, separators=(',', ':'))
+
+
+def atomic_record(path, value):
+    """Publish a fully fsynced immutable record; an interrupted write is never a receipt."""
+    temporary = path.parent / ('.' + uuid4().hex)
+    reserve(temporary, value)
+    try:
+        os.link(temporary, path, follow_symlinks=False)
+    except OSError:
+        raise EffectError('founding_execution_conflict') from None
+    finally:
+        temporary.unlink()
+    fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def gate_owner(root):
@@ -277,7 +355,15 @@ class Runner:
                 raise EffectError('input_invalid')
             validate_modules(request['job']['policy']['modules'])
             validate_host(request.get('host'), config['domainSuffix'])
-            require_founding_digest(request)
+            if request['action'] != 'close_founding':
+                require_founding_digest(request)
+        if request.get('action') == 'close_founding' or (request.get('action') == 'apply' and 'foundingSha256' in request['job']):
+            try:
+                require_founding_execution(request)
+            except (SchemaError, KeyError, TypeError):
+                raise EffectError('founding_execution_invalid') from None
+        elif 'foundingExecution' in request:
+            raise EffectError('founding_execution_invalid')
         self.root = Path(config['stateDir'])
         self.reservation = self.root / 'reservations' / (self.database + '.json')
         self.credential = self.root / 'credentials' / (self.database + '.json')
@@ -285,6 +371,168 @@ class Runner:
         self.base = ['docker', 'compose', '--project-name', config['projectName'], '--env-file', config['envFile'], '--file', config['composeFile']]
         self.current_container = None
         self.child = None
+
+    @property
+    def founding_execution(self):
+        return self.request.get('foundingExecution')
+
+    def founding_database(self):
+        return self.database
+
+    def founding_paths(self):
+        database = self.founding_database()
+        directory = no_symlink(self.root / 'founding-executions')
+        return directory, directory / (database + '.json'), directory / (database + '.stopped')
+
+    def founding_pending_path(self):
+        directory, _, _ = self.founding_paths()
+        return no_symlink(directory / (self.founding_database() + '.pending'))
+
+    def ensure_founding_directory(self, directory):
+        if not directory.exists():
+            directory.mkdir(mode=0o700)
+            fd = os.open(self.root, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+    def founding_identity(self):
+        return {'businessKey': self.request['businessKey'], 'foundingExecution': self.founding_execution}
+
+    def founding_record(self, path):
+        no_symlink(path)
+        try:
+            return json.loads(path.read_text())
+        except (OSError, ValueError):
+            raise EffectError('founding_execution_conflict') from None
+
+    def bind_founding(self):
+        if self.request['job']['operation'] == 'backup':
+            return
+        directory, admission, stopped = self.founding_paths()
+        if self.founding_execution is None:
+            if admission.exists() or stopped.exists() or self.founding_pending_path().exists():
+                raise EffectError('founding_execution_conflict')
+            return
+        self.ensure_founding_directory(directory)
+        identity = self.founding_identity()
+        if stopped.exists():
+            receipt = self.founding_record(stopped)
+            if not same_json(receipt.get('foundingExecution'), self.founding_execution):
+                raise EffectError('founding_execution_conflict')
+            raise EffectError('founding_execution_stopped')
+        # A durable admission is one shot, even if the process died before making a gate or a database.
+        if admission.exists():
+            raise EffectError('founding_execution_conflict')
+        atomic_record(admission, identity)
+
+    def require_founding_live(self):
+        if self.founding_execution is None:
+            return
+        _, admission, stopped = self.founding_paths()
+        if stopped.exists():
+            raise EffectError('founding_execution_stopped')
+        if admission.exists() and not same_json(self.founding_record(admission), self.founding_identity()):
+            raise EffectError('founding_execution_conflict')
+        deadline = self.founding_execution['grant']['deadline_at']
+        if deadline is not None and utc_now() >= datetime.strptime(deadline, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc):
+            raise EffectError('founding_execution_expired')
+
+    def permit(self, stage):
+        if self.founding_execution is None:
+            return permit(stage)
+        self.require_founding_live()
+        emit({'permit': stage})
+        ready, _, _ = select.select([sys.stdin], [], [], 35)
+        if not ready:
+            raise EffectError('authority_lost')
+        try:
+            response = json.loads(sys.stdin.readline(8193))
+        except ValueError:
+            raise EffectError('founding_execution_invalid') from None
+        expected = {'proceed': True, 'foundingExecution': self.founding_execution}
+        if not same_json(response, expected):
+            raise EffectError('founding_execution_invalid')
+        self.require_founding_live()
+
+    def gate_identity(self):
+        identity = {'attemptId': self.request['attemptId'], 'fence': self.request['fence'], 'digest': self.request['payloadDigest']}
+        if self.founding_execution is not None:
+            identity.update(self.founding_identity())
+            # An older gate did not track delegated writers, so it cannot prove safe inactivity.
+            identity['writeFenceVersion'] = 1
+        return identity
+
+    def close_founding(self):
+        if self.founding_execution is None:
+            raise EffectError('founding_execution_invalid')
+        lock = RuntimeLock(self.root)
+        lock.acquire()
+        try:
+            if self.founding_pending_path().exists():
+                raise EffectError('runtime_requires_intervention')
+            self.assert_no_effect_containers()
+            gate = RuntimeGate(self.root, self.gate_identity())
+            if gate.path.exists():
+                owner = self.founding_record(gate.path / 'owner.json')
+                if not same_json(owner, gate.identity):
+                    raise EffectError('founding_execution_conflict')
+            directory, admission, stopped = self.founding_paths()
+            if admission.exists() and not same_json(self.founding_record(admission), self.founding_identity()):
+                raise EffectError('founding_execution_conflict')
+            self.ensure_founding_directory(directory)
+            if not admission.exists():
+                atomic_record(admission, self.founding_identity())
+            if stopped.exists():
+                receipt = self.founding_record(stopped)
+                if (set(receipt) != {'closed', 'receipt_id', 'foundingExecution'} or receipt['closed'] is not True
+                        or not isinstance(receipt['receipt_id'], str) or not CONTROL_TENANT_ID.fullmatch(receipt['receipt_id'])
+                        or not same_json(receipt['foundingExecution'], self.founding_execution)):
+                    raise EffectError('founding_execution_conflict')
+            else:
+                receipt = {'closed': True, 'receipt_id': str(uuid4()), 'foundingExecution': self.founding_execution}
+                atomic_record(stopped, receipt)
+            # Preserve the interrupted actor's evidence in history, never erase it or adopt another owner.
+            if gate.path.exists():
+                gate.complete()
+            return receipt
+        finally:
+            lock.release()
+
+    def write_command(self, args, **kwargs):
+        """A successful synchronous command is the only automatic clearance of a delegated write.
+
+        Killing a Compose client cannot prove an exec/server-side writer ended. Persist before command start,
+        including before Popen, and leave uncertainty for manual reconciliation instead of issuing a stopped receipt.
+        """
+        if self.founding_execution is None:
+            return self.command(args, **kwargs)
+        if not getattr(self, '_owns_runtime', False):
+            raise EffectError('runtime_ownership_lost')
+        self.require_founding_live()
+        directory, _, _ = self.founding_paths()
+        pending = self.founding_pending_path()
+        if pending.exists():
+            raise EffectError('runtime_requires_intervention')
+        reserve(pending, self.gate_identity())
+        result = self.command(args, **kwargs)
+        pending.unlink()
+        fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return result
+
+    def template_command(self, args, **kwargs):
+        # The template API has three write forms: SQL on stdin, a filestore exec, and an Odoo run.
+        # Its config/image lookups and psql -c queries only observe state; cleanup kill/rm only stops writers.
+        tail = args[len(self.base):] if args[:len(self.base)] == self.base else []
+        writes = (tail[:1] == ['run'] or (tail[:1] == ['exec']
+                  and (bool(kwargs.get('stdin')) or tail[2:3] == ['odoo'])))
+        run = self.write_command if writes else self.command
+        return run(args, **kwargs)
 
     def command(self, args, *, stdin='', timeout=90, stdout_only=False):
         # Continuously drain into a bounded tail; installation logs cannot grow
@@ -386,7 +634,7 @@ class Runner:
         # Admin statements run in database `postgres` only (c1b rule 1); the AI schema script reconnects to the
         # tenant database itself, pinned to pg_catalog.
         assignments = [argument for name, value in variables for argument in ('-v', name + '=' + value)]
-        self.command(self.base + ['exec', '-T', 'db', 'psql', '-U', POSTGRES_ADMIN_ROLE, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q', *assignments], stdin=sql)
+        self.write_command(self.base + ['exec', '-T', 'db', 'psql', '-U', POSTGRES_ADMIN_ROLE, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q', *assignments], stdin=sql)
 
     def template_modules(self):
         # Everything Odoo installs for the policy's modules: the closure the release builds its template from
@@ -398,7 +646,7 @@ class Runner:
         # (deploy/release/tenant_template.py), closed to PUBLIC in the script that creates it; the filestore is
         # copied with it. The release builds the template ahead; one that is missing is built here by the same
         # code, so a tenant is never installed any other way. Any failure raises and the job fails.
-        templates = TenantTemplates(self.base, self.command)
+        templates = TenantTemplates(self.base, self.template_command)
         self.current_container = self.config['projectName'] + '-effect-' + self.request['attemptId'][:8] + '-install'
         try:
             name, _built = templates.ensure(self.template_modules(), self.current_container, self.root / 'classifications')
@@ -420,7 +668,7 @@ class Runner:
     def run_ai_initialization(self, step, *arguments):
         self.current_container = self.config['projectName'] + '-effect-' + self.request['attemptId'][:8] + '-ai-' + step
         try:
-            self.command(self.base + ['run', '--rm', '--no-deps', '-T', '--name', self.current_container,
+            self.write_command(self.base + ['run', '--rm', '--no-deps', '-T', '--name', self.current_container,
                 'ai', 'python', '-m', 'liwan_ai_service.store', *arguments], timeout=AI_SETUP_TIMEOUT_SECONDS)
         finally:
             self.current_container = None
@@ -434,7 +682,7 @@ class Runner:
 
     def shell(self, script, stage, *, mutate=False):
         if mutate:
-            permit(stage)
+            self.permit(stage)
         attempt = self.request.get('attemptId') or self.request['job']['requestId']
         if not re.fullmatch(r'[a-f0-9-]{36}', attempt):
             raise EffectError('attempt_invalid')
@@ -447,7 +695,8 @@ class Runner:
             '--entrypoint', '/usr/local/bin/liwan-odoo', 'odoo', 'shell', '-c', '/etc/odoo/odoo.conf',
             '-d', self.database, '--no-http']
         try:
-            return self.command(args, stdin=script, timeout=180)
+            run = self.write_command if mutate else self.command
+            return run(args, stdin=script, timeout=180)
         finally:
             self.current_container = None
 
@@ -464,25 +713,30 @@ class Runner:
             raise EffectError(code)
 
     def apply_owned(self):
-        permit('runtime')
+        self.permit('runtime')
         # Refuse a busy project BEFORE the gate exists: a refusal here has run no effect, so it
         # leaves nothing behind and the job can simply be retried once the other container ended.
         self.assert_no_effect_containers()
-        gate = RuntimeGate(self.root, {'attemptId': self.request['attemptId'], 'fence': self.request['fence'], 'digest': self.request['payloadDigest']})
-        gate.acquire()
-        self.apply()
-        permit('release')
-        # Our effects are done and verified. A read-only usage observation of another tenant that
-        # is still running must not wedge the lane (the gate would stay forever), so only a
-        # container that can write (a mutating effect) refuses the release.
-        self.assert_no_effect_containers(ignore_observe=True, code='runtime_writer_after_effect')
-        gate.complete()
+        gate = RuntimeGate(self.root, self.gate_identity())
+        gate.acquire(self.bind_founding)
+        self._owns_runtime = True
+        try:
+            self.require_founding_live()
+            self.apply()
+            self.permit('release')
+            # The lock remains held through the last command and its cleanup.
+            self.assert_no_effect_containers(ignore_observe=True, code='runtime_writer_after_effect')
+            gate.complete(release_lock=False)
+        finally:
+            self.cancel()
+            self._owns_runtime = False
+            gate.release_lock()
 
     def apply(self):
         ai_enabled = self.preflight()
         if type(ai_enabled) is not bool:  # a preflight that did not decide must stop the job, never skip the AI state
             raise EffectError('runtime_invalid')
-        permit('reserve')
+        self.permit('reserve')
         for name in ('reservations', 'credentials', 'classifications'):
             entry = self.root / name
             if not entry.exists():
@@ -499,7 +753,7 @@ class Runner:
         reserve(self.credential, {'login': self.request['admin']['login'], 'password': secret, 'database': self.database})
         reserve(self.classification, classification(self.database))
         self.classification.chmod(0o644)
-        permit('install')
+        self.permit('install')
         self.clone_template()
         self.prepare_ai_state(ai_enabled)
         policy = self.request['job']['policy']
@@ -513,7 +767,7 @@ class Runner:
         output = self.shell(self.admin_script(secret, snapshot=False), 'admin', mutate=True)
         skipped = self.parse_admin(output, founding='founding' in self.request)
         report = {} if skipped is None else {'foundingSkipped': skipped}
-        permit('complete')
+        self.permit('complete')
         reserve(self.root / 'reservations' / (self.database + '.complete'),
                 {'digest': self.request['payloadDigest'], 'attemptId': self.request['attemptId'], **report})
         emit({'result': {'applied': True, **report}})
@@ -701,6 +955,8 @@ BACKUP_REFUSALS = frozenset({'backup_key_unavailable'})
 # written by an earlier release: the operator must see which one refused.
 LIMIT_REFUSALS = frozenset({'artifact_limit', 'archive_limit', 'storage_insufficient', 'artifact_stalled', 'backup_format_retired',
                   'object_storage_unsupported', 'stage_ceiling'})
+FOUNDING_REFUSALS = frozenset({'founding_execution_invalid', 'founding_execution_expired',
+                               'founding_execution_stopped', 'founding_execution_conflict'})
 
 
 def classify_error(error):
@@ -715,7 +971,7 @@ def classify_error(error):
     # A refusal of the backup package by its own name, raised outside a stage that turns it into an EffectError (the job's ceiling).
     if isinstance(error, NamedRefusalError) and error.CODE in LIMIT_REFUSALS:
         return error.CODE
-    if isinstance(error, EffectError) and str(error) in WRITER_REFUSALS | PRE_EFFECT_REFUSALS | BACKUP_REFUSALS | LIMIT_REFUSALS | set(STREAM_REFUSALS):
+    if isinstance(error, EffectError) and str(error) in WRITER_REFUSALS | PRE_EFFECT_REFUSALS | BACKUP_REFUSALS | LIMIT_REFUSALS | FOUNDING_REFUSALS | set(STREAM_REFUSALS):
         return str(error)
     return 'shared_effect_unverified'
 
@@ -733,6 +989,8 @@ def main():
             emit({'result': runner.observe()})
         elif request['action'] == 'apply':
             runner.apply_owned()
+        elif request['action'] == 'close_founding':
+            emit({'result': runner.close_founding()})
         else:
             raise EffectError('operation_unavailable')
     except Exception as error:

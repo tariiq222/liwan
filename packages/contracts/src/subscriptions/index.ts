@@ -173,8 +173,10 @@ export const SubscriptionSummarySchema = z.object({
 
 export const SubscriptionRefundSchema = z.object({
   allowed: z.boolean(),
-  reason: z.enum(['payment_on_ended', 'within_founding', 'delivery_failed', 'after_founding']),
-}).strict()
+  reason: z.enum(['payment_on_ended', 'within_founding', 'delivery_failed', 'after_founding', 'founding_execution_held']),
+}).strict().refine(refund => refund.reason !== 'founding_execution_held' || !refund.allowed, {
+  path: ['allowed'], message: 'A founding execution hold cannot allow a refund',
+})
 
 /** The period the manual activation or cover the server would accept now covers (from today when the subscription is suspended or the due period is over); the request names both days. */
 export const SubscriptionSettlePeriodSchema = z.object({ period_start: IsoDay, period_end: IsoDay }).strict()

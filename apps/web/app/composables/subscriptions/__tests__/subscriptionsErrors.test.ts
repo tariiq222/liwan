@@ -5,6 +5,10 @@ import { subscriptionChangedPeriod, subscriptionFormField, subscriptionRefusalKe
 const conflict = (reason: string) => new ApiError(409, 'conflict', 'conflict', undefined, { reason })
 
 describe('subscriptionRefusalKey', () => {
+  it('explains an end or refund held for execution verification without implying permanent denial', () => {
+    expect(subscriptionRefusalKey(conflict('founding_execution_held'))).toBe('subscriptions.errors.conflict.founding_execution_held')
+  })
+
   it('words a state conflict by its reason, and any other conflict in general terms', () => {
     expect(subscriptionRefusalKey(conflict('nothing_due'))).toBe('subscriptions.errors.conflict.nothing_due')
     expect(subscriptionRefusalKey(conflict('customer_has_live_subscription'))).toBe('subscriptions.errors.conflict.customer_has_live_subscription')

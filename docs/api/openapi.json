@@ -120195,6 +120195,7 @@
                 "subscriptions.read",
                 "subscriptions.delivery.write",
                 "subscriptions.usage.write",
+                "subscriptions.founding.execute",
                 "crm.leads.reference.write",
                 "finance.paid_invoices.read"
               ],
@@ -120403,6 +120404,7 @@
                       "subscriptions.read",
                       "subscriptions.delivery.write",
                       "subscriptions.usage.write",
+                      "subscriptions.founding.execute",
                       "crm.leads.reference.write",
                       "finance.paid_invoices.read"
                     ],
@@ -120598,6 +120600,7 @@
                 "subscriptions.read",
                 "subscriptions.delivery.write",
                 "subscriptions.usage.write",
+                "subscriptions.founding.execute",
                 "crm.leads.reference.write",
                 "finance.paid_invoices.read"
               ],
@@ -120654,6 +120657,7 @@
                     "subscriptions.read",
                     "subscriptions.delivery.write",
                     "subscriptions.usage.write",
+                    "subscriptions.founding.execute",
                     "crm.leads.reference.write",
                     "finance.paid_invoices.read"
                   ],
@@ -120710,6 +120714,7 @@
               "subscriptions.read",
               "subscriptions.delivery.write",
               "subscriptions.usage.write",
+              "subscriptions.founding.execute",
               "crm.leads.reference.write",
               "finance.paid_invoices.read"
             ],
@@ -120735,6 +120740,7 @@
           "subscriptions.read",
           "subscriptions.delivery.write",
           "subscriptions.usage.write",
+          "subscriptions.founding.execute",
           "crm.leads.reference.write",
           "finance.paid_invoices.read"
         ],
@@ -120925,6 +120931,7 @@
                     "subscriptions.read",
                     "subscriptions.delivery.write",
                     "subscriptions.usage.write",
+                    "subscriptions.founding.execute",
                     "crm.leads.reference.write",
                     "finance.paid_invoices.read"
                   ],
@@ -168557,7 +168564,8 @@
               "payment_on_ended",
               "within_founding",
               "delivery_failed",
-              "after_founding"
+              "after_founding",
+              "founding_execution_held"
             ],
             "type": "string"
           }
@@ -168972,7 +168980,8 @@
                   "payment_on_ended",
                   "within_founding",
                   "delivery_failed",
-                  "after_founding"
+                  "after_founding",
+                  "founding_execution_held"
                 ],
                 "type": "string"
               }
@@ -227620,6 +227629,114 @@
           ],
           "feature_operation": "write",
           "handler": "write_delivery",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/subscriptions/{subscription_id}/founding-execution": {
+      "post": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_subscriptions.SubscriptionsIntegrationController.write_founding_execution.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subscription_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "write_founding_execution",
+        "tags": [
+          "liwan_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_subscriptions",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "SubscriptionsIntegrationController",
+          "feature_keys": [
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "write_founding_execution",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/subscriptions/{subscription_id}/founding-retry-eligibility": {
+      "get": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_subscriptions.SubscriptionsIntegrationController.read_founding_retry_eligibility.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subscription_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "read_founding_retry_eligibility",
+        "tags": [
+          "liwan_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_subscriptions",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "SubscriptionsIntegrationController",
+          "feature_keys": [
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "read_founding_retry_eligibility",
           "readonly": false,
           "route_type": "json2"
         }

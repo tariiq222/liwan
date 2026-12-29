@@ -20,7 +20,7 @@ export const SUBSCRIPTION_DELIVERY_TONE: Record<SubscriptionDeliveryState, Statu
 export const SUBSCRIPTION_DELIVERY_REASONS = [
   'awaiting_workspace', 'workspace_slug_unavailable', 'workspace_slug_invalid', 'customer_has_workspace', 'company_name_invalid',
   'admin_login_invalid', 'admin_login_is_team', 'country_unsupported', 'catalog_missing', 'founding_failed',
-  'unmapped_product_code', 'configuration_refused', 'delivery_failed',
+  'unmapped_product_code', 'configuration_refused', 'delivery_failed', 'founding_execution_aborted',
 ] as const
 
 /** A delivery reason code in words; a code the screens do not word is shown inside the general sentence. */

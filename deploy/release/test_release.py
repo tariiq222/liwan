@@ -561,6 +561,8 @@ class FakeRunner:
             if case.database_down and argv[argv.index('-U') + 1] == 'postgres':
                 return 1, 'service "db" is not running'
             case.sql.append(stdin)
+            if 'FOUNDING_UPGRADE_SCHEMA' in stdin:
+                return 0, 'absent'  # these fixtures predate founding; dedicated admission tests supply its durable rows
             return case.postgres.run(stdin, case)
         if argv[:2] == ['docker', 'compose'] and any(word in argv for word in ('up', 'ps', 'stop')):
             if 'up' in argv and argv[-1] == 'db':
@@ -3225,7 +3227,7 @@ class ReleaseTest(unittest.TestCase):
                'previous': {'commit': OLD, 'odooCommit': 'e' * 40, 'version': [1, 0, 6]},
                'previousReleaseEnv': release.release_env_text(OLD, 'e' * 40), 'phase': phase,
                'tenants': [{'tenantId': 't1', 'database': name, 'filestore': str(self.filestore(name).resolve())} for name in names],
-               'bound': names, 'snapshots': {}, 'access': {}}
+               'bound': names, 'snapshots': {}, 'access': {}, 'foundingAdmissionVersion': 1}
         write_smoke(self.paths.releases / NEW)
         if phase != 'verified':
             self.permit.unlink(missing_ok=True)

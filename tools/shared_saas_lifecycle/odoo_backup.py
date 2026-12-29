@@ -25,7 +25,7 @@ from deploy.backup import capture as capture_artifact, fetch_artifact
 from deploy.backup import watch
 from deploy.backup.dump import build_pg_dump_argv as build_dump_argv, build_pg_restore_table_argv, build_psql_argv
 from deploy.backup.disk_space import Disk, require_restore_storage
-from deploy.backup.errors import BackupError, BackupFormatError, NamedRefusalError, StageCeilingError, StorageInsufficientError
+from deploy.backup.errors import BackupError, BackupFormatError, NamedRefusalError, StorageInsufficientError
 from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import KIND_CANDIDATE, BackupManifest
 from deploy.backup.snapshot import CaptureSource, database_size_sql, read_size
@@ -282,6 +282,10 @@ class BackupRunner(Runner):
         if self.target == self.database:
             raise EffectError('existing_target_refused')
         self.complete_path = self.root / 'restore-effects' / (request['job']['requestId'] + '.complete')
+
+    def founding_database(self):
+        # A restore reads its source but writes only the newly authorized destination.
+        return self.target if self.operation == 'restore' else self.database
 
     def attempt_name(self, stage):
         attempt = self.request.get('attemptId') or self.request['job']['requestId']
