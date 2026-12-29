@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ApiErrorSchema } from '../common/error'
 import { ImageUploadSchema } from '../common/imageUpload'
+import { PersonRefSchema } from '../common/person'
 import {
   CustomFieldDefinitionPatchItemSchema,
   CustomFieldDefinitionSchema,
@@ -41,7 +42,10 @@ export const CustomerSchema = z.object({
   email: z.string().nullable(),
   is_company: z.boolean(),
   parent: RefSchema.nullable(),
+  // The employee responsible for the customer, as the people picker names a user.
+  owner: PersonRefSchema.nullable(),
   active: z.boolean(),
+  created_at: z.iso.datetime(),
   company: RefSchema.nullable(),
   // The commercial party's documents; a contact reads none of its own.
   external_ref: z.string().nullable(),
@@ -59,6 +63,9 @@ export const CustomerListSchema = z.object({
   items: z.array(CustomerSchema),
   total: z.number().int().nonnegative(),
 }).strict()
+
+/** The `owner_id` argument of the customers list and export: a user's customers, or the ones nobody is responsible for. */
+export const CustomerOwnerFilterSchema = z.union([z.number().int().positive(), z.literal('none')])
 
 /** What a holder of a pick capability sees of a customer: its name and the last four digits of its phone. */
 export const CustomerCandidateSchema = z.object({
@@ -134,6 +141,8 @@ const IdentityFields = {
   email: z.string().min(1).max(254).nullable().optional(),
   is_company: z.boolean().optional(),
   parent_id: z.number().int().positive().nullable().optional(),
+  // The user id of an active employee of the working company (`GET /api/v1/people`); null leaves nobody responsible.
+  owner_id: z.number().int().positive().nullable().optional(),
   // Only the customer fields this write sets, keyed by the tenant definition's keys; null clears one.
   properties: CustomFieldValuesSchema.optional(),
   // The documents of a commercial party (refused on a contact). Trimmed; an empty text or null clears one.
@@ -224,6 +233,7 @@ export type CustomerAddress = z.infer<typeof CustomerAddressSchema>
 export type CustomerAddressInput = z.infer<typeof CustomerAddressInputSchema>
 export type Customer = z.infer<typeof CustomerSchema>
 export type CustomerList = z.infer<typeof CustomerListSchema>
+export type CustomerOwnerFilter = z.infer<typeof CustomerOwnerFilterSchema>
 export type CustomerCandidate = z.infer<typeof CustomerCandidateSchema>
 export type CustomerCandidateList = z.infer<typeof CustomerCandidateListSchema>
 export type CustomerPick = z.infer<typeof CustomerPickSchema>

@@ -82,7 +82,7 @@ function setupPage(tab = 'leave', hash = '', hydratedInitially = true) {
     useAccess: () => ({ can }), useMe: () => ({ me: Vue.ref(null) }), hrSettingsTextKeys,
     useSettingsDomain: () => ({ title: Vue.ref('hr'), description: Vue.ref('hr'), icon: Vue.ref(''), tint: Vue.ref('coral') }),
     useSettingsPage: () => ({ parts, activeTab, tabItems: Vue.ref([]), inTab, shows: (id: string) => parts.value.some(part => part.id === id) }),
-    LeaveSettingsForm: editor, LeaveApprovalCard: passthrough, ShiftSettingsForm: editor,
+    WorkWeekForm: editor, LeaveSettingsForm: editor, LeaveApprovalCard: passthrough, ShiftSettingsForm: editor,
     WarningSettingsForm: editor, WarningTypesCard: passthrough, ExpenseSettingsForm: editor,
     ExpenseCategoriesCard: passthrough, ExpenseFinanceSettingsForm: passthrough, InsuranceSettingsForm: editor,
     InsuranceProvidersCard: passthrough, EosCaseMapTable: passthrough, PayrollCostCenterTable: passthrough,
@@ -90,6 +90,7 @@ function setupPage(tab = 'leave', hash = '', hydratedInitially = true) {
     BranchStrictCard: Vue.defineComponent({ props: ['scope'], setup: props => { query(`branch-${props.scope}`); return () => Vue.h('div') } }),
     useHrLeaveSettings: (enabled: Vue.MaybeRefOrGetter<boolean>) => query('leave', enabled),
     useHrLeaveApprovalProcess: (enabled: Vue.MaybeRefOrGetter<boolean>) => query('leave-approval', enabled),
+    useHrWorkSchedule: (enabled: Vue.MaybeRefOrGetter<boolean>) => query('work-week', enabled),
     useHrShiftSettings: (enabled: Vue.MaybeRefOrGetter<boolean>) => query('shifts', enabled),
     useHrWarningSettings: (enabled: Vue.MaybeRefOrGetter<boolean>) => query('warnings', enabled),
     useHrWarningTypes: (_: string, enabled: Vue.MaybeRefOrGetter<boolean>) => query('warning-types', enabled),
@@ -132,7 +133,7 @@ describe('HR settings panel visibility', () => {
   it('keeps never-opened groups idle and preserves a mounted draft and invalidation after tab changes', async () => {
     const page = setupPage()
     await settle()
-    expect(page.requests.sort()).toEqual(['leave', 'leave-approval', 'shifts'])
+    expect(page.requests.sort()).toEqual(['leave', 'leave-approval', 'shifts', 'work-week'])
     expect(byId(page.root, 'payroll')).toBeUndefined()
     const leaveInput = all(byId(page.root, 'leave')!).find(el => el.type === 'input')!
     ;(leaveInput.props.onInput as (value: string) => void)('unsaved leave policy')

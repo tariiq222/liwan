@@ -18,7 +18,7 @@ export function shouldResetCustomerDraft(previous: Customer | null | undefined, 
 export function topAlertVisible(error: unknown, rendered: { kind: boolean; parent: boolean; identity: boolean }, hasPropertyError: boolean): boolean {
   if (!error || hasPropertyError) return false
   const field = customerFormField(error)
-  if (field === 'phone') return false
+  if (field === 'phone' || field === 'owner_id') return false
   if (field === 'is_company') return !rendered.kind
   if (field === 'parent_id') return !rendered.parent
   if (field && CUSTOMER_IDENTITY_FIELDS.some(known => known === field)) return !rendered.identity

@@ -3,8 +3,6 @@ import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import RunCancel from '@/components/hr/lifecycle/RunCancel.vue'
 import RunSteps from '@/components/hr/lifecycle/RunSteps.vue'
-import DepartureForm from '@/components/hr/lifecycle/DepartureForm.vue'
-import EosSettlementSection from '@/components/hr/payroll/EosSettlementSection.vue'
 import {
   useCancelHrOffboardingRun,
   useCompleteHrOffboardingStep,
@@ -15,8 +13,6 @@ import {
 } from '@/composables/useHrOffboarding'
 import { ApiError } from '@/composables/useApi'
 import { lifecycleLaunchErrorMessage } from '@/utils/hrLifecycleErrors'
-import { payrollErrorMessage } from '@/utils/payrollErrors'
-import type { HrEosCase, HrSettlementWrite } from '@liwan/contracts'
 
 const NAMESPACE = 'hrOffboarding'
 const route = useRoute()
@@ -77,53 +73,6 @@ async function cancelClearance(reason: string) {
   }
 }
 
-// The end-of-service settlement is payroll data: it is neither fetched nor shown without `hr.payroll.read` (which
-// carries the `hr.payroll` sub-feature gate). Until a settlement is saved the section shows the server's estimate for the
-// departure date; the case the user picks (or the departure reason maps to) drives it.
-const canReadPayroll = computed(() => can('hr.payroll.read'))
-const settlementQuery = useHrSettlement(computed(() => validId.value ? employeeId.value : 0))
-const settlement = computed(() => settlementQuery.data.value ?? null)
-const chosenCase = ref<HrEosCase | null>(null)
-const estimateParams = computed(() => departure.value && settlementQuery.data.value === null
-  ? { date: departure.value.departure_date, case: chosenCase.value ?? undefined }
-  : null)
-const estimate = useHrEosEstimate(computed(() => validId.value ? employeeId.value : 0), estimateParams)
-const eosCase = computed<HrEosCase | null>({
-  get: () => chosenCase.value ?? settlement.value?.case ?? estimate.data.value?.case ?? null,
-  set: (value) => { chosenCase.value = value },
-})
-const saveSettlement = useSaveHrSettlement(computed(() => employeeId.value))
-const confirmSettlement = useConfirmHrSettlement(computed(() => employeeId.value))
-// A 409 means the settlement changed after it was opened: the section keeps what was typed until the user reloads.
-const { failure: eosFailure, conflict: eosConflict, reloading: eosReloading, reloadFailure: eosReloadFailure, reload: reloadEos } = usePayrollConflict(
-  () => settlementQuery.refetch({ throwOnError: true }),
-  () => { chosenCase.value = null },
-)
-// Confirming one's own settlement is refused with `transition_forbidden`: say that, not the payroll-run wording.
-const eosConfirmRefused = ref(false)
-const eosError = computed(() => {
-  if (eosConflict.value) return t('hrPayroll.eos.conflict')
-  const failure = eosFailure.value ?? settlementQuery.error.value ?? estimate.error.value
-  if (!failure) return ''
-  if (eosConfirmRefused.value && failure instanceof ApiError && failure.code === 'transition_forbidden') {
-    // Only the own-record refusal names the employee; any other one means the settlement is already confirmed.
-    return t(failure.details?.employee_id !== undefined ? 'hrPayroll.eos.ownRecordForbidden' : 'hrPayroll.eos.alreadyConfirmed')
-  }
-  return payrollErrorMessage(failure, t, new Map())
-})
-async function saveEos(body: HrSettlementWrite) {
-  eosFailure.value = null
-  eosConfirmRefused.value = false
-  try { await saveSettlement.mutateAsync(body) } catch (error) { eosFailure.value = error }
-}
-async function confirmEos(revision: number) {
-  eosFailure.value = null
-  eosConfirmRefused.value = true
-  try { await confirmSettlement.mutateAsync(revision) } catch (error) {
-    eosFailure.value = error
-    if (error instanceof ApiError && error.code === 'transition_forbidden' && error.details?.employee_id === undefined) void settlementQuery.refetch()
-  }
-}
 </script>
 
 <template>
@@ -135,8 +84,10 @@ async function confirmEos(revision: number) {
     :error="pageError"
     @retry="query.refetch"
   >
-    <template v-if="departure && can('hr.assets.read')" #actions>
+    <template v-if="departure" #actions>
+      <UButton color="neutral" variant="outline" icon="i-lucide-user-round" :to="{ path: `/hr/employees/${departure.employee.id}`, query: { returnTo: backTo } }" :label="t('hrOffboarding.departures.employeeRecord')" />
       <UButton
+        v-if="can('hr.assets.read')"
         color="neutral"
         variant="outline"
         icon="i-lucide-package"
@@ -190,24 +141,6 @@ async function confirmEos(revision: number) {
         <RunCancel :run="clearance.data.value" :namespace="NAMESPACE" :pending="cancelling" @confirm="cancelClearance" />
       </template>
     </SharedRecordSection>
-    <EosSettlementSection
-      v-if="departure && canReadPayroll && settlementQuery.data.value !== undefined"
-      v-model:case="eosCase"
-      :settlement="settlement"
-      :estimate="estimate.data.value ?? null"
-      :estimate-loading="estimate.isLoading.value"
-      :can-manage="can('hr.payroll.manage')"
-      :saving="saveSettlement.isPending.value"
-      :confirming="confirmSettlement.isPending.value"
-      :error="eosError"
-      :conflict="eosConflict"
-      :reloading="eosReloading"
-      :reload-failed="!!eosReloadFailure"
-      @save="saveEos"
-      @confirm="confirmEos"
-      @reload="reloadEos"
-    />
-    <DepartureForm v-if="departure && can('hr.offboarding.manage')" :namespace="NAMESPACE" :departure="departure" :back-to="backTo" />
     <template v-if="departure" #aside>
       <SharedPropertiesPanel>
         <SharedPropertyRow :label="t(`${NAMESPACE}.departures.date`)"><bdi dir="ltr">{{ formatDate(departure.departure_date) }}</bdi></SharedPropertyRow>

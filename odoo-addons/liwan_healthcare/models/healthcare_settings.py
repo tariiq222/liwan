@@ -2,9 +2,8 @@
 from psycopg2.errors import UniqueViolation
 
 from odoo import api, fields, models
-from odoo.exceptions import AccessError
 
-from .access_service import PERMISSIONS, SETTINGS_MANAGE
+from .access_service import SETTINGS_MANAGE
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 ENUMS = {
@@ -134,10 +133,7 @@ class LiwanHealthcareSettings(models.Model):
         Whoever holds no healthcare capability in that company is refused, so a row hidden from the caller never passes
         for the defaults.
         """
-        service = self.env['liwan.access.service']
-        if not any(service._liwan_has_capability(self.env.user, key) for key in PERMISSIONS):
-            msg = 'forbidden'
-            raise AccessError(msg)
+        self.env['liwan.access.service']._liwan_require_healthcare_reader()
         return self.search([('company_id', '=', self.env.company.id)], limit=1)
 
     @api.model

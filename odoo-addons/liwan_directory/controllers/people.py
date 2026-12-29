@@ -7,6 +7,7 @@ from odoo.addons.liwan_api.controllers.common import (
     parse_nonneg_int,
     requires_registered_feature,
 )
+from odoo.addons.liwan_api.serializers.common import person_ref
 
 MAX_LIMIT = 50
 
@@ -29,4 +30,4 @@ class PeopleController(http.Controller):
         # user never traverses an HR employee access policy.
         offset = parse_nonneg_int(args.get('offset', 0), 'offset')
         users = request.env['liwan.directory']._liwan_search_people(args.get('q'), limit=limit, offset=offset)
-        return [{'id': user.id, 'name': user.name, 'user_id': user.id} for user in users]
+        return [person_ref(user) for user in users]

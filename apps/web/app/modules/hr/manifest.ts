@@ -13,7 +13,6 @@ const AREA_CREATE: Array<[prefix: string, link: AppContextLink]> = [
   ['/hr/recruitment', { id: 'new-applicant', labelKey: 'hrRecruitment.newApplicant', icon: plus, to: '/hr/recruitment/new', capability: 'hr.recruitment.manage', pinned: true }],
   ['/hr/shifts', { id: 'new-shift', labelKey: 'hrShifts.new', icon: plus, to: '/hr/shifts/new', capability: 'hr.shifts.manage', pinned: true }],
   ['/hr/onboarding', { id: 'new-onboarding', labelKey: 'hrOnboarding.runs.new', icon: plus, to: '/hr/onboarding/new', capability: 'hr.onboarding.manage', pinned: true }],
-  ['/hr/offboarding', { id: 'new-departure', labelKey: 'hrOffboarding.departures.new', icon: plus, to: '/hr/offboarding/new', capability: 'hr.offboarding.manage', pinned: true }],
   ['/hr/assets', { id: 'new-asset', labelKey: 'hrAssets.new', icon: plus, to: '/hr/assets/new', capability: 'hr.assets.manage', pinned: true }],
   ['/hr/warnings', { id: 'new-warning', labelKey: 'hrWarnings.new', icon: plus, to: '/hr/warnings/new', capability: 'hr.warnings.manage', pinned: true }],
   ['/hr/insurance', { id: 'new-insurance-enrollment', labelKey: 'hrInsurance.newEnrollment', icon: plus, to: '/hr/insurance/enrollments/new', capability: 'hr.insurance.manage', pinned: true }],
@@ -102,6 +101,7 @@ const manifest: AppManifest = {
     id: 'hr', labelKey: 'nav.hr', icon: 'i-lucide-users', to: '/settings/apps/hr',
     domain: 'hr', tint: 'coral',
     parts: [
+      { id: 'work-week', labelKey: 'hr.workWeek.title', icon: 'i-lucide-calendar-days', capability: 'hr.employees.manage' },
       { id: 'leave', labelKey: 'hr.leaveSettings.title', icon: 'i-lucide-calendar-x', capability: 'hr.leave.config', feature: 'hr.leave' },
       { id: 'payroll', labelKey: 'hrPayroll.settings.title', icon: 'i-lucide-settings-2', capability: 'hr.payroll.read' },
       { id: 'audit', labelKey: 'hrPayroll.audit.title', icon: 'i-lucide-history', capability: 'hr.payroll.audit.read', to: '/settings/apps/hr/audit' },
@@ -113,7 +113,7 @@ const manifest: AppManifest = {
     ],
     // The page's three calm tabs (leave & shifts, payroll & benefits, and HR settings including the payroll audit entry).
     groups: [
-      { id: 'leave', labelKey: 'settings.domains.hr.tabs.leave', parts: ['leave', 'shifts'] },
+      { id: 'leave', labelKey: 'settings.domains.hr.tabs.leave', parts: ['work-week', 'leave', 'shifts'] },
       { id: 'payroll', labelKey: 'settings.domains.hr.tabs.payroll', parts: ['payroll', 'insurance', 'expenses'] },
       { id: 'settings', labelKey: 'settings.domains.hr.tabs.settings', parts: ['warnings', 'branch-access', 'audit'] },
     ],
@@ -148,7 +148,6 @@ const manifest: AppManifest = {
     { id: 'hr.new-applicant', labelKey: 'hrRecruitment.newApplicant', icon: 'i-lucide-user-search', to: '/hr/recruitment/new', capability: 'hr.recruitment.manage' },
     { id: 'hr.new-shift', labelKey: 'hrShifts.new', icon: 'i-lucide-calendar-clock', to: '/hr/shifts/new', capability: 'hr.shifts.manage' },
     { id: 'hr.new-onboarding', labelKey: 'hrOnboarding.runs.new', icon: 'i-lucide-user-plus', to: '/hr/onboarding/new', capability: 'hr.onboarding.manage' },
-    { id: 'hr.new-departure', labelKey: 'hrOffboarding.departures.new', icon: 'i-lucide-user-minus', to: '/hr/offboarding/new', capability: 'hr.offboarding.manage' },
     { id: 'hr.new-asset', labelKey: 'hrAssets.new', icon: 'i-lucide-laptop', to: '/hr/assets/new', capability: 'hr.assets.manage' },
     { id: 'hr.new-expense', labelKey: 'hrExpenses.new', icon: 'i-lucide-receipt', to: '/hr/expenses/new', capability: 'hr.expenses.submit' },
     { id: 'hr.new-custody', labelKey: 'hrExpenses.custody.new', icon: 'i-lucide-hand-coins', to: '/hr/custody/new', capability: 'hr.custody.manage' },
@@ -203,6 +202,7 @@ const manifest: AppManifest = {
     { pattern: /^\/hr\/leave\//, capability: 'hr.leave.read', feature: 'hr.leave' },
     // The page renders its own managers-only message (SharedForbiddenState) instead of the generic 403 page.
     { pattern: /^\/hr\/reports$/, capability: 'hr.employees.read' },
+    { pattern: /^\/hr\/employees\/[^/]+\/departure$/, capability: 'hr.employees.manage' },
     { pattern: /^\/hr\/employees\/[^/]+\/compensation$/, capability: 'hr.payroll.manage', feature: 'hr.payroll' },
     { pattern: /^\/hr\/payroll\/new$/, capability: 'hr.payroll.manage', feature: 'hr.payroll' },
     { pattern: /^\/hr\/payroll(?:\/|$)/, capability: 'hr.payroll.read', feature: 'hr.payroll' },

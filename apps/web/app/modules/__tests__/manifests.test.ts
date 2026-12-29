@@ -71,7 +71,7 @@ describe('app manifests', () => {
     ['/hr/recruitment', 'hr.recruitment.read'], ['/hr/recruitment/new', 'hr.recruitment.manage'], ['/hr/recruitment/jobs/new', 'hr.recruitment.manage'],
     ['/hr/shifts', 'hr.shifts.read'], ['/hr/shifts/schedules/new', 'hr.shifts.manage'],
     ['/hr/onboarding/9', 'hr.onboarding.read'], ['/hr/onboarding/plans/new', 'hr.onboarding.manage'], ['/account/onboarding', 'hr.employees.read'],
-    ['/hr/offboarding', 'hr.offboarding.read'], ['/hr/offboarding/new', 'hr.offboarding.manage'],
+    ['/hr/offboarding', 'hr.offboarding.read'], ['/hr/employees/2/departure', 'hr.employees.manage'],
     ['/hr/assets/4', 'hr.assets.read'], ['/account/assets', 'hr.employees.read'], ['/hr/assets/categories/new', 'hr.assets.manage'],
     ['/hr/warnings', 'hr.warnings.read'], ['/hr/warnings/new', 'hr.employees.read'], ['/hr/warnings/4', 'hr.employees.read'], ['/hr/warnings/4/extra', 'hr.warnings.read'], ['/account/warnings', 'hr.employees.read'],
     ['/hr/insurance', 'hr.insurance.read'], ['/hr/insurance/enrollments/4', 'hr.insurance.read'], ['/hr/insurance/enrollments/new', 'hr.insurance.manage'], ['/hr/insurance/plans/new', 'hr.insurance.manage'], ['/hr/insurance/plans/3', 'hr.insurance.read'], ['/account/insurance', 'hr.employees.read'],
@@ -292,11 +292,15 @@ describe('palette declarations', () => {
     const hr = appManifests.find(manifest => manifest.id === 'hr')!
     const links = (path: string) => hr.contextLinks!(path)
 
+    it('records departure on the employee instead of offering an offboarding create command', () => {
+      expect(hr.commands!.some(command => command.id === 'hr.new-departure')).toBe(false)
+      expect(links('/hr/offboarding').some(link => link.to === '/hr/offboarding/new')).toBe(false)
+    })
+
     it.each([
       ['/hr/recruitment', 'hr.new-applicant', '/hr/recruitment/new', 'hr.recruitment.manage'],
       ['/hr/shifts/schedules', 'hr.new-shift', '/hr/shifts/new', 'hr.shifts.manage'],
       ['/hr/onboarding', 'hr.new-onboarding', '/hr/onboarding/new', 'hr.onboarding.manage'],
-      ['/hr/offboarding', 'hr.new-departure', '/hr/offboarding/new', 'hr.offboarding.manage'],
       ['/hr/assets', 'hr.new-asset', '/hr/assets/new', 'hr.assets.manage'],
       ['/hr/payroll/4', 'hr.new-payroll-run', '/hr/payroll/new', 'hr.payroll.manage'],
       ['/hr/expenses/4', 'hr.new-expense', '/hr/expenses/new', 'hr.expenses.submit'],

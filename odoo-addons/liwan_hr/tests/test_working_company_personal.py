@@ -325,6 +325,8 @@ class TestPersonalOnboardingStepsAndShiftSettings(WorkingCompanyCase):
             'responsible_type': 'employee', 'delay_count': 0, 'delay_unit': 'days', 'delay_from': 'before_plan_date',
         })
         cls.plan = plan
+        cls.branch_a.resource_calendar_id.tz = 'Asia/Riyadh'
+        cls.branch_b.resource_calendar_id.tz = 'Pacific/Honolulu'
         cls.env['liwan.hr.shift.settings'].create({'company_id': cls.branch_a.id, 'day_reference': 'user'})
 
     def setUp(self):
@@ -365,7 +367,7 @@ class TestPersonalOnboardingStepsAndShiftSettings(WorkingCompanyCase):
         personal = self.api('GET', f'{self.SETTINGS}?mine=1')
         self.assertEqual(personal.status_code, 200, personal.text)
         self.assertEqual(personal.json()['day_reference'], 'user')
-        self.assertEqual(personal.json()['default_schedule']['id'], self.branch_a.resource_calendar_id.id)
+        self.assertEqual(personal.json()['company_timezone'], self.branch_a.resource_calendar_id.tz)
         refused = self.api('GET', self.SETTINGS)
         self.assertEqual(refused.status_code, 403, refused.text)
         self.assertEqual(self.me()['company']['id'], self.branch_b.id)

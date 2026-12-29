@@ -6,7 +6,7 @@ from odoo.tests import new_test_user, tagged
 
 from .common import LiwanHrCase, set_hr_feature
 
-SCHEDULE_KEYS = {'id', 'name', 'tz', 'two_weeks', 'hours_per_week', 'active', 'attendances'}
+SCHEDULE_KEYS = {'id', 'name', 'tz', 'two_weeks', 'hours_per_week', 'active', 'attendances', 'is_default'}
 ATTENDANCE_KEYS = {'dayofweek', 'day_period', 'hour_from', 'hour_to', 'week_type'}
 ASSIGNMENT_KEYS = {'id', 'employee', 'schedule', 'date_start', 'date_end'}
 MORNING = {'dayofweek': '0', 'day_period': 'morning', 'hour_from': 8, 'hour_to': 12, 'week_type': None}
@@ -114,6 +114,7 @@ class TestHrShifts(LiwanHrCase):
         self.assertEqual(body['tz'], 'UTC')
         self.assertFalse(body['two_weeks'])
         self.assertTrue(body['active'])
+        self.assertFalse(body['is_default'])
         self.assertEqual(body['hours_per_week'], 4.0)
         self.assertEqual(len(body['attendances']), 1)
         self.assertEqual(set(body['attendances'][0]), ATTENDANCE_KEYS)
@@ -125,6 +126,8 @@ class TestHrShifts(LiwanHrCase):
 
         listed = self.api('GET', '/api/v1/hr/shifts/schedules').json()
         self.assertIn(schedule_id, {item['id'] for item in listed['items']})
+        default = next(item for item in listed['items'] if item['id'] == self.company.resource_calendar_id.id)
+        self.assertTrue(default['is_default'])
         self.assertGreaterEqual(listed['total'], len(listed['items']))
         all_before = self.api('GET', '/api/v1/hr/shifts/schedules?active=all').json()
 

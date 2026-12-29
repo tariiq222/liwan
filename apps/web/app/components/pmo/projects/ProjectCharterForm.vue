@@ -89,11 +89,19 @@ const stepIndex = computed(() => steps.value.indexOf(step.value))
 const isFirstStep = computed(() => stepIndex.value <= 0)
 const isLastStep = computed(() => stepIndex.value === steps.value.length - 1)
 const currentFields = computed(() => fieldsForStep(step.value).filter(field => !['objectives', 'success'].includes(field)))
-const stepperItems = computed(() => steps.value.map((key, index) => ({
-  value: key,
-  title: t(`projects.charter.steps.${key}`),
-  disabled: index > reached.value,
-})))
+const COMPLETED_STEP_TRIGGER_CLASS = 'bg-status-success-soft text-status-success-foreground group-data-[state=completed]:bg-status-success-soft group-data-[state=completed]:text-status-success-foreground'
+
+const stepperItems = computed(() => steps.value.map((key, index) => {
+  const completed = index < stepIndex.value
+  return {
+    value: key,
+    title: t(`projects.charter.steps.${key}`),
+    disabled: index > reached.value,
+    stepNumber: index + 1,
+    completed,
+    ui: completed ? { trigger: COMPLETED_STEP_TRIGGER_CLASS } : undefined,
+  }
+}))
 
 function syncStepQuery(next: CharterWizardStep) {
   if (route.query.step === next) return
@@ -350,17 +358,25 @@ function discardToServer() {
     </ProjectCharterDisplay>
     <form v-else class="liwan-form" data-testid="project-charter-wizard" @submit.prevent="isLastStep ? finalize() : next()">
       <div class="grid gap-3">
-        <UStepper
-          :model-value="step"
-          :items="stepperItems"
-          :linear="false"
-          :disabled="pending || !hydrated"
-          size="sm"
-          data-testid="charter-stepper"
-          :aria-label="t('projects.charter.stepOf', { step: stepIndex + 1, total: steps.length, title: t(`projects.charter.steps.${step}`) })"
-          :ui="{ title: 'sr-only', description: 'sr-only', root: '[&>[role=status]]:hidden' }"
-          @update:model-value="onStepperSelect"
-        />
+        <div class="rounded-card border border-default bg-elevated/40 px-4 py-3">
+          <UStepper
+            :model-value="step"
+            :items="stepperItems"
+            :linear="false"
+            :disabled="pending || !hydrated"
+            size="sm"
+            class="liwan-stepper"
+            data-testid="charter-stepper"
+            :aria-label="t('projects.charter.stepOf', { step: stepIndex + 1, total: steps.length, title: t(`projects.charter.steps.${step}`) })"
+            :ui="{ title: 'max-md:sr-only', description: 'sr-only', root: '[&>[role=status]]:hidden' }"
+            @update:model-value="onStepperSelect"
+          >
+            <template #indicator="{ item }">
+              <UIcon v-if="item.completed" name="i-lucide-check" class="size-3.5" aria-hidden="true" />
+              <span v-else>{{ item.stepNumber }}</span>
+            </template>
+          </UStepper>
+        </div>
         <p class="text-base font-medium text-highlighted" data-testid="charter-step-position" aria-live="polite">
           {{ t('projects.charter.stepOf', { step: stepIndex + 1, total: steps.length, title: t(`projects.charter.steps.${step}`) }) }}
         </p>

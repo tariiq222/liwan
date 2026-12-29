@@ -328,3 +328,6 @@ export type HrLeaveApprovalProcess = z.infer<typeof HrLeaveApprovalProcessSchema
 export type HrLeaveTypeList = z.infer<typeof HrLeaveTypeListSchema>
 export type HrLeaveList = z.infer<typeof HrLeaveListSchema>
 export type HrLeaveBalanceList = z.infer<typeof HrLeaveBalanceListSchema>
+
+export * from './departure'
+export * from './workSchedule'
