@@ -3,8 +3,11 @@
     "siteLink": "The demo page on the Liwan website",
     "loginNotice": "This is a Liwan demo with sample data.",
     "notice": {
-      "active": "Demo: {time} left. This is sample data and it is deleted when the time ends, so do not enter real data.",
-      "activeReadOnly": "@:demo.notice.active This application is shown for reading because its outside channel is not connected in a demo.",
+      "title": "You’re in a demo workspace",
+      "timeRemaining": "Time left (hh:mm)",
+      "endingSoon": "Your demo ends soon",
+      "active": "Do not enter real or sensitive data. Workspace data is deleted when the demo ends.",
+      "activeReadOnly": "This application is read-only; its external channel is not connected in the demo.",
       "requestQuote": "Request a quote"
     },
     "enter": {

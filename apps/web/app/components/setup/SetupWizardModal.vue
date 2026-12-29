@@ -5,6 +5,7 @@ import type { ActionStep } from '@liwan/ui/app/composables/useActionSteps'
 import { SETUP_STEP_KEYS, type SetupOutcome, type SetupStepKey } from '@liwan/contracts'
 import SetupCompleteView from '@/components/setup/SetupCompleteView.vue'
 import SetupWelcomeView from '@/components/setup/SetupWelcomeView.vue'
+import SetupDemoAppsView from '@/components/setup/SetupDemoAppsView.vue'
 import {
   canUseSetup,
   firstOpenStep,
@@ -55,8 +56,10 @@ const { branding } = useBranding()
 const route = useRoute()
 const hydrated = useHydrated()
 
-const allowed = computed(() => canUseSetup(me.value))
-const { data: progress } = useSetupProgress(allowed)
+const isDemo = computed(() => me.value?.platform?.is_demo === true)
+const shell = useShellModel()
+const allowed = computed(() => isDemo.value || canUseSetup(me.value))
+const { data: progress } = useSetupProgress(() => allowed.value && !isDemo.value)
 const change = useChangeSetupProgress()
 const {
   open,
@@ -68,6 +71,7 @@ const {
   goNext,
   goPrev,
   maybeAutoOpen,
+  openWizard,
 } = useSetupWizard()
 
 const activeStepLoadFailed = computed(() => stepBodies[activeStep.value].failed.value)
@@ -82,9 +86,13 @@ const channelsAccess = computed(() => setupTargetAccess(me.value, 'channels', { 
 const contactsAccess = computed(() => setupTargetAccess(me.value, 'contacts', { commercialEnabled: isSaas.value }))
 
 watch(
-  [hydrated, progress, () => me.value?.company?.id, () => me.value?.id, () => route.path],
+  [hydrated, progress, () => me.value?.company?.id, () => me.value?.id, () => route.path, isDemo, shell.railPins.hasSaved],
   ([isHydrated, currentProgress, companyId, userId, path]) => {
     if (!isHydrated || !allowed.value) return
+    if (isDemo.value) {
+      if (!shell.railPins.hasSaved.value && companyId && userId) openWizard({ view: 'welcome' })
+      return
+    }
     maybeAutoOpen(currentProgress, companyId, userId, path)
   },
   { immediate: true },
@@ -92,7 +100,7 @@ watch(
 
 // Welcome remains immediate; warm only the next body, without mounting its forms or queries.
 watch([hydrated, allowed, open, progress, view, activeStep], () => {
-  if (!hydrated.value || !allowed.value || !open.value || !setupIsOpen(progress.value) || view.value === 'complete') return
+  if (isDemo.value || !hydrated.value || !allowed.value || !open.value || !setupIsOpen(progress.value) || view.value === 'complete') return
   const step = view.value === 'welcome' ? firstOpenStep(progress.value) : activeStep.value
   if (!step) return
   void stepBodies[step].load().catch((error: unknown) => {
@@ -101,7 +109,7 @@ watch([hydrated, allowed, open, progress, view, activeStep], () => {
 }, { immediate: true })
 
 watch(() => route.fullPath, () => {
-  if (open.value) handleClose()
+  if (open.value && !isDemo.value) handleClose()
 })
 
 watch(open, (isOpen) => {
@@ -154,12 +162,13 @@ function handlePrev() {
 }
 
 function handleClose() {
-  change.reset?.()
+  if (isDemo.value && !shell.railPins.hasSaved.value) shell.railPins.replace([])
+  if (!isDemo.value) change.reset?.()
   closeWizard()
 }
 
 function markAndAdvance(step: SetupStepKey, outcome: SetupOutcome) {
-  if (change.isPending.value) return
+  if (isDemo.value || change.isPending.value) return
   change.mutate({ step, outcome }, {
     onSuccess: (updated) => {
       if (updated.complete) view.value = 'complete'
@@ -169,7 +178,7 @@ function markAndAdvance(step: SetupStepKey, outcome: SetupOutcome) {
 }
 
 function finishSetup() {
-  if (change.isPending.value) return
+  if (isDemo.value || change.isPending.value) return
   change.mutate({ closed: true }, {
     onSuccess: () => {
       handleClose()
@@ -177,7 +186,14 @@ function finishSetup() {
   })
 }
 
+function saveDemoApps(ids: string[]) {
+  if (!hydrated.value || !isDemo.value) return
+  shell.railPins.replace(ids)
+  closeWizard()
+}
+
 const modalTitle = computed(() => {
+  if (isDemo.value) return t('setup.demoApps.title')
   if (view.value === 'welcome') return t('setup.welcome.title')
   if (view.value === 'complete') return t('setup.complete.title')
   return t('setup.title')
@@ -186,18 +202,18 @@ const modalTitle = computed(() => {
 
 <template>
   <SharedActionModal
-    v-if="allowed && setupIsOpen(progress)"
+    v-if="allowed && (isDemo || setupIsOpen(progress))"
     :open="open"
     :title="modalTitle"
-    :description="view === 'step' ? undefined : t('setup.description')"
+    :description="isDemo ? t('setup.demoApps.description') : view === 'step' ? undefined : t('setup.description')"
     size="xl"
-    :hide-header="view !== 'step'"
-    :steps="view === 'step' ? wizardSteps : undefined"
-    :step="view === 'step' ? activeStep : undefined"
+    :hide-header="isDemo || view !== 'step'"
+    :steps="!isDemo && view === 'step' ? wizardSteps : undefined"
+    :step="!isDemo && view === 'step' ? activeStep : undefined"
     step-layout="rail"
     :linear="false"
     :pending="!hydrated || change.isPending.value"
-    :progress="progressPercent"
+    :progress="isDemo ? undefined : progressPercent"
     :progress-label="t('setup.progressLabel')"
     :progress-text="t('setup.progress', { done: doneCount, total: SETUP_STEP_COUNT }, SETUP_STEP_COUNT)"
     progress-test-id="setup-modal-progress"
@@ -209,7 +225,7 @@ const modalTitle = computed(() => {
   >
     <template #header-actions>
       <UButton
-        v-if="view === 'step'"
+        v-if="!isDemo && view === 'step'"
         type="button"
         color="neutral"
         variant="ghost"
@@ -224,8 +240,19 @@ const modalTitle = computed(() => {
       />
     </template>
 
+    <div v-if="isDemo" class="-m-4 sm:-m-6">
+      <SetupDemoAppsView
+        :key="`${me?.company?.id}:${me?.id}`"
+        :applications="shell.rail.value.applications"
+        :initial-pins="shell.railPins.pins.value"
+        @save="saveDemoApps"
+        @skip="saveDemoApps([])"
+        @close="handleClose()"
+      />
+    </div>
+
     <!-- Welcome Screen -->
-    <div v-if="view === 'welcome'" class="-m-4 sm:-m-6">
+    <div v-else-if="setupIsOpen(progress) && view === 'welcome'" class="-m-4 sm:-m-6">
       <SetupWelcomeView
         :progress="progress"
         :company-name="companyName"
@@ -235,7 +262,7 @@ const modalTitle = computed(() => {
     </div>
 
     <!-- Complete View -->
-    <div v-else-if="view === 'complete'" class="-m-4 sm:-m-6">
+    <div v-else-if="setupIsOpen(progress) && view === 'complete'" class="-m-4 sm:-m-6">
       <SetupCompleteView
         :progress="progress"
         :busy="change.isPending.value"
@@ -247,7 +274,7 @@ const modalTitle = computed(() => {
     </div>
 
     <!-- Active Step Content -->
-    <template v-else>
+    <template v-else-if="setupIsOpen(progress)">
       <UAlert
         v-if="change.isError.value"
         color="error"
