@@ -27,10 +27,11 @@ export const inboxAutomationKeys = {
 }
 
 /** The channels an automation manager may pick (id, name and provider capabilities): the channel list itself needs the channel-admin capability. */
-export function useInboxAutomationChannels() {
+export function useInboxAutomationChannels(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   return useQuery({
     queryKey: inboxAutomationKeys.channels,
+    enabled,
     retry: false,
     queryFn: () => fetchAllPages(offset => $api('/api/v1/inbox/automation/channels', { query: { limit: 200, offset }, schema: InboxAutomationChannelListSchema })),
   })
@@ -98,10 +99,11 @@ export function useSaveInboxChannelAutomation(channelId: MaybeRefOrGetter<number
 /** Every rule needs to be loaded for the reorder (it sends all ids), so the list asks for the route's whole cap. */
 export const INBOX_RULES_LIMIT = 500
 
-export function useInboxRules() {
+export function useInboxRules(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   return useQuery({
     queryKey: inboxAutomationKeys.rules,
+    enabled,
     retry: false,
     queryFn: () => $api('/api/v1/inbox/rules', { query: { limit: INBOX_RULES_LIMIT }, schema: InboxRuleListSchema }),
   })

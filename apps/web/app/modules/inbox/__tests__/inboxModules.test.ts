@@ -16,7 +16,7 @@ const MODULES = [
   ['inbox.whatsapp', '/inbox/templates', 'inbox.templates.manage'],
   ['inbox.tiktok', '/settings/apps/inbox/channels/1/shortcuts', 'inbox.channels.manage'],
   ['inbox.team', '/settings/apps/inbox/departments/new', 'inbox.settings.manage'],
-  ['inbox.automation', '/inbox/rules', 'inbox.automation.manage'],
+  ['inbox.automation', '/settings/apps/inbox/channels/1/automation', 'inbox.automation.manage'],
   ['inbox.campaigns', '/inbox/campaigns', 'inbox.campaigns.manage'],
   ['inbox.catalog', '/inbox/catalog', 'inbox.catalog.manage'],
   ['inbox.flows', '/inbox/flows', 'inbox.flows.manage'],
@@ -43,7 +43,7 @@ describe('customer messages base and independent modules', () => {
   })
 
   it('keeps the base with every module off', () => {
-    for (const path of ['/inbox', '/inbox/5', '/inbox/canned-replies', '/settings/apps/inbox']) expect(canReachPath(identity([]), path), path).toBe(true)
+    for (const path of ['/inbox', '/inbox/5', '/inbox/canned-replies', '/inbox/rules', '/settings/apps/inbox']) expect(canReachPath(identity([]), path), path).toBe(true)
     for (const id of ['departments', 'agents', 'working-hours', 'auto-messages', 'campaigns']) expect(parts(identity([]))).not.toContain(id)
   })
 

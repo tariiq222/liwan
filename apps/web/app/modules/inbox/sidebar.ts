@@ -18,7 +18,7 @@ const settingsSection = { id: 'inbox-settings', titleKey: 'inbox.sidebar.setting
 /**
  * The inbox sidebar: the conversations workspace with the agent's two
  * open queues (unassigned, mine), orders, outreach (campaigns, audiences, templates, forms), reply tools (canned
- * replies, catalog, automation rules), reports, and app settings. The numbers are the server's counts under the
+ * replies, catalog, the auto-reply board), reports, and app settings. The numbers are the server's counts under the
  * same filters the rows open, so a number always matches the list it leads to.
  */
 export const inboxSidebar: AppSidebarMenu = {
@@ -75,7 +75,7 @@ export const inboxSidebar: AppSidebarMenu = {
     },
     {
       id: 'inbox-rules', labelKey: 'inbox.automation.rules.title', icon: 'i-lucide-list-checks', to: { path: '/inbox/rules' },
-      capability: 'inbox.automation.manage', section: toolsSection,
+      capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage', 'inbox.channels.manage'], section: toolsSection,
       active: route => insidePath(route, '/inbox/rules'),
     },
     {

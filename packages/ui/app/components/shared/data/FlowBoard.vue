@@ -100,7 +100,12 @@ function keepNode(id: string, element: unknown) {
     nodeElements.set(id, element as HTMLElement)
     observer?.observe(element as HTMLElement)
   }
-  else nodeElements.delete(id)
+  else {
+    nodeElements.delete(id)
+    // The id may come back with another box.
+    const { [id]: _removed, ...rest } = sizes.value
+    sizes.value = rest
+  }
 }
 
 /* Placing. */
@@ -326,8 +331,6 @@ function onEscape(event: KeyboardEvent) {
    the board (useFlowBoardView) and is followed here only to keep its click from opening the node. */
 interface Press { kind: 'node' | 'port' | 'still'; id: string; pointerId: number; x: number; y: number; origin: FlowBoardPoint; moved: boolean }
 let press: Press | undefined
-/** A pointer is down, so a focus change is its doing and moves no view. */
-let pointing = false
 /** The connection being dragged: its loose end on the board and the node it would reach. */
 const loose = shallowRef<{ from: string; end: FlowBoardPoint; target: string | undefined } | null>(null)
 const loosePath = computed(() => {
@@ -345,7 +348,6 @@ function endPress() {
 function onPress() {
   // Also the second finger of a pinch, which drops what the first one was dragging.
   endPress()
-  pointing = true
   gliding.value = false
 }
 
@@ -396,7 +398,6 @@ function onPointermove(event: PointerEvent) {
 
 let swallowClick = false
 function onPointerup() {
-  pointing = false
   const drop = dragged.value
   const connection = loose.value
   if (press?.moved) {
@@ -407,11 +408,6 @@ function onPointerup() {
   endPress()
   if (drop) emit('move', drop.id, drop.point)
   else if (connection?.target) emit('connect', connection.from, connection.target)
-}
-
-function onPointercancel() {
-  pointing = false
-  endPress()
 }
 
 function onClickCapture(event: MouseEvent) {
@@ -427,10 +423,12 @@ function onMousedown(event: MouseEvent) {
 }
 
 function onFocusin(event: FocusEvent) {
-  const id = (event.target as HTMLElement).getAttribute('data-flow-stop')
+  const element = event.target as HTMLElement
+  const id = element.getAttribute('data-flow-stop')
   if (id === null) return
   focusedStop.value = id
-  if (!pointing) reveal(nodeOf(id))
+  // A pointer focuses what it already sees, and the view must not move under it.
+  if (element.matches(':focus-visible')) reveal(nodeOf(id))
 }
 
 onMounted(() => {
@@ -459,7 +457,7 @@ onBeforeUnmount(() => observer?.disconnect())
         @pointerdown.capture="onPress"
         @pointermove="onPointermove"
         @pointerup="onPointerup"
-        @pointercancel="onPointercancel"
+        @pointercancel="endPress"
         @wheel.passive="gliding = false"
         @click.capture="onClickCapture"
         @mousedown="onMousedown"

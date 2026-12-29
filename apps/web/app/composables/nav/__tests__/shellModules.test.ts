@@ -180,9 +180,10 @@ describe('contextual module links', () => {
       platform: { readable_features: features, writable_features: features },
     })
     const open = contextLinksForModule('inbox', withFeatures(['inbox.enabled', 'inbox.whatsapp', 'inbox.flows']))
-    expect(open.map(link => link.id)).toEqual(['inbox-templates', 'inbox-flows'])
+    expect(open.map(link => link.id)).toEqual(['inbox-templates', 'inbox-flows', 'inbox-rules'])
     const closed = contextLinksForModule('inbox', withFeatures(['inbox.enabled']))
-    expect(closed.map(link => link.id)).toEqual([])
+    // The auto-reply board needs no module of its own.
+    expect(closed.map(link => link.id)).toEqual(['inbox-rules'])
   })
 
   it('gates and pins meeting and chat creation links', () => {

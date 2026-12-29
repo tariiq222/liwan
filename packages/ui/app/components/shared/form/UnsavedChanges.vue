@@ -38,15 +38,17 @@ onMounted(() => window.addEventListener('beforeunload', guardBrowserUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', guardBrowserUnload))
 
 function rememberFocus() {
+  // A second question replaces the open one, whose dialog holds the focus now.
+  if (pendingPath.value !== null || answer.value !== null) return
   // An overlay that started this navigation and is closing (the palette) hands over where focus belongs.
   if (import.meta.client) returnFocus = takeNavigationFocus() ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
 }
 
 function guard(to: { fullPath: string }) {
   if (!props.dirty || leaving.value || departure.confirmed) return true
+  rememberFocus()
   settle(false)
   staysOnPage.value = false
-  rememberFocus()
   pendingPath.value = to.fullPath
   return false
 }
@@ -62,9 +64,9 @@ function settle(discarded: boolean) {
  */
 function confirmDiscard(): Promise<boolean> {
   if (!props.dirty) return Promise.resolve(true)
+  rememberFocus()
   stay()
   staysOnPage.value = true
-  rememberFocus()
   return new Promise((resolve) => { answer.value = resolve })
 }
 defineExpose({ confirmDiscard })

@@ -283,6 +283,8 @@ function seed() {
       { id: 2, sequence: 20, channel: null, flow: null, name: 'شكوى عاجلة', active: true, match_kind: 'starts_with', keywords: ['شكوى'], option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: false,
         reply: null, resolve: false, department: null, assignee: null, tags: [{ id: 1, name: 'شكوى' }], priority: 'urgent' },
     ],
+    // Where the company placed the steps of the auto-reply board.
+    boardNodes: [],
     departments, tags, channels, contacts, conversations, messages, templates, canned, flows, submissions, catalog,
     // One delivery the worker stopped after its attempts: the health page offers the operator a re-run.
     events: [{ id: 901, channel_id: 1, state: 'failed', attempts: 5, error: 'item 2: RuntimeError', created_at: ago(0.5) }],
@@ -1000,6 +1002,7 @@ function ruleRoute(method, parts, body) {
   if (method === 'GET') return ok(current)
   if (method === 'DELETE') {
     state.rules.splice(state.rules.indexOf(current), 1)
+    state.boardNodes = state.boardNodes.filter(node => node.rule_id !== id)
     return { status: 204, body: undefined }
   }
   if (method === 'PATCH') {
@@ -1010,6 +1013,24 @@ function ruleRoute(method, parts, body) {
     return ok(next)
   }
   return undefined
+}
+
+function boardLayoutRoute(method, body) {
+  if (method === 'DELETE') {
+    state.boardNodes = []
+    return { status: 204, body: undefined }
+  }
+  if (method === 'PATCH') {
+    const nodes = body.nodes ?? []
+    if (!nodes.length || nodes.some(node => (node.key === null) === (node.rule_id === null))) return fail(422, 'invalid', 'خطوة غير صحيحة', 'nodes')
+    if (nodes.some(node => node.rule_id !== null && !state.rules.some(rule => rule.id === node.rule_id))) return fail(422, 'invalid', 'القاعدة غير موجودة', 'rule_id')
+    for (const node of nodes) {
+      const place = state.boardNodes.findIndex(item => item.key === node.key && item.rule_id === node.rule_id)
+      if (place < 0) state.boardNodes.push(node)
+      else state.boardNodes[place] = node
+    }
+  } else if (method !== 'GET') return undefined
+  return ok(list(state.boardNodes))
 }
 
 // A flow button is written with the form's id and read back with the form (a ref) and Meta's id.
@@ -1454,6 +1475,7 @@ export function inboxPreviewData(method, path, url, body = {}) {
   }
   if (resource === 'automation' && parts[4] === 'channels' && method === 'GET') return ok(list(state.channels.map(({ id, name, kind, state: channelState, connection }) => ({ id, name, kind, state: channelState, ...(connection.provider === 'twilio' ? { provider: 'twilio', has_meta: false } : {}) }))))
   if (resource === 'rules') return ruleRoute(method, parts, body)
+  if (resource === 'board' && parts[4] === 'layout') return boardLayoutRoute(method, body)
   if (resource === 'departments' && id !== undefined && parts[5] === 'working-hours' && (method === 'GET' || method === 'PUT')) return departmentHoursRoute(method, id, body)
   if (resource === 'departments') {
     if (method === 'POST' && id === undefined && (!Object.prototype.hasOwnProperty.call(body, 'assignment_policy') || body.assignment_policy === undefined)) {

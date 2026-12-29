@@ -30,7 +30,8 @@ test('automation off: its entries disappear and company hours stay for the other
   await expect(page.getByTestId('inbox-working-hours-row')).toBeVisible()
   await expect(page.getByRole('link', { name: 'الرسائل الآلية' })).toHaveCount(0)
   await open(page, '/inbox')
-  await expect(page.getByRole('link', { name: 'قواعد الرد الآلي' })).toHaveCount(0)
+  // The auto-reply board stays for the steps of the other modules.
+  await expect(page.getByRole('link', { name: 'الرد الآلي', exact: true }).first()).toBeVisible()
   await open(page, '/settings/apps/inbox/working-hours')
   await expect(page.getByTestId('inbox-hours-form')).toBeVisible()
 })

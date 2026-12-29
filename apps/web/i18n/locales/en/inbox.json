@@ -971,7 +971,7 @@
         "hint": "The welcome, away message and satisfaction survey of each channel."
       },
       "rules": {
-        "title": "Auto-reply rules",
+        "title": "Auto-reply",
         "hint": "Rules are tried in order and the search ends at the first matching rule with \"stop\".",
         "add": "Add a rule",
         "create": "New rule",

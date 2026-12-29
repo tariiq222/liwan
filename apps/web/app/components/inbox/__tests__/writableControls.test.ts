@@ -85,7 +85,14 @@ const components: Check[] = [
   { file: 'components/inbox/InboxBusinessProfileForm.vue', readerProps: { readonly: true }, props: { channelId: 4, channelName: 'Support', appId: '1', profile: { about: '', address: '', description: '', email: '', websites: [], vertical: null, picture_url: null } }, offered: ['inbox-profile-picture'], saves: ['inbox-profile-save', 'inbox-profile-reset'], switched: ['inbox-profile-about'] },
   { file: 'components/inbox/InboxChannelAutomationForm.vue', readerProps: { readonly: true }, props: { channelId: 4, automation }, saves: ['inbox-automation-save'], switched: ['inbox-welcome-enabled'] },
   { file: 'components/inbox/InboxRuleForm.vue', readerProps: { readonly: true }, props: { backTo: '/inbox/rules' }, data: { useInboxAutomationChannels: empty, useInboxDepartments: empty, useInboxTags: empty, useInboxAgents: empty }, offered: ['inbox-rule-submit'], switched: ['inbox-rule-name'] },
-  { file: 'components/inbox/InboxRulesSection.vue', data: { useInboxRules: listed(rule(1), rule(2)) }, hooks: { useInboxFlowsByIds: () => Vue.ref(new Map()) }, offered: ['inbox-rule-add', 'inbox-rule-up-2', 'inbox-rule-down-1', 'inbox-rule-delete-1', 'app.edit', 'inbox.automation.flow.editHours'], switched: ['inbox.automation.rules.toggle'] },
+  {
+    file: 'components/inbox/board/InboxBoard.vue', data: { useInboxRules: listed(rule(1)), useInboxDepartments: empty },
+    hooks: {
+      useInboxBoardChannels: () => ({ data: Vue.ref([channel('whatsapp')]), error: Vue.ref(null) }),
+      useInboxBoardLayout: () => ({ positions: Vue.ref({}), ready: Vue.ref(true), error: Vue.ref(null) }),
+    },
+    forms: ['SharedFlowBoard'],
+  },
   { file: 'components/inbox/InboxPresets.vue', offered: ['inbox.settings.presets.apply'] },
   { file: 'components/inbox/InboxFlowBuilder.vue', readerProps: { readonly: true }, props: { flow, backTo: '/back' }, saves: ['inbox-flow-save'], switched: ['inbox-flow-add-screen'] },
   { file: 'components/inbox/InboxTemplateForm.vue', readerProps: { readonly: true }, props: { channelId: 4, template, backTo: '/back' }, saves: ['inbox-template-submit'] },
@@ -105,7 +112,6 @@ const pages: Check[] = [
   { file: 'pages/inbox/flows/channels/[id]/index.vue', params: { id: '4' }, data: { useInboxChannelRef: { name: 'Support', provider: 'meta', has_meta: true } }, offered: ['inbox-flows-sync'] },
   { file: 'pages/inbox/templates/channels/[id]/index.vue', params: { id: '4' }, data: { useInboxChannelRef: { name: 'Support' } }, offered: ['inbox-templates-sync'] },
   { file: 'pages/inbox/rules/index.vue', children: ['InboxRuleTester'] },
-  { file: 'pages/inbox/rules/[id].vue', params: { id: '1' }, data: { useInboxRule: rule(1) }, forms: ['InboxRuleForm'] },
   { file: 'pages/inbox/reports/templates/index.vue', data: { useInboxReportChannels: [{ id: 4, name: 'Support' }], useInboxTemplateAnalytics: empty, useInboxChannel: channel('whatsapp') }, passed: [['UAlert', 'actions']] },
   { file: 'pages/settings/apps/inbox/auto-messages/[id].vue', params: { id: '4' }, data: { useInboxAutomationChannels: listed({ id: 4, name: 'Support', kind: 'whatsapp', state: 'connected' }), useInboxChannelAutomation: automation }, forms: ['InboxChannelAutomationForm'] },
   { file: 'pages/settings/apps/inbox/working-hours.vue', data: { useInboxWorkingHours: hours }, forms: ['InboxWorkingHoursForm'] },

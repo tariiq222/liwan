@@ -1,0 +1,58 @@
+{
+  "inboxBoard": {
+    "label": "Incoming message journey",
+    "channel": "Channel",
+    "noChannel": "No channel is available to you, so the channel steps are not shown.",
+    "locked": "You do not have permission to view the settings of this step.",
+    "stepGone": "This step no longer exists, and your changes to it were not saved.",
+    "moveFailed": "Could not save the place of the step",
+    "reorderFailed": "Could not change the order of the rules",
+    "edges": {
+      "stop": "If the rule does not match",
+      "continue": "Whether it matches or not",
+      "addRule": "Add a rule here"
+    },
+    "units": {
+      "start": {
+        "title": "Customer message arrives",
+        "condition": "Every new message on the chosen channel."
+      },
+      "tiktok": {
+        "title": "TikTok questions",
+        "condition": "Shown to the customer in TikTok before they write."
+      },
+      "opportunity": {
+        "title": "Sales opportunity",
+        "condition": "At the first message of a new conversation."
+      },
+      "hours": {
+        "title": "Working hours",
+        "condition": "Decide whether the message arrived inside or outside working hours."
+      },
+      "new": {
+        "title": "New rule",
+        "condition": "Not saved yet."
+      },
+      "distribution": {
+        "title": "Conversation distribution",
+        "condition": "For a conversation still without an assignee after the rules."
+      },
+      "general": {
+        "title": "General inbox",
+        "condition": "Where a conversation that no rule moved arrives."
+      },
+      "alert": {
+        "title": "First-reply alert",
+        "condition": "When the customer waits longer than the set time for a first reply."
+      },
+      "autoclose": {
+        "title": "Automatic close",
+        "condition": "When the conversation stays idle for the set time."
+      },
+      "survey": {
+        "title": "Satisfaction survey",
+        "condition": "After the conversation is resolved."
+      }
+    }
+  }
+}

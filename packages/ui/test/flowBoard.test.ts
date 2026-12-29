@@ -13,6 +13,8 @@ type Node = HostNode & { props: Record<string, any>, listeners?: Record<string, 
 const VIEWPORT = { width: 1000, height: 600 }
 const PANEL_WIDTH = 300
 let focused: Node | undefined
+/** What the browser decides for a focused element: true after a key, false after a pointer. */
+let focusVisible = true
 const captured = new Set<number>()
 
 const slotOf = (node: Node) => node.props['data-slot']
@@ -30,6 +32,10 @@ Object.assign(prototype, {
   focus(this: Node) {
     focused = this
     fire(this, 'focusin')
+  },
+  matches(selector: string) {
+    if (selector !== ':focus-visible') throw new Error(`unexpected selector ${selector}`)
+    return focusVisible
   },
   contains(this: Node, other: HostNode) { return findNode(this, node => node === other) !== undefined },
   getAttribute(this: Node, name: string) { return this.props[name] ?? null },
@@ -62,13 +68,15 @@ for (const [name, side] of [['offsetWidth', 'width'], ['clientWidth', 'width'], 
 }
 
 const observed = new Set<unknown>()
+/** A browser reports a box after the frame that drew it; while held, none is reported. */
+let measuringHeld = false
 Object.assign(globalThis, {
   document: { get activeElement() { return focused } },
   ResizeObserver: class {
     constructor(private readonly report: (entries: { target: unknown }[]) => void) {}
     observe(target: unknown) {
       observed.add(target)
-      this.report([{ target }])
+      if (!measuringHeld) this.report([{ target }])
     }
     unobserve(target: unknown) { observed.delete(target) }
     disconnect() { observed.clear() }
@@ -207,6 +215,8 @@ function onScreen(world: Node, x: number, y: number): [number, number] {
 
 beforeEach(() => {
   focused = undefined
+  focusVisible = true
+  measuringHeld = false
   observed.clear()
   captured.clear()
 })
@@ -243,6 +253,24 @@ describe('SharedFlowBoard', () => {
     expect(board.focusedStop()).toBe('rule.when')
     await board.press('ArrowRight')
     expect(board.focusedStop()).toBe('start')
+  })
+
+  it('reveals a stop focused by key, also after a press nobody released, and never one focused by a pointer', async () => {
+    const board = await mount({ positions: { end: { x: 0, y: 5000 } } })
+    const world = board.slot('flow-world')[0]!
+    const view = () => onScreen(world, 0, 0)
+    const before = view()
+    // Released outside the board, or a right click whose release macOS never sends.
+    fire(board.slot('flow-viewport')[0]!, 'pointerdown', { pointerId: 1, isPrimary: true, button: 0, clientX: 900, clientY: 500 })
+    board.stop('end').focus()
+    await flush()
+    const revealed = view()
+    expect(revealed).not.toEqual(before)
+
+    focusVisible = false
+    board.stop('start').focus()
+    await flush()
+    expect(view()).toEqual(revealed)
   })
 
   it('keeps a tab stop when the focused node goes', async () => {
@@ -566,6 +594,16 @@ describe('SharedFlowBoard', () => {
     board.state.nodes = NODES.slice(0, 2)
     await flush()
     expect(observed.has(removed)).toBe(false)
+  })
+
+  it('measures a node again when its id returns, so the old box is never framed', async () => {
+    const board = await mount()
+    board.state.nodes = NODES.slice(0, 2)
+    await flush()
+    measuringHeld = true
+    board.state.nodes = NODES
+    await flush()
+    expect(board.node('end').props['data-measuring']).toBe(true)
   })
 
   it('renders on the server without a layout', async () => {

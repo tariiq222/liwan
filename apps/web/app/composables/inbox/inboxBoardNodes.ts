@@ -1,0 +1,217 @@
+import type { InboxChannelWork, InboxRule } from '@liwan/contracts'
+import type { FlowBoardEdge, FlowBoardNode } from '@liwan/ui/app/utils/flowBoard'
+import { INBOX_COMPANY_HOURS_FEATURES } from '../../modules/inbox/companyHours'
+import { joinList } from '../../utils/listFormat'
+import { queryText } from '../../utils/routeQuery'
+import { parsePositiveId } from '../../utils/routeParams'
+
+/*
+ * The one list of the steps on the auto-reply board. A step is a unit: what is dragged as one, under an id that is also
+ * its layout key (a rule group is stored by its rule). A unit opens one or more stops, the values of `?node=`.
+ *
+ * A step follows the module that owns it. One whose module is switched off is not drawn; a tenant that can only read keeps
+ * its modules, so it sees the same steps and changes none (as `useInboxModuleOff` has it). The server gates every route.
+ */
+
+export type InboxBoardChannel = Pick<InboxChannelWork, 'id' | 'name' | 'kind'>
+
+export interface InboxBoardContext {
+  t: (key: string, values?: Record<string, unknown>) => string
+  /** Whether the tenant holds a feature, for reading or for writing. */
+  features: (key: string, write?: boolean) => boolean
+  /** Whether the user holds a capability, whatever its feature. */
+  can: (capability: string) => boolean
+  channel: InboxBoardChannel | null
+  teams: readonly { id: number }[]
+  /** In evaluation order, the ones of other channels included. */
+  rules: readonly InboxRule[]
+  /** False while the list also holds rules of branch companies: the layout stores the rules of the working company only. */
+  rulesPlaceable: boolean
+  /** The rule a new one is drafted after, null for the first place; undefined while no draft is open. */
+  draftAfter: number | null | undefined
+}
+
+/** `readonly`: the user reads the settings and changes none. `locked`: the user may not read them, so nothing opens. */
+type InboxBoardState = 'open' | 'readonly' | 'locked'
+
+export interface InboxBoardUnit extends FlowBoardNode {
+  icon: string
+  /** What the step does or when it runs, in words. */
+  condition: string
+  state: InboxBoardState
+  /** What it opens; the first one stands for the whole unit. */
+  stops: readonly string[]
+  /** Parts that are drawn but may not be read by this user. */
+  lockedStops: readonly string[]
+  /** Names its content in `components/inbox/board/nodes` and, unless a stop has its own, its panel in `panels`. */
+  component: string
+}
+
+const AUTOMATION = 'inbox.automation.manage'
+const SETTINGS = 'inbox.settings.manage'
+const CHANNELS = 'inbox.channels.manage'
+const DRAFT = 'new'
+/** The parts of a rule group, in the order they are drawn. */
+const RULE_PARTS = ['when', 'then', 'after'] as const
+
+type Gate = Pick<InboxBoardContext, 'features' | 'can'>
+
+export const inboxModuleOpen = (features: Gate['features'], key: string) => features(key) && (features(key, true) || !features('inbox.enabled', true))
+
+function stateOf(ctx: Gate, readable: boolean, modules: readonly string[] = ['inbox.enabled']): InboxBoardState {
+  if (!readable) return 'locked'
+  return ctx.features('inbox.enabled', true) && modules.some(key => ctx.features(key, true)) ? 'open' : 'readonly'
+}
+
+const ruleState = (ctx: Gate) => stateOf(ctx, ctx.can(AUTOMATION), ['inbox.automation'])
+
+/** Who may read each channel list: a capability counts while its module is readable, as the server scopes the lists. */
+const CHANNEL_LISTS = {
+  work: [
+    ['inbox.conversations.read', 'inbox.enabled'], ['inbox.templates.manage', 'inbox.whatsapp'], ['inbox.flows.manage', 'inbox.flows'],
+    [AUTOMATION, 'inbox.automation'], ['inbox.catalog.manage', 'inbox.catalog'],
+  ],
+  channels: [[CHANNELS, 'inbox.enabled']],
+  automation: [['inbox.campaigns.manage', 'inbox.campaigns']],
+} as const
+
+/** The first channel list this user may read; null when there is none, and then no channel step is drawn. */
+export function boardChannelSource(ctx: Gate): keyof typeof CHANNEL_LISTS | null {
+  const readable = (list: keyof typeof CHANNEL_LISTS) => CHANNEL_LISTS[list].some(([capability, feature]) => ctx.can(capability) && ctx.features(feature))
+  return (['work', 'channels', 'automation'] as const).find(readable) ?? null
+}
+
+export const ruleUnitId = (ruleId: number) => `rule-${ruleId}`
+export const ruleIdOfUnit = (unitId: string) => (unitId.startsWith('rule-') ? parsePositiveId(unitId.slice('rule-'.length)) : null)
+
+/** The rules the picked channel meets: its own and those of every channel. */
+const drawnRules = (ctx: InboxBoardContext) => ctx.rules.filter(rule => !rule.channel || rule.channel.id === ctx.channel?.id)
+
+function ruleCondition({ t }: InboxBoardContext, rule: InboxRule): string {
+  const match = t(`inbox.automation.rules.match.${rule.match_kind}`)
+  const wanted = joinList(rule.keywords, t) || rule.option_id || rule.flow?.name
+  return wanted ? `${match}: ${wanted}` : match
+}
+
+type UnitParts = Partial<InboxBoardUnit> & Pick<InboxBoardUnit, 'id' | 'icon' | 'component' | 'state'>
+
+function unit(ctx: InboxBoardContext, parts: UnitParts): InboxBoardUnit {
+  return {
+    kind: parts.component.toLowerCase(),
+    // A rule brings its own words.
+    label: parts.label ?? ctx.t(`inboxBoard.units.${parts.id}.title`),
+    condition: parts.condition ?? ctx.t(`inboxBoard.units.${parts.id}.condition`),
+    fixed: parts.state !== 'open',
+    lockedStops: [],
+    ...parts,
+    stops: parts.state === 'locked' ? [] : parts.stops ?? [parts.id],
+  }
+}
+
+function hoursUnit(ctx: InboxBoardContext): InboxBoardUnit {
+  const messages = !ctx.channel || !inboxModuleOpen(ctx.features, 'inbox.automation') ? []
+    // TikTok shows its own welcome; LiwanOS sends none there.
+    : ctx.channel.kind === 'tiktok' ? ['away'] : ['welcome', 'away']
+  const readsMessages = ctx.can(AUTOMATION)
+  return unit(ctx, {
+    id: 'hours', icon: 'i-lucide-clock', component: 'Hours', state: stateOf(ctx, readsMessages || ctx.can(SETTINGS), INBOX_COMPANY_HOURS_FEATURES),
+    stops: ['hours', ...(readsMessages ? messages : [])],
+    lockedStops: readsMessages ? [] : messages,
+    port: ruleState(ctx) === 'open',
+  })
+}
+
+function ruleUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
+  const state = ruleState(ctx)
+  const manageable = state === 'open'
+  const units = drawnRules(ctx).map(rule => unit(ctx, {
+    id: ruleUnitId(rule.id), icon: 'i-lucide-git-branch', component: 'Rule', state,
+    label: rule.name, condition: ruleCondition(ctx, rule), muted: !rule.active,
+    stops: RULE_PARTS.map(part => `${ruleUnitId(rule.id)}.${part}`),
+    fixed: !manageable || !ctx.rulesPlaceable, port: manageable, target: manageable,
+  }))
+  if (manageable && ctx.draftAfter !== undefined) {
+    const after = ctx.draftAfter
+    const place = after === null ? 0 : units.findIndex(({ id }) => id === ruleUnitId(after)) + 1
+    units.splice(place, 0, unit(ctx, { id: DRAFT, icon: 'i-lucide-git-branch', component: 'Rule', state, fixed: true }))
+  }
+  return units
+}
+
+function generalUnit(ctx: InboxBoardContext, teams: boolean): InboxBoardUnit {
+  const state = stateOf(ctx, true)
+  const manageable = ctx.can(SETTINGS) && state === 'open'
+  return unit(ctx, {
+    id: 'general', icon: 'i-lucide-inbox', component: 'General', state: manageable ? 'open' : 'readonly',
+    stops: ['general', ...(teams ? ctx.teams.map(team => `department-${team.id}`) : []), ...(teams && manageable ? ['department-new'] : [])],
+  })
+}
+
+/** The steps of the picked channel, in the order the engine runs them. */
+export function boardUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
+  const automation = inboxModuleOpen(ctx.features, 'inbox.automation')
+  const teams = inboxModuleOpen(ctx.features, 'inbox.team')
+  const settings = ctx.can(SETTINGS)
+  const units: InboxBoardUnit[] = []
+
+  const start = stateOf(ctx, boardChannelSource(ctx) !== null)
+  units.push(unit(ctx, { id: 'start', icon: 'i-lucide-message-square-plus', component: 'Start', state: start === 'open' && !ctx.can(CHANNELS) ? 'readonly' : start }))
+  if (ctx.channel?.kind === 'tiktok' && inboxModuleOpen(ctx.features, 'inbox.tiktok')) {
+    units.push(unit(ctx, { id: 'tiktok', icon: 'i-liwan-tiktok', component: 'Tiktok', state: stateOf(ctx, ctx.can(CHANNELS), ['inbox.tiktok']) }))
+  }
+  if (ctx.channel && inboxModuleOpen(ctx.features, 'crm.enabled')) {
+    units.push(unit(ctx, { id: 'opportunity', icon: 'i-lucide-handshake', component: 'Opportunity', state: stateOf(ctx, ctx.can(CHANNELS) && ctx.can('crm.settings.manage'), ['crm.enabled']) }))
+  }
+  if (INBOX_COMPANY_HOURS_FEATURES.some(key => inboxModuleOpen(ctx.features, key))) units.push(hoursUnit(ctx))
+  if (automation) units.push(...ruleUnits(ctx))
+  if (teams) units.push(unit(ctx, { id: 'distribution', icon: 'i-lucide-shuffle', component: 'Distribution', state: stateOf(ctx, settings, ['inbox.team']) }))
+  units.push(generalUnit(ctx, teams))
+  // A rule dropped on the first step after the rules becomes the last one.
+  if (automation) units.find(({ id }) => id === (teams ? 'distribution' : 'general'))!.target = ruleState(ctx) === 'open'
+  if (automation) units.push(unit(ctx, { id: 'alert', icon: 'i-lucide-bell-ring', component: 'Alert', state: stateOf(ctx, settings, ['inbox.automation']) }))
+  units.push(unit(ctx, { id: 'autoclose', icon: 'i-lucide-archive', component: 'Autoclose', state: stateOf(ctx, settings) }))
+  if (automation && ctx.channel) units.push(unit(ctx, { id: 'survey', icon: 'i-lucide-smile', component: 'Survey', state: ruleState(ctx) }))
+  return units
+}
+
+/** One connection between each unit and the next; the ones a rule manager may add a rule on carry a plus. */
+export function boardEdges(units: readonly InboxBoardUnit[], ctx: InboxBoardContext): FlowBoardEdge[] {
+  const offersRule = inboxModuleOpen(ctx.features, 'inbox.automation') && ruleState(ctx) === 'open'
+  const rules = new Map(ctx.rules.map(rule => [ruleUnitId(rule.id), rule]))
+  return units.slice(1).map((next, index) => {
+    const from = units[index]!.id
+    const rule = rules.get(from)
+    return {
+      from, to: next.id,
+      label: rule && ctx.t(rule.stop ? 'inboxBoard.edges.stop' : 'inboxBoard.edges.continue'),
+      addLabel: offersRule && (rule || from === 'hours') ? ctx.t('inboxBoard.edges.addRule') : undefined,
+    }
+  })
+}
+
+/** The unit a stop belongs to. */
+export function unitOfStop(stop: string): string {
+  if (stop === 'welcome' || stop === 'away') return 'hours'
+  if (stop.startsWith('department-')) return 'general'
+  return draftOfStop(stop)
+}
+
+/** What one unsaved draft covers: the parts of a rule share one, every other stop has its own. */
+export const draftOfStop = (stop: string) => stop.split('.')[0]!
+
+/** The panel file of a stop. */
+export function panelOfStop(stop: string, owner: InboxBoardUnit): string {
+  if (stop === 'welcome' || stop === 'away') return 'AutoMessage'
+  return stop.startsWith('department-') ? 'Team' : owner.component
+}
+
+/** The stop a link opens and the rule a new one goes after; null for one that is not on the board or not open to the user. */
+export function parseNodeQuery(query: Readonly<Record<string, unknown>>, units: readonly InboxBoardUnit[]): { stop: string | null; after: number | null } {
+  const wanted = queryText(query.node)
+  const stop = wanted !== null && units.some(unit => unit.stops.includes(wanted)) ? wanted : null
+  const after = parsePositiveId(query.after)
+  return { stop, after: stop === DRAFT && after !== null && units.some(({ id }) => id === ruleUnitId(after)) ? after : null }
+}
+
+/** The rule a link asks to draft after; undefined unless it opens a new rule. */
+export const draftAfterOf = (query: Readonly<Record<string, unknown>>) => (queryText(query.node) === DRAFT ? parsePositiveId(query.after) : undefined)

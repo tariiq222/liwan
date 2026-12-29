@@ -17,7 +17,7 @@ const manifest: AppManifest = {
     { to: '/inbox/flows', labelKey: 'inbox.flows.title', icon: 'i-lucide-clipboard-list', shortcut: '', capability: 'inbox.flows.manage', anyCapabilities: ['inbox.channels.manage'], feature: 'inbox.flows' },
     { to: '/inbox/canned-replies', labelKey: 'inbox.settings.canned.title', icon: 'i-lucide-message-square-quote', shortcut: '', capability: 'inbox.settings.manage' },
     { to: '/inbox/catalog', labelKey: 'inbox.catalog.title', icon: 'i-lucide-store', shortcut: '', capability: 'inbox.catalog.manage', feature: 'inbox.catalog' },
-    { to: '/inbox/rules', labelKey: 'inbox.automation.rules.title', icon: 'i-lucide-list-checks', shortcut: '', capability: 'inbox.automation.manage', feature: 'inbox.automation' },
+    { to: '/inbox/rules', labelKey: 'inbox.automation.rules.title', icon: 'i-lucide-list-checks', shortcut: '', capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage', 'inbox.channels.manage'] },
     { to: '/inbox/reports', labelKey: 'inbox.nav.reports', icon: 'i-lucide-chart-column', shortcut: '', capability: 'inbox.reports.read', feature: 'inbox.reports' },
     { to: '/inbox/orders', labelKey: 'inbox.nav.orders', icon: 'i-lucide-shopping-cart', shortcut: '', capability: 'inbox.conversations.read', feature: 'inbox.catalog' },
   ],
@@ -63,7 +63,7 @@ const manifest: AppManifest = {
     { id: 'inbox-flows', labelKey: 'inbox.flows.title', icon: 'i-lucide-clipboard-list', to: '/inbox/flows', capability: 'inbox.flows.manage', anyCapabilities: ['inbox.channels.manage'], feature: 'inbox.flows' },
     { id: 'inbox-canned-replies', labelKey: 'inbox.settings.canned.title', icon: 'i-lucide-message-square-quote', to: '/inbox/canned-replies', capability: 'inbox.settings.manage' },
     { id: 'inbox-catalog', labelKey: 'inbox.catalog.title', icon: 'i-lucide-store', to: '/inbox/catalog', capability: 'inbox.catalog.manage', feature: 'inbox.catalog' },
-    { id: 'inbox-rules', labelKey: 'inbox.automation.rules.title', icon: 'i-lucide-list-checks', to: '/inbox/rules', capability: 'inbox.automation.manage', feature: 'inbox.automation' },
+    { id: 'inbox-rules', labelKey: 'inbox.automation.rules.title', icon: 'i-lucide-list-checks', to: '/inbox/rules', capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage', 'inbox.channels.manage'] },
     { id: 'inbox-reports', labelKey: 'inbox.nav.reports', icon: 'i-lucide-chart-column', to: '/inbox/reports', capability: 'inbox.reports.read', feature: 'inbox.reports' },
     { id: 'inbox-orders', labelKey: 'inbox.nav.orders', icon: 'i-lucide-shopping-cart', to: '/inbox/orders', capability: 'inbox.conversations.read', feature: 'inbox.catalog' },
   ],
@@ -74,8 +74,8 @@ const manifest: AppManifest = {
     { path: '/inbox/templates', capability: 'inbox.templates.manage', anyCapabilities: ['inbox.channels.manage'] },
     { path: '/inbox/flows', capability: 'inbox.flows.manage', anyCapabilities: ['inbox.channels.manage'] },
     { path: '/inbox/catalog', capability: 'inbox.catalog.manage' },
-    { path: '/inbox/rules', capability: 'inbox.automation.manage' },
     { path: '/inbox/canned-replies', capability: 'inbox.settings.manage' },
+    { path: '/inbox/rules', capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage', 'inbox.channels.manage'] },
   ],
   // The conversations item is not lit on pages that have their own items in the Inbox sidebar.
   isNavActive: (path, target) => (target === '/inbox' && /^\/inbox\/(?:campaigns|reports|orders|templates|flows|canned-replies|catalog|rules)(?:\/|$)/.test(path) ? false : undefined),
@@ -97,7 +97,8 @@ const manifest: AppManifest = {
     { pattern: /^\/inbox\/flows\/[^/]+$/, capability: 'inbox.conversations.read', feature: 'inbox.flows' },
     { pattern: /^\/inbox\/canned-replies(?:\/|$)/, capability: 'inbox.settings.manage' },
     { pattern: /^\/inbox\/catalog(?:\/|$)/, capability: 'inbox.catalog.manage', feature: 'inbox.catalog' },
-    { pattern: /^\/inbox\/rules(?:\/|$)/, capability: 'inbox.automation.manage', feature: 'inbox.automation' },
+    // The auto-reply board holds steps of several modules, so the page needs none: each step follows its own.
+    { pattern: /^\/inbox\/rules$/, capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage', 'inbox.channels.manage'], match: 'any', capabilityFeature: 'inbox.enabled' },
     { pattern: /^\/inbox(?:\/|$)/, capability: 'inbox.conversations.read' },
     { pattern: /^\/settings\/apps\/inbox\/departments(?:\/|$)/, capability: 'inbox.settings.manage', feature: 'inbox.team' },
     // The pages of one channel kind follow its module: the TikTok ones, then the WhatsApp ones.
