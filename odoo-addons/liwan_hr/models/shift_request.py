@@ -42,6 +42,7 @@ class LiwanHrShiftRequest(models.Model):
     _dates_ordered = models.Constraint(
         'CHECK(date_end IS NULL OR date_end >= date_start)', 'a shift request cannot end before it starts',
     )
+    _note_filled = models.Constraint("CHECK(TRIM(note) != '')", 'a shift request needs a note')
     _pending_undecided = models.Constraint(
         "CHECK(state != 'pending' OR decided_at IS NULL)", 'a pending shift request has no decision time',
     )
@@ -70,14 +71,22 @@ class LiwanHrShiftRequest(models.Model):
         return request
 
     def _liwan_notify_managers(self):
-        """One bell row per shift manager of the company but the requester; the row names the employee when it is read."""
+        """One bell row per shift manager who may decide: never the requester nor the employee the request is for.
+
+        Each manager reads the request in their own environment: the requester may read no employee.
+        """
         self.ensure_one()
         managers = self.env['liwan.access.service']._liwan_users_with_capability(self.company_id, SHIFTS_MANAGE)
-        for partner in (managers - self.requested_by_id).partner_id:
+        for user in managers - self.requested_by_id:
+            request = self.with_user(user).with_context(
+                allowed_company_ids=self.company_id.ids, liwan_capability_scope=None,
+            )
+            if request.employee_id.user_id == user:
+                continue
             self.env['liwan.notify.service']._liwan_deliver(
-                self._name, self.id, SHIFT_REQUEST_KIND, partner,
+                self._name, self.id, SHIFT_REQUEST_KIND, user.partner_id,
                 self.env._('A shift change was requested'),
-                key=f'{SHIFT_REQUEST_KIND}:{self.id}:{partner.id}',
+                key=f'{SHIFT_REQUEST_KIND}:{self.id}:{user.partner_id.id}',
             )
 
     def _liwan_apply(self, schedule):
@@ -85,10 +94,8 @@ class LiwanHrShiftRequest(models.Model):
         self.env['liwan.access.service']._liwan_require_decider()
         self._liwan_lock_pending()
         employee = self.employee_id
-        if not employee.active or employee.company_id != self.company_id:
-            raise LiwanHrRule(
-                INVALID_CODE, 'the employee of the request is no longer active in this company', field='employee_id',
-            )
+        if not employee.active:
+            raise LiwanHrRule(INVALID_CODE, 'the employee of the request is archived', field='employee_id')
         assignment = self.env['hr.employee.calendar']._liwan_plan(employee, schedule, self.date_start, self.date_end)
         self._liwan_close({'state': 'applied', 'assignment_id': assignment.id})
 

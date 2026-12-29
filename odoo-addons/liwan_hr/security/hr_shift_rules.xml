@@ -5,8 +5,9 @@
         <field name="model_id" ref="model_liwan_hr_shift_settings"/>
         <field name="domain_force">[('company_id', '=', company_id)]</field>
     </record>
-    <!-- Shift requests are company-scoped for everyone; on top of that the shifts read and manage groups see every
-         request of their companies, whatever narrower rule another group adds for the people who raise them. -->
+    <!-- Shift requests are company-scoped for everyone, and only the shifts read and manage groups hold an ACL row.
+         Their own rules keep a narrower rule of another group from narrowing them. A group is held in every company at
+         once, so an ACL row for another group needs a read fence per company in models/ir_rule.py. -->
     <record id="rule_liwan_hr_shift_request_company" model="ir.rule">
         <field name="name">liwan shift request: multi company</field>
         <field name="model_id" ref="model_liwan_hr_shift_request"/>

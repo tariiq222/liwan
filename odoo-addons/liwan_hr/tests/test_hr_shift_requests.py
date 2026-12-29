@@ -245,27 +245,51 @@ class TestHrShiftRequests(LiwanHrCase):
     def test_submit_rings_the_shift_managers_only(self):
         asker = self._manager('hr_request_asking_mgr', 'Asking Manager')
         support = live_support_user(self.env, 'hr_request_bell_support')
-        request = self._submit(user=asker)
+        concerned = self._manager('hr_request_concerned', 'Concerned Manager')
+        concerned_record = self.env['hr.employee'].create({
+            'name': 'Concerned Manager', 'user_id': concerned.id, 'company_id': self.company.id,
+        })
+        request = self._submit(concerned_record, user=asker)
         rows = self.env['mail.message'].search([
             ('liwan_notification_kind', '=', KIND), ('model', '=', REQUEST), ('res_id', '=', request.id),
         ])
         partners = rows.notified_partner_ids
         holders = self.env['liwan.access.service']._liwan_users_with_capability(self.company, 'hr.shifts.manage')
-        self.assertEqual(partners, (holders - asker).partner_id)
+        self.assertEqual(partners, (holders - asker - concerned).partner_id)
         self.assertEqual(len(rows), len(partners))
         for manager in (self.manager, self.second_manager):
             self.assertIn(manager.partner_id, partners)
-        for user in (asker, self.requester, support):
+        for user in (asker, concerned, self.requester, support):
             self.assertNotIn(user.partner_id, partners)
         self.assertEqual(
             set(rows.mapped('liwan_notification_key')), {f'{KIND}:{request.id}:{partner.id}' for partner in partners},
         )
         self._login(self.manager)
         bell = [row for row in self.api('GET', '/api/v1/notifications').json()['items'] if row['kind'] == KIND]
-        self.assertEqual([(row['request_id'], row['title']) for row in bell], [(request.id, 'Request Worker')])
+        self.assertEqual([(row['request_id'], row['title']) for row in bell], [(request.id, 'Concerned Manager')])
         set_hr_feature(self, 'hr.shifts', False)
         hidden = self.api('GET', '/api/v1/notifications').json()['items']
         self.assertNotIn(KIND, {row['kind'] for row in hidden})
+
+    def test_a_requester_who_reads_no_employee_still_rings_the_managers(self):
+        # The row a bridge brings for the people who may ask: no HR right comes with it.
+        self.env['ir.model.access'].create({
+            'name': 'shift request requester', 'model_id': self.env['ir.model']._get_id(REQUEST),
+            'group_id': self.env.ref('liwan_core.group_employee').id, 'perm_read': True, 'perm_create': True,
+        })
+        requests = self.env[REQUEST].with_user(self.requester)
+        request = requests._liwan_submit(self.worker.id, START, END, 'Mornings only, please')
+        rows = self.env['mail.message'].search([('liwan_notification_kind', '=', KIND), ('res_id', '=', request.id)])
+        self.assertLessEqual((self.manager | self.second_manager).partner_id, rows.notified_partner_ids)
+
+    def test_an_employee_with_a_shift_request_cannot_move_company(self):
+        request = self._submit()
+        with self.assertRaises(ValidationError):
+            self.worker.write({'company_id': self.other_company.id})
+        self.assertEqual(self.worker.company_id, self.company)
+        self._login(self.manager)
+        for path in (ROUTE, f'{ROUTE}/{request.id}', '/api/v1/notifications'):
+            self.assertEqual(self.api('GET', path).status_code, 200, path)
 
     def test_the_record_refuses_what_a_request_cannot_be(self):
         values = {
@@ -275,6 +299,8 @@ class TestHrShiftRequests(LiwanHrCase):
             self.env[REQUEST].create({**values, 'employee_id': self.other_employee.id})
         for refused in (
             {'date_end': date(2026, 11, 1)},
+            {'note': ''},
+            {'note': '  '},
             {'decided_at': '2026-11-01 08:00:00'},
             {'state': 'rejected', 'decided_at': '2026-11-01 08:00:00', 'rejection_reason': ' '},
             {'state': 'rejected', 'decided_at': '2026-11-01 08:00:00'},

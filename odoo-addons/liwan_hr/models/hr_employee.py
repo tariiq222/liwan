@@ -52,6 +52,7 @@ EMPLOYEE_HISTORY_MODELS = (
     ('liwan.hr.payroll.eos.settlement', []),
     ('liwan.hr.compensation', []),
     ('liwan.hr.plan.run', []),
+    ('liwan.hr.shift.request', []),
     ('hr.employee.calendar', ['|', ('date_start', '!=', False), ('date_end', '!=', False)]),
 )
 
@@ -362,15 +363,15 @@ class LiwanHrEmployee(models.Model):
             return super().write(vals)
 
     def _liwan_refuse_company_move_with_records(self, company_id):
-        """A warning or an insurance enrollment belongs to the employee's company: moving the employee would orphan it."""
+        """A warning, an insurance enrollment or a shift request belongs to the employee's company: moving the employee would orphan it."""
         moving = self.filtered(lambda employee: employee.company_id.id != company_id)
         if not moving:
             return
-        for table in ('liwan_hr_warning', 'liwan_hr_insurance_enrollment'):
+        for table in ('liwan_hr_warning', 'liwan_hr_insurance_enrollment', 'liwan_hr_shift_request'):
             self.env.cr.execute(SQL('SELECT 1 FROM %s WHERE employee_id IN %s LIMIT 1', SQL.identifier(table), tuple(moving.ids)))
             if self.env.cr.fetchone():
                 raise ValidationError(self.env._(
-                    'An employee with administrative warning or insurance records cannot move to another company.',
+                    'An employee with administrative warnings, insurance records or shift change requests cannot move to another company.',
                 ))
 
     @api.model_create_multi

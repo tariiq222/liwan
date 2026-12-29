@@ -257,7 +257,7 @@ Existing suites are edited by the mapping only; `test_team_module.py` keeps its 
 **Layer:** seam in `liwan_inbox`; bridge addon (rank 5); contracts namespace `inbox`. **Gates:** `inbox.enabled`, `inbox.team`, `hr.enabled`, `hr.shifts` on every bridge route; capability `inbox.settings.manage`. **Settings:** none new (`agent_shifts_enabled` still decides whether shifts count). **Schema:** new addon `19.0.1.0.0`; no column. **Sensitive:** yes. **Difficulty:** hard. **Group:** 3A.
 
 **Files:**
-- Modify: `INBOX/models/agent.py` (seam only), `CONTRACTS/inbox/index.ts` (one export line), `tools/arch_layers.json` (`"liwan_hr_inbox": 5`), `tools/arch_documented_sudo.json`, the seven files of `RELEASE_COPIES` (through `python3 -B tools/catalog_check.py --sync-release-copies`), `docs/agents/repository-layout.md`, `docs/api/*.json` (regenerated), `e2e/scenarios/inbox.md`
+- Modify: `INBOX/models/agent.py` (seam only), `HR/models/ir_rule.py` (the read fence of the shift request), `CONTRACTS/inbox/index.ts` (one export line), `tools/arch_layers.json` (`"liwan_hr_inbox": 5`), `tools/arch_documented_sudo.json`, the seven files of `RELEASE_COPIES` (through `python3 -B tools/catalog_check.py --sync-release-copies`), `docs/agents/repository-layout.md`, `docs/api/*.json` (regenerated), `e2e/scenarios/inbox.md`
 - Create: `BRIDGE/__manifest__.py` (`19.0.1.0.0`, `depends: ['liwan_hr', 'liwan_inbox']`, `auto_install: True`, `post_init_hook`), `BRIDGE/__init__.py`, `hooks.py`, `models/__init__.py`, `models/agent.py`, `models/conversation.py`, `controllers/__init__.py`, `controllers/agent_shifts.py`, `security/ir.model.access.csv`, `security/shift_request_rules.xml`, `CONTRACTS/inbox/bridges.ts`
 - Test: create `BRIDGE/tests/__init__.py`, `common.py`, `test_agent_shifts.py`, `test_shift_requests.py`, `test_company_isolation.py`, `CONTRACTS/inbox/__tests__/bridges.test.ts`
 
@@ -272,6 +272,8 @@ Existing suites are edited by the mapping only; `test_team_module.py` keeps its 
   - `GET /api/v1/inbox/hr/shift-ownership` returns `{agents, managed_by_hr}`: the company's reply agents and how many of them HR owns.
 - Contracts in `bridges.ts`: `InboxShiftRequestSchema` strict `{id, date_start, date_end: string | null, note, state: 'pending' | 'applied' | 'rejected', rejection_reason: string | null, created_at}`; `InboxAgentShiftSourceSchema`; `InboxShiftRequestCreateSchema`; `InboxShiftOwnershipSchema`.
 - Security: ACL on `liwan_hr.model_liwan_hr_shift_request` for `liwan_inbox.group_cap_inbox_settings_manage` `1,0,1,0`; rule for that group `[('requested_by_id', '=', user.id)]`.
+- Security, per-company read fence: groups are held in every company at once, so the `(1, '=', 1)` rule of the shifts groups would let someone with `hr.shifts.read` in company A and only `inbox.settings.manage` in company B read every request of B. `HR/models/ir_rule.py` fences reads of `liwan.hr.shift.request` in `_liwan_fresh_company_domain`, as it does for insurance: the company is in `_liwan_operation_capability_company_ids('hr.shifts.read')`, or `requested_by_id` is the caller.
+- `_liwan_submit` checks no capability and no feature; the `POST` route must check both before it calls it.
 
 - [ ] **Step 1: Write the failing tests** on `HrInboxCase(LiwanInboxCase)` in `tests/common.py`: `self.agent` gets an employee and a schedule Sunday 09:00 to 17:00 `Asia/Riyadh` planned open-ended; `agent_shifts_enabled` on; the three features on.
 
@@ -287,6 +289,7 @@ Existing suites are edited by the mapping only; `test_team_module.py` keeps its 
 | `test_the_week_has_days_and_times_only` | seven days; Sunday has `[{'from': '09:00', 'to': '17:00'}]`; keys of a day are exactly `date` and `shifts` |
 | `test_a_request_reaches_hr_as_pending` | 201; `liwan.hr.shift.request` pending with that employee, the caller and the dates; `shift-source` returns it; the HR managers got the bell |
 | `test_only_a_settings_manager_raises_and_reads_their_own` | an agent role: 403; a second settings manager's `shift-source` has `request: null`; an ORM read of another's request raises `AccessError` |
+| `test_shift_requests_are_read_per_company` | a user with `hr.shifts.read` in company A and only `inbox.settings.manage` in company B, both companies allowed: an ORM search finds A's requests and, in B, only the ones they raised; another person's request in B is not readable, and a bell row pointing at it is not in `GET /api/v1/notifications` while working in B |
 | `test_each_of_the_four_features_closes_the_routes` (subTest per key) | the three routes answer 403 `feature_not_included` |
 | `test_an_agent_without_an_employee_cannot_be_requested` | 422 `agent_not_employee`; `shift-source` answers `managed_by: 'inbox'`, `week: []` |
 | `test_ownership_counts_the_agents_hr_owns` | `{'agents': 2, 'managed_by_hr': 1}` |
