@@ -93,7 +93,7 @@ export async function requestFoundingRetry(pool: Pool, config: Config, input: Re
   z.string().regex(/^[1-9][0-9]{0,17}$/).parse(input.subscriptionId)
   z.string().trim().min(3).max(1000).parse(input.reason)
   z.string().regex(/^cli:[A-Za-z0-9._@-]{1,64}$/).parse(input.operator)
-  return transaction(pool, async client => {
+  const result = transaction(pool, async client => {
     const current = await inspect(client, input.subscriptionId, input.actor, config)
     await assertFoundingExecutionRetryAllowed(client,current.row.id)
     const old = (await client.query('SELECT * FROM billing_source_founding_retries WHERE job_id=$1 FOR UPDATE', [current.row.id])).rows[0]
@@ -113,12 +113,14 @@ export async function requestFoundingRetry(pool: Pool, config: Config, input: Re
         [randomUUID(), input.operator, 'subscription.billing_source_founding_retry_requested', current.row.id, input.reason.trim(), { subscription_id: input.subscriptionId, source_revision: current.subscription.revision, original_fence: fence }])
     }
     return { state: 'pending' as const, job_id: current.row.id as string, request_id: requestId, replay: false }
-  }).catch(async error=>{
+  })
+  if (input.dryRun) return result
+  return result.catch(async error=>{
     if(error instanceof Error && error.message.startsWith('founding_execution_')){
       const subscription=(await pool.query('SELECT control_tenant_id FROM billing_source_subscriptions WHERE subscription_id=$1',[input.subscriptionId])).rows[0]
       const onboarding=subscription?(await pool.query('SELECT job_id FROM shared_onboardings WHERE control_tenant_id=$1',[subscription.control_tenant_id])).rows[0]:undefined
       const attempt=onboarding?.job_id?await readFoundingExecution(pool,onboarding.job_id):undefined
-      if(attempt)await markFoundingExecutionClosing(pool,{binding:attempt.binding})
+      if(attempt)await markFoundingExecutionClosing(pool,{binding:attempt.binding},{onlyIfUnhealthy:true})
     }
     throw error
   })
@@ -233,7 +235,7 @@ export async function processFoundingRetryRequests(pool: Pool, config: Config, a
       const executionRefused=error instanceof Error && error.message.startsWith('founding_execution_')
       if(executionRefused){
         const attempt=await readFoundingExecution(pool,marker.job_id)
-        if(attempt)await markFoundingExecutionClosing(pool,{binding:attempt.binding})
+        if(attempt)await markFoundingExecutionClosing(pool,{binding:attempt.binding},{onlyIfUnhealthy:true})
       }
       const known = error instanceof Error && ['shared_job_identity_corrupt', 'tenant_binding_mismatch', 'commercial_enrollment_forbidden', 'shared_job_forbidden', 'tenant_operations_unavailable', 'tenant_unavailable', 'idempotency_conflict', 'effect_identity_mismatch'].includes(error.message)
       if (!(error instanceof FoundingRetryRefused) && !(error instanceof SourceError) && !known && !executionRefused) throw error

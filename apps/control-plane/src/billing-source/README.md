@@ -889,6 +889,12 @@ when new founding is switched off. A missing scope, a stale identity or loss of 
 The [subscription authority](../../../../odoo-addons/liwan_subscriptions/README.md#durable-founding-execution-authority-local-190170)
 owns the decision. Treat its deadline as exclusive. A retry cannot reset the continuous failure clock.
 
+Operator retry and stop previews (`--dry-run`) perform the same identity and authority checks as real requests, but change no
+job, execution, onboarding, retry marker, audit entry, deadline or workspace state, including when the preview is refused.
+A refused ordinary retry does not stop healthy work. A real request can retain the existing closure behavior only when the
+locked original execution independently shows quarantine, an expired worker lease or its original deadline has elapsed.
+Stopping a pending operator retry request changes that request alone; it does not stop an approved attempt or a live effect.
+
 1. Bind the original job, subscription revision, attempt, fence, immutable payload and physical destination before requesting
    authority. A second worker cannot consume a different generation. An interrupted response never authorizes a new effect.
 2. Verify the physical result and proposed route. A provisional delivery permits this publication only. Read back the

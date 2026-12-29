@@ -106,7 +106,7 @@ export async function assertFoundingExecutionRetryAllowed(client: PoolClient, jo
 }
 
 /** Durable closure intent denies admission without a deadline gate. Publication cleanup may preserve terminal source-success knowledge; it still validates and republishes the registry. */
-export async function markFoundingExecutionClosing(pool: Pool, identity: FoundingExecutionProof | { binding: FoundingExecutionBinding }, options: { preserveConfirmed?: boolean } = {}): Promise<void> {
+export async function markFoundingExecutionClosing(pool: Pool, identity: FoundingExecutionProof | { binding: FoundingExecutionBinding }, options: { preserveConfirmed?: boolean; onlyIfUnhealthy?: boolean } = {}): Promise<void> {
   await transaction(pool, async client => {
     // Same lock order as context and source writers; no remote action is performed in this transaction.
     await client.query('SELECT subscription_id FROM billing_source_subscriptions WHERE subscription_id=$1 FOR SHARE', [identity.binding.subscription_id])
@@ -118,6 +118,14 @@ export async function markFoundingExecutionClosing(pool: Pool, identity: Foundin
       return refuse('confirmed')
     }
     if (current.state === 'closed') return
+    if (options.onlyIfUnhealthy) {
+      const hazard = await client.query(`SELECT 1 FROM shared_jobs j JOIN shared_onboardings o ON o.job_id=j.id
+        JOIN billing_source_founding_executions e ON e.job_id=j.id WHERE j.id=$1 AND
+        (j.state IN ('needs_intervention','failed') OR o.stage='needs_intervention'
+          OR (j.state='running' AND (j.lease_until IS NULL OR j.lease_until<=clock_timestamp()))
+          OR e.deadline_at<=clock_timestamp())`, [identity.binding.job_id])
+      if (!hazard.rowCount) return
+    }
     await client.query("UPDATE billing_source_founding_executions SET state='closing',updated_at=clock_timestamp() WHERE job_id=$1 AND state<>'closed'", [identity.binding.job_id])
     await client.query("UPDATE shared_onboardings SET stage='needs_intervention',error_code='founding_execution_closing' WHERE job_id=$1 AND stage<>'active'", [identity.binding.job_id])
     await client.query("UPDATE tenants SET status='needs_intervention' WHERE id=$1 AND status<>'deleted'", [identity.binding.control_tenant_id])

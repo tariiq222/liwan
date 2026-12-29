@@ -32,6 +32,99 @@ suite('the operator retries the same interrupted founding before any effect star
   }
   const row = async (id: string) => (await pool.query('SELECT * FROM shared_jobs WHERE id=$1', [id])).rows[0]
 
+  const retryState = async (f: Awaited<ReturnType<typeof fixture.create>>) => (await pool.query(`SELECT
+    (SELECT to_jsonb(j) FROM shared_jobs j WHERE id=$1) AS job,
+    (SELECT to_jsonb(o) FROM shared_onboardings o WHERE job_id=$1) AS onboarding,
+    (SELECT to_jsonb(e) FROM billing_source_founding_executions e WHERE job_id=$1) AS execution,
+    (SELECT to_jsonb(t) FROM tenants t WHERE id=$2) AS tenant,
+    (SELECT to_jsonb(r) FROM billing_source_founding_retries r WHERE job_id=$1) AS retry,
+    (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM audit_events a WHERE subject IN ($1::text,$2::text,$3::text)) AS audits`, [f.jobId, f.tenantId, f.id])).rows[0]
+
+  it.each([true, false])('refuses retry without interrupting a healthy verifying execution (dryRun=%s)', async dryRun => {
+    const f = await fixture.create(null, { original: true })
+    let reached!: () => void, release!: () => void
+    const waiting = new Promise<void>(resolve => { reached = resolve }), held = new Promise<void>(resolve => { release = resolve })
+    const apply = f.adapter.applyFenced
+    f.adapter.applyFenced = async input => {
+      await pool.query("UPDATE shared_onboardings SET stage='verifying' WHERE job_id=$1", [f.jobId])
+      reached(); await held; return apply(input)
+    }
+    const running = runSharedJob(pool, f.jobId, f.adapter)
+    await waiting
+    try {
+      const before = await retryState(f)
+      expect(before.execution.state).toBe('consumed')
+      await expect(requestFoundingRetry(pool, f.config, { subscriptionId: f.id, actor: f.actor, operator: 'cli:alice', reason, dryRun })).rejects.toThrow('founding_execution_attempt_exists')
+      expect(await retryState(f)).toEqual(before)
+    } finally { release(); await running.catch(() => {}) }
+    expect(await running).toMatchObject({ state: 'verified' })
+  })
+
+  it('refuses a stale pending retry marker without closing its healthy original execution', async () => {
+    const f = await fixture.create(null, { original: true })
+    let reached!: () => void, release!: () => void
+    const waiting = new Promise<void>(resolve => { reached = resolve }), held = new Promise<void>(resolve => { release = resolve })
+    const apply = f.adapter.applyFenced
+    f.adapter.applyFenced = async input => { reached(); await held; return apply(input) }
+    const running = runSharedJob(pool, f.jobId, f.adapter)
+    await waiting
+    try {
+      await pool.query(`INSERT INTO billing_source_founding_retries(job_id,request_id,subscription_id,source_revision,queued_fence,issuer,actor_uid,operator,reason)
+        VALUES($1,$2,$3,3,0,$4,$5,'cli:alice',$6)`, [f.jobId, randomUUID(), f.id, f.actor.issuer, f.actor.actorUid, reason])
+      const before = await retryState(f)
+      await processFoundingRetryRequests(pool, f.config, f.adapter)
+      const after = await retryState(f)
+      expect([after.job, after.onboarding, after.execution, after.tenant]).toEqual([before.job, before.onboarding, before.execution, before.tenant])
+      expect(after.retry).toMatchObject({ state: 'refused', error: 'founding_execution_attempt_exists' })
+    } finally { release(); await running.catch(() => {}) }
+  })
+
+  it.each(['pending', 'approved'] as const)('stop dry-run preserves a %s retry and all execution state, including refusals', async state => {
+    const f = await fixture.create()
+    await requestFoundingRetry(pool, f.config, { subscriptionId: f.id, actor: f.actor, operator: 'cli:alice', reason, dryRun: false })
+    if (state === 'approved') await processFoundingRetryRequests(pool, f.config, f.adapter)
+    const before = await retryState(f)
+    const stopping = stopFoundingRetry(pool, { subscriptionId: f.id, actor: f.actor, operator: 'cli:alice', reason, dryRun: true })
+    if (state === 'approved') await expect(stopping).rejects.toThrow('founding_retry_stop_unavailable')
+    else await expect(stopping).resolves.toMatchObject({ job_id: f.jobId, replay: false })
+    expect(await retryState(f)).toEqual(before)
+  })
+
+  it.each([true, false])('requires operator authority for retry and stop without mutation (dryRun=%s)', async dryRun => {
+    const f = await fixture.create()
+    await requestFoundingRetry(pool, f.config, { subscriptionId: f.id, actor: f.actor, operator: 'cli:alice', reason, dryRun: false })
+    const input = { subscriptionId: f.id, actor: { issuer: 'vendor:vendor-account', actorUid: 987654321 }, operator: 'cli:ungranted', reason, dryRun }
+    const before = await retryState(f)
+    await expect(requestFoundingRetry(pool, f.config, input)).rejects.toThrow('shared_job_forbidden')
+    await expect(stopFoundingRetry(pool, input)).rejects.toThrow('shared_job_forbidden')
+    expect(await retryState(f)).toEqual(before)
+  })
+
+  it.each(['quarantined', 'deadline', 'lease'] as const)('retry preview refuses an existing %s execution without changing any durable state', async hazard => {
+    const f = await fixture.create(null, { original: true })
+    if (hazard === 'deadline') f.sourceState.deadline = new Date(Date.now() + 3000)
+    let reached!: () => void, release!: () => void
+    const waiting = new Promise<void>(resolve => { reached = resolve }), held = new Promise<void>(resolve => { release = resolve })
+    const apply = f.adapter.applyFenced
+    f.adapter.applyFenced = async input => { reached(); await held; return apply(input) }
+    const running = runSharedJob(pool, f.jobId, f.adapter)
+    await waiting
+    try {
+      if (hazard === 'quarantined') await pool.query("UPDATE shared_jobs SET state='needs_intervention',lease_until=NULL WHERE id=$1", [f.jobId])
+      if (hazard === 'deadline') {
+        const deadline = (await pool.query('SELECT deadline_at FROM billing_source_founding_executions WHERE job_id=$1', [f.jobId])).rows[0].deadline_at as Date
+        expect(deadline.getTime()).toBe(Math.floor(f.sourceState.deadline.getTime() / 1000) * 1000)
+        await new Promise(resolve => setTimeout(resolve, Math.max(0, deadline.getTime() - Date.now()) + 20))
+      }
+      if (hazard === 'lease') await pool.query("UPDATE shared_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", [f.jobId])
+      const before = await retryState(f)
+      await expect(requestFoundingRetry(pool, f.config, { subscriptionId: f.id, actor: f.actor, operator: 'cli:alice', reason, dryRun: true })).rejects.toThrow('founding_execution_attempt_exists')
+      expect(await retryState(f)).toEqual(before)
+      await expect(requestFoundingRetry(pool, f.config, { subscriptionId: f.id, actor: f.actor, operator: 'cli:alice', reason, dryRun: false })).rejects.toThrow('founding_execution_attempt_exists')
+      expect((await retryState(f)).execution.state).toBe('closing')
+    } finally { release(); await running.catch(() => {}) }
+  })
+
   it.each(['failed', 'pending', 'missing'])('holds intermediate feedback with a %s local outbox until a true outcome', async initial => {
     const f = await fixture.create()
     if (initial === 'failed') await reportDelivery(pool, { subscriptionId: f.id, state: 'failed', reason: 'founding_failed' })
