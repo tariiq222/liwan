@@ -86,6 +86,45 @@ class ResCompany(models.Model):
 class AccountMove(models.Model):
     _inherit = 'account.move'
 
+    def _liwan_sa_invoice_print_values(self):
+        """Read-only, report-local prices before VAT and configured zero-rate reasons.
+
+        The native base-line engine also supplies UBL. Recompute undiscounted projections instead of dividing by the
+        discount factor: an inclusive price still needs its VAT removed when the discount is 100%. A separate unit
+        projection keeps the unit price meaningful on a zero-quantity line. None of these dictionaries updates the move.
+        """
+        self.ensure_one()
+        account_tax = self.env['account.tax']
+        projections = []
+        by_line = {}
+        for line in self.invoice_line_ids.filtered(lambda item: item.display_type == 'product'):
+            discounted = self._prepare_product_base_line_for_taxes_computation(line)
+            gross = {**discounted, 'discount': 0.0}
+            unit = {**gross, 'quantity': 1.0}
+            projections.extend((discounted, gross, unit))
+            by_line[line] = discounted, gross, unit
+        account_tax._add_tax_details_in_base_lines(projections, self.company_id)
+
+        reason_field = account_tax._fields['l10n_sa_exemption_reason_code']
+        reasons_ar = dict(reason_field._description_selection(self.with_context(lang='ar_001').env))
+        reasons_en = dict(reason_field._description_selection(self.with_context(lang='en_US').env))
+        values = {}
+        for line, (discounted, gross, unit) in by_line.items():
+            reasons = []
+            for tax in line.tax_ids.flatten_taxes_hierarchy():
+                code = tax.l10n_sa_exemption_reason_code
+                if tax.amount == 0 and code and code not in {reason[0] for reason in reasons}:
+                    reasons.append((code, reasons_ar[code], reasons_en[code]))
+            values[line.id] = {
+                'price_unit_excluded': unit['tax_details']['raw_total_excluded_currency'],
+                'discount_amount_excluded': account_tax._get_discount_amount_without_tax(
+                    discounted, self.company_id, gross['tax_details']['raw_total_excluded_currency'],
+                    precision_digits=self.currency_id.decimal_places,
+                ),
+                'tax_reasons': reasons,
+            }
+        return values
+
     @api.depends('edi_document_ids.state', 'edi_document_ids.attachment_id')
     def _compute_qr_code_str(self):
         """A document ZATCA accepted keeps the QR code it was accepted with. Stock does so for a standard invoice only and

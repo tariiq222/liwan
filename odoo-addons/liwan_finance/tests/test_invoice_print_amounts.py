@@ -1,0 +1,87 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+"""Saudi report projections use native tax treatment without changing accounting values."""
+from odoo import Command
+from odoo.exceptions import AccessError
+from odoo.tests import tagged
+
+from .common import LiwanFinanceCase
+
+
+@tagged('liwan', 'post_install', '-at_install')
+class InvoicePrintAmountsCase(LiwanFinanceCase):
+
+    def invoice_with_tax(self, *, included=False, discount=0, quantity=3, rate=15, reason=False):
+        tax = self.env['account.tax'].search([
+            ('company_id', '=', self.company.id), ('type_tax_use', '=', 'sale'),
+            ('amount_type', '=', 'percent'), ('amount', '=', 15),
+        ], limit=1).copy({
+            'name': f'Print VAT {included}/{discount}/{quantity}/{rate}/{reason}', 'amount': rate,
+            'price_include_override': 'tax_included' if included else 'tax_excluded',
+            'l10n_sa_exemption_reason_code': reason,
+        })
+        invoice = self._draft_sale_invoice(self.company, self.partner)
+        invoice.invoice_line_ids.write({
+            'quantity': quantity, 'price_unit': 115 if included else 100,
+            'discount': discount, 'tax_ids': [Command.set(tax.ids)],
+        })
+        return invoice
+
+    def test_vat_excluded_unit_and_discount_for_both_price_modes(self):
+        for included in (False, True):
+            for discount in (0, 10, 100):
+                with self.subTest(included=included, discount=discount):
+                    invoice = self.invoice_with_tax(included=included, discount=discount)
+                    line = invoice.invoice_line_ids
+                    projection = invoice._liwan_sa_invoice_print_values()[line.id]
+                    self.assertAlmostEqual(projection['price_unit_excluded'], 100, places=6)
+                    self.assertAlmostEqual(projection['discount_amount_excluded'], 3 * discount, places=2)
+                    self.assertAlmostEqual(line.price_subtotal, 300 - 3 * discount, places=2)
+                    self.assertEqual(projection['tax_reasons'], [])
+
+    def test_zero_quantity_keeps_tax_excluded_unit_price(self):
+        invoice = self.invoice_with_tax(included=True, discount=100, quantity=0)
+        values = invoice._liwan_sa_invoice_print_values()[invoice.invoice_line_ids.id]
+        self.assertAlmostEqual(values['price_unit_excluded'], 100, places=6)
+        self.assertEqual(values['discount_amount_excluded'], 0)
+
+    def test_configured_export_reason_uses_stock_localized_narration(self):
+        field = self.env['account.tax']._fields['l10n_sa_exemption_reason_code']
+        arabic = dict(field._description_selection(self.env(context={**self.env.context, 'lang': 'ar_001'})))
+        english = dict(field._description_selection(self.env(context={**self.env.context, 'lang': 'en_US'})))
+        for code in ('VATEX-SA-32', 'VATEX-SA-33', 'VATEX-SA-29'):
+            with self.subTest(code=code):
+                invoice = self.invoice_with_tax(rate=0, reason=code)
+                values = invoice._liwan_sa_invoice_print_values()[invoice.invoice_line_ids.id]
+                self.assertEqual(values['tax_reasons'], [(code, arabic[code], english[code])])
+                self.assertGreater(len(values['tax_reasons'][0][1]), len(code))
+
+    def test_missing_zero_rate_reason_is_not_invented(self):
+        invoice = self.invoice_with_tax(rate=0)
+        self.assertEqual(invoice._liwan_sa_invoice_print_values()[invoice.invoice_line_ids.id]['tax_reasons'], [])
+
+    def test_posted_invoice_values_and_lines_are_unchanged(self):
+        invoice = self.invoice_with_tax(included=True, discount=10)
+        invoice.action_post()
+        move_fields = ['state', 'amount_untaxed', 'amount_tax', 'amount_total', 'write_date']
+        line_fields = ['price_unit', 'quantity', 'discount', 'price_subtotal', 'price_total', 'balance', 'write_date']
+        before = invoice.read(move_fields), invoice.line_ids.read(line_fields)
+        invoice.with_user(self.manager)._liwan_sa_invoice_print_values()
+        invoice.invalidate_recordset()
+        invoice.line_ids.invalidate_recordset()
+        self.assertEqual((invoice.read(move_fields), invoice.line_ids.read(line_fields)), before)
+
+    def test_projection_preserves_foreign_company_access_denial(self):
+        foreign = self.other_invoice.with_user(self.manager).with_context(allowed_company_ids=self.company.ids)
+        with self.assertRaises(AccessError):
+            foreign._liwan_sa_invoice_print_values()
+
+    def test_sections_and_notes_have_no_amount_projection(self):
+        invoice = self.invoice_with_tax()
+        invoice.write({'invoice_line_ids': [
+            Command.create({'display_type': 'line_section', 'name': 'Services'}),
+            Command.create({'display_type': 'line_note', 'name': 'Additional details'}),
+        ]})
+        self.assertEqual(
+            set(invoice._liwan_sa_invoice_print_values()),
+            set(invoice.invoice_line_ids.filtered(lambda line: line.display_type == 'product').ids),
+        )

@@ -19,8 +19,14 @@
                 <t t-set="zatca_seller_schemes" t-value="dict(o.partner_id._fields['l10n_sa_edi_additional_identification_scheme']._description_selection(o.with_context(lang=lang).env))"/>
                 <t t-set="additional_address_sa">
                     <li t-if="all(zatca_seller_identifier)">
-                        <span t-out="zatca_seller_schemes[zatca_seller_identifier[0]]"/>:
-                        <span t-out="zatca_seller_identifier[1]"/>
+                        <t t-if="o.move_type == 'out_invoice' and not o.debit_origin_id">
+                            <t t-set="seller_scheme_ar" t-value="dict(o.partner_id._fields['l10n_sa_edi_additional_identification_scheme']._description_selection(o.with_context(lang='ar_001').env))[zatca_seller_identifier[0]]"/>
+                            <t t-set="seller_scheme_en" t-value="dict(o.partner_id._fields['l10n_sa_edi_additional_identification_scheme']._description_selection(o.with_context(lang='en_US').env))[zatca_seller_identifier[0]]"/>
+                            <span t-out="seller_scheme_ar if seller_scheme_ar != seller_scheme_en else ('السجل التجاري' if zatca_seller_identifier[0] == 'CRN' else 'معرّف البائع')"/>
+                            <t t-if="lang != 'ar_001'"> / <span t-out="zatca_seller_schemes[zatca_seller_identifier[0]]"/></t>
+                        </t>
+                        <span t-else="" t-out="zatca_seller_schemes[zatca_seller_identifier[0]]"/>:
+                        <span dir="ltr" style="display: inline-block;" t-out="zatca_seller_identifier[1]"/>
                     </li>
                 </t>
             </t>
@@ -33,6 +39,292 @@
         </xpath>
         <xpath expr="//ul[@name='company_address_list']//span[@t-field='company.partner_id']" position="attributes">
             <attribute name="t-options">{"widget": "contact", "fields": ["address"] if zatca_seller_name else ["address", "name"], "no_marker": True}</attribute>
+        </xpath>
+    </template>
+
+    <!-- Saudi invoice presentation only: the localization still owns amounts, legal
+         document checks, payment conditions and the ZATCA type and QR decisions. -->
+    <template id="report_invoice_document_sa_presentation" inherit_id="l10n_sa.l10n_sa_report_invoice_document" priority="60">
+        <xpath expr="//t[@t-call='web.external_layout']" position="before">
+            <t t-set="liwan_sa_invoice" t-value="o.company_id.country_id.code == 'SA' and o.move_type == 'out_invoice' and not o.debit_origin_id"/>
+            <t t-set="liwan_document_lang" t-value="lang"/>
+        </xpath>
+        <xpath expr="//t[@t-set='o']" position="before">
+            <t t-if="liwan_sa_invoice" t-set="lang" t-value="'ar_001'"/>
+        </xpath>
+        <xpath expr="//t[@name='l10n_gcc_settings']" position="inside">
+            <t t-if="liwan_sa_invoice">
+                <t t-set="display_in_lang_sec" t-value="liwan_document_lang != 'ar_001' or o.company_id.l10n_gcc_dual_language_invoice"/>
+                <t t-set="display_in_ar" t-value="False"/>
+                <t t-set="display_in_en" t-value="display_in_lang_sec"/>
+            </t>
+        </xpath>
+        <xpath expr="//t[@t-set='layout_document_title']" position="after">
+            <t t-if="liwan_sa_invoice and o.state == 'posted' and not proforma" t-set="layout_document_title">
+                <div class="liwan-invoice-title">
+                    <div class="liwan-invoice-type" t-translation="off">
+                        <span t-if="o._l10n_sa_is_simplified()">فاتورة ضريبية مبسطة</span><span t-else="">فاتورة ضريبية</span>
+                    </div>
+                    <div t-if="display_in_lang_sec" class="liwan-invoice-subtitle" t-out="invoice_gcc_title_sec"/>
+                    <div t-if="o.name and o.name != '/'" class="liwan-invoice-reference" dir="ltr"><span t-field="o.name"/></div>
+                </div>
+            </t>
+        </xpath>
+        <xpath expr="//div[hasclass('invoice_main')]" position="before">
+            <t t-if="liwan_sa_invoice" t-set="address">
+                <div class="liwan-invoice-party-label" t-translation="off">
+                    العميل<span t-if="display_in_lang_sec"> / Buyer</span>
+                </div>
+                <t t-out="address"/>
+            </t>
+        </xpath>
+        <xpath expr="//th[@name='th_description']" position="inside">
+            <span t-if="liwan_sa_invoice" class="liwan-column-label" dir="rtl" t-translation="off">وصف السلعة أو الخدمة<small t-if="display_in_lang_sec" dir="ltr">Description</small></span>
+        </xpath>
+        <xpath expr="//th[@name='th_quantity']" position="inside">
+            <span t-if="liwan_sa_invoice" class="liwan-column-label" dir="rtl" t-translation="off">الكمية<small t-if="display_in_lang_sec" dir="ltr">Quantity</small></span>
+        </xpath>
+        <xpath expr="//th[@name='th_priceunit']" position="inside">
+            <span t-if="liwan_sa_invoice" class="liwan-column-label" dir="rtl" t-translation="off">سعر الوحدة قبل الضريبة<small t-if="display_in_lang_sec" dir="ltr">Unit price excl. VAT</small></span>
+        </xpath>
+        <xpath expr="//th[@name='th_discount']" position="inside">
+            <span t-if="liwan_sa_invoice" class="liwan-column-label" dir="rtl" t-translation="off">مبلغ الخصم قبل الضريبة<small t-if="display_in_lang_sec" dir="ltr">Discount excl. VAT</small></span>
+        </xpath>
+        <xpath expr="//th[@name='th_taxes']" position="inside">
+            <span t-if="liwan_sa_invoice" class="liwan-column-label" dir="rtl" t-translation="off">نسبة الضريبة<small t-if="display_in_lang_sec" dir="ltr">VAT rate</small></span>
+        </xpath>
+        <xpath expr="//th[@name='th_vat_amount']" position="inside">
+            <span t-if="liwan_sa_invoice" class="liwan-column-label" dir="rtl" t-translation="off">مبلغ الضريبة<small t-if="display_in_lang_sec" dir="ltr">VAT amount</small></span>
+        </xpath>
+        <xpath expr="//th[@name='th_vat_excl']" position="inside">
+            <span t-if="liwan_sa_invoice" class="liwan-column-label" dir="rtl" t-translation="off">الإجمالي قبل الضريبة<small t-if="display_in_lang_sec" dir="ltr">Subtotal excl. VAT</small></span>
+        </xpath>
+        <xpath expr="//th[@name='th_vat_incl']" position="inside">
+            <span t-if="liwan_sa_invoice" class="liwan-column-label" dir="rtl" t-translation="off">الإجمالي شامل الضريبة<small t-if="display_in_lang_sec" dir="ltr">Subtotal incl. VAT</small></span>
+        </xpath>
+        <xpath expr="//div[@name='invoice_date']/*[1]" position="before">
+            <strong t-if="liwan_sa_invoice" class="liwan-information-label" t-translation="off">تاريخ الإصدار<small t-if="display_in_lang_sec" dir="ltr">Issue date</small></strong>
+        </xpath>
+        <xpath expr="//div[@name='due_date']/*[1]" position="before">
+            <strong t-if="liwan_sa_invoice" class="liwan-information-label" t-translation="off">تاريخ الاستحقاق<small t-if="display_in_lang_sec" dir="ltr">Due date</small></strong>
+        </xpath>
+        <xpath expr="//div[@name='delivery_date']/*[1]" position="before">
+            <strong t-if="liwan_sa_invoice" class="liwan-information-label" t-translation="off">تاريخ التوريد<small t-if="display_in_lang_sec" dir="ltr">Supply date</small></strong>
+        </xpath>
+        <xpath expr="//div[@name='taxable_supply_date']/*[1]" position="before">
+            <strong t-if="liwan_sa_invoice" class="liwan-information-label" t-translation="off">تاريخ الاستحقاق الضريبي<small t-if="display_in_lang_sec" dir="ltr">Taxable supply</small></strong>
+        </xpath>
+        <xpath expr="//div[@name='origin']/*[1]" position="before">
+            <strong t-if="liwan_sa_invoice" class="liwan-information-label" t-translation="off">المصدر<small t-if="display_in_lang_sec" dir="ltr">Source</small></strong>
+        </xpath>
+        <xpath expr="//div[@name='customer_code']/*[1]" position="before">
+            <strong t-if="liwan_sa_invoice" class="liwan-information-label" t-translation="off">رقم العميل<small t-if="display_in_lang_sec" dir="ltr">Customer code</small></strong>
+        </xpath>
+        <xpath expr="//div[@name='reference']/*[1]" position="before">
+            <strong t-if="liwan_sa_invoice" class="liwan-information-label" t-translation="off">المرجع<small t-if="display_in_lang_sec" dir="ltr">Reference</small></strong>
+        </xpath>
+        <xpath expr="//div[@name='incoterm_id']/*[1]" position="before">
+            <strong t-if="liwan_sa_invoice" class="liwan-information-label" t-translation="off">شرط التجارة الدولي<small t-if="display_in_lang_sec" dir="ltr">Incoterm</small></strong>
+        </xpath>
+        <xpath expr="//div[@id='partner_vat_address_not_same_as_shipping']/t[@t-out='o.company_id.account_fiscal_country_id.vat_label']" position="attributes">
+            <attribute name="t-out">'الرقم الضريبي' if liwan_sa_invoice and o.company_id.account_fiscal_country_id.vat_label in ('VAT Number', 'Tax ID') else o.company_id.account_fiscal_country_id.vat_label</attribute>
+        </xpath>
+        <xpath expr="//div[@id='partner_vat_address_same_as_shipping']/t[@t-out='o.company_id.account_fiscal_country_id.vat_label']" position="attributes">
+            <attribute name="t-out">'الرقم الضريبي' if liwan_sa_invoice and o.company_id.account_fiscal_country_id.vat_label in ('VAT Number', 'Tax ID') else o.company_id.account_fiscal_country_id.vat_label</attribute>
+        </xpath>
+        <xpath expr="//div[@id='partner_vat_no_shipping']/t[@t-out='o.company_id.account_fiscal_country_id.vat_label']" position="attributes">
+            <attribute name="t-out">'الرقم الضريبي' if liwan_sa_invoice and o.company_id.account_fiscal_country_id.vat_label in ('VAT Number', 'Tax ID') else o.company_id.account_fiscal_country_id.vat_label</attribute>
+        </xpath>
+        <xpath expr="//div[@id='partner_vat_address_not_same_as_shipping']/span[@t-field='o.partner_id.vat']" position="attributes">
+            <attribute name="t-att-dir">'ltr' if liwan_sa_invoice else None</attribute>
+            <attribute name="t-att-style">'display: inline-block;' if liwan_sa_invoice else None</attribute>
+        </xpath>
+        <xpath expr="//div[@id='partner_vat_address_same_as_shipping']/span[@t-field='o.partner_id.vat']" position="attributes">
+            <attribute name="t-att-dir">'ltr' if liwan_sa_invoice else None</attribute>
+            <attribute name="t-att-style">'display: inline-block;' if liwan_sa_invoice else None</attribute>
+        </xpath>
+        <xpath expr="//div[@id='partner_vat_no_shipping']/span[@t-field='o.partner_id.vat']" position="attributes">
+            <attribute name="t-att-dir">'ltr' if liwan_sa_invoice else None</attribute>
+            <attribute name="t-att-style">'display: inline-block;' if liwan_sa_invoice else None</attribute>
+        </xpath>
+        <xpath expr="//table[@name='invoice_line_table']" position="before">
+            <t t-set="liwan_sa_line_values" t-value="o._liwan_sa_invoice_print_values() if liwan_sa_invoice else {}"/>
+        </xpath>
+        <xpath expr="//td[@name='td_price_unit']/span" position="replace">
+            <t t-if="liwan_sa_invoice">
+                <span t-if="not hide_prices" class="text-nowrap" t-out="liwan_sa_line_values[line.id]['price_unit_excluded']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/>
+            </t>
+            <t t-else="">$0</t>
+        </xpath>
+        <xpath expr="//td[@name='td_discount']/span" position="replace">
+            <t t-if="liwan_sa_invoice">
+                <t t-if="not hide_prices">
+                    <span class="text-nowrap" t-out="liwan_sa_line_values[line.id]['discount_amount_excluded']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/>
+                    <small class="d-block" dir="ltr"><span t-field="line.discount"/>%</small>
+                </t>
+            </t>
+            <t t-else="">$0</t>
+        </xpath>
+        <xpath expr="//td[@name='account_invoice_line_name']" position="inside">
+            <div t-if="liwan_sa_invoice and not hide_prices" class="small text-muted" name="liwan_sa_tax_reasons">
+                <t t-foreach="liwan_sa_line_values[line.id]['tax_reasons']" t-as="tax_reason">
+                    <div t-translation="off" dir="rtl">سبب المعاملة الضريبية: <span t-out="tax_reason[1]"/></div>
+                    <div t-if="display_in_lang_sec" t-translation="off" dir="ltr">Tax treatment reason: <span t-out="tax_reason[2]"/></div>
+                </t>
+            </div>
+        </xpath>
+        <xpath expr="//div[hasclass('page')]" position="inside">
+            <style t-if="liwan_sa_invoice">
+                .liwan-sa-invoice, .liwan-sa-invoice * { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif !important; }
+                .liwan-sa-invoice { color: #14102a; font-size: 13px; line-height: 1.65; padding: 0 6mm !important; }
+                .liwan-sa-invoice[dir="rtl"] { text-align: right; }
+                .liwan-sa-invoice[dir="rtl"] .text-start { text-align: right !important; }
+                .liwan-sa-invoice[dir="rtl"] .text-end { text-align: left !important; }
+                .liwan-sa-invoice[dir="rtl"] .address [name="address"] { margin-left: auto !important; margin-right: 0 !important; border-left: 0; border-right: 2px solid #e2e6ec; padding-right: 15px; }
+                .liwan-sa-invoice[dir="rtl"] #informations { direction: rtl; }
+                .liwan-sa-invoice[dir="rtl"] #informations div div { text-align: right; }
+                .liwan-sa-invoice table[name="invoice_line_table"] td:not([name="account_invoice_line_name"]) { direction: ltr; }
+                .liwan-sa-invoice table[name="invoice_line_table"] th span, .liwan-sa-invoice table[name="invoice_line_table"] th strong { color: #ffffff !important; }
+                .liwan-sa-invoice .liwan-total-secondary { display: block; direction: ltr; font-size: 10px; font-weight: 400; margin-top: 4px; }
+                .liwan-sa-invoice .o_total_table [name="total_en"], .liwan-sa-invoice .o_total_table [name="untaxed_amount_en"] { display: block; direction: ltr; font-size: 10px; font-weight: 400; margin-top: 4px; }
+                .liwan-sa-invoice th &gt; span:not(.liwan-column-label), .liwan-sa-invoice #informations strong:not(.liwan-information-label), .liwan-sa-invoice #informations br { display: none; }
+                .liwan-sa-invoice .liwan-column-label small, .liwan-sa-invoice .liwan-information-label small { display: block; font-size: 9px; font-weight: 400; margin-top: 3px; }
+                .liwan-sa-invoice .address { margin-bottom: 20px !important; }
+                .liwan-sa-invoice .address [name="address"] { border-left: 2px solid #e2e6ec; padding-left: 15px; }
+                .liwan-sa-invoice .liwan-invoice-party-label { color: #646b79; font-size: 11px; font-weight: 600; margin-bottom: 6px; }
+                .liwan-sa-invoice address { font-size: 13px; line-height: 1.6; }
+                .liwan-sa-invoice address [itemprop="name"] { font-size: 14px; font-weight: 700; }
+                .liwan-sa-invoice #informations { background: #f9fafb; border-top: 1px solid #e2e6ec; border-bottom: 1px solid #e2e6ec; padding: 12px 3px !important; margin: 0 0 23px !important; }
+                .liwan-sa-invoice #informations &gt; div { padding: 0 12px !important; }
+                .liwan-sa-invoice #informations strong { font-size: 11px; color: #646b79; font-weight: 500; }
+                .liwan-sa-invoice #informations div div { margin-top: 5px; font-size: 13px; font-weight: 600; direction: ltr; }
+                .liwan-sa-invoice table[name="invoice_line_table"] { font-size: 12px; width: 100%; border-collapse: collapse; }
+                .liwan-sa-invoice table[name="invoice_line_table"] thead th { background: #14102a !important; color: #ffffff !important; padding: 13px 10px !important; border: 0 !important; font-weight: 500; line-height: 1.55; vertical-align: middle; white-space: normal !important; }
+                .liwan-sa-invoice table[name="invoice_line_table"] thead th span { white-space: normal !important; }
+                .liwan-sa-invoice table[name="invoice_line_table"] thead th[name="th_description"] { width: 27%; }
+                .liwan-sa-invoice table[name="invoice_line_table"] tbody td { padding: 13px 10px !important; border-bottom: 1px solid #e2e6ec; vertical-align: top; }
+                .liwan-sa-invoice table[name="invoice_line_table"] tbody tr:nth-child(even) td { background: #f9fafb; }
+                .liwan-sa-invoice table[name="invoice_line_table"] .o_line_section td,
+                .liwan-sa-invoice table[name="invoice_line_table"] .o_line_subsection td { background: #f1f3f6 !important; color: #14102a; }
+                .liwan-sa-invoice table[name="invoice_line_table"] td:not([name="account_invoice_line_name"]) { font-size: 11px; }
+                .liwan-sa-invoice #right-elements { margin-top: 23px !important; margin-left: 6mm !important; width: 61%; }
+                .liwan-sa-invoice #total { margin: 0; }
+                .liwan-sa-invoice .o_total_table { font-size: 12px; margin-bottom: 10px; }
+                .liwan-sa-invoice .o_total_table td { padding: 10px 12px !important; border-bottom: 1px solid #e2e6ec; }
+                .liwan-sa-invoice .o_total_table td:first-child { width: 72%; }
+                .liwan-sa-invoice .o_total_table .text-nowrap { white-space: normal !important; }
+                .liwan-sa-invoice .o_total_table td:last-child { white-space: nowrap; font-size: 12px; font-weight: 600; direction: ltr; }
+                .liwan-sa-invoice .o_total_table tr.o_total td { background: #f1f3f6 !important; color: #14102a !important; border: 0; padding: 15px 12px !important; }
+                .liwan-sa-invoice .o_total_table tr.o_total td strong, .liwan-sa-invoice .o_total_table tr.o_total td span { color: #14102a !important; }
+                .liwan-sa-invoice .o_total_table tr.o_total td:last-child { font-size: 19px; font-weight: 700; }
+                .liwan-sa-invoice #payment_term { font-size: 11px; color: #646b79; }
+                .liwan-sa-invoice #l10n_sa_qr_code { margin: 14px 0 0; page-break-inside: avoid; }
+                .liwan-sa-invoice #l10n_sa_qr_code p { padding: 0; width: auto; }
+                .liwan-sa-invoice #l10n_sa_qr_code img { width: 33mm; height: 33mm; max-width: none; padding: 3mm; background: #ffffff; border: 1px solid #e2e6ec; }
+                .liwan-sa-invoice #payment_term .mb-3 { margin-bottom: 10px !important; }
+                .liwan-sa-invoice .page { margin-bottom: 0 !important; }
+                .liwan-sa-invoice a { color: #14102a; text-decoration: none; }
+            </style>
+        </xpath>
+    </template>
+
+    <template id="external_layout_standard_sa_presentation" inherit_id="web.external_layout_standard" priority="60">
+        <xpath expr="//div[contains(@t-attf-class, 'header ')]" position="attributes">
+            <attribute name="t-attf-class" add="{{ 'liwan-sa-header' if liwan_sa_invoice else '' }}" separator=" "/>
+            <attribute name="t-att-dir">'rtl' if liwan_sa_invoice else None</attribute>
+            <attribute name="t-att-style">'color: #14102a; font-size: 12px; line-height: 1.6; position: relative; padding: 9mm 6mm 4mm; min-height: 48mm;' if liwan_sa_invoice else None</attribute>
+        </xpath>
+        <xpath expr="//img[hasclass('o_company_logo_small')]" position="attributes">
+            <attribute name="t-if">company.logo and (not liwan_sa_invoice or not company.uses_default_logo)</attribute>
+            <attribute name="t-att-style">'max-height: 48px; max-width: 180px; width: auto;' if liwan_sa_invoice else None</attribute>
+        </xpath>
+        <xpath expr="//ul[@name='company_address_list']/li[@t-if='not forced_vat']//t[@t-esc=&quot;company.country_id.vat_label or 'Tax ID'&quot;]" position="attributes">
+            <attribute name="t-esc">('الرقم الضريبي' + (' / ' + (company.with_context(lang='en_US').country_id.vat_label or 'Tax ID') if display_in_lang_sec else '')) if liwan_sa_invoice and company.country_id.vat_label in ('VAT Number', 'Tax ID') else company.country_id.vat_label or 'Tax ID'</attribute>
+        </xpath>
+        <xpath expr="//ul[@name='company_address_list']/li[@t-else='']//t[@t-esc=&quot;company.country_id.vat_label or 'Tax ID'&quot;]" position="attributes">
+            <attribute name="t-esc">('الرقم الضريبي' + (' / ' + (company.with_context(lang='en_US').country_id.vat_label or 'Tax ID') if display_in_lang_sec else '')) if liwan_sa_invoice and company.country_id.vat_label in ('VAT Number', 'Tax ID') else company.country_id.vat_label or 'Tax ID'</attribute>
+        </xpath>
+        <xpath expr="//span[@t-esc='company.vat']" position="attributes">
+            <attribute name="t-att-dir">'ltr' if liwan_sa_invoice else None</attribute>
+            <attribute name="t-att-style">'display: inline-block;' if liwan_sa_invoice else None</attribute>
+        </xpath>
+        <xpath expr="//span[@t-esc='forced_vat']" position="attributes">
+            <attribute name="t-att-dir">'ltr' if liwan_sa_invoice else None</attribute>
+            <attribute name="t-att-style">'display: inline-block;' if liwan_sa_invoice else None</attribute>
+        </xpath>
+        <xpath expr="//div[@name='company_address']" position="attributes">
+            <attribute name="t-att-style">'width: 100%; padding: 0;' if liwan_sa_invoice else None</attribute>
+        </xpath>
+        <xpath expr="//ul[@name='company_address_list']" position="before">
+            <div t-if="liwan_sa_invoice" style="font-size: 11px; color: #646b79; margin-bottom: 5px;" t-translation="off">
+                البائع<span t-if="display_in_lang_sec"> / Seller</span>
+            </div>
+        </xpath>
+        <xpath expr="//ul[@name='company_address_list']/li[1]" position="attributes">
+            <attribute name="t-att-style">'font-size: 17px; font-weight: 700; margin-bottom: 5px;' if liwan_sa_invoice else None</attribute>
+        </xpath>
+        <xpath expr="//div[contains(@t-attf-class, 'article ')]" position="attributes">
+            <attribute name="t-attf-class" add="{{ 'liwan-sa-invoice' if liwan_sa_invoice else '' }}" separator=" "/>
+            <attribute name="t-att-dir">'rtl' if liwan_sa_invoice else None</attribute>
+        </xpath>
+        <xpath expr="//div[contains(@t-attf-class, 'header ')]" position="inside">
+            <style t-if="liwan_sa_invoice">
+                .liwan-sa-header, .liwan-sa-header * { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif !important; }
+                .liwan-sa-header &gt; .d-flex, .liwan-sa-header &gt; .row { width: 49%; margin: 0; float: right; clear: right; }
+                .liwan-sa-header &gt; .d-flex { margin-bottom: 6px !important; display: block !important; text-align: right; }
+                .liwan-sa-header .liwan-invoice-rule { clear: both; padding-top: 4mm; border-bottom: 2px solid; }
+                .liwan-sa-header .o_company_logo_small { display: block; margin-left: auto; margin-right: 0; }
+                .liwan-sa-header [name="company_address"] { padding: 0; }
+                .liwan-sa-header [name="company_address_list"] { margin: 0; padding: 0; }
+                .liwan-sa-header .liwan-invoice-title { position: absolute; top: 9mm; left: 6mm; width: 44%; text-align: left; }
+                .liwan-sa-header .liwan-invoice-type { font-size: 27px; line-height: 1.5; font-weight: 700; color: #14102a; }
+                .liwan-sa-header .liwan-invoice-subtitle { font-size: 13px; color: #646b79; margin-top: 5px; }
+                .liwan-sa-header .liwan-invoice-reference { direction: ltr; text-align: left; font-size: 15px; font-weight: 600; margin-top: 14px; letter-spacing: .5px; }
+            </style>
+            <div t-if="liwan_sa_invoice and o.state == 'posted' and not proforma" t-out="layout_document_title"/>
+            <div t-if="liwan_sa_invoice" class="liwan-invoice-rule" t-attf-style="border-color: {{ company.primary_color or '#14102a' }};"/>
+        </xpath>
+        <xpath expr="//h2[@t-out='layout_document_title']" position="attributes">
+            <attribute name="t-if">not liwan_sa_invoice or o.state != 'posted' or proforma</attribute>
+        </xpath>
+        <xpath expr="//div[contains(@t-attf-class, 'footer ')]" position="inside">
+            <style t-if="liwan_sa_invoice">
+                .liwan-sa-invoice-footer, .liwan-sa-invoice-footer * { font-family: 'Noto Sans Arabic', 'Noto Sans', sans-serif !important; }
+                .liwan-sa-invoice-footer { font-size: 10px; color: #646b79; padding: 0 6mm; }
+                .liwan-sa-invoice-footer .o_footer_content { border-color: #e2e6ec !important; padding-top: 10px !important; }
+            </style>
+        </xpath>
+        <xpath expr="//div[contains(@t-attf-class, 'footer ')]" position="attributes">
+            <attribute name="t-attf-class" add="{{ 'liwan-sa-invoice-footer' if liwan_sa_invoice else '' }}" separator=" "/>
+        </xpath>
+    </template>
+    <!-- Arabic is primary on Saudi sales invoices; the partner language still
+         decides whether the native English secondary localization accompanies it. -->
+    <template id="report_invoice_sa_language" inherit_id="account.report_invoice" priority="60">
+        <xpath expr="//t[@t-call='l10n_sa.l10n_sa_report_invoice_document']" position="attributes">
+            <attribute name="t-lang">'ar_001' if o.company_id.country_id.code == 'SA' and o.move_type == 'out_invoice' and not o.debit_origin_id else lang</attribute>
+        </xpath>
+    </template>
+    <template id="document_tax_totals_sa_language" inherit_id="l10n_sa.l10n_sa_document_tax_totals" priority="60">
+        <xpath expr="//tr[hasclass('o_subtotal')]/td[1]/span[1]" position="replace">
+            <span t-if="liwan_sa_invoice" t-translation="off">المبلغ الخاضع للضريبة<small t-if="display_in_lang_sec" class="liwan-total-secondary" dir="ltr">Invoice Taxable Amount</small></span>
+            <t t-else="">$0</t>
+        </xpath>
+        <xpath expr="//tr[hasclass('o_total')]/td[1]/strong[1]" position="replace">
+            <strong t-if="liwan_sa_invoice" t-translation="off">إجمالي قيمة الفاتورة (شامل ضريبة القيمة المضافة)<small t-if="display_in_lang_sec" class="liwan-total-secondary" dir="ltr">Invoice Gross Total (Inclusive of VAT)</small></strong>
+            <t t-else="">$0</t>
+        </xpath>
+        <xpath expr="//span[@name='untaxed_amount_en']" position="attributes">
+            <attribute name="t-if">display_in_en and not liwan_sa_invoice</attribute>
+        </xpath>
+        <xpath expr="//strong[@name='total_en']" position="attributes">
+            <attribute name="t-if">display_in_en and not liwan_sa_invoice</attribute>
+        </xpath>
+        <xpath expr="//tr[hasclass('o_taxes')]/t[@t-if]/td[1]/span[1]" position="attributes">
+            <attribute name="t-out">'ضريبة القيمة المضافة' if liwan_sa_invoice and tax_group['group_name'] in ('VAT Total Amount', 'VAT') else tax_group['group_name']</attribute>
+        </xpath>
+    <xpath expr="//tr[hasclass('o_taxes')]/t[@t-else]/td[1]/span[1]" position="attributes">
+            <attribute name="t-out">'ضريبة القيمة المضافة' if liwan_sa_invoice and tax_group['group_name'] in ('VAT Total Amount', 'VAT') else tax_group['group_name']</attribute>
         </xpath>
     </template>
 </odoo>

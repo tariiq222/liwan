@@ -1336,8 +1336,17 @@ gives the document (`_liwan_pdf_filename` of `liwan_payments`; Arabic is kept, R
 characters are replaced). The report lists the
 invoice's payments, so it is `account.account_invoices` only for a caller who also holds `finance.payments.read`;
 anyone else gets `account.account_invoices_without_payment`. For a Saudi company Odoo prints the `l10n_sa` tax
-invoice (its file name is the ZATCA one, `<seller VAT>_<issue time>_<number>`, or the document's display name when the company has no VAT number), with the ZATCA QR code once the company has a VAT number. The language is Odoo's own: the partner's
-language, or both languages when the company has `l10n_gcc_dual_language_invoice` on. A draft or cancelled invoice
+invoice (its file name is the ZATCA one, `<seller VAT>_<issue time>_<number>`, or the document's display name when the company has no VAT number), with the ZATCA QR code once the company has a VAT number. Saudi customer invoices always print Arabic as the primary language and direction, with English accompanying
+non-Arabic customers automatically. Arabic customers also get English when `l10n_gcc_dual_language_invoice` is on.
+Other document types retain Odoo's native partner language. Saudi customer invoices
+use one LiwanOS presentation for standard and simplified tax invoices: a separate title and reference, clear seller
+and buyer blocks, a compact date strip, an ink table header and a prominent total, and an embedded ZATCA QR. Uploaded company
+logos appear; Odoo's default placeholder does not. Header, body and footer use the deployed Noto Arabic and Latin fonts.
+Known untranslated stock VAT captions have a scoped Arabic fallback; custom tax-group and fiscal-identifier labels remain data.
+Line unit prices and monetary discounts print excluding VAT, with the original discount percentage retained. Tax-treatment
+reasons accompany zero-rated or exempt lines. These print values come from Odoo's tax engine without changing the invoice.
+This presentation does not change bills, credit notes, debit
+notes, the localization's monetary calculations, legal-document warnings or payment visibility. A draft or cancelled invoice
 is 422 `not_posted`, an invoice of another company 404, a missing `finance.invoices.read` 403, a missing or
 failing `wkhtmltopdf` 503 `pdf_unavailable` (any other render error stays 422 `invalid`).
 

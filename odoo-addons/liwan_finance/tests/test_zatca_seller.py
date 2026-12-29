@@ -4,11 +4,13 @@ same VAT number and the same commercial registration, for the root company, a br
 import base64
 import json
 import os
+from io import BytesIO
 from unittest.mock import patch
 
 from cryptography import x509
 from cryptography.x509.oid import NameOID
 from lxml import etree, html
+from PIL import Image
 
 from odoo import Command
 from odoo.exceptions import AccessError, UserError
@@ -177,20 +179,35 @@ class ZatcaSellerCase(LiwanZatcaCase):
         identifiers = node.xpath('cac:PartyIdentification/cbc:ID', namespaces=namespaces)
         return names, vat_numbers, {item.get('schemeID'): item.text for item in identifiers}
 
-    def letterhead(self, move, lang='en_US'):
-        """The lines of the company block in the print of ``move``, rendered for the manager of its company, and the page text."""
+    def printed_page(self, move, lang='en_US'):
+        """The actual localized template rendered as its company's manager."""
         reports = self.member_env(move.company_id, lang)['ir.actions.report']
         content, _type = reports._render_qweb_pdf('account.account_invoices', move.ids)
-        page = html.fromstring(content)
+        return html.fromstring(content)
+
+    def letterhead(self, move, lang='en_US'):
+        """The lines of the company block in the print of ``move``, rendered for the manager of its company, and the page text."""
+        page = self.printed_page(move, lang)
         lines = page.xpath('//ul[@name="company_address_list"]/li')
         return [' '.join(line.text_content().split()) for line in lines], ' '.join(page.text_content().split())
+
+    def seller_vat_label(self, move):
+        label = move.company_id.country_id.vat_label
+        if move.move_type == 'out_invoice' and not move.debit_origin_id:
+            label = move.company_id.country_id.with_context(lang='ar_001').vat_label
+            if label in ('VAT Number', 'Tax ID'):
+                label = 'الرقم الضريبي'
+                if move.partner_id.lang != 'ar_001' or move.company_id.l10n_gcc_dual_language_invoice:
+                    label += f' / {move.company_id.country_id.with_context(lang="en_US").vat_label}'
+        return label
 
     def assert_print(self, move, seller, registry):
         lines, text = self.letterhead(move)
         self.assertIn(move.name, text)
         self.assertEqual(lines[0], seller)
-        self.assertEqual([line for line in lines if SELLER_VAT in line], [f'{move.company_id.country_id.vat_label}: {SELLER_VAT}'])
-        self.assertEqual(lines[-1], f'Commercial Registration Number: {registry}')
+        self.assertEqual([line for line in lines if SELLER_VAT in line], [f'{self.seller_vat_label(move)}: {SELLER_VAT}'])
+        self.assertTrue(lines[-1].endswith(f'Commercial Registration Number: {registry}'), lines[-1])
+        self.assertEqual(lines[-1].count(registry), 1)
         # No other line presents another name: the names of the establishment appear only inside the seller name.
         rest = text.replace(seller, '')
         for name in (ROOT, BRANCH, NESTED):
@@ -220,6 +237,63 @@ class ZatcaSellerCase(LiwanZatcaCase):
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestZatcaSeller(ZatcaSellerCase):
+
+    def test_saudi_invoice_design_keeps_both_types_and_the_native_language_modes(self):
+        self.phase_one()
+        self.env['res.lang']._activate_lang('ar_001')
+        for partner, english, arabic in (
+            (self.b2b_buyer, 'Tax Invoice', 'فاتورة ضريبية'),
+            (self.b2c_buyer, 'Simplified Tax Invoice', 'فاتورة ضريبية مبسطة'),
+        ):
+            move = self.move(self.sale_invoice(partner))
+            for language in ('en_US', 'ar_001'):
+                partner.lang = language
+                for bilingual in (False, True):
+                    with self.subTest(partner=partner.name, language=language, bilingual=bilingual):
+                        self.company.l10n_gcc_dual_language_invoice = bilingual
+                        self.env.flush_all()
+                        page = self.printed_page(move)
+                        self.assertTrue(page.xpath("//div[contains(@class, 'liwan-sa-invoice')]"))
+                        title = page.xpath("//div[@class='liwan-invoice-type']")[0]
+                        self.assertEqual(' '.join(title.text_content().split()), arabic)
+                        subtitles = page.xpath("//div[@class='liwan-invoice-subtitle']")
+                        self.assertEqual(len(subtitles), int(language != 'ar_001' or bilingual))
+                        if subtitles:
+                            self.assertEqual(subtitles[0].text_content(), english)
+                        self.assertEqual(page.xpath("//div[contains(@class, 'liwan-sa-invoice')]/@dir"), ['rtl'])
+                        self.assertIn('تاريخ الإصدار', page.xpath("//strong[@class='liwan-information-label']")[0].text_content())
+                        self.assertIn('وصف السلعة أو الخدمة', page.xpath("//span[@class='liwan-column-label']")[0].text_content())
+                        self.assertEqual(page.xpath("//div[@class='liwan-invoice-reference']/@dir"), ['ltr'])
+                        self.assertIn(move.name, page.xpath("//div[@class='liwan-invoice-reference']")[0].text_content())
+                        qr = page.xpath("//div[@id='l10n_sa_qr_code']//img")
+                        self.assertEqual(len(qr), 1)
+                        self.assertTrue(qr[0].get('src').startswith('data:image/png;base64,'))
+
+    def test_the_saudi_invoice_uses_an_uploaded_logo_without_the_default_placeholder(self):
+        self.phase_one()
+        move = self.move(self.sale_invoice(self.b2c_buyer))
+        company = self.company.with_company(self.company)
+        company._liwan_write_company_profile({'logo': company._get_logo()})
+        self.assertTrue(self.company.uses_default_logo)
+        self.assertFalse(self.printed_page(move).xpath("//img[contains(@class, 'o_company_logo_small')]"))
+        image = BytesIO()
+        Image.new('RGB', (80, 40), '#14102a').save(image, format='PNG')
+        company._liwan_write_company_profile({'logo': base64.b64encode(image.getvalue())})
+        self.assertFalse(self.company.uses_default_logo)
+        self.assertEqual(len(self.printed_page(move).xpath("//img[contains(@class, 'o_company_logo_small')]")), 1)
+        company._liwan_write_company_profile({'logo': False})
+        self.assertFalse(self.printed_page(move).xpath("//img[contains(@class, 'o_company_logo_small')]"))
+
+    def test_the_saudi_invoice_design_does_not_change_bills_credit_or_debit_notes(self):
+        self.phase_one()
+        invoice, credit = self.invoice_and_note(self.b2c_buyer)
+        debit = self.api('POST', f'{INVOICES}/{invoice["id"]}/debit-note', json={'copy_lines': True})
+        self.assertEqual(debit.status_code, 201, debit.text)
+        bill = self.posted_invoice(self.bill_body())
+        for document in (credit, debit.json(), bill):
+            page = self.printed_page(self.move(document))
+            self.assertFalse(page.xpath("//div[contains(@class, 'liwan-sa-invoice')]"))
+            self.assertFalse(page.xpath("//div[@class='liwan-invoice-title']"))
 
     def sellers(self):
         """``(company, seller name, commercial registration)`` of the three levels."""
@@ -374,7 +448,9 @@ class TestZatcaSeller(ZatcaSellerCase):
                 with self.subTest(number=number, document=document_lang, caller=caller_lang):
                     self.b2c_buyer.lang = document_lang
                     self.env.flush_all()
-                    self.assertEqual(self.letterhead(invoice, caller_lang)[0][-1], printed)
+                    line = self.letterhead(invoice, caller_lang)[0][-1]
+                    self.assertTrue(line.endswith(printed), line)
+                    self.assertEqual(line.count(number or '1010000000'), 1)
 
     def test_a_vendor_bill_and_its_refund_print_as_stock_prints_them(self):
         self.branch.partner_id.write({
@@ -435,7 +511,7 @@ class TestZatcaSeller(ZatcaSellerCase):
                 self.env.flush_all()
                 self.assertEqual(self.party(self.generated_xml(invoice))[2], identifiers)
                 lines, _text = self.letterhead(invoice)
-                self.assertEqual(lines[-1], printed or f'{self.company.country_id.vat_label}: {SELLER_VAT}')
+                self.assertTrue(lines[-1].endswith(printed or f'{self.seller_vat_label(invoice)}: {SELLER_VAT}'), lines[-1])
 
     def test_the_buyer_is_named_as_stock_names_it_also_when_it_is_a_company_of_the_database(self):
         builder = self.env['account.edi.xml.ubl_21.zatca']
