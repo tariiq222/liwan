@@ -17,7 +17,6 @@ export const HANDOFF_TTL_MINUTES = 5
 export const SESSION_HOURS = 24
 export const INTAKE_WINDOW_HOURS = 24
 
-export const MAX_QUOTES_PER_DEMO = 5
 /** The life of the status secret: a visitor who waited longer can no longer learn that the demo is ready. */
 export const CLONE_TIMEOUT_MINUTES = STATUS_TTL_MINUTES
 export const MAX_CLONE_FAILURES = 2

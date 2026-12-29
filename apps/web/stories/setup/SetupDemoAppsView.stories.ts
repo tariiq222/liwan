@@ -8,7 +8,7 @@ const meta = {
   component: SetupDemoAppsView,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/components/setup/SetupWizardModal.vue:244', 'اختيار تطبيقات القائمة الجانبية للمساحة التجريبية، مع تحذير المدة والبيانات قبل الاختيار.'),
+    ...storyContext('apps/web/app/components/setup/SetupWizardModal.vue:253', 'اختيار تطبيقات القائمة الجانبية للمساحة التجريبية، مع تحذير المدة والبيانات قبل الاختيار.'),
   },
   args: {
     applications: [
@@ -18,12 +18,16 @@ const meta = {
       { id: 'projects', labelKey: 'nav.projects', icon: 'i-lucide-folder-kanban', to: '/projects' },
     ],
     initialPins: [],
+    timeRemaining: '23:45',
+    canRequestQuote: true,
   },
 } satisfies Meta<typeof SetupDemoAppsView>
 export default meta
 type Story = StoryObj<typeof meta>
 
 export const Empty: Story = {}
+export const EndingSoon: Story = { args: { timeRemaining: '01:20', endingSoon: true, readOnly: true } }
+export const Support: Story = { args: { canRequestQuote: false } }
 export const Saved: Story = { args: { initialPins: ['crm', 'hr'] } }
 export const KeyboardSelection: Story = {
   play: async ({ canvasElement }) => {

@@ -173,23 +173,44 @@ describe.skipIf(!url)('demo entry links', { timeout: 60_000 }, () => {
     it('queues one contact-only callback per demo even when clicks overlap, without a lifecycle job', async () => {
       const demo = await readyDemo()
       const { tenant_id: tenantId } = await sessionRow(pool, demo.sessionId)
-      const answers = await Promise.all(Array.from({ length: 6 }, () => requestQuote(pool, { tenantId })))
-      expect(answers).toEqual(Array(6).fill('received'))
+      const answers = await Promise.all(Array.from({ length: 6 }, () => requestQuote(pool, { tenantId, quote: { company: 'New Co', activity: 'Retail', contact: 'registered' } })))
+      expect(answers.filter(answer => answer === 'received')).toHaveLength(1)
+      expect(answers.filter(answer => answer === 'already_received')).toHaveLength(5)
       expect(await quotes()).toEqual([{ kind: 'demo.quote', payload: { request_id: demo.requestId } }])
-      expect((await pool.query('SELECT message FROM demo_quotes')).rows).toEqual([{ message: null }])
+      expect((await pool.query('SELECT company, activity, contact FROM demo_quotes')).rows).toEqual([{ company: 'New Co', activity: 'Retail', contact: 'registered' }])
       await pool.query('UPDATE demo_quotes SET sent_at=now()')
-      expect(await requestQuote(pool, { tenantId })).toBe('received')
+      expect(await requestQuote(pool, { tenantId, quote: { company: 'Changed Co', activity: 'Services', contact: 'registered' } })).toBe('already_received')
       expect((await pool.query('SELECT count(*)::int AS count FROM demo_quotes')).rows).toEqual([{ count: 1 }])
     })
 
-    it('retains the attempt cap when all historical callbacks failed', async () => {
+    it('keeps first accepted details on same-demo re-entry but accepts a fresh request for a later verified demo', async () => {
       const demo = await readyDemo()
       const { tenant_id: tenantId } = await sessionRow(pool, demo.sessionId)
-      for (let attempt = 0; attempt < 5; attempt++) {
-        expect(await requestQuote(pool, { tenantId })).toBe('received')
-        await pool.query("UPDATE commercial_outbox SET status='failed', processed_at=now() WHERE kind='demo.quote'")
-      }
-      expect(await requestQuote(pool, { tenantId })).toBe('rate_limited')
+      const quote = { company: 'First Co', activity: 'Retail', contact: 'registered' as const }
+      expect(await requestQuote(pool, { tenantId, quote })).toBe('received')
+      const again = await acceptedRequest(pool, demo.email)
+      await storeCode(pool, demo.email)
+      expect(await verifyCode(pool, again)).toMatchObject({ outcome: 'preparing', sessionId: demo.sessionId })
+      await runUntilIdle(pool, host)
+      expect(await requestQuote(pool, { tenantId, quote: { ...quote, company: 'Changed Co' } })).toBe('already_received')
+      expect((await pool.query('SELECT company FROM demo_quotes')).rows).toEqual([{ company: 'First Co' }])
+      await pool.query('UPDATE demo_quotes SET sent_at=now(),company=NULL,activity=NULL,contact=NULL')
+      await pool.query("UPDATE commercial_outbox SET status='done',processed_at=now() WHERE kind='demo.quote'")
+      await endDemo(pool, demo.sessionId, 'operator', true)
+      await runUntilIdle(pool, host)
+      const fresh = await startDemo(pool, demo.email)
+      await runUntilIdle(pool, host)
+      expect(await requestQuote(pool, { tenantId: (await sessionRow(pool, fresh.sessionId)).tenant_id, quote })).toBe('received')
+      expect((await pool.query('SELECT count(*)::int AS count FROM demo_quotes')).rows).toEqual([{ count: 2 }])
+    })
+
+    it('does not create a second sales request after a terminal refusal', async () => {
+      const demo = await readyDemo()
+      const { tenant_id: tenantId } = await sessionRow(pool, demo.sessionId)
+      expect(await requestQuote(pool, { tenantId, quote: { company: 'New Co', activity: 'Retail', contact: 'registered' } })).toBe('received')
+      await pool.query("UPDATE commercial_outbox SET status='failed', processed_at=now() WHERE kind='demo.quote'")
+      expect(await requestQuote(pool, { tenantId, quote: { company: 'Other Co', activity: 'Services', contact: 'registered' } })).toBe('rate_limited')
+      expect((await pool.query('SELECT count(*)::int AS count FROM demo_quotes')).rows).toEqual([{ count: 1 }])
     })
 
     it.each([
@@ -199,16 +220,16 @@ describe.skipIf(!url)('demo entry links', { timeout: 60_000 }, () => {
       const demo = await readyDemo()
       const { tenant_id: tenantId } = await sessionRow(pool, demo.sessionId)
       await pool.query(`UPDATE demo_sessions SET ${change}`)
-      expect(await requestQuote(pool, { tenantId })).toBe('not_found')
+      expect(await requestQuote(pool, { tenantId, quote: { company: 'New Co', activity: 'Retail', contact: 'registered' } })).toBe('not_found')
       expect(await quotes()).toEqual([])
     })
 
     it('knows only a running demo', async () => {
       const demo = await readyDemo()
       const { tenant_id: tenantId } = await sessionRow(pool, demo.sessionId)
-      expect(await requestQuote(pool, { tenantId: 'demo_000000000000' })).toBe('not_found')
+      expect(await requestQuote(pool, { tenantId: 'demo_000000000000', quote: { company: 'New Co', activity: 'Retail', contact: 'registered' } })).toBe('not_found')
       await ageSession(pool, demo.sessionId, '25 hours')
-      expect(await requestQuote(pool, { tenantId })).toBe('not_found')
+      expect(await requestQuote(pool, { tenantId, quote: { company: 'New Co', activity: 'Retail', contact: 'registered' } })).toBe('not_found')
     })
   })
 })

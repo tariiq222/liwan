@@ -195,7 +195,10 @@
       "allApps": "All apps",
       "start": "Start demo",
       "skip": "Skip for now",
-      "open": "Edit my apps"
+      "open": "Edit my apps",
+      "welcome": "Welcome to Liwan",
+      "timeRemaining": "Time left in your demo",
+      "quoteHint": "Found a fit for your business? Let’s take the next step."
     }
   }
 }

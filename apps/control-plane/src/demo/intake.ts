@@ -34,14 +34,16 @@ const refusalOf = (field: string | undefined): DemoRefusal =>
  */
 export async function submitIntake(pool: Pool, crm: CrmClient, key: string, job: IntakeJob, signal?: AbortSignal): Promise<DemoRefusal | undefined> {
   const form = (await pool.query<RegistrationContact>(
-    "SELECT email,mobile AS phone FROM demo_requests WHERE id=$1 AND intake_state='pending' AND purged_at IS NULL", [job.requestId])).rows[0]
+    "SELECT name,company,email,mobile AS phone FROM demo_requests WHERE id=$1 AND intake_state='pending' AND purged_at IS NULL", [job.requestId])).rows[0]
   if (!form) {
     await completeOutbox(pool, job.outboxId)
     return
   }
   let leadId: number
   try {
-    leadId = await submitRegistrationLead(crm, key, form, signal)
+    const receipt = await submitRegistrationLead(crm, key, form, signal)
+    if (receipt === 'review') throw new CrmError('http_422', 'identity')
+    leadId = receipt
   } catch (error) {
     if (!(error instanceof CrmError)) throw error
     if (error.code === 'http_404') await raiseDemoAlert(pool, 'crm_refused', error.code)
