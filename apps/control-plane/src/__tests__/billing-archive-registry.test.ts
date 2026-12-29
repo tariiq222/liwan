@@ -61,7 +61,7 @@ describe('billing archive registry', () => {
     expect(withheld).toEqual(expect.arrayContaining(['snapshot.customer_portal_url', 'snapshot.admin']))
   })
 
-  it.each([
+  it.each<{ table: string; row: Record<string, string | null>; hidden: string[] }>([
     { table: 'billing_source_founding_retries',
       row: { subscription_id: '41', source_revision: '3', retry_before: '2026-12-31T00:00:00.000000Z', requested_at: '2026-12-29T00:00:00.000000Z', state: 'approved', completed_at: '2026-12-29T00:01:00.000000Z' },
       hidden: ['job_id', 'request_id', 'queued_fence', 'issuer', 'actor_uid', 'operator', 'reason', 'error'] },
