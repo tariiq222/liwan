@@ -46,7 +46,7 @@ const opportunity = {
   next_call_at: null,
   cycle: 0,
   recycle_at: null,
-  needs_manager: false,
+  needs_manager: false, sales_hot: false, sales_requests: [],
   active: true,
   created_at: '2026-10-28T09:00:00Z',
   won_at: null,
@@ -257,5 +257,14 @@ describe('the ticket opportunity bridge', () => {
     expect(TicketOpportunityLinkSchema.parse({ opportunity_id: 7 }).opportunity_id).toBe(7)
     expect(() => TicketOpportunityLinkSchema.parse({ opportunity_id: 0 })).toThrow()
     expect(() => TicketOpportunityLinkSchema.parse({ opportunity_id: 7, create_new: true })).toThrow()
+  })
+})
+
+describe('sales request details', () => {
+  it('requires explicit hot state and request history on the opportunity', () => {
+    const quote = { id: 1, request_id: '550e8400-e29b-41d4-a716-446655440000', kind: 'quote', state: 'linked', registration_name: 'Visitor', registration_email: 'visitor@example.com', registration_phone: '+966501234567', registration_company: 'Original company', company: 'Requested company', activity: 'Retail', contact: 'registered', contact_name: null, contact_mobile: null, created_at: '2026-12-29T12:00:00Z' }
+    const parsed = CrmOpportunitySchema.safeParse({ ...opportunity, sales_hot: true, sales_requests: [quote] })
+    expect(parsed.success).toBe(true)
+    expect(CrmOpportunitySchema.safeParse({ ...opportunity, sales_hot: 'yes', sales_requests: [quote] }).success).toBe(false)
   })
 })

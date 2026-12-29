@@ -227,6 +227,7 @@ async function renderModal(opts: {
         setup: (_, { emit }) => () => Vue.h('div', { 'data-testid': 'demo-apps-stub' }, [
           Vue.h('button', { 'data-testid': 'demo-save-stub', onClick: () => emit('save', ['hr']) }),
           Vue.h('button', { 'data-testid': 'demo-skip-stub', onClick: () => emit('skip') }),
+          Vue.h('button', { 'data-testid': 'demo-close-stub', onClick: () => emit('close') }),
         ]),
       }) },
       '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: Marker('complete-stub') },
@@ -256,7 +257,7 @@ describe('SetupWizardModal', () => {
 
   it('saves or skips demo pins and closes without changing tenant setup progress', async () => {
     for (const [action, ids] of [['demo-save-stub', ['hr']], ['demo-skip-stub', []]] as const) {
-      const run = await renderModal({ platform: { is_demo: true }, progress: null, interactive: true })
+      const run = await renderModal({ platform: { is_demo: true }, savedPins: null, progress: null, interactive: true })
       try {
         ;(run.mounted!.byTestId(action)!.props.onClick as () => void)()
         expect(run.replace).toHaveBeenCalledWith(ids)
@@ -265,6 +266,28 @@ describe('SetupWizardModal', () => {
         expect(run.wizard.startWizard).not.toHaveBeenCalled()
       } finally { run.mounted!.unmount() }
     }
+  })
+
+  it('persists first dismissal but preserves saved application choices when closing the reopened summary', async () => {
+    for (const savedPins of [null, [], ['hr']]) {
+      const run = await renderModal({ platform: { is_demo: true }, savedPins, progress: null, interactive: true })
+      try {
+        ;(run.mounted!.byTestId('demo-close-stub')!.props.onClick as () => void)()
+        if (savedPins === null) expect(run.replace).toHaveBeenCalledWith([])
+        else expect(run.replace).not.toHaveBeenCalled()
+        expect(run.wizard.closeWizard).toHaveBeenCalledOnce()
+        expect(run.mutate).not.toHaveBeenCalled()
+      } finally { run.mounted!.unmount() }
+    }
+  })
+
+  it('skips a reopened summary without resetting saved applications', async () => {
+    const run = await renderModal({ platform: { is_demo: true }, savedPins: ['hr'], progress: null, interactive: true })
+    try {
+      ;(run.mounted!.byTestId('demo-skip-stub')!.props.onClick as () => void)()
+      expect(run.replace).not.toHaveBeenCalled()
+      expect(run.wizard.closeWizard).toHaveBeenCalledOnce()
+    } finally { run.mounted!.unmount() }
   })
 
   it('replaces every demo wizard view with application selection even without setup permission', async () => {

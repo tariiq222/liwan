@@ -209,6 +209,8 @@ DECLARED = {
         AT_SOURCE, 'tells who was just given an opportunity, and nobody else may own one',
         guard='_liwan_may_own', where='liwan_crm/models/distribution.py'),
     'liwan_crm/models/crm_lead_flow.py::CrmLeadFlow._liwan_notify_managers': Declared(AT_CALL),
+    'liwan_crm/models/sales_request.py::LiwanOSCrmSalesRequest._liwan_deliver_pending': Declared(
+        AT_CALL, 'filters the owner or fallback managers with _liwan_is_vendor_support before delivering to their partners'),
     'liwan_crm/models/followup.py::LiwanCrmFollowup._liwan_ring': Declared(
         AT_SOURCE, 'its one caller leaves out the opportunities support still holds',
         guard='_liwan_ring_due_follow_ups', where='liwan_crm/models/followup.py'),

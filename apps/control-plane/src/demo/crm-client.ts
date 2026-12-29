@@ -1,7 +1,8 @@
 import { z } from 'zod'
+import { demoEmailSchema, demoMobileSchema, demoQuoteSchema, demoStartSchema, type DemoQuote } from '@liwan/commercial-contracts'
 import { classifyTransportError } from '../billing-source/client.js'
 
-// The demo exports registration contact details only, through the intake bound to its dedicated key. Every failure becomes a fixed
+// The demo sends submitted registration identity and explicit structured sales details through the server-bound intakes. Every failure becomes a fixed
 // class; no response body, header or request option is ever logged, stored or put in an error.
 
 const TIMEOUT_MS = 8_000
@@ -20,22 +21,25 @@ export class CrmError extends Error {
   }
 }
 
-export type RegistrationContact = { email: string; phone: string }
-export type LeadForm = RegistrationContact & { name: 'طلب تجربة ليوان' | 'طلب اتصال من تجربة ليوان' }
+export type RegistrationContact = { name: string; company: string; email: string; phone: string }
+export type LeadForm = RegistrationContact & { sales_request?: DemoQuote & { id: string } }
 
 export type CrmClient = {
-  /** Creates or matches the lead through the intake the key is bound to, and returns its id. */
-  submitLead(key: string, form: LeadForm, signal?: AbortSignal): Promise<number>
+  /** Creates or matches the lead through the key-bound intake, or acknowledges explicit identity review. */
+  submitLead(key: string, form: LeadForm, signal?: AbortSignal): Promise<number | 'review'>
 }
 
-/** Registration exports contact details only. The intake bound to `key` owns the source. */
-export function submitRegistrationLead(crm: CrmClient, key: string, contact: RegistrationContact, signal?: AbortSignal): Promise<number> {
-  return crm.submitLead(key, { name: 'طلب تجربة ليوان', email: contact.email, phone: contact.phone }, signal)
+/** Registration exports exactly the four submitted fields. The intake bound to `key` owns the source. */
+export function submitRegistrationLead(crm: CrmClient, key: string, contact: RegistrationContact, signal?: AbortSignal): Promise<number | 'review'> {
+  return crm.submitLead(key, { name: contact.name, company: contact.company, email: contact.email, phone: contact.phone }, signal)
 }
 
-const leadAnswer = z.object({ lead_id: z.number().int().positive() })
+const leadAnswer = z.union([z.object({ lead_id: z.number().int().positive() }), z.strictObject({ status: z.literal('review') })])
 // Construct the outbound object explicitly: extra fields (including getters on historical forms) are never read.
-const leadForm = z.object({ name: z.enum(['طلب تجربة ليوان', 'طلب اتصال من تجربة ليوان']), email: z.string(), phone: z.string() })
+const salesRequest = z.discriminatedUnion('contact', [
+  demoQuoteSchema.options[0].extend({ id: z.uuid() }), demoQuoteSchema.options[1].extend({ id: z.uuid() }),
+])
+const leadForm = z.object({ name: demoStartSchema.shape.name, company: demoStartSchema.shape.company, email: demoEmailSchema, phone: demoMobileSchema, sales_request: salesRequest.optional() })
 const refusalBody = z.object({ field: z.string().regex(/^[a-z_]{1,64}$/) })
 
 /** The body as parsed JSON, read as a stream: past the cap the stream is cancelled and the read fails. */
@@ -84,9 +88,10 @@ export function createCrmClient({ url, fetch: send = fetch }: { url: string; fet
   }
   return {
     async submitLead(key, form, signal) {
-      const outbound = leadForm.safeParse({ name: form.name, email: form.email, phone: form.phone })
+      const outbound = leadForm.safeParse({ name: form.name, company: form.company, email: form.email, phone: form.phone, ...(form.sales_request ? { sales_request: form.sales_request } : {}) })
       if (!outbound.success) throw new CrmError('invalid_form')
-      return parse(leadAnswer, await request(key, outbound.data, signal)).lead_id
+      const receipt = parse(leadAnswer, await request(key, outbound.data, signal))
+      return 'lead_id' in receipt ? receipt.lead_id : 'review'
     },
   }
 }

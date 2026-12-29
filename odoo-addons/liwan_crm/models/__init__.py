@@ -31,6 +31,8 @@ from . import (
     res_company,
     res_users,
     rotation,
+    sales_request,
+    sales_request_privacy,
     tenant_export,
     utm_source,
     view_log,

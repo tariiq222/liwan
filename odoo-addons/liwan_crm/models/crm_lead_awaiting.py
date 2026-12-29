@@ -133,6 +133,7 @@ class CrmLead(models.Model):
             if cron._commit_progress(len(batch)) <= 0:
                 self._liwan_request_distribution()
                 return
+        self.env['liwan.crm.sales.request']._liwan_deliver_pending()
         if retry:
             self._liwan_request_distribution(fields.Datetime.now() + CLAIM_RETRY_DELAY)
 
@@ -150,7 +151,8 @@ class CrmLead(models.Model):
             # company's pool (a deactivated or removed agent, or one who lost the capability, is not eligible).
             if agent and agent in distribution._liwan_eligible_agents(self.company_id):
                 self.with_context(mail_auto_subscribe_no_notify=True).write({'user_id': agent.id})
-                self._liwan_notify_assigned()
+                if not self.liwan_sales_hot:
+                    self._liwan_notify_assigned()
             else:
-                distribution._liwan_assign(self)
+                distribution._liwan_assign(self, notify=not self.liwan_sales_hot)
         self.liwan_awaiting_distribution = False

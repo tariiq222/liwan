@@ -158,6 +158,9 @@ async function submit() {
         <UFormField :label="t('crm.settings.intakes.form.dedup')" :description="t('crm.settings.intakes.form.dedupHint')" name="dedup">
           <URadioGroup v-model="draft.dedup" :items="dedupItems" :disabled="busy" data-testid="crm-intake-dedup" />
         </UFormField>
+        <SharedSettingRow v-if="!webForm" :label="t('crm.settings.intakes.form.allowSalesRequests')" :description="t('crm.settings.intakes.form.allowSalesRequestsHint')">
+          <USwitch v-model="draft.allowSalesRequests" :aria-label="t('crm.settings.intakes.form.allowSalesRequests')" :disabled="busy" data-testid="crm-intake-sales-requests" />
+        </SharedSettingRow>
         <SharedSettingRow :label="t('crm.settings.intakes.form.businessEmail')" :description="t('crm.settings.intakes.form.businessEmailHint')">
           <USwitch v-model="draft.businessEmailOnly" :aria-label="t('crm.settings.intakes.form.businessEmail')" :disabled="busy" data-testid="crm-intake-business-email" />
         </SharedSettingRow>

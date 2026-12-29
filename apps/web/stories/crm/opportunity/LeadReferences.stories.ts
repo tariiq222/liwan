@@ -13,7 +13,7 @@ const states: Reference['state'][] = ['pending', 'active', 'ended', 'failed', 'r
 const meta = {
   title: 'CRM/LeadReferences',
   component: LeadReferences,
-  parameters: storyContext('apps/web/app/pages/crm/opportunities/[id].vue:408', 'السجلات الخارجية التي ربطها تكامل بالفرصة، للقراءة فقط: العنوان والحالة والتفاصيل وتاريخ الانتهاء والرابط.'),
+  parameters: storyContext('apps/web/app/pages/crm/opportunities/[id].vue:433', 'السجلات الخارجية التي ربطها تكامل بالفرصة، للقراءة فقط: العنوان والحالة والتفاصيل وتاريخ الانتهاء والرابط.'),
   args: { references: [base] },
 } satisfies Meta<typeof LeadReferences>
 export default meta

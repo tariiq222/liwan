@@ -198,7 +198,7 @@ describe('CRM opportunity probability', () => {
     next_call_at: null,
     cycle: 0,
     recycle_at: null,
-    needs_manager: false,
+    needs_manager: false, sales_hot: false, sales_requests: [],
     active: true,
     created_at: '2026-10-28T09:00:00Z',
     won_at: null,

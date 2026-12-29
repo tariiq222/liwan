@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The wire shapes of a lead intake: its settings (``/api/v1/crm/intakes``) and the lead submission body."""
+import re
 import unicodedata
+from uuid import UUID
 
 from odoo.tools import email_normalize
 
@@ -15,7 +17,7 @@ from odoo.addons.liwan_crm.models.crm_lead_intake import (
 )
 from odoo.addons.liwan_crm.serializers.opportunity import parse_id, parse_text
 
-BOOLEANS = ('active', 'business_email_only')
+BOOLEANS = ('active', 'business_email_only', 'allow_sales_requests')
 ENUMS = {'dedup': DEDUPS, 'human_check': HUMAN_CHECKS}
 RANGES = {
     'rate_limit_per_minute': RATE_LIMIT_RANGE,
@@ -36,7 +38,7 @@ MULTILINE_FIELDS = ('message',)
 MULTILINE_ALLOWED = '\n\r\t'
 LINE_BREAKING_CHARACTERS = frozenset('\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069')
 KEY_ECHO_MAX = 64
-LEAD_FIELDS = ('name', 'email', 'phone', 'company', 'message', 'page_url', 'human_check_token')
+LEAD_FIELDS = ('name', 'email', 'phone', 'company', 'message', 'page_url', 'human_check_token', 'sales_request')
 
 
 def dump_intake(intake, turnstile):
@@ -58,6 +60,7 @@ def dump_intake(intake, turnstile):
         'tags': [{'id': tag.id, 'name': tag.name} for tag in intake.tag_ids],
         'dedup': intake.dedup,
         'business_email_only': intake.business_email_only,
+        'allow_sales_requests': intake.allow_sales_requests,
         'human_check': intake.human_check,
         'human_check_available': bool(turnstile),
         'turnstile_site_key': turnstile.external_id or None,
@@ -174,7 +177,7 @@ def parse_lead_body(body):
     page_url = body_text(body, 'page_url', PAGE_URL_MAX)
     if page_url and not page_url.startswith('https://'):
         raise ApiError(422, 'invalid', 'must be an https address', field='page_url')
-    return {
+    parsed = {
         'name': name,
         'email': normalized or '',
         'phone': phone,
@@ -183,3 +186,36 @@ def parse_lead_body(body):
         'page_url': page_url,
         'human_check_token': body_text(body, 'human_check_token', TOKEN_MAX),
     }
+    if 'sales_request' in body:
+        if set(body) != {'name', 'email', 'phone', 'company', 'sales_request'} or not all(parsed[name] for name in ('email', 'phone', 'company')):
+            raise ApiError(422, 'invalid', 'a sales request needs the original registration identity only', field='sales_request')
+        parsed['sales_request'] = parse_sales_request(body['sales_request'])
+    return parsed
+
+
+def parse_sales_request(body):
+    """Only the explicitly consented structured quote; alternate contacts are not verified identities."""
+    field = 'sales_request'
+    if not isinstance(body, dict):
+        raise ApiError(422, 'invalid', 'must be a sales request', field=field)
+    contact = body.get('contact')
+    required = {'id', 'company', 'activity', 'contact'}
+    if contact == 'alternate':
+        required |= {'contact_name', 'contact_mobile'}
+    if contact not in ('registered', 'alternate') or set(body) != required:
+        raise ApiError(422, 'invalid', 'send only the fields of the selected contact', field=field)
+    try:
+        identifier = str(UUID(body['id']))
+    except (TypeError, ValueError, AttributeError):
+        raise ApiError(422, 'invalid', 'id must be a UUID', field=field) from None
+    if not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', body['id']):
+        raise ApiError(422, 'invalid', 'id must be a canonical UUID', field=field)
+    parsed = {name: body_text(body, name, 120, required=True) for name in ('company', 'activity')}
+    parsed.update(id=identifier, contact=contact)
+    if contact == 'alternate':
+        parsed['contact_name'] = body_text(body, 'contact_name', 120, required=True)
+        mobile = body.get('contact_mobile')
+        if not isinstance(mobile, str) or not re.fullmatch(r'\+[1-9][0-9]{7,14}', mobile):
+            raise ApiError(422, 'invalid', 'send an E.164 mobile number', field=field)
+        parsed['contact_mobile'] = mobile
+    return parsed

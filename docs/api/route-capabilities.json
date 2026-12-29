@@ -2030,6 +2030,21 @@
       "handler": "list_packages",
       "no_capability_reason": null
     },
+    "GET /api/v1/crm/sales-requests": {
+      "addon": "liwan_crm",
+      "auth": "user",
+      "capability_keys": [
+        "crm.leads.read",
+        "crm.leads.assign"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "crm.enabled"
+      ],
+      "handler": "list_sales_requests",
+      "no_capability_reason": null
+    },
     "GET /api/v1/crm/settings": {
       "addon": "liwan_crm",
       "auth": "user",
@@ -13286,6 +13301,21 @@
         "crm.enabled"
       ],
       "handler": "add_package",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/crm/sales-requests/{request_id}/review": {
+      "addon": "liwan_crm",
+      "auth": "user",
+      "capability_keys": [
+        "crm.leads.read",
+        "crm.leads.assign"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "crm.enabled"
+      ],
+      "handler": "review_sales_request",
       "no_capability_reason": null
     },
     "POST /api/v1/crm/sources": {

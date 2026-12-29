@@ -1,10 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
+import type { DemoQuote } from '@liwan/commercial-contracts'
 import { newToken } from '../admin-auth/crypto.js'
 import { enqueueOutbox } from '../commercial/outbox.js'
 import { transaction } from '../db.js'
 import { enterTokenHash, exactEmailKey, proofKey, openCredentials, openEnterToken, statusDigest, type DemoKeys, type EntryCredentials } from './crypto.js'
-import { INTAKE_WINDOW_HOURS, MAX_QUOTES_PER_DEMO, SESSION_HOURS, STATUS_TTL_MINUTES, type DemoSettings } from './settings.js'
+import { INTAKE_WINDOW_HOURS, SESSION_HOURS, STATUS_TTL_MINUTES, type DemoSettings } from './settings.js'
 import { DEMO_QUOTE_KIND, endSession, lockAllocation, setReference } from './transitions.js'
 
 // What the API asks the engine for: a demo, its state, its credentials once, and a callback. The API only writes intents; the worker runs them.
@@ -120,25 +121,28 @@ export async function redeem(pool: Pool, keys: DemoKeys, input: { token: string;
   })
 }
 
-/** Queues a contact-only callback inside a live demo. Repeated clicks share the pending or delivered request. */
-export async function requestQuote(pool: Pool, input: { tenantId: string }): Promise<'received' | 'rate_limited' | 'not_found'> {
+/** Queues one explicit sales request inside a live demo; repeat submissions never replace the original details. */
+export async function requestQuote(pool: Pool, input: { tenantId: string; quote: DemoQuote }): Promise<'received' | 'already_received' | 'rate_limited' | 'not_found'> {
   return transaction(pool, async client => {
     const session = (await client.query<{ request_id: string }>(
       `SELECT s.request_id FROM demo_sessions s JOIN demo_requests r ON r.id=s.request_id
         WHERE s.tenant_id=$1 AND s.state='active' AND s.expires_at > now() AND s.registry_published
           AND s.database_verified_at IS NOT NULL AND s.dropped_at IS NULL
-          AND r.intake_state='received' AND r.purged_at IS NULL AND r.email IS NOT NULL AND r.mobile IS NOT NULL FOR UPDATE OF s`, [input.tenantId])).rows[0]
+          AND r.intake_state='received' AND r.purged_at IS NULL AND r.name IS NOT NULL AND r.company IS NOT NULL
+          AND r.email IS NOT NULL AND r.mobile IS NOT NULL FOR UPDATE OF s`, [input.tenantId])).rows[0]
     if (!session) return 'not_found'
     const requestId = session.request_id
     const existing = (await client.query<{ requested: boolean; quotes: number }>(
       `SELECT count(*)::int AS quotes, COALESCE(bool_or(q.sent_at IS NOT NULL OR EXISTS (
          SELECT 1 FROM commercial_outbox o WHERE o.kind=$2 AND o.aggregate_id=q.request_id::text
            AND o.dedupe_key=q.id::text AND o.status='pending')), false) AS requested
-       FROM demo_quotes q WHERE q.request_id=$1`, [requestId, DEMO_QUOTE_KIND])).rows[0]!
-    if (existing.requested) return 'received'
-    if (existing.quotes >= MAX_QUOTES_PER_DEMO) return 'rate_limited'
+       FROM demo_quotes q WHERE q.request_id=$1 AND q.structured`, [requestId, DEMO_QUOTE_KIND])).rows[0]!
+    if (existing.requested) return 'already_received'
+    if (existing.quotes) return 'rate_limited'
     const quoteId = randomUUID()
-    await client.query('INSERT INTO demo_quotes(id, request_id) VALUES($1, $2)', [quoteId, requestId])
+    const quote = input.quote
+    await client.query('INSERT INTO demo_quotes(id,request_id,company,activity,contact,contact_name,contact_mobile,structured) VALUES($1,$2,$3,$4,$5,$6,$7,true)',
+      [quoteId, requestId, quote.company, quote.activity, quote.contact, quote.contact === 'alternate' ? quote.contact_name : null, quote.contact === 'alternate' ? quote.contact_mobile : null])
     await enqueueOutbox(client, { kind: DEMO_QUOTE_KIND, aggregate_id: requestId, dedupe_key: quoteId, payload: { request_id: requestId } })
     return 'received'
   })

@@ -7,7 +7,7 @@ const meta = {
   component: ShellNoticeBar,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/layouts/default.vue:106', 'الإشعار الواحد أعلى المحتوى، للاشتراك أو للتجربة: يختاره useShellNotice، وهذا المكوّن يرسم نصه وزره الواحد وإغلاقه إن سمح به.'),
+    ...storyContext('apps/web/app/layouts/default.vue:108', 'إشعار الاشتراك أعلى المحتوى، وتاغ التجربة ثابت على حافة الصفحة ويعيد فتح ملخص التجربة. يختار useShellNotice المعلومة والوقت.'),
   },
 } satisfies Meta<typeof ShellNoticeBar>
 
@@ -75,7 +75,7 @@ export const WorkspaceDeletionHold: Story = {
   },
 }
 export const DemoActive: Story = {
-  name: 'تجربة جارية بالوقت المتبقي',
+  name: 'تاغ جانبي لتجربة جارية',
   args: {
     notice: {
       key: 'demo_active', severity: 'info', params: { time: '23:45' }, messageKey: 'demo.notice.active',
@@ -95,7 +95,7 @@ export const DemoActiveReadOnlyApplication: Story = {
 
 export const DemoMobile: Story = {
   ...DemoActive,
-  name: 'تجربة على الجوال بإجراء واضح',
+  name: 'تاغ التجربة على الجوال',
   decorators: [() => ({ template: '<div class="max-w-sm"><story /></div>' })],
 }
 export const DemoVendorSupport: Story = {

@@ -13,6 +13,7 @@ import { shellBreadcrumb } from '@/composables/nav/breadcrumb'
 import { useCallChipHost } from '@/composables/useCallChipHost'
 import { provideShellModel } from '@/composables/useShellModel'
 import { provideApplicationNavigation } from '@/composables/useApplicationNavigation'
+import { useSetupWizard } from '@/composables/setup/useSetupWizard'
 import { useShellNotice } from '@/composables/useShellNotice'
 import { usePageHeaderTitle } from '@liwan/ui/app/composables/usePageHeader'
 import { providePageTrail } from '@liwan/ui/app/composables/usePageTrail'
@@ -28,6 +29,7 @@ const routeError = useError()
 useCallChipHost()
 // The one shell notice (a demo's countdown, or payment suspended, seat read-only, overdue, trial, cancellation, lock): the selection is `useShellNotice`.
 const { notice, dismiss } = useShellNotice()
+const { openWizard, open: setupWizardOpen } = useSetupWizard()
 // The phone drawer opens from the tab bar's last tab and holds the sidebar content.
 const drawerOpen = ref(false)
 const pageTitle = usePageHeaderTitle()
@@ -102,8 +104,8 @@ watch(
   <ShellFrame>
     <template #sidebar><AppSidebar v-model:drawer-open="drawerOpen" /></template>
     <template #topbar><AppTopBar /></template>
-    <main ref="shellMain" tabindex="-1" data-testid="shell-main" class="liwan-shell-main focus:outline-none">
-      <ShellNoticeBar v-if="notice" :notice="notice" class="mb-(--liwan-gap-card)" @dismiss="dismiss(notice)" />
+    <main ref="shellMain" tabindex="-1" data-testid="shell-main" class="liwan-shell-main focus:outline-none" :style="notice?.key === 'demo_active' ? { paddingInlineEnd: 'calc(var(--liwan-pad-x) + var(--liwan-control-h-xl))' } : undefined">
+      <ShellNoticeBar v-if="notice" :notice="notice" :summary-open="setupWizardOpen" @dismiss="dismiss(notice)" @reopen="openWizard({ view: 'welcome' })" />
       <SettingsMobileNav v-if="activeModule === 'settings'" :identity="identity" class="mb-4 md:hidden" />
       <slot />
     </main>
@@ -111,7 +113,7 @@ watch(
     <template #overlay>
       <SlideOverHost />
       <AppDrawer v-model:open="drawerOpen" />
-      <SetupWizardModal />
+      <SetupWizardModal :demo-notice="notice" />
     </template>
   </ShellFrame>
 </template>

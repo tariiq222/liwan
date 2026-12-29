@@ -3,12 +3,11 @@
     "siteLink": "The demo page on the Liwan website",
     "loginNotice": "This is a Liwan demo with sample data.",
     "notice": {
-      "title": "You’re in a demo workspace",
-      "timeRemaining": "Time left (hh:mm)",
       "endingSoon": "Your demo ends soon",
       "active": "Do not enter real or sensitive data. Workspace data is deleted when the demo ends.",
       "activeReadOnly": "This application is read-only; its external channel is not connected in the demo.",
-      "requestCall": "Request a call"
+      "requestCall": "Request a quote",
+      "reopen": "Demo summary — {time} remaining"
     },
     "enter": {
       "title": "Entering the demo",
@@ -17,16 +16,34 @@
       "unavailable": "The demo could not be opened right now. Ask to enter again from the demo page in a moment."
     },
     "quote": {
-      "title": "Request a call",
-      "description": "The Liwan team will contact you using the contact details you registered when requesting the demo.",
-      "submit": "Request a call",
-      "received": "We received your request. The Liwan team will contact you.",
+      "title": "Request a quote",
+      "description": "Tell us about your company so we can help you find the right fit in Liwan.",
+      "submit": "Send request",
+      "received": "Request received",
       "refused": "The request was not accepted from this page. Refresh the page and try again.",
-      "invalid": "The request was not accepted. Try again.",
+      "invalid": "Check the required fields: a single line of up to 120 characters and a valid mobile number.",
       "support": {
-        "title": "The support account cannot request a call",
-        "description": "Only the person who owns the demo can request a call. The Liwan support account only views this page."
-      }
+        "title": "The support account cannot request a quote",
+        "description": "Only the person who owns the demo can send a request. The Liwan support account only views this page."
+      },
+      "receivedHint": "Your request is being sent to the Liwan sales team. They will contact you once it arrives.",
+      "companySection": "About your company",
+      "companyHint": "One step closer to a workspace that fits your business.",
+      "company": "Company name",
+      "activity": "Business activity",
+      "activityHint": "For example: retail, professional services, or manufacturing.",
+      "contactSection": "How can we reach you?",
+      "contactChoice": "Contact number",
+      "registered": "My registered number",
+      "registeredHint": "The team will use the number you entered when registering.",
+      "alternate": "Another number",
+      "alternateHint": "Choose another contact for this request only.",
+      "contactName": "Contact name",
+      "contactMobile": "Mobile number",
+      "mobileHint": "A Saudi or international number with country code. This number cannot be used to sign in.",
+      "sharing": "By sending, you share these form details with the Liwan sales team to follow up on your request. Your demo contents are not transferred.",
+      "alreadyReceived": "Your request was already received",
+      "alreadyReceivedHint": "The Liwan team will use the details from your first request. The details entered now do not replace that request."
     }
   }
 }

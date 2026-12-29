@@ -69,7 +69,7 @@ const manifest: AppManifest = {
   ],
   bell: {
     capabilities: ['crm.leads.read'],
-    kinds: CrmBellKindSchema.options.map(kind => ({ kind, href: row => (typeof row.opportunity_id === 'number' ? `/crm/opportunities/${row.opportunity_id}` : null), title: row => crmBellTitleInApp(row) })),
+    kinds: CrmBellKindSchema.options.map(kind => ({ kind, href: row => (typeof row.opportunity_id === 'number' ? `/crm/opportunities/${row.opportunity_id}` : row.kind === 'crm.sales_review' ? '/crm/opportunities#sales-review' : null), title: row => crmBellTitleInApp(row) })),
   },
 }
 export default manifest

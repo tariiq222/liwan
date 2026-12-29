@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { defineAsyncComponent, type Component } from 'vue'
+import type { ShellNotice } from '@/utils/shellNotices'
 import SharedErrorState from '@liwan/ui/app/components/shared/feedback/ErrorState.vue'
 import type { ActionStep } from '@liwan/ui/app/composables/useActionSteps'
 import { SETUP_STEP_KEYS, type SetupOutcome, type SetupStepKey } from '@liwan/contracts'
@@ -17,6 +18,8 @@ import {
 } from '@/composables/setup/setupSteps'
 import { useChangeSetupProgress, useSetupProgress } from '@/composables/setup/useSetupProgress'
 import { isSetupSaas, useSetupWizard } from '@/composables/setup/useSetupWizard'
+
+const props = defineProps<{ demoNotice?: ShellNotice | null }>()
 
 // Share warm-up and render requests; keep failures local to the affected step.
 function deferredStep<T extends Component>(loader: () => Promise<{ default: T }>) {
@@ -186,6 +189,12 @@ function finishSetup() {
   })
 }
 
+function skipDemoApps() {
+  if (!hydrated.value || !isDemo.value) return
+  if (!shell.railPins.hasSaved.value) shell.railPins.replace([])
+  closeWizard()
+}
+
 function saveDemoApps(ids: string[]) {
   if (!hydrated.value || !isDemo.value) return
   shell.railPins.replace(ids)
@@ -245,8 +254,12 @@ const modalTitle = computed(() => {
         :key="`${me?.company?.id}:${me?.id}`"
         :applications="shell.rail.value.applications"
         :initial-pins="shell.railPins.pins.value"
+        :time-remaining="props.demoNotice?.key === 'demo_active' ? String(props.demoNotice.params.time) : undefined"
+        :ending-soon="props.demoNotice?.severity === 'warning'"
+        :read-only="props.demoNotice?.messageKey === 'demo.notice.activeReadOnly'"
+        :can-request-quote="Boolean(props.demoNotice?.action)"
         @save="saveDemoApps"
-        @skip="saveDemoApps([])"
+        @skip="skipDemoApps"
         @close="handleClose()"
       />
     </div>
