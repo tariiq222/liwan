@@ -8,6 +8,8 @@ const props = defineProps<{
   canOpenIntegrations: boolean
   connectionError?: string
   phoneError?: string
+  /** The number of the chosen account cannot be set: only removing the link is allowed. */
+  unlinkOnly?: boolean
 }>()
 const connection = defineModel<string>('connection', { required: true })
 const phone = defineModel<string>('phone', { required: true })
@@ -33,6 +35,6 @@ function select(value: string) {
     </template>
   </UFormField>
   <UFormField v-if="connection !== 'none'" name="meta_phone_number_id" :label="t('inbox.settings.channels.phoneNumberId')" :description="t('inbox.settings.channels.phoneNumberIdHint')" :error="phoneError" required>
-    <UInput v-model="phone" class="w-full" dir="ltr" inputmode="numeric" maxlength="32" autocomplete="off" :disabled="disabled" data-testid="inbox-channel-meta-phone-id" />
+    <UInput v-model="phone" class="w-full" dir="ltr" inputmode="numeric" maxlength="32" autocomplete="off" :disabled="disabled || unlinkOnly" data-testid="inbox-channel-meta-phone-id" />
   </UFormField>
 </template>

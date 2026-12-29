@@ -49,7 +49,7 @@ function mountForm(
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useToast: () => ({ add: toast }),
     ...helpers, PRIORITIES, InboxAutoContentEditor: {}, InboxFlowPicker: {},
     useSaveInboxRule: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
-    useInboxCatalogEnabled: () => Vue.ref(true), useInboxFlowsEnabled: () => Vue.ref(flowsOn), useInboxTeamWritable: () => Vue.ref(teamOn),
+    useInboxCatalogEnabled: () => Vue.ref(true), useInboxFlowsEnabled: () => Vue.ref(flowsOn), useInboxTeamWritable: () => Vue.ref(teamOn), useInboxTeamEnabled: () => Vue.ref(teamOn),
     useInboxFlow: (id: Vue.MaybeRefOrGetter<number | null>) => ({
       data: Vue.computed(() => {
         const value = Vue.toValue(id)

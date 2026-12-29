@@ -124,7 +124,7 @@ async function submit() {
           <UInput v-model="form.name" class="w-full" maxlength="128" :disabled="!hydrated || isPending" data-testid="inbox-channel-name" />
         </UFormField>
         <UFormField v-if="teamWritable" name="department" :label="t('inbox.settings.channels.department')" :description="t('inbox.settings.channels.departmentHint')">
-          <USelect v-model="form.department" :items="departmentItems" class="w-full" :disabled="!hydrated || isPending" />
+          <USelect v-model="form.department" :items="departmentItems" class="w-full" :disabled="!hydrated || isPending" data-testid="inbox-channel-department" />
         </UFormField>
         <SharedLoadingSkeleton v-if="accountsQuery.isLoading.value" />
         <SharedPageState v-else-if="accountsQuery.error.value" :error="accountsQuery.error.value" @retry="accountsQuery.refetch()" />

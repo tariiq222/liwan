@@ -48,7 +48,9 @@ test('automation, campaigns and team off: company hours are closed', async ({ pa
 test('WhatsApp off: no templates entry or tab', async ({ page }) => {
   await signIn(page, 'inbox.whatsapp')
   await open(page, '/settings/apps/inbox/channels/1')
-  await expect(page.getByTestId('inbox-channel-test')).toBeVisible()
+  // The channel stays open for its name and department; its module being off, it offers no connection test.
+  await expect(page.getByTestId('inbox-channel-edit-name')).toBeVisible()
+  await expect(page.getByTestId('inbox-channel-test')).toHaveCount(0)
   await expect(page.getByTestId('inbox-channel-templates')).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'القوالب' })).toHaveCount(0)
 })

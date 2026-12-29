@@ -1,5 +1,6 @@
 import * as Vue from 'vue'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { mountScript } from './scriptHarness'
 import { CHANNEL_KIND_FEATURE } from '../../../composables/inbox/inboxChannelKind'
 import { answer, renderGated, type GatedCase } from '../../../utils/__tests__/renderGated'
 
@@ -253,4 +254,133 @@ it('offers no channel to connect for templates or forms while WhatsApp, the kind
     expect((await picker([])).control('inbox-channel-picker-connect')).toHaveLength(1)
     expect((await picker(whatsappOff)).control('inbox-channel-picker-connect')).toEqual([])
   }
+})
+
+it('offers only the saved first-response alert while automation is retained off, as the server takes no other', async () => {
+  const card = (retained: string[]) => renderGated({
+    file: 'components/inbox/InboxPolicyCard.vue', retained, props: { canEdit: true, settings: {
+      visibility_policy: 'all', auto_close_hours: 0, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 15,
+      report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep',
+    } },
+    hooks: {
+      useSettingsForm: () => ({ draft: Vue.ref({ first_response_alert_minutes: 15 }), state: Vue.ref({}), save: () => {}, revert: () => {}, reload: () => {} }),
+      useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
+    },
+  }, true)
+  const choices = async (retained: string[]) => (await card(retained)).control('inbox-first-response').map(found => (found.attrs.items as Array<{ value: number }> | undefined)?.map(item => item.value))
+  expect(await choices([])).toEqual([undefined])
+  expect(await choices(['inbox.automation'])).toEqual([[0, 15]])
+})
+
+describe('the Meta account of a Twilio channel while WhatsApp is off', () => {
+  const account = { id: 7, provider: 'meta', state: 'connected', app_id: '1', label: 'Shop' }
+  const channelPage = (linked: boolean) => {
+    const asked: boolean[] = []
+    const gated: GatedCase = {
+      file: 'pages/settings/apps/inbox/channels/[id]/index.vue', params: { id: '4' },
+      data: {
+        useInboxChannel: {
+          id: 4, name: 'Support', kind: 'whatsapp', state: 'connected', connection: { id: 2, provider: 'twilio', state: 'connected', label: 'x' },
+          meta_connection: linked ? account : null, meta_phone_number_id: linked ? '123' : null, department: null,
+        },
+        useInboxDepartments: { items: [] },
+      },
+      hooks: {
+        useInboxProviderError: () => ({ providerText: String }), useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
+        useInboxChannelAccounts: (_kind: never, on: never) => {
+          asked.push((on as { value: boolean }).value)
+          return answer({ items: [] })
+        },
+      },
+    }
+    return { asked, gated }
+  }
+
+  it.each([['retained off', { retained: ['inbox.whatsapp'] }], ['off', { featuresOff: ['inbox.whatsapp'] }]])('asks for no account while %s, and offers nothing to link', async (_name, off) => {
+    const { asked, gated } = channelPage(false)
+    const screen = await renderGated({ ...gated, ...off }, true)
+    expect(asked).toEqual([false])
+    expect(screen.child('InboxMetaLinkFields')).toEqual([])
+  })
+
+  it('keeps the linked account to unlink, and lets nothing new be linked', async () => {
+    const on = channelPage(true)
+    expect((await renderGated(on.gated, true)).child('InboxMetaLinkFields').map(found => found.attrs.unlinkOnly)).toEqual([false])
+    expect(on.asked).toEqual([true])
+    const off = channelPage(true)
+    const fields = (await renderGated({ ...off.gated, retained: ['inbox.whatsapp'] }, true)).child('InboxMetaLinkFields')
+    expect(fields.map(found => [found.attrs.unlinkOnly, found.attrs.accounts])).toEqual([[true, [account]]])
+  })
+
+  it('saves an unlink and no other change of the account while WhatsApp is off', async () => {
+    const idle = () => ({ mutate: vi.fn(), isPending: Vue.ref(false) })
+    const { state, stop } = mountScript(new URL('../../../pages/settings/apps/inbox/channels/[id]/index.vue', import.meta.url), {
+      InboxChannelFailedDeliveries: null, InboxTwilioWebhook: null, InboxMetaLinkFields: null, InboxChannelTabs: null,
+      statusTag: () => ({}), channelKindLabelKey: () => '', CHANNEL_STATE_TONE: {}, SHORTCUT_AUDIT_TONE: {},
+      channelCanManageMeta: () => false, connectionOptionLabel: () => '', connectionPagePath: () => '', selectableAccounts: () => [],
+      inboxTikTokErrorKey: () => null,
+      InboxChannelPatchSchema: { safeParse: (data: unknown) => ({ success: true, data }) },
+      useRoute: () => ({ params: { id: '4' } }), useInboxProviderError: () => ({ providerText: String }),
+      useInboxChannel: () => ({ data: Vue.ref({ id: 4, name: 'Support', kind: 'whatsapp', state: 'connected', connection: { provider: 'twilio' }, meta_connection: account, meta_phone_number_id: '123', department: null }), error: Vue.ref(null), isPending: Vue.ref(false) }),
+      useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }), useInboxDepartments: () => ({ data: Vue.ref({ items: [] }) }),
+      usePatchInboxChannel: idle, useTestInboxChannel: idle, useSyncInboxTemplates: idle, useDeleteInboxChannel: idle,
+      useInboxChannelAccounts: () => ({ data: Vue.ref(undefined) }), useInboxTeamWritable: () => Vue.ref(false), useInboxTeamEnabled: () => Vue.ref(false),
+      useInboxChannelKindWritable: () => Vue.ref(false),
+      useInboxCatalogEnabled: () => Vue.ref(false), useInboxWhatsAppEnabled: () => Vue.ref(false), useInboxFlowsEnabled: () => Vue.ref(false),
+    }, {})
+    state.metaConnection = 'none'
+    state.metaPhone = ''
+    await Vue.nextTick()
+    expect(state.details.data).toEqual({ name: 'Support', meta_connection_id: null, meta_phone_number_id: null })
+    // Choosing the linked account again: the fields clear the number on a change, and it comes back with the account.
+    state.metaConnection = '7'
+    await Vue.nextTick()
+    expect([state.metaPhone, state.detailsDirty]).toEqual(['123', false])
+    stop()
+  })
+
+  it('locks the number of the linked account while only unlinking is allowed', async () => {
+    const fields = (unlinkOnly: boolean) => renderGated({
+      file: 'components/inbox/InboxMetaLinkFields.vue',
+      props: { accounts: [account], connection: '7', phone: '123', disabled: false, canOpenIntegrations: false, unlinkOnly },
+    }, true)
+    const locked = async (unlinkOnly: boolean) => (await fields(unlinkOnly)).control('inbox-channel-meta-phone-id').map(found => Boolean(found.attrs.disabled))
+    expect([await locked(false), await locked(true)]).toEqual([[false], [true]])
+  })
+})
+
+describe('the forms page of a channel whose reference the server refuses', () => {
+  const page = async (status: number, featuresOff: string[]) => {
+    const screen = await renderGated({
+      file: 'pages/inbox/flows/channels/[id]/index.vue', params: { id: '4' }, featuresOff, real: ['InboxChannelOffNotice'],
+      hooks: { useInboxChannelRef: () => ({ ...answer(undefined), error: Vue.ref(Object.assign(new Error('refused'), { status })) }) },
+    }, true)
+    return {
+      failed: screen.child('SharedRecordPage').map(found => Boolean(found.attrs.error)),
+      title: screen.child('SharedRecordPage')[0]!.attrs.title,
+      list: screen.child('InboxFlowList').length,
+      notice: screen.control('inbox-channel-off').length,
+    }
+  }
+
+  it('shows the list and the notice while WhatsApp is off', async () => {
+    expect(await page(403, ['inbox.whatsapp'])).toEqual({ failed: [false], title: 'inbox.flows.title', list: 1, notice: 1 })
+  })
+
+  it('keeps the page error for another failure', async () => {
+    expect(await page(404, ['inbox.whatsapp'])).toMatchObject({ failed: [true] })
+    expect(await page(403, [])).toMatchObject({ failed: [true], list: 0 })
+  })
+})
+
+it.each([
+  [[], 1], [['inbox.tiktok'], 1], [['inbox.whatsapp', 'inbox.tiktok'], 0],
+])('the empty inbox with %j retained off offers to connect a channel while a kind is writable', async (retained, offered) => {
+  const screen = await renderGated({
+    file: 'components/inbox/InboxWorkspace.vue', retained, data: { useInboxConversations: { items: [], total: 0 } },
+    hooks: {
+      useKpiVisibility: () => ({ shown: Vue.ref(false) }), useInboxConversationKpis: () => ({ tiles: Vue.ref([]), loading: Vue.ref(false) }),
+    },
+  }, true)
+  expect(screen.control('inbox-connect-channel')).toHaveLength(offered)
 })

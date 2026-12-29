@@ -32,52 +32,72 @@ const empty = { items: [], total: 0 }
 const listed = (...items: unknown[]) => ({ items, total: items.length })
 const channelPage = 'pages/settings/apps/inbox/channels/[id]/index.vue'
 
-const checks: Array<GatedCase & { hidden: string[]; kept?: string }> = [
-  {
-    file: 'components/inbox/InboxPolicyCard.vue', props: { canEdit: true, settings: {
-      visibility_policy: 'department', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0,
-      report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep',
-    } },
-    hooks: { useSettingsForm, useApprovalSettingsLock: lock },
-    hidden: ['inbox-assignment', 'inbox-agent-shifts-enabled', 'inbox-unavailable-release'], kept: 'inbox-visibility',
+const policy: GatedCase = {
+  file: 'components/inbox/InboxPolicyCard.vue', props: { canEdit: true, settings: {
+    visibility_policy: 'department', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0,
+    report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep',
+  } },
+  hooks: { useSettingsForm, useApprovalSettingsLock: lock },
+}
+const panel = (department: typeof conversation.department | null): GatedCase => ({
+  file: 'components/inbox/InboxContactPanel.vue', props: { conversation: { ...conversation, department } },
+  hooks: {
+    useInboxConversationSave: () => ({ save: () => {}, patching: Vue.ref(false) }),
+    useCustomerConflict: () => ({ candidates: Vue.ref(null), offer: () => false, choose: () => {}, clear: () => {} }),
   },
-  {
-    file: 'components/inbox/InboxContactPanel.vue', props: { conversation },
-    hooks: {
-      useInboxConversationSave: () => ({ save: () => {}, patching: Vue.ref(false) }),
-      useCustomerConflict: () => ({ candidates: Vue.ref(null), offer: () => false, choose: () => {}, clear: () => {} }),
-    },
-    hidden: ['inbox.panel.department'], kept: 'inbox.panel.state',
-  },
-  {
-    file: 'components/inbox/InboxChannelForm.vue', props: { backTo: '/back', kinds: ['whatsapp'] }, data: { useInboxChannelAccounts: empty },
-    hidden: ['inbox.settings.channels.department'], kept: 'inbox.settings.name',
-  },
-  {
-    file: 'components/inbox/InboxRuleForm.vue', props: { backTo: '/inbox/rules' },
-    data: { useInboxAutomationChannels: empty, useInboxDepartments: empty, useInboxTags: empty, useInboxAgents: empty },
-    hidden: ['inbox.automation.rules.department'], kept: 'inbox.automation.rules.assignee',
-  },
-  {
-    file: channelPage, params: { id: '4' }, data: { useInboxChannel: channel, useInboxDepartments: empty, useInboxChannelAccounts: empty },
-    hooks: { useInboxProviderError: () => ({ providerText: String }), useApprovalSettingsLock: lock },
-    hidden: ['inbox.settings.channels.department'], kept: 'inbox.settings.name',
-  },
+})
+const newChannel: GatedCase = {
+  file: 'components/inbox/InboxChannelForm.vue', props: { backTo: '/back', kinds: ['whatsapp'] }, data: { useInboxChannelAccounts: empty },
+}
+const ruleLists = { useInboxAutomationChannels: empty, useInboxDepartments: empty, useInboxTags: empty, useInboxAgents: empty }
+const storedRule = (department: typeof conversation.department | null) => ({
+  id: 2, name: 'rule', active: true, sequence: 1, channel: null, flow: null, match_kind: 'any', keywords: [], option_id: null,
+  flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true, department, assignee: null, tags: [], priority: null,
+})
+const ruleForm = (rule?: ReturnType<typeof storedRule>): GatedCase => ({
+  file: 'components/inbox/InboxRuleForm.vue', props: { backTo: '/inbox/rules', rule }, data: ruleLists,
+})
+const channelSettings = (department: typeof channel.department | null): GatedCase => ({
+  file: channelPage, params: { id: '4' }, data: { useInboxChannel: { ...channel, department }, useInboxDepartments: empty, useInboxChannelAccounts: empty },
+  hooks: { useInboxProviderError: () => ({ providerText: String }), useApprovalSettingsLock: lock },
+})
+
+// What a team field shows while the module is not writable: nothing, or the stored value read only.
+type Shown = 'hidden' | 'locked'
+const stored = conversation.department
+const checks: Array<[string, GatedCase, string[], Shown, Shown]> = [
+  // name, screen, fields, never held, retained off
+  ['the policy card', policy, ['inbox-assignment', 'inbox-agent-shifts-enabled', 'inbox-unavailable-release'], 'hidden', 'locked'],
+  ['the department of a conversation', panel(stored), ['inbox-contact-department'], 'locked', 'locked'],
+  ['a conversation with no department', panel(null), ['inbox-contact-department'], 'hidden', 'locked'],
+  ['a new channel', newChannel, ['inbox-channel-department'], 'hidden', 'hidden'],
+  ['a channel with a department', channelSettings(stored), ['inbox-channel-edit-department'], 'locked', 'locked'],
+  ['a channel with no department', channelSettings(null), ['inbox-channel-edit-department'], 'hidden', 'locked'],
+  ['a new rule', ruleForm(), ['inbox-rule-department'], 'hidden', 'hidden'],
+  ['a rule with a department', ruleForm(storedRule(stored)), ['inbox-rule-department'], 'locked', 'locked'],
+  ['a rule with no department', ruleForm(storedRule(null)), ['inbox-rule-department'], 'hidden', 'locked'],
 ]
 
-describe('team controls while the team module is off', () => {
-  it.each(checks.map(check => [check.file, check] as const))('%s', async (_file, check) => {
+describe('team fields while the team module is off', () => {
+  it.each(checks)('%s', async (_name, check, keys, neverHeld, retainedOff) => {
     const on = await renderGated(check, true)
     const off = await renderGated({ ...check, featuresOff: ['inbox.team'] }, true)
     const kept = await renderGated({ ...check, retained: ['inbox.team'] }, true)
-    // The property panel of the channel page names the stored department: a fact, not a field.
-    const fields = (screen: typeof on, key: string) => screen.control(key).filter(found => !('value' in found.attrs))
-    for (const key of check.hidden) {
-      expect(fields(on, key).length, `on: ${key}`).toBeGreaterThan(0)
-      expect(fields(off, key), `off: ${key}`).toEqual([])
-      expect(fields(kept, key), `retained off: ${key}`).toEqual([])
+    const state = (screen: typeof on, key: string) => screen.control(key).map(found => (found.attrs.disabled ? 'locked' : 'open'))
+    for (const key of keys) {
+      expect(state(on, key), `on: ${key}`).toEqual(['open'])
+      expect(state(off, key), `off: ${key}`).toEqual(neverHeld === 'hidden' ? [] : [neverHeld])
+      expect(state(kept, key), `retained off: ${key}`).toEqual(retainedOff === 'hidden' ? [] : [retainedOff])
     }
-    if (check.kept) expect(off.control(check.kept).length, check.kept).toBeGreaterThan(0)
+  })
+
+  it.each([
+    ['a conversation', panel(stored), 'inbox-contact-department'],
+    ['a channel', channelSettings(stored), 'inbox-channel-edit-department'],
+    ['a rule', ruleForm(storedRule(stored)), 'inbox-rule-department'],
+  ])('names the stored department of %s although the list is not asked for', async (_name, check, key) => {
+    const screen = await renderGated({ ...check, featuresOff: ['inbox.team'] }, true)
+    expect(screen.control(key)[0]!.attrs.items).toContainEqual({ value: '3', label: 'Sales' })
   })
 
   it('draws the availability switch only with the module', async () => {
@@ -144,7 +164,7 @@ describe('team controls while the team module is off', () => {
         useInboxChannel: () => ({ data: Vue.ref(channel), error: Vue.ref(null), isPending: Vue.ref(false) }),
         useApprovalSettingsLock: lock, useInboxDepartments: () => ({ data: Vue.ref(empty) }),
         usePatchInboxChannel: idle, useTestInboxChannel: idle, useSyncInboxTemplates: idle, useDeleteInboxChannel: idle,
-        useInboxChannelAccounts: () => ({ data: Vue.ref(empty) }), useInboxTeamWritable: () => Vue.ref(teamOn),
+        useInboxChannelAccounts: () => ({ data: Vue.ref(empty) }), useInboxTeamWritable: () => Vue.ref(teamOn), useInboxTeamEnabled: () => Vue.ref(teamOn),
         useInboxChannelKindWritable: () => Vue.ref(true),
         useInboxCatalogEnabled: () => Vue.ref(false), useInboxWhatsAppEnabled: () => Vue.ref(true), useInboxFlowsEnabled: () => Vue.ref(false),
       }, {})

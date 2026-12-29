@@ -7,7 +7,7 @@ import { PRIORITIES } from '@/composables/inbox/inboxPresentation'
 import { useInboxAgents, useInboxTags } from '@/composables/inbox/useInbox'
 import { useInboxAutomationChannels, useSaveInboxRule } from '@/composables/inbox/useInboxAutomation'
 import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
-import { useInboxFlowsEnabled, useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
+import { useInboxFlowsEnabled, useInboxTeamEnabled, useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
 import { useInboxFlow } from '@/composables/inbox/useInboxFlows'
 import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
 
@@ -35,7 +35,10 @@ const { mutateAsync: save, isPending } = useSaveInboxRule()
 const flowsOn = useInboxFlowsEnabled()
 const channels = useInboxAutomationChannels()
 const departments = useInboxDepartments()
+const teamReadable = useInboxTeamEnabled()
 const teamWritable = useInboxTeamWritable()
+// A stored rule keeps showing its department, read only, while the team module is not writable.
+const showDepartment = computed(() => teamWritable.value || (!!props.rule && (teamReadable.value || !!props.rule.department)))
 const tags = useInboxTags()
 const agents = useInboxAgents()
 
@@ -116,7 +119,13 @@ function selectFlowField(value: string) {
 }
 
 const channelItems = computed(() => [{ value: ANY, label: t('inbox.automation.rules.anyChannel') }, ...(channels.data.value?.items ?? []).map(item => ({ value: String(item.id), label: item.name }))])
-const departmentItems = computed(() => [{ value: NONE, label: t('inbox.automation.rules.noChange') }, ...(departments.data.value?.items ?? []).map(item => ({ value: String(item.id), label: item.name }))])
+const departmentItems = computed(() => {
+  const listed = departments.data.value?.items ?? []
+  const stored = props.rule?.department
+  // The stored department stays named when the list is not available.
+  const unlisted = stored && !listed.some(item => item.id === stored.id) ? [stored] : []
+  return [{ value: NONE, label: t('inbox.automation.rules.noChange') }, ...[...listed, ...unlisted].map(item => ({ value: String(item.id), label: item.name }))]
+})
 const priorityItems = computed(() => [{ value: NONE, label: t('inbox.automation.rules.noChange') }, ...PRIORITIES.map(value => ({ value, label: t(`inbox.priorities.${value}`) }))])
 const catalogOn = useInboxCatalogEnabled()
 // The cart match belongs to the catalog feature and the form match to the forms feature; a stored rule keeps its kind.
@@ -345,8 +354,8 @@ defineExpose({ validateStep, submit, isPending })
           <p v-if="replyError ?? fieldError('reply')" class="text-sm text-error" role="alert">{{ replyError ?? fieldError('reply') }}</p>
         </template>
         <div class="liwan-card-grid">
-          <UFormField v-if="teamWritable" :label="t('inbox.automation.rules.department')" :error="fieldError('department_id')">
-            <USelect :model-value="draft.departmentId ? String(draft.departmentId) : NONE" :items="departmentItems" class="w-full" :disabled="off" @update:model-value="draft.departmentId = $event === NONE ? null : Number($event)" />
+          <UFormField v-if="showDepartment" :label="t('inbox.automation.rules.department')" :error="fieldError('department_id')">
+            <USelect :model-value="draft.departmentId ? String(draft.departmentId) : NONE" :items="departmentItems" class="w-full" :disabled="off || !teamWritable" data-testid="inbox-rule-department" @update:model-value="draft.departmentId = $event === NONE ? null : Number($event)" />
           </UFormField>
           <UFormField :label="t('inbox.automation.rules.assignee')" :error="fieldError('assignee_id')">
             <SharedPersonPicker v-model="draft.assigneeId" value-key="user_id" :options="agents.data.value?.items ?? []" :known="props.rule?.assignee ? [props.rule.assignee] : []" :placeholder="t('inbox.automation.rules.noChange')" :disabled="off" :aria-label="t('inbox.automation.rules.assignee')" />

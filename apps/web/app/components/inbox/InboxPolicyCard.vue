@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { InboxSettingsPatchSchema, type InboxAssignmentPolicy, type InboxSettings, type InboxUnavailableRelease, type InboxVisibilityPolicy } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
-import { useInboxAutomationEnabled, useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
+import { useInboxFeature, useInboxTeamEnabled, useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
 import { useUpdateInboxSettings } from '@/composables/inbox/useInboxSettings'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
@@ -17,9 +17,10 @@ const { mutateAsync: saveSettings } = useUpdateInboxSettings()
 // The first-response alert is part of the automation sub-feature: without it it takes no effect and the server accepts
 // only its off value (0) or the value already saved, so the field stays visible, offers just those two choices, and says
 // why beside them.
-const automationOn = useInboxAutomationEnabled()
+const automationWritable = useInboxFeature('inbox.automation', true)
 // Who gets new conversations, the agent shifts and the release belong to the team module: while it is not writable they
-// are neither shown nor saved, and the stored values stay.
+// are read only and not saved, so the stored values stay.
+const teamReadable = useInboxTeamEnabled()
 const teamWritable = useInboxTeamWritable()
 
 const POLICIES: readonly InboxVisibilityPolicy[] = ['assigned_only', 'department', 'all']
@@ -37,7 +38,7 @@ const { draft, state, save, revert, reload } = useSettingsForm<InboxSettings, In
   reload: () => props.reloadSettings(),
 })
 const locked = computed(() => !hydrated.value || !props.canEdit || state.value.saving || state.value.reloading)
-const automationLimited = computed(() => !automationOn.value)
+const automationLimited = computed(() => !automationWritable.value)
 const automationReason = computed(() => (automationLimited.value ? t('inbox.settings.policy.automationLocked') : undefined))
 const policyItems = computed(() => POLICIES.map(value => ({ value, label: t(`inbox.settings.policy.visibility.${value}`), description: t(`inbox.settings.policy.visibilityHint.${value}`) })))
 const assignmentItems = computed(() => ASSIGNMENTS.map(value => ({
@@ -73,15 +74,15 @@ const releaseItems = computed(() => RELEASES.map(value => ({ value, label: t(`in
         <UInputNumber v-else id="inbox-first-response" v-model="draft.first_response_alert_minutes" class="w-full" :min="0" :max="1440" :disabled="locked" data-testid="inbox-first-response" />
       </UFormField>
     </div>
-    <template v-if="teamWritable">
+    <template v-if="teamReadable">
       <SharedSettingRow stacked :label="t('inbox.settings.policy.assignmentLabel')" :description="t('inbox.settings.policy.assignmentDescription')">
-        <SharedOptionCards v-model="draft.assignment_policy" :options="assignmentItems" :label="t('inbox.settings.policy.assignmentLabel')" :disabled="locked" data-testid="inbox-assignment" />
+        <SharedOptionCards v-model="draft.assignment_policy" :options="assignmentItems" :label="t('inbox.settings.policy.assignmentLabel')" :disabled="locked || !teamWritable" data-testid="inbox-assignment" />
       </SharedSettingRow>
       <SharedSettingRow :label="t('inbox.settings.policy.shifts')" :description="t('inbox.settings.policy.shiftsHint')">
-        <USwitch v-model="draft.agent_shifts_enabled" :aria-label="t('inbox.settings.policy.shifts')" :disabled="locked" data-testid="inbox-agent-shifts-enabled" />
+        <USwitch v-model="draft.agent_shifts_enabled" :aria-label="t('inbox.settings.policy.shifts')" :disabled="locked || !teamWritable" data-testid="inbox-agent-shifts-enabled" />
       </SharedSettingRow>
       <SharedSettingRow stacked :label="t('inbox.settings.policy.releaseLabel')" :description="t('inbox.settings.policy.releaseDescription')">
-        <SharedOptionCards v-model="draft.unavailable_release" :options="releaseItems" :label="t('inbox.settings.policy.releaseLabel')" :disabled="locked" data-testid="inbox-unavailable-release" />
+        <SharedOptionCards v-model="draft.unavailable_release" :options="releaseItems" :label="t('inbox.settings.policy.releaseLabel')" :disabled="locked || !teamWritable" data-testid="inbox-unavailable-release" />
       </SharedSettingRow>
     </template>
   </SharedSettingsCard>

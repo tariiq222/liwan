@@ -34,7 +34,7 @@ function mountCard<Settings>(filename: string, props: CardProps<Settings>, bindi
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
     useApprovalSettingsLock: () => ({ locked: Vue.ref(supportLocked), reason: Vue.ref(supportLocked ? 'LOCKED' : undefined) }),
     useUpdateInboxSettings: () => ({ mutateAsync }), useUpdateInboxCampaignSettings: () => ({ mutateAsync }),
-    useInboxAutomationEnabled: () => Vue.ref(automationOn), useInboxTeamWritable: () => Vue.ref(teamOn),
+    useInboxFeature: () => Vue.ref(automationOn), useInboxTeamWritable: () => Vue.ref(teamOn), useInboxTeamEnabled: () => Vue.ref(teamOn),
     InboxSettingsPatchSchema, InboxCampaignSettingsPatchSchema, InboxConsentPolicySchema, ...bindings,
   }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText

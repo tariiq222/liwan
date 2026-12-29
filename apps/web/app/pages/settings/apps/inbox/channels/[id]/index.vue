@@ -7,7 +7,7 @@ import InboxTwilioWebhook from '@/components/inbox/InboxTwilioWebhook.vue'
 import InboxMetaLinkFields from '@/components/inbox/InboxMetaLinkFields.vue'
 import InboxChannelTabs from '@/components/inbox/InboxChannelTabs.vue'
 import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
-import { useInboxChannelKindWritable, useInboxFlowsEnabled, useInboxTeamWritable, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
+import { useInboxChannelKindWritable, useInboxFlowsEnabled, useInboxTeamEnabled, useInboxTeamWritable, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 import { channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
 import { CHANNEL_STATE_TONE } from '@/composables/inbox/inboxPresentation'
 import { channelCanManageMeta, connectionOptionLabel, connectionPagePath, selectableAccounts } from '@/composables/inbox/inboxChannelConnection'
@@ -36,6 +36,7 @@ const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock
 // Support may name a channel's first department, but neither change one it has nor delete that channel.
 const departmentLocked = computed(() => supportLocked.value && !!channel.value?.department)
 const departments = useInboxDepartments()
+const teamReadable = useInboxTeamEnabled()
 const teamWritable = useInboxTeamWritable()
 const { mutate: patch, isPending: patching } = usePatchInboxChannel(() => id.value ?? 0)
 const { mutate: test, isPending: testing } = useTestInboxChannel(() => id.value ?? 0)
@@ -52,7 +53,9 @@ const manageTemplates = computed(() => can('inbox.templates.manage'))
 const isTikTok = computed(() => channel.value?.kind === 'tiktok')
 const isTwilio = computed(() => channel.value?.connection.provider === 'twilio')
 const canManageMeta = computed(() => !!channel.value && channelCanManageMeta(channel.value))
-const accountsQuery = useInboxChannelAccounts('whatsapp', computed(() => manage.value && isTwilio.value))
+// Linking a Meta account needs the WhatsApp module; a linked one may still be unlinked, which calls nobody.
+const accountsQuery = useInboxChannelAccounts('whatsapp', computed(() => manage.value && isTwilio.value && kindWritable.value))
+const showMetaLink = computed(() => isTwilio.value && (kindWritable.value || !!channel.value?.meta_connection))
 const metaAccounts = computed(() => {
   const accounts = selectableAccounts(accountsQuery.data.value?.items ?? [], 'meta')
   const existing = channel.value?.meta_connection
@@ -85,11 +88,23 @@ watch([() => channel.value?.id, savedMetaConnection, savedMetaPhone], () => {
   metaPhone.value = savedMetaPhone.value
 }, { immediate: true })
 watch([metaConnection, metaPhone], () => { metaError.value = undefined })
+// The fields clear the number on a change of account; where only unlinking is allowed, going back restores it.
+watch(metaConnection, (value) => {
+  if (!kindWritable.value && value === savedMetaConnection.value) metaPhone.value = savedMetaPhone.value
+})
 const departmentItems = computed(() => [
   { value: NONE, label: t('inbox.settings.channels.noDepartment') },
   ...(departments.data.value?.items ?? []).map(item => ({ value: String(item.id), label: item.name })),
+  // The stored department stays named when the list is not available.
+  ...(channel.value?.department && !(departments.data.value?.items ?? []).some(item => item.id === channel.value!.department!.id)
+    ? [{ value: String(channel.value.department.id), label: channel.value.department.name }]
+    : []),
 ])
-const metaDirty = computed(() => isTwilio.value && (metaConnection.value !== savedMetaConnection.value || metaPhone.value.trim() !== savedMetaPhone.value))
+const metaDirty = computed(() => {
+  if (!isTwilio.value) return false
+  if (!kindWritable.value) return metaConnection.value === NONE && savedMetaConnection.value !== NONE
+  return metaConnection.value !== savedMetaConnection.value || metaPhone.value.trim() !== savedMetaPhone.value
+})
 const detailsDirty = computed(() => !!channel.value && (metaDirty.value || name.value.trim() !== channel.value.name || department.value !== String(channel.value.department?.id ?? NONE)))
 const details = computed(() => InboxChannelPatchSchema.safeParse({
   name: name.value.trim(),
@@ -209,14 +224,14 @@ function confirmDelete() {
             <UFormField :label="t('inbox.settings.name')" required>
               <UInput v-model="name" class="w-full" maxlength="128" :disabled="busy" data-testid="inbox-channel-edit-name" />
             </UFormField>
-            <UFormField v-if="teamWritable" :label="t('inbox.settings.channels.department')" :description="departmentLocked ? supportReason : t('inbox.settings.channels.departmentHint')">
-              <USelect v-model="department" :items="departmentItems" class="w-full" :disabled="busy || departmentLocked" data-testid="inbox-channel-edit-department" />
+            <UFormField v-if="teamReadable || channel.department" :label="t('inbox.settings.channels.department')" :description="departmentLocked ? supportReason : t('inbox.settings.channels.departmentHint')">
+              <USelect v-model="department" :items="departmentItems" class="w-full" :disabled="busy || departmentLocked || !teamWritable" data-testid="inbox-channel-edit-department" />
             </UFormField>
-            <template v-if="isTwilio">
+            <template v-if="showMetaLink">
               <SharedLoadingSkeleton v-if="accountsQuery.isLoading.value" />
               <SharedPageState v-else-if="accountsQuery.error.value" :error="accountsQuery.error.value" @retry="accountsQuery.refetch()" />
               <InboxMetaLinkFields v-else v-model:connection="metaConnection" v-model:phone="metaPhone" :accounts="metaAccounts"
-                :disabled="busy" :can-open-integrations="canOpenConnection"
+                :disabled="busy" :can-open-integrations="canOpenConnection" :unlink-only="!kindWritable"
                 :connection-error="metaError?.field === 'meta_connection_id' ? metaError.message : undefined" :phone-error="metaPhoneError" />
             </template>
             <div class="flex justify-end">
