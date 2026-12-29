@@ -79,7 +79,7 @@ const refetch = () => (administers.value ? admin.refetch() : work.refetch())
         <span class="flex flex-wrap items-center gap-2">
           <UButton v-if="channel.kind === 'whatsapp' && whatsappOn && canView('inbox.templates.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-file-text" :to="`/inbox/templates/channels/${channel.id}`" :label="t('inbox.templates.title')" :data-testid="`inbox-work-templates-${channel.id}`" />
           <UButton v-if="channelCanManageMeta(channel) && flowsOn && canView('inbox.flows.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-clipboard-list" :to="`/inbox/flows/channels/${channel.id}`" :label="t('inbox.flows.title')" :data-testid="`inbox-work-flows-${channel.id}`" />
-          <UButton v-if="canView('inbox.automation.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-bot-message-square" :to="`/settings/apps/inbox/auto-messages/${channel.id}`" :label="t('inbox.automation.messages.title')" :data-testid="`inbox-work-automation-${channel.id}`" />
+          <UButton v-if="canView('inbox.automation.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-bot-message-square" :to="`/inbox/rules?channel=${channel.id}&node=${channel.kind === 'tiktok' ? 'away' : 'welcome'}`" :label="t('inbox.automation.messages.title')" :data-testid="`inbox-work-automation-${channel.id}`" />
         </span>
       </div>
     </template>

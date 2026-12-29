@@ -92,7 +92,7 @@ export function useSaveInboxChannelAutomation(channelId: MaybeRefOrGetter<number
   const { $api } = useApi()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (body: InboxChannelAutomationWrite) => $api(`/api/v1/inbox/channels/${toValue(channelId)}/automation`, { method: 'PATCH', body, schema: InboxChannelAutomationSchema }),
+    mutationFn: (body: Partial<InboxChannelAutomationWrite>) => $api(`/api/v1/inbox/channels/${toValue(channelId)}/automation`, { method: 'PATCH', body, schema: InboxChannelAutomationSchema }),
     onSuccess: automation => qc.setQueryData(inboxAutomationKeys.automation(toValue(channelId)), automation),
   })
 }

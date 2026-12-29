@@ -88,6 +88,15 @@
     "tester": {
       "atHint": "Leave it empty to try it now.",
       "clear": "Clear the test"
+    },
+    "hours": {
+      "on": "On",
+      "off": "Off",
+      "welcome": {
+        "new": "On the first message of a new conversation, unless it is outside working hours and the away message is on.",
+        "returning": "On the first message of a new conversation, or after {days} days without one, unless it is outside working hours and the away message is on."
+      },
+      "away": "Outside working hours or on a holiday, at most once every {hours} hours in a conversation."
     }
   }
 }

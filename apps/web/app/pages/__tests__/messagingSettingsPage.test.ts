@@ -161,7 +161,7 @@ describe('settings/messaging page', () => {
     expect(html).toContain('data-testid="messaging-row-subscriptions-notices" data-to="/settings/apps/subscriptions#notices"')
     expect(html).toContain('data-testid="messaging-row-project-reminders" data-to="/settings/apps/projects?tab=reminders#project-reminders"')
     expect(html).toContain('data-testid="messaging-row-appointment-reminders" data-to="/settings/apps/appointments"')
-    expect(html).toContain('data-testid="messaging-row-inbox-automation" data-to="/settings/apps/inbox?tab=replies#auto-messages"')
+    expect(html).toContain('data-testid="messaging-row-inbox-automation" data-to="/inbox/rules?node=welcome"')
     expect(html).toContain('data-testid="message-templates-list-card"')
 
     // Tab 2: channels (MailDomainCard + communications + WhatsApp/inbox channels)
@@ -172,7 +172,7 @@ describe('settings/messaging page', () => {
 
     // Tab 3: settings (internal chat + working hours)
     expect(html).toContain('data-testid="messaging-row-chat" data-to="/settings/apps/chat"')
-    expect(html).toContain('data-testid="messaging-row-working-hours" data-to="/settings/apps/inbox/working-hours"')
+    expect(html).toContain('data-testid="messaging-row-working-hours" data-to="/inbox/rules?node=hours"')
   })
 
   it('enforces R8: hides MailDomainCard in non_saas even when mail.domain.manage is held, and shows forbidden for mail-only users', async () => {

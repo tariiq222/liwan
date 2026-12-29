@@ -7,7 +7,7 @@ it('offers catalog content only on WhatsApp even when the tenant has the catalog
   const mount = (kind: string) => mountScript(new URL('../InboxAutoContentEditor.vue', import.meta.url), {
     InboxCommerceContentEditor: {}, InboxInteractiveBuilder: {}, TWILIO_TEXT_MAX,
     useInboxCatalogEnabled: () => Vue.ref(true),
-  }, { modelValue: emptyAutoContentDraft(), kind, label: 'Reply', allowed: ['text', 'interactive', 'commerce'], textMax: 4096 }).state
+  }, { modelValue: emptyAutoContentDraft(), kind, label: 'Reply', allowed: ['text', 'interactive', 'commerce'] }).state
   expect(mount('tiktok').modes).toEqual(['text', 'interactive'])
   expect(mount('whatsapp').modes).toContain('commerce')
 })

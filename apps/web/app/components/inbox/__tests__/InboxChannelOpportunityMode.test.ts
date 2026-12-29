@@ -135,7 +135,9 @@ describe('the channel page', () => {
     const html = await renderChannelPage(provider, metaState)
     expect(html).toContain('data-testid="inbox-channel-test"')
     expect(html).toContain('data-testid="inbox-channel-opportunity-mode"')
-    for (const action of ['templates', 'automation', 'sync']) {
+    // Every kind has automatic messages on the auto-reply board; a TikTok channel has the away message only.
+    expect(html).toContain('data-testid="inbox-channel-automation"')
+    for (const action of ['templates', 'sync']) {
       expect(html.includes(`data-testid="inbox-channel-${action}"`)).toBe(whatsapp)
     }
     for (const action of ['flows', 'commerce']) {

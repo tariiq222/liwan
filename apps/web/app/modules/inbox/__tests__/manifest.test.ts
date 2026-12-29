@@ -304,8 +304,8 @@ const READ_PAGES = [
     '/inbox/canned-replies', '/inbox/catalog', '/inbox/catalog/2', '/inbox/catalog/2/items/7', '/inbox/rules', '/inbox/reports', '/inbox/orders',
 ]
 const SETTINGS_PAGES = [
-    '/settings/apps/inbox', '/settings/apps/inbox/working-hours', '/settings/apps/inbox/auto-messages/4', CHANNEL, `${CHANNEL}/health`,
-    `${CHANNEL}/profile`, `${CHANNEL}/automation`, `${CHANNEL}/shortcuts`, `${CHANNEL}/import`,
+    '/settings/apps/inbox', CHANNEL, `${CHANNEL}/health`,
+    `${CHANNEL}/profile`, `${CHANNEL}/shortcuts`, `${CHANNEL}/import`,
 ]
 const WRITE_PAGES = [
     '/inbox/campaigns/new', '/inbox/campaigns/audiences/new', `${TEMPLATES}/new`, '/inbox/flows/channels/4/new', '/inbox/canned-replies/new',

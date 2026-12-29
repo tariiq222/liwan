@@ -8,11 +8,8 @@ import { TIKTOK_INTERACTIVE_LIMITS, buildInteractive, emptyInteractiveDraft, int
 
 // Pure helpers of the inbox automation screens: the weekly hours grid, the text-or-interactive content of an
 // automatic message, and a rule form. Each editor works on a draft; the contract schemas decide what may be saved.
-// A TikTok channel narrows the content to what TikTok carries (D3, D10): its welcome is a text of up to 250 characters
-// it pushes itself, and every other automatic message is a text or a button card.
+// A TikTok channel narrows the content to what TikTok carries (D3, D10): an automatic message is a text or a button card.
 
-/** The longest TikTok welcome text: TikTok's own WELCOME_MESSAGE limit, which LiwanOS pushes rather than sends. */
-export const TIKTOK_WELCOME_MAX = 250
 /** TikTok's survey goes out as a button card, so its question is that card's title (40 characters). */
 export const TIKTOK_SURVEY_QUESTION_MAX = TIKTOK_INTERACTIVE_LIMITS.body
 export const TWILIO_TEXT_MAX = 1600
@@ -71,6 +68,20 @@ export function overlappingWeekdays(draft: HoursDraft): number[] {
 
 export const hoursValid = (draft: HoursDraft) => InboxWorkingHoursSchema.safeParse(draftToHours(draft)).success && !overlappingWeekdays(draft).length
 
+/** Days that follow each other with the same ranges, in the order the week is shown; a closed day is left out. */
+export function weekSummary(hours: InboxWorkingHours): { from: number; to: number; ranges: string[] }[] {
+  const { week } = hoursToDraft(hours)
+  const groups: { from: number; to: number; ranges: string[] }[] = []
+  let open: typeof groups[number] | undefined
+  for (const weekday of WEEK_ORDER) {
+    const ranges = week[weekday]!.map(range => `${range.from}–${range.to}`)
+    if (!ranges.length) open = undefined
+    else if (open && open.ranges.join() === ranges.join()) open.to = weekday
+    else groups.push(open = { from: weekday, to: weekday, ranges })
+  }
+  return groups
+}
+
 /** Timezones offered in the select; the saved one is kept even when it is not in the short list. */
 export function timezoneChoices(current: string): string[] {
   return TIMEZONES.includes(current as typeof TIMEZONES[number]) ? [...TIMEZONES] : [current, ...TIMEZONES]
@@ -111,17 +122,9 @@ export function buildAutoContent(draft: AutoContentDraft, kind: InboxChannelKind
   return parsed.success ? parsed.data : null
 }
 
-/** One automatic message's content: TikTok's welcome is its plain text only and TikTok carries no products in an
- * automatic message (its away message is a text or a button card); every other message follows the channel. */
-function autoMessageContent(content: AutoContentDraft, kind: InboxChannelKind, welcome: boolean, twilio?: TwilioAutoContentOptions): InboxAutoContent | null {
-  if (kind === 'tiktok') {
-    if (welcome) {
-      const body = content.mode === 'text' ? content.body.trim() : ''
-      return body && body.length <= TIKTOK_WELCOME_MAX ? { body } : null
-    }
-    if (content.mode === 'commerce') return null
-  }
-  return buildAutoContent(content, kind, twilio)
+/** One automatic message's content: TikTok carries no products in one, every other message follows the channel. */
+function autoMessageContent(content: AutoContentDraft, kind: InboxChannelKind, twilio?: TwilioAutoContentOptions): InboxAutoContent | null {
+  return kind === 'tiktok' && content.mode === 'commerce' ? null : buildAutoContent(content, kind, twilio)
 }
 
 // ---------------------------------------------------------------- rules
@@ -274,16 +277,20 @@ export function automationToDraft(automation: InboxChannelAutomation): ChannelAu
   }
 }
 
-/** The body the server stores; a disabled message with an unfinished draft is saved without content. */
-export function automationCandidate(draft: ChannelAutomationDraft, kind: InboxChannelKind = 'whatsapp', twilio?: TwilioAutoContentOptions) {
-  return {
-    welcome: { enabled: draft.welcome.enabled, idle_days: draft.welcome.idleDays, content: autoMessageContent(draft.welcome.content, kind, true, draft.welcome.enabled ? twilio : undefined) },
-    away: { enabled: draft.away.enabled, repeat_hours: draft.away.repeatHours, content: autoMessageContent(draft.away.content, kind, false, draft.away.enabled ? twilio : undefined) },
-    csat: { enabled: draft.csat.enabled, question: draft.csat.question.trim(), good: draft.csat.good.trim(), neutral: draft.csat.neutral.trim(), bad: draft.csat.bad.trim() },
-  }
-}
+export type AutomationBlock = keyof ChannelAutomationDraft
 
-export function automationWrite(draft: ChannelAutomationDraft, kind: InboxChannelKind = 'whatsapp', twilio?: TwilioAutoContentOptions): InboxChannelAutomationWrite | null {
-  const parsed = InboxChannelAutomationWriteSchema.safeParse(automationCandidate(draft, kind, twilio))
-  return parsed.success ? parsed.data : null
+/**
+ * The body that saves one block of a channel's automatic messages, or null while the server would refuse it. A disabled
+ * message with an unfinished draft is saved without content.
+ */
+export function automationBlockWrite(draft: ChannelAutomationDraft, block: AutomationBlock, kind: InboxChannelKind = 'whatsapp', twilio?: TwilioAutoContentOptions): Partial<InboxChannelAutomationWrite> | null {
+  const message = (name: 'welcome' | 'away') => ({
+    enabled: draft[name].enabled, content: autoMessageContent(draft[name].content, kind, draft[name].enabled ? twilio : undefined),
+  })
+  const value = block === 'csat'
+    ? { enabled: draft.csat.enabled, question: draft.csat.question.trim(), good: draft.csat.good.trim(), neutral: draft.csat.neutral.trim(), bad: draft.csat.bad.trim() }
+    : { ...message(block), ...(block === 'welcome' ? { idle_days: draft.welcome.idleDays } : { repeat_hours: draft.away.repeatHours }) }
+  if ('content' in value && value.enabled && !value.content) return null
+  const parsed = InboxChannelAutomationWriteSchema.shape[block].safeParse(value)
+  return parsed.success ? { [block]: parsed.data } : null
 }

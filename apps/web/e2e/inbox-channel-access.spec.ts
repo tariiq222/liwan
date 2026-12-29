@@ -51,10 +51,10 @@ test('an automation manager reaches the automatic messages, not the channel page
 
   await expect(page.getByTestId('inbox-work-channel-1')).toBeVisible()
   await expect(page.getByTestId('inbox-channel-1')).toHaveCount(0)
-  // The work row must open the automatic-messages editor, not the TikTok-only channel tab the server refuses.
+  // The work row opens the welcome message of that channel on the auto-reply board.
   await page.getByTestId('inbox-work-automation-1').click()
-  await expect(page).toHaveURL(/\/settings\/apps\/inbox\/auto-messages\/1$/)
-  await expect(page.getByTestId('inbox-automation-form')).toBeVisible({ timeout: 30_000 })
+  await expect(page).toHaveURL(/\/inbox\/rules\?channel=1&node=welcome$/)
+  await expect(page.getByTestId('inbox-board-panel')).toBeVisible({ timeout: 30_000 })
 })
 
 test('a reader with no channel work capability gets no channels entry', async ({ page }) => {

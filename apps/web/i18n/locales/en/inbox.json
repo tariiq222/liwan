@@ -53,7 +53,6 @@
       "health": "Health",
       "profile": "Business profile",
       "templates": "Templates",
-      "automation": "Automation",
       "shortcuts": "Questions and chat",
       "import": "Import"
     },
@@ -901,7 +900,6 @@
       "enable": "Enabled",
       "contentRequired": "Write the message text or complete the interactive message.",
       "invalid": "Check the fields: an enabled message needs valid content and every option label is required.",
-      "channelTitle": "Automatic messages: {name}",
       "content": {
         "twilioBodyLimit": "A Twilio message can contain up to {max} characters.",
         "twilioRemoveField": "Clear this field to use the message with Twilio.",
@@ -1059,7 +1057,7 @@
       },
       "tiktok": {
         "title": "TikTok limits",
-        "hint": "The welcome message is a text of up to 250 characters (TikTok sends it itself); the away message and the survey are a text or a button card of up to 3 buttons with 20-character titles."
+        "hint": "The away message and the survey are a text or a button card of up to 3 buttons with 20-character titles."
       }
     },
     "flows": {

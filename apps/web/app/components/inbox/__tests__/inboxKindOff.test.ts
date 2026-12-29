@@ -122,31 +122,6 @@ it('offers no test send on a campaign while WhatsApp is off', async () => {
   expect(off.child('InboxCampaignActions')).toHaveLength(1)
 })
 
-describe.each(['pages/settings/apps/inbox/channels/[id]/automation.vue', 'pages/settings/apps/inbox/auto-messages/[id].vue'])('%s of a TikTok channel', (file) => {
-  const page = (retained: string[]) => renderGated({
-    file, params: { id: '4' }, retained, real: ['InboxChannelAutomationForm', 'InboxChannelOffNotice'],
-    data: {
-      useInboxAutomationChannels: { items: [{ id: 4, name: 'Support', kind: 'tiktok', state: 'connected' }], total: 1 },
-      useInboxChannelAutomation: {
-        welcome: { enabled: true, idle_days: 0, content: { body: 'Hi' } }, away: { enabled: true, repeat_hours: 4, content: { body: 'Later' } },
-        csat: { enabled: false, question: 'q', good: 'g', neutral: 'n', bad: 'b' },
-      },
-    },
-  }, true)
-  const disabled = (screen: Awaited<ReturnType<typeof renderGated>>, id: string) => screen.control(id).map(found => Boolean(found.attrs.disabled))
-
-  it('shows the welcome read only, with the reason, while TikTok is off', async () => {
-    const on = await page([])
-    expect(disabled(on, 'inbox-welcome-enabled')).toEqual([false])
-    expect(on.control('inbox-channel-off')).toEqual([])
-    const off = await page(['inbox.tiktok'])
-    expect(disabled(off, 'inbox-welcome-enabled')).toEqual([true])
-    expect(disabled(off, 'inbox-away-enabled')).toEqual([false])
-    expect(off.control('inbox-channel-off')).toHaveLength(1)
-    expect([...off.html.matchAll(/<fieldset[^>]*?( disabled)?>/g)].map(match => Boolean(match[1]))).toEqual([true, false])
-  })
-})
-
 describe('the WhatsApp business profile page', () => {
   const page = async (writable: boolean, retained: string[]) => {
     const enabled: boolean[] = []

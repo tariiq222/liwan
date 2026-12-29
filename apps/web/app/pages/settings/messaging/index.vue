@@ -90,7 +90,7 @@ const reminderRows = computed<MessagingRow[]>(() => {
       summaryKey: 'settings.domains.messaging.rows.inboxAutomation.summary',
       icon: 'i-lucide-bot',
       tint: 'teal',
-      to: '/settings/apps/inbox?tab=replies#auto-messages',
+      to: '/inbox/rules?node=welcome',
       testId: 'messaging-row-inbox-automation',
     })
   }
@@ -117,7 +117,7 @@ const generalRows = computed<MessagingRow[]>(() => {
       summaryKey: 'settings.domains.messaging.rows.workingHours.summary',
       icon: 'i-lucide-clock',
       tint: 'teal',
-      to: '/settings/apps/inbox/working-hours',
+      to: '/inbox/rules?node=hours',
       testId: 'messaging-row-working-hours',
     })
   }

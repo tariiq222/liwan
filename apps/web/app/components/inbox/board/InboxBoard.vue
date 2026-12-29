@@ -219,13 +219,14 @@ async function pickChannel(id: number) {
         </UFormField>
         <p v-else class="text-sm text-muted">{{ t('inboxBoard.noChannel') }}</p>
       </template>
-      <template #node="{ node, highlighted, stop: bindStop }">
+      <template #node="{ node, highlighted: nodeLit, stop: bindStop }">
         <component
           :is="boardContent(node.component)"
           v-if="node.state !== 'locked' && boardContent(node.component)"
           :unit="node"
           :channel-id="channel?.id ?? null"
-          :highlighted="highlighted"
+          :highlighted="nodeLit"
+          :lit="highlighted ?? []"
           :stop="bindStop"
         />
         <InboxBoardNodeTitle v-else :unit="node" :stop="bindStop" />

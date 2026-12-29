@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import InboxCampaignSettingsCard from '@/components/inbox/campaigns/InboxCampaignSettingsCard.vue'
 import InboxAgentsSection from '@/components/inbox/InboxAgentsSection.vue'
-import InboxAutoMessagesSection from '@/components/inbox/InboxAutoMessagesSection.vue'
 import InboxChannelsSection from '@/components/inbox/InboxChannelsSection.vue'
 import InboxDepartmentsSection from '@/components/inbox/InboxDepartmentsSection.vue'
 import InboxPolicyCard from '@/components/inbox/InboxPolicyCard.vue'
@@ -13,7 +12,7 @@ import { useInboxSettings } from '@/composables/inbox/useInboxSettings'
 // The inbox application's settings under the customer-support domain: domain tabs switch between Customer Messages and
 // Helpdesk when both are visible; inside inbox, presets sit above the pill/underline tab strip (hidden tabs stay
 // mounted via v-show so unsaved drafts survive tab switches). Channels and departments open their create panels over
-// this page while their detail/edit routes, working hours and a channel's automatic messages render as sub-pages.
+// this page while their detail/edit routes render as sub-pages. Working hours and automatic messages are board steps.
 const route = useRoute()
 const { t } = useI18n()
 const domain = useSettingsDomain('customer-support')
@@ -45,7 +44,7 @@ async function reload<T>(query: { refetch: () => Promise<{ data?: T; isError: bo
   return result.data
 }
 const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
-const isSubPage = computed(() => /^\/settings\/apps\/inbox\/(?:channels\/(?!new$)[^/]+|departments\/(?!new$)[^/]+|auto-messages|working-hours)(?:\/|$)/.test(normalizedPath.value))
+const isSubPage = computed(() => /^\/settings\/apps\/inbox\/(?:channels\/(?!new$)[^/]+|departments\/(?!new$)[^/]+)(?:\/|$)/.test(normalizedPath.value))
 </script>
 
 <template>
@@ -80,19 +79,30 @@ const isSubPage = computed(() => /^\/settings\/apps\/inbox\/(?:channels\/(?!new$
             <InboxTagsSection v-if="shows('tags')" />
           </div>
           <div v-show="activeTab === 'replies'" class="grid gap-(--liwan-gap-card)" data-testid="settings-panel-replies">
-            <SharedSettingsNavList v-if="shows('working-hours')">
+            <SharedSettingsNavList v-if="shows('working-hours') || shows('auto-messages')">
               <SharedSettingsNavRow
+                v-if="shows('working-hours')"
                 id="working-hours"
                 class="liwan-settings-anchor"
-                to="/settings/apps/inbox/working-hours"
+                to="/inbox/rules?node=hours"
                 icon="i-lucide-clock"
                 tint="teal"
                 :label="t('inbox.automation.hours.title')"
                 :summary="t('inbox.automation.hours.hint')"
                 test-id="inbox-working-hours-row"
               />
+              <SharedSettingsNavRow
+                v-if="shows('auto-messages')"
+                id="auto-messages"
+                class="liwan-settings-anchor"
+                to="/inbox/rules?node=welcome"
+                icon="i-lucide-bot-message-square"
+                tint="teal"
+                :label="t('inbox.automation.messages.title')"
+                :summary="t('inbox.automation.messages.hint')"
+                test-id="inbox-auto-messages-row"
+              />
             </SharedSettingsNavList>
-            <InboxAutoMessagesSection v-if="shows('auto-messages')" />
             <SharedPageState v-if="shows('campaigns') && campaignsOn" :loading="campaigns.isLoading.value" :error="campaigns.data.value ? null : campaigns.error.value" @retry="campaigns.refetch">
               <InboxCampaignSettingsCard v-if="campaigns.data.value" :settings="campaigns.data.value" :can-edit="can('inbox.campaigns.manage')" :reload-settings="() => reload(campaigns)" />
             </SharedPageState>

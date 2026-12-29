@@ -80,7 +80,6 @@ describe('the inbox sidebar menu', () => {
     expect(activeRows(route('/settings/apps/inbox'))).toEqual(['inbox-settings'])
     expect(activeRows(route('/settings/apps/inbox', { tab: 'channels' }))).toEqual(['inbox-settings'])
     expect(activeRows(route('/settings/apps/inbox/channels/1'))).toEqual(['inbox-settings'])
-    expect(activeRows(route('/settings/apps/inbox/working-hours'))).toEqual(['inbox-settings'])
   })
 
   it('counts the conversations in one request to the counts endpoint', async () => {

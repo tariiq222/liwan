@@ -1,7 +1,7 @@
 import { CHANNEL_KIND_FEATURE } from '../../composables/inbox/inboxChannelKind'
 import type { AppManifest } from '../types'
 import { inboxAppCard } from './appCard'
-import { INBOX_COMPANY_HOURS_FEATURES } from './companyHours'
+import { INBOX_COMPANY_HOURS_FEATURES, INBOX_HOURS_STEP } from './companyHours'
 import { inboxSidebar } from './sidebar'
 
 const manifest: AppManifest = {
@@ -39,14 +39,16 @@ const manifest: AppManifest = {
       { id: 'departments', labelKey: 'inbox.settings.departments.title', icon: 'i-lucide-network', capability: 'inbox.settings.manage', feature: 'inbox.team', within: '/settings/apps/inbox/departments', navTo: '/settings/apps/inbox?tab=basics#departments' },
       { id: 'agents', labelKey: 'inbox.settings.agents.title', icon: 'i-lucide-user-round-check', capability: 'inbox.settings.manage', anyCapabilities: ['inbox.conversations.assign'], feature: 'inbox.team' },
       { id: 'tags', labelKey: 'inbox.settings.tags.title', icon: 'i-lucide-tags', capability: 'inbox.settings.manage' },
-      { id: 'working-hours', labelKey: 'inbox.automation.hours.title', icon: 'i-lucide-clock', capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage'], to: '/settings/apps/inbox/working-hours', within: '/settings/apps/inbox/working-hours' },
-      { id: 'auto-messages', labelKey: 'inbox.automation.messages.title', icon: 'i-lucide-bot-message-square', capability: 'inbox.automation.manage', within: '/settings/apps/inbox/auto-messages' },
+      // Both are steps of the auto-reply board. Company hours open while any module that reads them is on (the route rule of
+      // `HOURS_STEP`); the messages belong to automation, which the board's own page does not ask for.
+      { id: 'working-hours', labelKey: 'inbox.automation.hours.title', icon: 'i-lucide-clock', capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage'], to: INBOX_HOURS_STEP },
+      { id: 'auto-messages', labelKey: 'inbox.automation.messages.title', icon: 'i-lucide-bot-message-square', capability: 'inbox.automation.manage', feature: 'inbox.automation', to: '/inbox/rules?node=welcome' },
       { id: 'campaigns', labelKey: 'inbox.campaigns.settings.title', icon: 'i-lucide-megaphone', capability: 'inbox.campaigns.manage' },
       // Channel administration, or the read-only reference list of the channels a templates, forms or automation
       // manager may work on; those roles never receive channel administration.
       { id: 'channels', labelKey: 'inbox.settings.channels.title', icon: 'i-lucide-plug-zap', capability: 'inbox.channels.manage', anyCapabilities: ['inbox.templates.manage', 'inbox.flows.manage', 'inbox.automation.manage'], within: '/settings/apps/inbox/channels', navTo: '/settings/apps/inbox?tab=channels#channels' },
     ],
-    // The page's tabs; the presets sit above them, and working-hours links out to its sub-page from the replies tab.
+    // The page's tabs; the presets sit above them, and the replies tab links out to the board.
     groups: [
       { id: 'basics', labelKey: 'inbox.settings.groups.basics', parts: ['policy', 'departments', 'agents', 'tags'] },
       { id: 'replies', labelKey: 'inbox.settings.groups.replies', parts: ['working-hours', 'auto-messages', 'campaigns'] },
@@ -97,6 +99,12 @@ const manifest: AppManifest = {
     { pattern: /^\/inbox\/flows\/[^/]+$/, capability: 'inbox.conversations.read', feature: 'inbox.flows' },
     { pattern: /^\/inbox\/canned-replies(?:\/|$)/, capability: 'inbox.settings.manage' },
     { pattern: /^\/inbox\/catalog(?:\/|$)/, capability: 'inbox.catalog.manage', feature: 'inbox.catalog' },
+    // A link to the company hours step. It gates the entries that lead there, not the page: the route guard asks about the
+    // path alone, which the rule below answers.
+    {
+      pattern: /^\/inbox\/rules\?node=hours$/, capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage'], match: 'any',
+      capabilityFeature: 'inbox.enabled', anyFeatures: INBOX_COMPANY_HOURS_FEATURES,
+    },
     // The auto-reply board holds steps of several modules, so the page needs none: each step follows its own.
     { pattern: /^\/inbox\/rules$/, capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage', 'inbox.channels.manage'], match: 'any', capabilityFeature: 'inbox.enabled' },
     { pattern: /^\/inbox(?:\/|$)/, capability: 'inbox.conversations.read' },
@@ -104,14 +112,9 @@ const manifest: AppManifest = {
     // The pages of one channel kind follow its module: the TikTok ones, then the WhatsApp ones.
     { pattern: /^\/settings\/apps\/inbox\/channels\/[^/]+\/(?:shortcuts|import)$/, capability: 'inbox.channels.manage', feature: 'inbox.tiktok' },
     { pattern: /^\/settings\/apps\/inbox\/channels\/[^/]+\/(?:health|profile)$/, capability: 'inbox.channels.manage', feature: 'inbox.whatsapp' },
-    {
-      pattern: /^\/settings\/apps\/inbox\/working-hours$/, capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage'], match: 'any',
-      capabilityFeature: 'inbox.enabled', anyFeatures: INBOX_COMPANY_HOURS_FEATURES,
-    },
     // A channel of either kind is created here: the page offers the kinds whose module is on and refuses when none is,
     // and the server checks the chosen kind's feature, so the route itself needs the capability only.
     { pattern: /^\/settings\/apps\/inbox\/channels\/new$/, capability: 'inbox.channels.manage' },
-    { pattern: /^\/settings\/apps\/inbox\/channels\/[^/]+\/automation$/, capability: 'inbox.automation.manage', feature: 'inbox.automation' },
   ],
   bell: {
     capabilities: ['inbox.conversations.read', 'inbox.channels.manage'],

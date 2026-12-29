@@ -6,7 +6,7 @@ import ts from 'typescript'
 import * as Vue from 'vue'
 import * as VueRouter from 'vue-router'
 import { afterEach, vi } from 'vitest'
-import type { InboxRule } from '@liwan/contracts'
+import type { InboxChannelAutomation, InboxRule, InboxWorkingHours } from '@liwan/contracts'
 import { DEFAULT_STUBS, pageStateStub } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, findNode, findNodes, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
 import { canReach } from '../../../../utils/accessPolicy'
@@ -75,11 +75,23 @@ function storedRule(body: Record<string, any>, before: InboxRule): InboxRule {
   }
 }
 
+export const HOURS: InboxWorkingHours = {
+  timezone: 'Asia/Riyadh', holidays: [],
+  days: [6, 0, 1, 2, 3].map(weekday => ({ weekday, from: '09:00', to: '17:00' })),
+}
+export const AUTOMATION: InboxChannelAutomation = {
+  welcome: { enabled: true, idle_days: 0, content: { body: 'Welcome' } },
+  away: { enabled: false, repeat_hours: 12, content: null },
+  csat: { enabled: false, question: 'How was it?', good: 'Good', neutral: 'Fine', bad: 'Bad' },
+}
+
 export interface Request { method?: string; body?: Record<string, any> }
 export type Refusal = Error | boolean | undefined
 
 function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => Refusal) {
   const server = {
+    hours: structuredClone(HOURS),
+    automation: { 1: structuredClone(AUTOMATION), 2: structuredClone(AUTOMATION) } as Record<number, InboxChannelAutomation>,
     channels: [{ id: 1, name: 'WhatsApp', kind: 'whatsapp', department: null }, { id: 2, name: 'TikTok', kind: 'tiktok', department: null }] as Record<string, unknown>[],
     rules,
     nodes: [{ key: 'hours', rule_id: null, x: 5, y: 7 }] as { key: string | null; rule_id: number | null; x: number; y: number }[],
@@ -95,6 +107,10 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
     const refusal = refuse?.(path, request)
     if (refusal) throw refusal === true ? new Error('the server said no') : refusal
     const id = Number(path.split('/')[2])
+    if (/^\/channels\/\d+\/automation$/.test(path)) {
+      return method === 'PATCH' ? (server.automation[id] = { ...server.automation[id]!, ...body }) : server.automation[id]
+    }
+    if (path === '/working-hours') return method === 'PUT' ? (server.hours = body as InboxWorkingHours) : server.hours
     switch (`${method} ${path.replace(/\/\d+$/, '/id')}`) {
       case 'GET /channels':
       case 'GET /channels/work': return list(server.channels)
@@ -156,14 +172,17 @@ export interface BoardOptions {
   rules?: InboxRule[]
   /** An error, or true for a plain one, instead of the answer. */
   refuse?: (path: string, request: Request) => Refusal
+  /** Changes what the server holds before the first request. */
+  prepare?: (server: ReturnType<typeof serve>['server']) => void
   /** Stands in for the content and panel files, which are the real ones otherwise. */
   parts?: Parts
 }
 
-export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE, writable = true, off = [], rules = [rule(1), rule(2), rule(3, 2)], refuse, parts }: BoardOptions = {}) {
+export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE, writable = true, off = [], rules = [rule(1), rule(2), rule(3, 2)], refuse, prepare, parts }: BoardOptions = {}) {
   const features = FEATURES.filter(feature => !off.includes(feature))
   me.value = { capabilities, company: { id: 1, name: 'Root' }, platform: { readable_features: features, writable_features: writable ? features : [] } }
   const { server, requests } = serve(rules, refuse)
+  prepare?.(server)
 
   const toast = vi.fn()
   const board: { props: Record<string, any>; emit: (name: string, ...values: unknown[]) => void } = { props: {}, emit: () => {} }
@@ -233,7 +252,7 @@ export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE,
   const UModal = Vue.defineComponent({ props: ['open'], setup: (props, { slots }) => () => (props.open ? Vue.h('div', { 'data-testid': 'question' }, slots.footer?.()) : null) })
   const components: Record<string, Vue.Component> = {
     ...DEFAULT_STUBS, SharedFlowBoard, UModal, SharedPageState: pageStateStub, SharedInlineConfirm: confirm,
-    ...Object.fromEntries(['UFormField', 'UInput', 'UInputTags', 'UTextarea', 'USelect', 'USelectMenu', 'USwitch', 'SharedDateField', 'SharedPersonPicker', 'SharedRecordSection', 'SharedSegmentedControl', 'SharedSubCard'].map(name => [name, element(name)])),
+    ...Object.fromEntries(['UFormField', 'UInput', 'UInputTags', 'UTextarea', 'USelect', 'USelectMenu', 'USwitch', 'SharedDateField', 'SharedTimeSelect', 'SharedPersonPicker', 'UInputNumber', 'SharedRecordSection', 'SharedSegmentedControl', 'SharedSubCard'].map(name => [name, element(name)])),
     SharedUnsavedChanges: load(resolve(SHARED, 'form/UnsavedChanges.vue')),
     Board: load(resolve(APP, 'components/inbox/board/InboxBoard.vue')),
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { visibleSettingsDomains, visibleSettingsPages } from '../../../composables/nav/shellModules'
 import { visibleChannelTabs } from '../../../composables/inbox/inboxChannelKind'
-import { canReachPath, planDenialCode } from '../../../utils/accessPolicy'
+import { canReach, canReachPath } from '../../../utils/accessPolicy'
 
 const CAPABILITIES = [
   'inbox.conversations.read', 'inbox.conversations.assign', 'inbox.channels.manage', 'inbox.settings.manage', 'inbox.templates.manage',
@@ -11,12 +11,11 @@ const identity = (features: string[] = [], capabilities = CAPABILITIES) => {
   const enabled = ['inbox.enabled', ...features]
   return { capabilities, platform: { readable_features: enabled, writable_features: enabled } }
 }
-const HOURS = '/settings/apps/inbox/working-hours'
+const HOURS = '/inbox/rules?node=hours'
 const MODULES = [
   ['inbox.whatsapp', '/inbox/templates', 'inbox.templates.manage'],
   ['inbox.tiktok', '/settings/apps/inbox/channels/1/shortcuts', 'inbox.channels.manage'],
   ['inbox.team', '/settings/apps/inbox/departments/new', 'inbox.settings.manage'],
-  ['inbox.automation', '/settings/apps/inbox/channels/1/automation', 'inbox.automation.manage'],
   ['inbox.campaigns', '/inbox/campaigns', 'inbox.campaigns.manage'],
   ['inbox.catalog', '/inbox/catalog', 'inbox.catalog.manage'],
   ['inbox.flows', '/inbox/flows', 'inbox.flows.manage'],
@@ -49,21 +48,26 @@ describe('customer messages base and independent modules', () => {
 
   it('company hours follow the server any-of', () => {
     for (const feature of ['inbox.automation', 'inbox.campaigns', 'inbox.team']) {
-      expect(canReachPath(identity([feature], ['inbox.settings.manage']), HOURS), feature).toBe(true)
+      expect(canReach(identity([feature], ['inbox.settings.manage']), 'inbox.settings.manage', HOURS), feature).toBe(true)
       expect(parts(identity([feature], ['inbox.settings.manage'])), feature).toContain('working-hours')
     }
-    expect(canReachPath(identity(['inbox.campaigns'], ['inbox.automation.manage']), HOURS)).toBe(true)
-    expect(canReachPath(identity(['inbox.campaigns'], ['inbox.channels.manage']), HOURS)).toBe(false)
-    expect(canReachPath(identity([], ['inbox.settings.manage']), HOURS)).toBe(false)
-    expect(planDenialCode(identity([], ['inbox.settings.manage']), HOURS)).toBe('feature_not_included')
-    expect(planDenialCode(identity(['inbox.campaigns'], ['inbox.settings.manage']), HOURS)).toBeNull()
+    expect(canReach(identity(['inbox.campaigns'], ['inbox.automation.manage']), 'inbox.automation.manage', HOURS)).toBe(true)
+    expect(parts(identity(['inbox.campaigns'], ['inbox.channels.manage']))).not.toContain('working-hours')
+    expect(canReach(identity([], ['inbox.settings.manage']), 'inbox.settings.manage', HOURS)).toBe(false)
+    // The page itself stays open: its other steps follow their own modules.
+    expect(canReachPath(identity([], ['inbox.settings.manage']), HOURS)).toBe(true)
+  })
+
+  it('keeps the automatic messages with the automation module', () => {
+    expect(parts(identity(['inbox.automation']))).toContain('auto-messages')
+    expect(parts(identity(['inbox.campaigns', 'inbox.team']))).not.toContain('auto-messages')
   })
 
   it('offers an automation manager without automation a settings entry that opens the hours', () => {
     for (const feature of ['inbox.campaigns', 'inbox.team']) {
       const actor = identity([feature], ['inbox.automation.manage'])
       expect(visibleSettingsDomains(actor).map(domain => domain.to), feature).toEqual(['/settings/messaging', HOURS])
-      expect(canReachPath(actor, HOURS), feature).toBe(true)
+      expect(canReach(actor, 'inbox.automation.manage', HOURS), feature).toBe(true)
     }
   })
 
@@ -81,8 +85,8 @@ describe('customer messages base and independent modules', () => {
   })
 
   it('channel tabs follow the kind module', () => {
-    const all = { whatsapp: true, tiktok: true, automation: true, canTemplates: true, canChannels: true, canAutomation: true }
-    expect(visibleChannelTabs('tiktok', { ...all, tiktok: false })).toEqual(['details', 'automation'])
+    const all = { whatsapp: true, tiktok: true, canTemplates: true, canChannels: true }
+    expect(visibleChannelTabs('tiktok', { ...all, tiktok: false })).toEqual(['details'])
     expect(visibleChannelTabs('whatsapp', { ...all, whatsapp: false })).toEqual(['details'])
   })
 })

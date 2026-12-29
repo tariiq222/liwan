@@ -50,9 +50,9 @@ function removeHoliday(index: number) {
         <div class="flex min-w-0 flex-1 flex-col gap-2">
           <p v-if="!draft.week[weekday]!.length" class="pt-1.5 text-sm text-muted">{{ t('inbox.automation.hours.closed') }}</p>
           <div v-for="(range, index) in draft.week[weekday]" :key="index" class="flex flex-wrap items-center gap-2">
-            <UInput v-model="range.from" type="time" :aria-label="t('inbox.automation.hours.from', { day: weekdayName(weekday) })" :disabled="off" dir="ltr" class="w-32" />
+            <SharedTimeSelect v-model="range.from" :aria-label="t('inbox.automation.hours.from', { day: weekdayName(weekday) })" :disabled="off" class="w-32" />
             <span class="text-muted" aria-hidden="true">–</span>
-            <UInput v-model="range.to" type="time" :aria-label="t('inbox.automation.hours.to', { day: weekdayName(weekday) })" :disabled="off" dir="ltr" class="w-32" />
+            <SharedTimeSelect v-model="range.to" :aria-label="t('inbox.automation.hours.to', { day: weekdayName(weekday) })" :disabled="off" class="w-32" />
             <UButton type="button" color="neutral" variant="ghost" square icon="i-lucide-x" :disabled="off" :aria-label="t('inbox.automation.hours.removeRange', { day: weekdayName(weekday) })" @click="removeRange(weekday, index)" />
           </div>
           <p v-if="overlapping.has(weekday)" class="text-sm text-error" role="alert">{{ t('inbox.automation.hours.overlap') }}</p>

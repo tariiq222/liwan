@@ -345,7 +345,8 @@ describe('inbox settings page shell', () => {
   it('renders SharedForbiddenState when no parts are visible and overlays /new create panels while routing /edit as sub-pages', () => {
     const source = readFileSync(inboxSettingsPageFile, 'utf8')
     expect(source).toContain('<SharedForbiddenState v-if="!parts.length"')
-    expect(source).toContain('to="/settings/apps/inbox/working-hours"')
+    expect(source).toContain('to="/inbox/rules?node=hours"')
+    expect(source).toContain('to="/inbox/rules?node=welcome"')
     expect(source).toContain('<SharedSettingsNavList')
     expect(source).toContain('<SharedSettingsNavRow')
     expect(source).toContain(':variant="domainTabs.length ? \'pill\' : \'underline\'"')
@@ -355,7 +356,6 @@ describe('inbox settings page shell', () => {
     const { state, stop } = mountScript(inboxSettingsPageFile, {
       InboxCampaignSettingsCard: stub,
       InboxAgentsSection: stub,
-      InboxAutoMessagesSection: stub,
       InboxChannelsSection: stub,
       InboxDepartmentsSection: stub,
       InboxPolicyCard: stub,
@@ -378,7 +378,7 @@ describe('inbox settings page shell', () => {
         route.path = overlaid
         expect(state.isSubPage, overlaid).toBe(false)
       }
-      for (const subPage of ['/settings/apps/inbox/channels/4', '/settings/apps/inbox/departments/4/edit', '/settings/apps/inbox/working-hours', '/settings/apps/inbox/auto-messages/1']) {
+      for (const subPage of ['/settings/apps/inbox/channels/4', '/settings/apps/inbox/departments/4/edit']) {
         route.path = subPage
         expect(state.isSubPage, subPage).toBe(true)
       }
@@ -393,7 +393,6 @@ describe('inbox settings page shell', () => {
     const { state, stop } = mountScript(inboxSettingsPageFile, {
       InboxCampaignSettingsCard: stub,
       InboxAgentsSection: stub,
-      InboxAutoMessagesSection: stub,
       InboxChannelsSection: stub,
       InboxDepartmentsSection: stub,
       InboxPolicyCard: stub,

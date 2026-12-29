@@ -60,8 +60,8 @@ Nodes, top to bottom in the default arrangement:
    message goes out on a new conversation (or after `welcome_idle_days`), inside hours
    and also outside hours when the away message is off or empty. Each node states its
    condition in words. On TikTok channels LiwanOS sends the away message but not the
-   welcome; form responses get neither. A node that does not apply to the selected channel says
-   so.
+   welcome; form responses get neither. A node that does not apply to the selected channel is
+   not drawn: a TikTok channel shows no welcome part.
 3. One group per rule, in evaluation order. A group holds three nodes in a row: when it
    runs, what it does, what happens after (`stop` or continue).
 4. End: where a conversation lands when no rule moved it. A new conversation starts in

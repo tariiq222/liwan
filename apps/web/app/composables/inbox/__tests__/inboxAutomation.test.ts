@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { InboxFlow, InboxInteractive, InboxRule } from '@liwan/contracts'
 import {
-  autoContentToDraft, automationToDraft, automationWrite, buildAutoContent, draftToHours, emptyAutoContentDraft, emptyHoursDraft, emptyRuleDraft,
+  autoContentToDraft, automationBlockWrite, automationToDraft, weekSummary, buildAutoContent, draftToHours, emptyAutoContentDraft, emptyHoursDraft, emptyRuleDraft,
   flowInputFields, hoursToDraft, hoursValid, overlappingWeekdays, ruleCondition, ruleProblem, ruleReplyPreview, ruleToDraft, ruleWrite, ruleWriteCandidate, timezoneChoices,
 } from '../inboxAutomation'
 import { buildInteractive, emptyInteractiveDraft, interactiveToDraft } from '../inboxInteractive'
@@ -86,21 +86,11 @@ describe('TikTok automatic messages', () => {
   }
   const draft = () => automationToDraft(stored)
 
-  it('keeps the welcome a text of up to 250 characters', () => {
-    expect(automationWrite(draft(), 'tiktok')).toMatchObject({ welcome: { content: { body: 'أهلًا بك' } } })
-    const tooLong = draft()
-    tooLong.welcome.content = { ...emptyAutoContentDraft(), body: 'س'.repeat(251) }
-    expect(automationWrite(tooLong, 'tiktok')).toBeNull()
-    const interactive = draft()
-    interactive.welcome.content = { ...emptyAutoContentDraft(), mode: 'interactive', interactive: { ...emptyInteractiveDraft(), body: 'اختر', buttons: ['حجز'] } }
-    expect(automationWrite(interactive, 'tiktok')).toBeNull()
-  })
-
   it('sends the away message as a button card', () => {
     const away = draft()
     away.away.enabled = true
     away.away.content = { ...emptyAutoContentDraft(), mode: 'interactive', interactive: { ...emptyInteractiveDraft(), body: 'خارج الدوام', buttons: ['حجز'] } }
-    expect(automationWrite(away, 'tiktok')).toMatchObject({ away: { content: { interactive: { type: 'buttons', body: 'خارج الدوام' } } } })
+    expect(automationBlockWrite(away, 'away', 'tiktok')).toMatchObject({ away: { content: { interactive: { type: 'buttons', body: 'خارج الدوام' } } } })
   })
 
   it('carries no products in the away message: TikTok sends a text or a button card only', () => {
@@ -110,9 +100,9 @@ describe('TikTok automatic messages', () => {
       ...emptyAutoContentDraft(), mode: 'commerce',
       commerce: { ...emptyCommerceDraft(), header: 'عروضنا', body: 'اختر ما يناسبك', sections: [{ title: 'منتجات', ids: ['wv-1', 'wv-2'] }] },
     }
-    expect(automationWrite(away, 'tiktok')).toBeNull()
+    expect(automationBlockWrite(away, 'away', 'tiktok')).toBeNull()
     // The same draft stays valid on WhatsApp, which carries the catalog.
-    expect(automationWrite(away, 'whatsapp')).not.toBeNull()
+    expect(automationBlockWrite(away, 'away', 'whatsapp')).not.toBeNull()
   })
 })
 
@@ -122,18 +112,31 @@ describe('channel automation draft', () => {
     away: { enabled: false, repeat_hours: 12, content: null },
     csat: { enabled: false, question: 'كيف تقيّم خدمتنا؟', good: 'راضٍ', neutral: 'محايد', bad: 'غير راضٍ' },
   }
+  const BLOCKS = ['welcome', 'away', 'csat'] as const
 
-  it('gives the stored automation back unchanged', () => {
-    expect(automationWrite(automationToDraft(automation))).toEqual(automation)
+  it('gives each stored block back unchanged, on its own', () => {
+    for (const block of BLOCKS) expect(automationBlockWrite(automationToDraft(automation), block)).toEqual({ [block]: automation[block] })
   })
 
-  it('refuses an enabled message without content, and a survey without a label', () => {
+  it('refuses an enabled message without content, and a survey without a label, each in its own block', () => {
     const draft = automationToDraft(automation)
     draft.away.enabled = true
-    expect(automationWrite(draft)).toBeNull()
-    draft.away.enabled = false
+    expect(automationBlockWrite(draft, 'away')).toBeNull()
+    expect(automationBlockWrite(draft, 'welcome')).not.toBeNull()
     draft.csat.bad = ''
-    expect(automationWrite(draft)).toBeNull()
+    expect(automationBlockWrite(draft, 'csat')).toBeNull()
+  })
+})
+
+describe('the week in words', () => {
+  it('joins the days that follow each other with the same ranges, from Sunday, and leaves closed days out', () => {
+    const day = (weekday: number, from = '09:00', to = '17:00') => ({ weekday, from, to })
+    expect(weekSummary({ timezone: 'UTC', holidays: [], days: [day(0), day(6), day(1, '10:00'), day(3, '10:00'), day(4, '13:00'), day(4, '08:00', '12:00')] })).toEqual([
+      { from: 6, to: 0, ranges: ['09:00–17:00'] },
+      { from: 1, to: 1, ranges: ['10:00–17:00'] },
+      { from: 3, to: 3, ranges: ['10:00–17:00'] },
+      { from: 4, to: 4, ranges: ['08:00–12:00', '13:00–17:00'] },
+    ])
   })
 })
 
