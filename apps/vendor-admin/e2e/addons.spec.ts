@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import { expectNoSecondH1, fitsWidth, login, mobileRows, navigateClient, open, rows } from './commercial-helpers'
+import { expectNoSecondH1, fitsWidth, hydrated, login, mobileRows, navigateClient, open, rows } from './commercial-helpers'
 test.beforeEach(async ({ page }) => { await login(page) })
 
 test('the list is the list template with rows and the create button', async ({ page }) => {
@@ -12,7 +12,10 @@ test('the list is the list template with rows and the create button', async ({ p
  expect(new URL(page.url()).searchParams.get('returnTo')).toContain('/addons')
 })
 test('J and K move between rows and Enter opens the record with its return target', async ({ page }) => {
- await open(page,'/addons'); await page.getByRole('heading',{level:1}).click(); await page.keyboard.press('j')
+ await open(page,'/addons')
+ // The heading is server-rendered; row shortcuts need the mounted table and its row metadata.
+ await hydrated(page); await expect(rows(page)).toHaveCount(2)
+ await page.getByRole('heading',{level:1}).click(); await page.keyboard.press('j')
  await expect(rows(page).first()).toBeFocused(); await page.keyboard.press('j'); await page.keyboard.press('k'); await page.keyboard.press('Enter')
  await expect(page).toHaveURL(/\/addons\/00000000-0000-4000-8000-000000000020/); await expectNoSecondH1(page)
  await expect(page.locator('[data-template="record"]')).toHaveCount(1)
