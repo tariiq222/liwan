@@ -38,7 +38,9 @@ class LiwanCrmSalesRequestPrivacy(models.AbstractModel):
     @api.model
     def _liwan_sales_subject(self, partners):
         rows = self.env[MODEL]
-        return rows.search(sales_request_domain(partners)) if rows.has_access('read') else rows
+        if not rows.has_access('read') or not self.env['crm.lead'].has_access('read'):
+            return rows
+        return rows.search(sales_request_domain(partners))
 
     @api.model
     def _liwan_sales_scopes(self, rows, partners):
@@ -87,10 +89,11 @@ class LiwanCrmSalesRequestPrivacy(models.AbstractModel):
             refuse_incomplete([{'key': KEY, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records'}])
         counts = super()._liwan_subject_erase(partners)
         # The CRM hook wrote and locked linked leads. Detect a new request outside our REPEATABLE READ snapshot.
-        with self.env.registry.cursor() as cr:
-            fresh = api.Environment(cr, self.env.uid, self.env.context)[MODEL].search(domain).ids
-        if set(fresh) - set(rows.ids):
-            raise ConcurrencyError(REQUEST_RACE)
+        if self.env[MODEL].has_access('read') and self.env['crm.lead'].has_access('read'):
+            with self.env.registry.cursor() as cr:
+                fresh = api.Environment(cr, self.env.uid, self.env.context)[MODEL].search(domain).ids
+            if set(fresh) - set(rows.ids):
+                raise ConcurrencyError(REQUEST_RACE)
         for row in partial:
             row._liwan_redact_contact({field: False for field in scopes[row.id]})
         owned.unlink()
