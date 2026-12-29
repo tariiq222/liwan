@@ -6927,15 +6927,8 @@
                   ]
                 },
                 "timezone": {
-                  "anyOf": [
-                    {
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "type_id": {
                   "exclusiveMinimum": 0,
@@ -7195,15 +7188,8 @@
             ]
           },
           "timezone": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "minLength": 1,
+            "type": "string"
           },
           "type_id": {
             "exclusiveMinimum": 0,
@@ -7420,15 +7406,8 @@
             ]
           },
           "timezone": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "minLength": 1,
+            "type": "string"
           },
           "type_id": {
             "exclusiveMinimum": 0,
@@ -8880,15 +8859,8 @@
                   "type": "integer"
                 },
                 "timezone": {
-                  "anyOf": [
-                    {
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "videocall_location": {
                   "type": [
@@ -9255,15 +9227,8 @@
             "type": "integer"
           },
           "timezone": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "minLength": 1,
+            "type": "string"
           },
           "videocall_location": {
             "type": [

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bookingParts, bookingTimestamp } from '../appointmentTime'
+import { bookingDateTime, bookingParts, bookingTime, bookingTimestamp } from '../appointmentTime'
 
 // The booking routes validate the start with `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z` under fullmatch
 // (odoo-addons/liwan_appointments/serializers/appointment_booking.py). `Date.prototype.toISOString` appends `.000`, so every
@@ -35,5 +35,15 @@ describe('bookingTimestamp', () => {
     expect(bookingTimestamp(parts.day, parts.time, 'Asia/Riyadh')).toBe(value)
     expect(bookingParts(null, 'Asia/Riyadh')).toEqual({ day: '', time: '' })
     expect(bookingParts('not a date', 'Asia/Riyadh')).toEqual({ day: '', time: '' })
+  })
+})
+
+describe('a zone the browser does not know', () => {
+  it('is read as UTC by every helper', () => {
+    const value = '2026-12-28T03:00:00Z'
+    expect(bookingParts(value, 'Mars/Olympus')).toEqual({ day: '2026-12-28', time: '03:00' })
+    expect(bookingTimestamp('2026-12-28', '03:00', 'Mars/Olympus')).toBe(value)
+    expect(bookingDateTime(value, 'Mars/Olympus')).toContain('28/12/2026 03:00')
+    expect(bookingTime(value, 'Mars/Olympus')).toContain('03:00')
   })
 })

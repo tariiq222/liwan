@@ -117,6 +117,7 @@ describe('appointmentAttendanceOptions & record actions', () => {
       state: 'confirmed',
       attendance: 'no_show',
       is_modifiable: true,
+      timezone: 'Asia/Riyadh',
       start: '2026-11-25T10:00:00Z',
       type_name: 'استشارة',
       duration_minutes: 30,

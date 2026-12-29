@@ -24,6 +24,10 @@ const mutation = useAppointmentBookingMutation()
 const pageError = computed(() => booking.error.value ?? (id.value === null ? new ApiError(404, 'not_found', t('appointments.record.notFound')) : null))
 
 // The day and time the record holds in its own zone, split for the two inputs; a booking with no time starts empty.
+const stored = computed(() => {
+  const record = booking.data.value
+  return record ? bookingParts(record.start, record.timezone) : { day: '', time: '' }
+})
 const day = ref('')
 const time = ref('')
 let initialisedId: number | null = null
@@ -31,17 +35,17 @@ watch(() => booking.data.value, (record) => {
   if (!record) return
   if (initialisedId === record.id && dirty.value) return
   initialisedId = record.id
-  if (!record.start) {
-    day.value = ''
-    time.value = ''
-    return
-  }
-  const parts = bookingParts(record.start, record.timezone)
-  day.value = parts.day
-  time.value = parts.time
+  day.value = stored.value.day
+  time.value = stored.value.time
 }, { immediate: true })
 
-const start = computed(() => bookingTimestamp(day.value, time.value, booking.data.value?.timezone) ?? '')
+const edited = computed(() => day.value !== stored.value.day || time.value !== stored.value.time)
+// Unchanged inputs keep the stored instant: an hour the clocks repeat reads the same twice, so it cannot be rebuilt from them.
+const start = computed(() => {
+  const record = booking.data.value
+  if (!record) return ''
+  return (edited.value ? bookingTimestamp(day.value, time.value, record.timezone) : record.start) ?? ''
+})
 const submitted = ref(false)
 const saved = ref(false)
 const failure = ref<string | null>(null)
@@ -60,13 +64,7 @@ const summaryErrors = computed<ErrorSummaryItem[]>(() => {
   return list
 })
 
-const dirty = computed(() => {
-  if (saved.value) return false
-  const record = booking.data.value
-  if (!record?.start) return Boolean(day.value || time.value)
-  const stored = bookingParts(record.start, record.timezone)
-  return start.value !== bookingTimestamp(stored.day, stored.time, record.timezone)
-})
+const dirty = computed(() => !saved.value && edited.value)
 
 async function save() {
   submitted.value = true

@@ -67,7 +67,7 @@ describe('AppointmentTypeSchema', () => {
     for (const bad of [
       { id: 0 }, { duration_minutes: 0 }, { slot_minutes: 4 }, { modifications_deadline_hours: 721 },
       { own_deadline_hours: 721 }, { own_deadline_hours: -1 },
-      { resource_calendar_id: 0 }, { combination_ids: [0] }, { active: 'yes' },
+      { resource_calendar_id: 0 }, { timezone: null }, { timezone: '' }, { combination_ids: [0] }, { active: 'yes' },
     ]) {
       expect(() => AppointmentTypeSchema.parse({ ...TYPE, ...bad })).toThrow()
     }
@@ -281,10 +281,11 @@ describe('AppointmentBooking schemas', () => {
     expect(() => AppointmentBookingListSchema.parse({ items: [BOOKING], total: 1 })).toThrow()
   })
 
-  it('a pending booking has no start, stop or combination', () => {
-    const pending = { ...BOOKING_ROW, state: 'pending', combination_id: null, start: null, stop: null }
+  it('a pending booking has no start, stop, day or combination but names its zone', () => {
+    const pending = { ...BOOKING_ROW, state: 'pending', combination_id: null, day: null, start: null, stop: null }
     expect(AppointmentBookingListSchema.parse({ items: [pending], total: 1 }).items[0]).toEqual(pending)
     expect(() => AppointmentBookingListSchema.parse({ items: [{ ...pending, state: 'done' }], total: 1 })).toThrow()
+    expect(() => AppointmentBookingListSchema.parse({ items: [{ ...pending, timezone: null }], total: 1 })).toThrow()
   })
 
   it('the list query accepts the filters and rejects unknown ones', () => {

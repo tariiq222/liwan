@@ -1,12 +1,20 @@
-import { fromAbsolute, getLocalTimeZone, parseDateTime } from '@internationalized/date'
+import { type CalendarDateTime, fromAbsolute, parseDateTime } from '@internationalized/date'
 import { formatDateTime, formatTime } from '@liwan/ui/app/utils/formatDate'
 
 /**
  * Every staff view prints and collects a booking's day and time through this file, in the booking type's zone, the one
- * the server reads the booking's day in. A null zone is a caller who may not read the type's calendar, whom the server
- * also refuses the scheduling routes; the browser's zone stands in.
+ * the server reads the booking's day in. A zone name the browser's Intl data does not know is read as UTC, as in
+ * `formatDate`, so what a view prints and what a form collects stay the same time.
  */
-type BookingZone = string | null | undefined
+function knownZone(timezone: string): string {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: timezone })
+    return timezone
+  } catch (error) {
+    if (error instanceof RangeError) return 'UTC'
+    throw error
+  }
+}
 
 /**
  * A day and time as the wire form the booking routes accept: `YYYY-MM-DDTHH:mm:ssZ`, in UTC, with no fractional
@@ -16,21 +24,23 @@ type BookingZone = string | null | undefined
  *
  * The input is a wall day and time in the booking type's zone (`timezone` of the row and of the type), and is written in UTC.
  */
-export function bookingTimestamp(day: string, time: string, timezone: BookingZone): string | null {
+export function bookingTimestamp(day: string, time: string, timezone: string): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^\d{2}:\d{2}$/.test(time)) return null
+  let wall: CalendarDateTime
   try {
-    return `${parseDateTime(`${day}T${time}`).toDate(timezone ?? getLocalTimeZone()).toISOString().slice(0, 19)}Z`
+    wall = parseDateTime(`${day}T${time}`)
   } catch {
     // parseDateTime throws for a day or a time that does not exist.
     return null
   }
+  return `${wall.toDate(knownZone(timezone)).toISOString().slice(0, 19)}Z`
 }
 
 /** The day and time a stored timestamp shows in the booking's zone, for the two edit inputs. */
-export function bookingParts(value: string | null | undefined, timezone: BookingZone): { day: string, time: string } {
+export function bookingParts(value: string | null, timezone: string): { day: string, time: string } {
   const instant = value ? Date.parse(value) : Number.NaN
   if (Number.isNaN(instant)) return { day: '', time: '' }
-  const local = fromAbsolute(instant, timezone ?? getLocalTimeZone())
+  const local = fromAbsolute(instant, knownZone(timezone))
   const pad = (part: number) => String(part).padStart(2, '0')
   return {
     day: `${local.year}-${pad(local.month)}-${pad(local.day)}`,
@@ -39,11 +49,11 @@ export function bookingParts(value: string | null | undefined, timezone: Booking
 }
 
 /** dd/MM/yyyy HH:mm of a booking's instant. */
-export function bookingDateTime(value: string, timezone: BookingZone): string {
-  return formatDateTime(value, timezone ?? undefined)
+export function bookingDateTime(value: string, timezone: string): string {
+  return formatDateTime(value, knownZone(timezone))
 }
 
 /** HH:mm of a booking's instant. */
-export function bookingTime(value: string, timezone: BookingZone): string {
-  return formatTime(value, timezone ?? undefined)
+export function bookingTime(value: string, timezone: string): string {
+  return formatTime(value, knownZone(timezone))
 }

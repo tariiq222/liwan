@@ -116,6 +116,7 @@ describe('Appointments list filtered pagination and lastPageOffset clamp', () =>
       reference: `APT-${index + 1}`,
       requester_name: index < 27 ? `سارة ${index + 1}` : `أحمد ${index + 1}`,
       type_name: 'استشارة',
+      timezone: 'Asia/Riyadh',
       start: '2026-11-25T10:00:00Z',
       state: 'confirmed',
     }))
