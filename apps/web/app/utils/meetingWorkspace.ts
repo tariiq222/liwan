@@ -1,4 +1,4 @@
-import { localIsoDay } from '@liwan/ui/app/utils/formatDate'
+import { companyDay } from './companyDay'
 
 export type MeetingWorkspaceMeeting = {
   id: number
@@ -217,10 +217,17 @@ export function calendarCoverage(total: number | null | undefined, limit: number
   return { status: total > limit ? 'truncated' as const : 'complete' as const, total }
 }
 
+const MS_PER_DAY = 86_400_000
+
+function isoDayToUtcMs(iso: string) {
+  const [year = 0, month = 1, day = 1] = iso.split('-').map(Number)
+  return Date.UTC(year, month - 1, day)
+}
+
 /**
  * The days (YYYY-MM-DD) a meeting covers inside the shown month (`month` is 0-based). It starts on its
- * `meeting_date`, the day the list and the record show; the start and end instants only say how many more days it
- * runs, so a browser in another time zone than the company never moves it.
+ * `meeting_date`, the day the list and the record show; the start and end instants compute its span in the
+ * company time zone, so a browser in another time zone never moves or stretches it.
  */
 export function meetingCalendarDays(
   meeting: { meeting_date: string | null; start_datetime: string | null; end_datetime: string | null },
@@ -230,23 +237,24 @@ export function meetingCalendarDays(
   const start = meeting.start_datetime ? new Date(meeting.start_datetime) : null
   const end = meeting.end_datetime ? new Date(meeting.end_datetime) : null
   const startTime = start?.getTime() ?? Number.NaN
-  const firstIso = meeting.meeting_date ?? (Number.isNaN(startTime) ? null : localIsoDay(start!))
+  const endTime = end?.getTime() ?? Number.NaN
+  const firstIso = meeting.meeting_date ?? (Number.isFinite(startTime) ? companyDay(start!) : null)
   if (!firstIso) return []
   let extraDays = 0
-  if (start && end && end.getTime() >= startTime) {
-    const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate())
-    const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate())
-    // Ending exactly at local midnight does not cover the day that begins there.
-    const endsAtMidnight = end.getTime() === endDay.getTime() && endDay > startDay
-    extraDays = Math.round((endDay.getTime() - startDay.getTime()) / 86_400_000) - (endsAtMidnight ? 1 : 0)
+  if (Number.isFinite(startTime) && Number.isFinite(endTime) && endTime > startTime) {
+    const startDayIso = companyDay(start!)
+    // Subtracting 1 ms excludes the day starting at exact company midnight.
+    const lastCoveredDayIso = companyDay(new Date(endTime - 1))
+    extraDays = Math.max(0, Math.round((isoDayToUtcMs(lastCoveredDayIso) - isoDayToUtcMs(startDayIso)) / MS_PER_DAY))
   }
   const [firstYear = 0, firstMonth = 1, firstDay = 1] = firstIso.split('-').map(Number)
+  const firstUtcMs = Date.UTC(firstYear, firstMonth - 1, firstDay)
   // Only the shown month's offsets from the first day are walked: a meeting may span years.
-  const offsetOf = (dayOfMonth: number) => Math.round((Date.UTC(year, month, dayOfMonth) - Date.UTC(firstYear, firstMonth - 1, firstDay)) / 86_400_000)
-  const last = Math.min(extraDays, offsetOf(new Date(year, month + 1, 0).getDate()))
+  const offsetOf = (dayOfMonth: number) => Math.round((Date.UTC(year, month, dayOfMonth) - firstUtcMs) / MS_PER_DAY)
+  const last = Math.min(extraDays, offsetOf(new Date(Date.UTC(year, month + 1, 0)).getUTCDate()))
   const days: string[] = []
   for (let offset = Math.max(0, offsetOf(1)); offset <= last; offset++) {
-    days.push(localIsoDay(new Date(firstYear, firstMonth - 1, firstDay + offset)))
+    days.push(new Date(Date.UTC(firstYear, firstMonth - 1, firstDay + offset)).toISOString().slice(0, 10))
   }
   return days
 }
