@@ -232,6 +232,15 @@ CONTROL_BACKUP_STATE_SUFFIX = '.state'
 TENANT_BACKUP_ENV_FILE = ETC_LIWAN / 'tenant-backup.env'
 PGPASS_KEY = 'PGPASSFILE'
 CONTROL_BACKUP_DB_KEY = 'LIWAN_CONTROL_BACKUP_DB_NAME'
+# A4.4d: the hosted operator's retained backups stay in Riyadh. This is deliberately a bring-up policy,
+# not a restriction on deploy.s3_client or the separate Jeddah live-attachment store.
+BACKUP_REGION = 'me-riyadh-1'
+BACKUP_ENDPOINT_HOST = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.compat\.objectstorage\.me-riyadh-1\.oraclecloud\.com')
+BACKUP_BUCKET_NAME = re.compile(r'[A-Za-z0-9_.-]{1,256}')
+BACKUP_ENDPOINT_KEY, BACKUP_REGION_KEY, BACKUP_BUCKET_KEY = (
+    'LIWAN_BACKUP_S3_ENDPOINT', 'LIWAN_BACKUP_S3_REGION', 'LIWAN_BACKUP_S3_BUCKET')
+BACKUP_DESTINATION_KEYS = (BACKUP_ENDPOINT_KEY, BACKUP_REGION_KEY, BACKUP_BUCKET_KEY)
+OFFSITE_STORE_KEY = 'LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT'
 # The host, port and user the control backup connects with, each from the first that the env file sets: the variable
 # `deploy/backup/schedule.py` passes as a flag, the libpq variable the clients inherit, the default of a unit that runs as root.
 CONTROL_BACKUP_CONNECTION = (('LIWAN_CONTROL_BACKUP_PG_HOST', 'PGHOST', 'localhost'),
@@ -1672,6 +1681,91 @@ def check_control_backup_unit(ctx: Context) -> Status:
     return missing('; '.join(problems)) if problems else OK
 
 
+def backup_destination_problem(values: dict[str, str], store_key: str) -> str:
+    """The configured hosted destination, never a live storage or recovery claim. Local drill stores do not read S3."""
+    if root := values.get(store_key):
+        if (not Path(root).is_absolute() or root.startswith('//') or '..' in Path(root).parts
+                or '\\' in root or any(ord(character) < 32 for character in root)):
+            return f'{store_key} must name an absolute local drill directory without traversal'
+        return ''
+    absent = [key for key in BACKUP_DESTINATION_KEYS if not values.get(key, '').strip()]
+    if absent:
+        return f'set {", ".join(absent)}'
+    problems = []
+    if values[BACKUP_REGION_KEY].strip() != BACKUP_REGION:
+        problems.append(f'{BACKUP_REGION_KEY} must name the approved Riyadh region')
+    endpoint = values[BACKUP_ENDPOINT_KEY].strip()
+    try:
+        parsed = urllib.parse.urlsplit(endpoint)
+        host = parsed.hostname or ''
+        canonical = (f'https://{host}', f'https://{host}/')
+        valid_endpoint = BACKUP_ENDPOINT_HOST.fullmatch(host) is not None and endpoint in canonical
+    except ValueError:
+        valid_endpoint = False
+    if not valid_endpoint:
+        problems.append(f'{BACKUP_ENDPOINT_KEY} must be a canonical HTTPS OCI compatibility endpoint in Riyadh')
+    bucket = values[BACKUP_BUCKET_KEY].strip()
+    if BACKUP_BUCKET_NAME.fullmatch(bucket) is None or bucket in ('.', '..'):
+        problems.append(f'{BACKUP_BUCKET_KEY} must be a bucket name')
+    return '; '.join(problems)
+
+
+def backup_destination_env(ctx: Context, path: Path, *, optional: bool = False) -> tuple[dict[str, str] | None, str]:
+    """Use the existing no-follow env reader only after its root/private-file checks. Diagnostics carry no file values."""
+    try:
+        info = inspect(ctx.host, path, REGULAR_FILE)
+        if info is None:
+            return ({}, '') if optional else (None, 'configuration file is absent')
+        if stat.S_IMODE(info.st_mode) != PRIVATE_FILE_MODE or info.st_uid != ROOT_UID:
+            return None, 'configuration file must be mode 0600 and owned by root'
+        return ctx.host.read_env(path), ''
+    except (ItemError, OSError):
+        return None, 'configuration file cannot be read as a private regular file'
+
+
+def check_backup_destination(ctx: Context) -> Status:
+    """Read-only A4.4d audit of the ordinary co-located hosted roles; no command, provider request or credential use.
+
+    The on-demand backup uses tenant-backup.env too. The optional network purge inherits effect.env and then
+    effect-network.env; audit that effective destination only when it is configured, without requiring that role.
+    """
+    try:
+        if ctx.config() is None:
+            return NEEDS_CONFIG
+    except (ItemError, OSError):
+        return missing('release backup: configuration file cannot be read as a private regular file')
+    problems = []
+    local_roles = []
+    sources = ((release_config_path(ctx), 'release backup', 'LIWAN_RELEASE_BACKUP_STORE_ROOT'),
+               (TENANT_BACKUP_ENV_FILE, 'scheduled tenant backup', 'LIWAN_TENANT_BACKUP_STORE_ROOT'),
+               (CONTROL_BACKUP_ENV_FILE, 'scheduled control backup', 'LIWAN_CONTROL_BACKUP_STORE_ROOT'))
+    for path, role, store_key in sources:
+        values, problem = backup_destination_env(ctx, path)
+        if values is not None:
+            problem = backup_destination_problem(values, store_key)
+        if problem:
+            problems.append(f'{role}: {problem}')
+        elif values.get(store_key):
+            local_roles.append(role)
+    purge = {}
+    for path in (EFFECT_ENV_FILE, EFFECT_NETWORK_ENV_FILE):
+        values, problem = backup_destination_env(ctx, path, optional=True)
+        if problem:
+            problems.append(f'off-site purge: {problem}')
+        else:
+            purge.update(values)
+    if any(purge.get(key) for key in (*BACKUP_DESTINATION_KEYS, OFFSITE_STORE_KEY, 'LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY',
+                                     'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY')):
+        if problem := backup_destination_problem(purge, OFFSITE_STORE_KEY):
+            problems.append(f'off-site purge: {problem}')
+        elif purge.get(OFFSITE_STORE_KEY):
+            local_roles.append('off-site purge')
+    if problems:
+        return missing('; '.join(problems))
+    local_note = f'; local drill store selected for {", ".join(local_roles)}; residency not checked' if local_roles else ''
+    return Status(True, f'configuration only{local_note}; no upload or restore verified')
+
+
 def registry_tenant_bindings(ctx: Context, registry: Path) -> list[tuple[str, str]]:
     """The id and database of every tenant the registry still binds, the list the scheduled backup walks."""
     code, output = ctx.host.run(['node', str(cli.REGISTRY_RESOLVER), '--list', str(registry)])
@@ -2297,6 +2391,8 @@ REGISTRY: list[Item] = [
     Item('control-backup-cadence', lambda ctx: timer_cadence(ctx, CONTROL_BACKUP_TIMER),
          f'reinstall {CONTROL_BACKUP_TIMER} from deploy/control-plane/ of the release, remove any drop-in that lengthens its '
          f'calendar, then systemctl daemon-reload, restart the timer and systemctl reset-failed {CONTROL_BACKUP_UNIT} (A6.5)'),
+    Item('backup-destination', check_backup_destination,
+         'configure retained hosted backup destinations for Riyadh OCI storage (A4.4d); the check reads configuration only'),
     Item('tenant-backup-storage', check_tenant_backup_storage,
          f'set {BACKUP_STORAGE_KEY} in the release config and {TENANT_BACKUP_ENV_FILE} to a private file with source and '
          'original for each named tenant; the release job\'s process environment is not read (deploy/OPERATIONS.md, '

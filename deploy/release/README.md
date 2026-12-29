@@ -1279,6 +1279,10 @@ digest from the document, and the host takes the `linux/arm64` one.
 required too: the tenant capture reads the database and filestore binding from it. Other keys in the file reach the backup
 pipeline through its environment.
 
+The bring-up item `backup-destination` checks the canonical Riyadh OCI endpoint, region and bucket name for hosted
+backup configuration. Local drill stores do not provide hosted storage evidence. Verify bucket placement, access and a
+successful isolated restore independently as described in [A4.4d](../../docs/operations/environment-bringup.md#a44d-backup-bucket-policy).
+
 `LIWAN_RELEASE_CANARY_TENANT` is the one optional key that becomes required: with two or more tenants it names the
 `tenantId` that is upgraded and probed first ("The canary tenant"); below that it may stay unset.
 `LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS` is optional (default 24, `0` drops the snapshots at the commit): how long the pre-upgrade
