@@ -1,9 +1,9 @@
 <script setup lang="ts">
+import { plainTextFromHtml } from '@/utils/htmlText'
 import { joinList } from '@/utils/listFormat'
 import {
   formatMeetingDate,
   formatMeetingTime,
-  plainTextFromHtml,
   type MeetingMinutesFormValue,
   type MeetingMinutesRecommendation,
 } from '@/utils/meetingMinutesForm'

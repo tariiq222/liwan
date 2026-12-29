@@ -21,6 +21,18 @@ def ref(record, *, label='name'):
     return {'id': record.id, 'name': record[label]} if record else None
 
 
+def person_ref(user):
+    """The person shape of one item of ``/api/v1/people``, or None without a user: ``id`` and ``user_id`` are both the
+    ``res.users`` id."""
+    return {'id': user.id, 'name': user.name, 'user_id': user.id} if user else None
+
+
+def readable_ref(record):
+    """``ref`` of a related record the caller may not be able to read, None then. The contact of a departed user is one: it
+    follows its company's visibility once no active internal user holds it."""
+    return ref(record) if record.has_access('read') else None
+
+
 def parse_iso_date(value, field):
     """A ``YYYY-MM-DD`` calendar day as a date; None stays None, anything else is a 422 ``invalid`` on ``field``."""
     if value is None:

@@ -27,15 +27,15 @@ describe('settings pages', () => {
     expect(settingsPages().map(candidate => candidate.id)).toEqual([
       'company', 'team', 'messaging', 'integrations', 'system', 'billing',
       'projects', 'meetings', 'chat', 'hr', 'finance', 'ai', 'operations', 'appointments',
-      'crm', 'sales', 'customers', 'products', 'inbox', 'helpdesk', 'telephony', 'inventory', 'purchase', 'subscriptions', 'payments',
+      'crm', 'sales', 'customers', 'products', 'inbox', 'helpdesk', 'telephony', 'inventory', 'purchase', 'subscriptions', 'healthcare', 'payments',
     ])
     expect(settingsPages().map(candidate => candidate.group)).toEqual([
       undefined, undefined, undefined, undefined, undefined, undefined,
-      ...Array(19).fill('settings.sections.apps.title'),
+      ...Array(20).fill('settings.sections.apps.title'),
     ])
   })
 
-  it('defines the 14 mental domains (6 platform + 8 apps) in fixed order and supports ad-hoc manifests', () => {
+  it('defines the 15 mental domains (6 platform + 9 apps) in fixed order and supports ad-hoc manifests', () => {
     const domains = settingsDomains()
     expect(domains.map(d => [d.id, d.group, d.tint])).toEqual([
       ['company', 'platform', 'ink'],
@@ -51,6 +51,7 @@ describe('settings pages', () => {
       ['telephony-appointments', 'apps', 'violet'],
       ['inventory-purchase', 'apps', 'amber'],
       ['work-projects', 'apps', 'indigo'],
+      ['healthcare', 'apps', 'teal'],
       ['ai', 'apps', 'ink'],
     ])
     expect(settingsDomainForPage('chat')?.id).toBe('messaging')
@@ -263,11 +264,16 @@ describe('settings pages', () => {
 
   it('builds one page per application from the registered manifests', () => {
     const apps = () => appSettingsPages().map(candidate => candidate.to)
-    expect(apps()).toEqual(['/settings/apps/projects', '/settings/apps/meetings', '/settings/apps/chat', '/settings/apps/hr', '/settings/apps/finance', '/settings/apps/ai', '/settings/apps/operations/processes', '/settings/apps/appointments', '/settings/apps/crm', '/settings/apps/sales', '/settings/apps/customers', '/settings/apps/products', '/settings/apps/inbox', '/settings/apps/helpdesk', '/settings/apps/telephony', '/settings/apps/inventory', '/settings/apps/purchase', '/settings/apps/subscriptions', '/settings/apps/payments'])
+    expect(apps()).toEqual(['/settings/apps/projects', '/settings/apps/meetings', '/settings/apps/chat', '/settings/apps/hr', '/settings/apps/finance', '/settings/apps/ai', '/settings/apps/operations/processes', '/settings/apps/appointments', '/settings/apps/crm', '/settings/apps/sales', '/settings/apps/customers', '/settings/apps/products', '/settings/apps/inbox', '/settings/apps/helpdesk', '/settings/apps/telephony', '/settings/apps/inventory', '/settings/apps/purchase', '/settings/apps/subscriptions', '/settings/apps/healthcare', '/settings/apps/payments'])
     expect(page('payments').parts.map(p => [p.id, p.capability])).toEqual([['providers', 'payments.providers.manage'], ['orders', 'payments.settings.manage']])
     expect(page('meetings').parts.map(p => [p.id, p.capability])).toEqual([['schedule', 'meetings.settings.manage']])
     expect(page('chat').parts.map(p => [p.id, p.capability])).toEqual([['messages', 'chat.settings.manage']])
-    expect(page('hr').parts.map(p => [p.id, p.capability])).toEqual([['leave', 'hr.leave.config'], ['payroll', 'hr.payroll.read'], ['audit', 'hr.payroll.audit.read'], ['shifts', 'hr.shifts.manage'], ['warnings', 'hr.warnings.manage'], ['insurance', 'hr.insurance.manage'], ['expenses', 'hr.expenses.config'], ['branch-access', 'hr.employees.manage']])
+    expect(page('hr').parts.map(p => [p.id, p.capability])).toEqual([['work-week', 'hr.employees.manage'], ['leave', 'hr.leave.config'], ['payroll', 'hr.payroll.read'], ['audit', 'hr.payroll.audit.read'], ['shifts', 'hr.shifts.manage'], ['warnings', 'hr.warnings.manage'], ['insurance', 'hr.insurance.manage'], ['expenses', 'hr.expenses.config'], ['branch-access', 'hr.employees.manage']])
+    expect(page('hr').groups).toEqual([
+      { id: 'leave', labelKey: 'hr.workWeek.timeTab', parts: ['work-week', 'leave', 'shifts'] },
+      { id: 'payroll', labelKey: 'settings.domains.hr.tabs.payroll', parts: ['payroll', 'insurance', 'expenses'] },
+      { id: 'settings', labelKey: 'settings.domains.hr.tabs.settings', parts: ['warnings', 'branch-access', 'audit'] },
+    ])
     expect(page('projects').parts.map(p => p.id)).toEqual(['project-creation', 'project-defaults', 'project-tools', 'project-approval', 'project-finance', 'project-change-categories', 'project-reminders', 'project-extensions', 'catalogs'])
     expect(page('projects').groups).toEqual([
       { id: 'basics', labelKey: 'settings.projects.groups.basics', parts: ['project-creation', 'project-defaults'] },
@@ -316,6 +322,7 @@ describe('settings pages', () => {
     expect(settingsPartPath(page('crm'), part('crm', 'terms'))).toBe('/settings/apps/crm?tab=basics#terms')
     expect(settingsPartPath(page('crm'), part('crm', 'preset'))).toBe('/settings/apps/crm#preset')
     expect(settingsPartPath(page('projects'), part('projects', 'project-tools'))).toBe('/settings/apps/projects?tab=governance#project-tools')
+    expect(settingsPartPath(page('hr'), part('hr', 'work-week'))).toBe('/settings/apps/hr?tab=leave#work-week')
     // A part with its own page or full list keeps its own target, whatever its group.
     expect(settingsPartPath(page('crm'), { ...part('crm', 'terms'), to: '/settings/apps/crm/terms' })).toBe('/settings/apps/crm/terms')
     expect(settingsPartTarget(page('crm'), { ...part('crm', 'terms'), to: '/settings/apps/crm/terms' })).toBe('/settings/apps/crm/terms')

@@ -38,10 +38,10 @@ class TestHrAiAgent(AiAgentCase):
             with self.subTest(key=key):
                 self.assertIsNone(registry._liwan_ai_blocked_capability([key]))
 
-    def test_the_agent_directs_to_leave_only_while_the_module_is_held(self):
+    def test_the_agent_directs_to_leave_only_while_hr_is_held(self):
         registry = self.env['liwan.ai.agent.registry']
         for enabled in (True, False):
-            set_hr_feature(self, 'hr.leave', enabled)
+            set_hr_feature(self, 'hr.enabled', enabled)
             agent = registry._liwan_ai_agent_map()['hr']
             for field, word in (
                 ('description_en', 'leave'), ('instructions_en', 'leave'), ('description_ar', 'إجاز'), ('instructions_ar', 'إجاز'),

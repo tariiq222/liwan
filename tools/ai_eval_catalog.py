@@ -68,10 +68,12 @@ class _Model:
     """``models.Model`` and its kin: a plain class, so the composed registry can be instantiated."""
 
 
-class _Leave:
-    """The one service a descriptor reads: HR words its agent by whether the leave module is readable."""
+class _Entitlements:
+    """The descriptor's HR read gate, enabled like every application in the catalog."""
 
-    def _liwan_leave_readable(self):
+    def _liwan_feature_read(self, key):
+        if key != 'hr.enabled':
+            raise RuntimeError(f'the catalog has no entitlement stub for feature: {key}')
         return True
 
 
@@ -182,7 +184,7 @@ def _definitions(modules, registry):
         raise RuntimeError(f'{", ".join(missed)}: defines {method} but no class of it extends {registry}')
     classes.sort(key=lambda value: registry not in _inherited(value))  # the base is last in the method resolution order
     composed = type('Composed', tuple(classes), {})()
-    composed.env = {'liwan.entitlement.service': _Leave()}
+    composed.env = {'liwan.entitlement.service': _Entitlements()}
     return getattr(composed, method)()
 
 

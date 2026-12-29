@@ -9,12 +9,11 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_payments.controllers.links import holds_link_authority
 from odoo.addons.liwan_payments.controllers.payer import FEATURE, reject_unknown_fields
 from odoo.addons.liwan_payments.models.access_service import (
     INVOICES_READ,
     LINKS_MANAGE,
-    SETTINGS_MANAGE,
-    SYSTEM_ADMIN,
 )
 from odoo.addons.liwan_payments.models.statement_service import (
     MAX_RECORD_ID,
@@ -95,32 +94,17 @@ class StatementLinkController(http.Controller):
             raise ApiError(422, 'contact_has_no_statement', "a contact of a customer has no statement of its own; use the customer's")
         return service, customer
 
-    @classmethod
-    def _may_issue(cls):
+    @staticmethod
+    def _may_issue():
         """Whether the caller may issue and replace a link, and so be told its address."""
-        return request.env['liwan.access.service']._liwan_holds_in_every_branch(cls._holds_authority)
+        return request.env['liwan.access.service']._liwan_holds_in_every_branch(holds_link_authority)
 
-    @classmethod
-    def _holds_authority_in_root(cls, root):
+    @staticmethod
+    def _holds_authority_in_root(root):
         """Whether the caller holds the right in ``root``, read from the root's own session."""
         if root not in request.env.user.company_ids:
             return False
-        return cls._holds_authority(request.env['liwan.access.service'].with_company(root), root)
-
-    @staticmethod
-    def _holds_authority(access, company):
-        """Whether the caller, in the session of ``access``, manages links in ``company`` and reads its invoices, or is a system
-        administrator ``company`` lets create links: that setting is each company's own, as for the link of one invoice.
-        """
-        def holds(key):
-            return access._liwan_has_capability(access.env.user, key, company=company)
-        if not holds(LINKS_MANAGE):
-            return False
-        # The capabilities first: only a settings manager may read the settings row.
-        return holds(INVOICES_READ) or (
-            holds(SYSTEM_ADMIN) and holds(SETTINGS_MANAGE)
-            and access.env['liwan.payments.settings']._liwan_system_admin_links(company)
-        )
+        return holds_link_authority(request.env['liwan.access.service'].with_company(root), root)
 
     @classmethod
     def _issued(cls, service, customer, issue):

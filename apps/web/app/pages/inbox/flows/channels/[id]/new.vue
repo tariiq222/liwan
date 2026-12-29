@@ -19,10 +19,10 @@ const savedTo = (flowId: number) => flowsRoute(id.value ?? 0, route.query, `/${f
 <template>
   <template v-if="id">
     <SharedRecordPage :title="t('inbox.flows.title')" hide-header><InboxFlowList :channel-id="id" /></SharedRecordPage>
-    <SharedCreatePanel :title="t('inbox.flows.create')" :description="t('inbox.flows.createHint')" :back-to="backTo">
+    <SharedActionModal :title="t('inbox.flows.create')" :description="t('inbox.flows.createHint')" :back-to="backTo">
       <InboxFlowCreateForm v-if="can('inbox.flows.manage')" :channel-id="id" :back-to="backTo" @saved="flow => navigateTo(savedTo(flow.id), { replace: true })" />
       <SharedForbiddenState v-else />
-    </SharedCreatePanel>
+    </SharedActionModal>
   </template>
   <SharedNotFoundState v-else />
 </template>

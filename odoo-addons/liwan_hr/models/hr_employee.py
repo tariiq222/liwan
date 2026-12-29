@@ -250,12 +250,12 @@ class LiwanHrEmployee(models.Model):
         return super()._has_field_access(field, operation)
 
     def _compute_leave_status(self):
-        """An absence and its return date stay empty for a tenant that may not read the leave module.
+        """An absence and its return date stay empty for a tenant that may not read HR.
 
         R9: the stock method reads ``hr.leave`` elevated. The public employee, the user, the partner and the presence
         state derive theirs from it, and stock sends the return date with the author of every chat message.
         """
-        if self.env['liwan.entitlement.service']._liwan_leave_readable():
+        if self.env['liwan.entitlement.service']._liwan_feature_read('hr.enabled'):
             super()._compute_leave_status()
             return
         self.update({'leave_date_from': False, 'leave_date_to': False, 'current_leave_state': False, 'is_absent': False})
@@ -419,14 +419,14 @@ class LiwanHrEmployee(models.Model):
         ``settlement_missing`` (no confirmed final settlement for the current departure). ``details`` names
         the employees (and equipment) concerned. The clearance checklist is deliberately not a blocker.
 
-        Each blocker applies only while the sub-feature that can resolve it is enabled for the tenant:
-        ``hr.offboarding`` records the departure, ``hr.assets`` returns the equipment and ``hr.payroll``
-        confirms the settlement. A tenant without a feature cannot satisfy its blocker, so it never blocks.
+        Departure recording belongs to base HR, so its missing date always blocks archiving.
+        Equipment and settlement blockers apply only while their resolving sub-features are enabled:
+        ``hr.assets`` returns the equipment and ``hr.payroll`` confirms the settlement.
         """
         blockers = []
         departed = self.filtered('departure_date')
         undeparted = self - departed
-        if undeparted and self._liwan_exit_feature('hr.offboarding'):
+        if undeparted:
             blockers.append(self._liwan_exit_blocker(
                 'departure_missing', self.env._('Record the departure date of the employee first.'), undeparted,
             ))

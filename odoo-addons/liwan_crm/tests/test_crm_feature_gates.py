@@ -26,6 +26,7 @@ class TestCrmFeatureGates(LiwanCrmCase):
             ('GET', URL, None),
             ('POST', URL, {}),
             ('GET', f'{URL}/{lead.id}', None),
+            ('GET', f'{URL}/{lead.id}/history', None),
             ('GET', '/api/v1/crm/agents', None),
             ('GET', '/api/v1/crm/dashboard', None),
             ('GET', '/api/v1/crm/settings', None),

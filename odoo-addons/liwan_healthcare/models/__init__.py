@@ -2,7 +2,12 @@
 from . import (
     access_service,
     ai_agent,
+    company_mixin,
+    directory,
     feature_registry,
     healthcare_settings,
+    practitioner,
+    practitioner_grade,
+    specialty,
     tenant_export,
 )

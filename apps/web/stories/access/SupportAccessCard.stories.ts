@@ -8,7 +8,7 @@ const off = { support_access_enabled: true, approval_settings: false, version: '
 const meta = {
   title: 'Access/SupportAccessCard', component: SupportAccessCard,
   parameters: {
-    layout: 'fullscreen', ...storyContext('apps/web/app/pages/settings/team/index.vue:129'),
+    layout: 'fullscreen', ...storyContext('apps/web/app/pages/settings/team/index.vue:133'),
     msw: { handlers: { supportAccess: [http.patch('/api/v1/admin/support-access', async ({ request }) => {
       const body = await request.json() as { support_access_enabled: boolean; approval_settings: boolean }
       return HttpResponse.json({ support_access_enabled: body.support_access_enabled, approval_settings: body.approval_settings, version: 'p1-v2' })

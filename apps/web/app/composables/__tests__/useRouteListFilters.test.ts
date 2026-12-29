@@ -1,6 +1,6 @@
 import * as Vue from 'vue'
-import { describe, expect, it, vi } from 'vitest'
-import { listFilterQuery, listLocation, listPageNumber, pageBeyondLast, safeListReturnTo, singleQueryValue, useLastPageClamp } from '../useRouteListFilters'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { listFilterQuery, listLocation, listPageNumber, pageBeyondLast, safeListReturnTo, singleQueryValue, useLastPageClamp, useRouteListFilters } from '../useRouteListFilters'
 
 const safe = (value: unknown, fallback: string) => (typeof value === 'string' && value.startsWith('/operations') ? value : fallback)
 
@@ -63,5 +63,87 @@ describe('a page past the last one', () => {
     await Vue.nextTick()
     expect(replace).toHaveBeenLastCalledWith({ path: '/list', query: { status: 'approved', page: undefined }, hash: '#x' })
     vi.unstubAllGlobals()
+  })
+})
+
+describe('the search box while a navigation is pending', () => {
+  type Location = { path: string; hash: string; query: Record<string, string | undefined> }
+  const renderer = Vue.createRenderer<object, object>({
+    createElement: () => ({}), createText: () => ({}), createComment: () => ({}), setText: () => {}, setElementText: () => {},
+    insert: () => {}, remove: () => {}, parentNode: () => null, nextSibling: () => null, patchProp: () => {},
+  })
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+  // A router whose navigations stay pending until the test lands them, as the route guard's identity read makes them.
+  function mount() {
+    const route = Vue.reactive<Location>({ path: '/list', hash: '', query: {} })
+    const currentRoute = Vue.shallowRef<Location>({ path: '/list', hash: '', query: {} })
+    let start: (to: Location) => void = () => {}
+    let after: (to: Location, from: Location, failure?: unknown) => void = () => {}
+    let pending: Location | undefined
+    const navigate = (to: Location) => { pending = to; start(to) }
+    const replace = vi.fn(async (to: Location) => { navigate(to) })
+    for (const [name, value] of Object.entries({
+      ref: Vue.ref, computed: Vue.computed, watch: Vue.watch,
+      useRoute: () => route, useHydrated: () => Vue.ref(true),
+      useRouter: () => ({ currentRoute, replace, afterEach: (handler: typeof after) => { after = handler; return () => {} }, onError: () => () => {} }),
+      useNuxtApp: () => ({ hook: (_: string, handler: typeof start) => { start = handler; return () => {} } }),
+    })) vi.stubGlobal(name, value)
+    let filters!: ReturnType<typeof useRouteListFilters>
+    renderer.createApp({ setup() { filters = useRouteListFilters({ fallbackPath: () => '/list', safeReturnTo: (_, fallback) => fallback }); return () => null } }).mount({})
+    async function land() {
+      const to = pending!
+      const from = currentRoute.value
+      pending = undefined
+      currentRoute.value = to
+      Object.assign(route, to)
+      after(to, from)
+      await Vue.nextTick()
+    }
+    async function type(value: string) {
+      filters.search.value = value
+      await vi.advanceTimersByTimeAsync(300)
+    }
+    return { filters, replace, navigate, land, type }
+  }
+
+  it('keeps what was typed after a write started, then writes it once that write lands', async () => {
+    const list = mount()
+    await list.type('أحمد')
+    list.filters.search.value = 'أحمد علي'
+    await list.land()
+    expect(list.filters.search.value).toBe('أحمد علي')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(list.replace).toHaveBeenLastCalledWith(expect.objectContaining({ query: { q: 'أحمد علي', page: undefined } }))
+    await list.land()
+    expect(list.filters.search.value).toBe('أحمد علي')
+    expect(list.replace).toHaveBeenCalledTimes(2)
+  })
+
+  it('holds a write that comes due during a pending write and sends it afterwards', async () => {
+    const list = mount()
+    await list.type('أحمد')
+    await list.type('')
+    expect(list.replace).toHaveBeenCalledTimes(1)
+    await list.land()
+    expect(list.filters.search.value).toBe('')
+    expect(list.replace).toHaveBeenLastCalledWith(expect.objectContaining({ query: { q: undefined, page: undefined } }))
+  })
+
+  it('does not cancel a navigation away with a debounced write', async () => {
+    const list = mount()
+    list.filters.search.value = 'أحمد'
+    list.navigate({ path: '/list/7', hash: '', query: {} })
+    await vi.advanceTimersByTimeAsync(300)
+    await list.land()
+    expect(list.replace).not.toHaveBeenCalled()
+  })
+
+  it('follows a search brought by another navigation', async () => {
+    const list = mount()
+    list.navigate({ path: '/list', hash: '', query: { q: 'منى' } })
+    await list.land()
+    expect(list.filters.search.value).toBe('منى')
   })
 })

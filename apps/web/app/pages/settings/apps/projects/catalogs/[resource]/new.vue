@@ -25,9 +25,9 @@ function onSaved() {
 </script>
 
 <template>
-  <SharedCreatePanel :title="title" :description="t('projects.refresh.settings.catalogDescription')" :back-to="returnTo">
+  <SharedActionModal size="md" :title="title" :description="t('projects.refresh.settings.catalogDescription')" :back-to="returnTo">
     <SharedNotFoundState v-if="!resource" :back-to="returnTo" :back-label="t('settings.projects.catalogs.back')" />
     <SharedForbiddenState v-else-if="forbidden" :description="t('settings.forbidden')" />
     <ProjectCharterReferenceForm v-else :resource="resource" @saved="onSaved" @cancel="router.push(returnTo)" />
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

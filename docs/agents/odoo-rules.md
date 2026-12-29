@@ -92,7 +92,7 @@ architecture rules R1-R10, authorization and Git workflow are in `AGENTS.md`.
   first restricted to the current partner's inbox, and the owning application decides in the
   caller's ordinary environment what is still readable; meeting-only access must not reveal
   task/digest notifications). Never add a case to dodge an access error; fix the group or rule first.
-- Project creation uses the existing route-backed `SharedCreatePanel` and one
+- Project creation uses the existing route-backed `SharedActionModal` and one
   create request; core objectives and success criteria are independent of the
   charter. The charter editor remains a governance-only stepper, with the
   project type's optional steps and `draft | submitted | approved` states.

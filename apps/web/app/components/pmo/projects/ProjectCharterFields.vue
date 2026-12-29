@@ -125,8 +125,6 @@ function onBudgetState(value: unknown) {
   draft.value.budgetState = value
   if (value === 'unknown') draft.value.amountInput = ''
 }
-
-const descriptionLooksHtml = computed(() => /<\/?[a-z][\s\S]*>/i.test(draft.value.description))
 </script>
 
 <template>
@@ -147,10 +145,7 @@ const descriptionLooksHtml = computed(() => /<\/?[a-z][\s\S]*>/i.test(draft.valu
 
     <UFormField v-if="show('description')" :label="t('projects.charter.fields.description')" data-testid="charter-field-description">
       <template #hint><ProjectFieldHelp :label="helpLabel(t('projects.charter.fields.description'))" :text="t('projects.charter.help.description')" /></template>
-      <SharedSubCard v-if="readonly && descriptionLooksHtml" tone="tinted">
-        <SharedRichText size="sm" :html="draft.description" />
-      </SharedSubCard>
-      <UTextarea v-else id="charter-description" v-model="draft.description" class="w-full" :readonly="readonly" :disabled="controlsDisabled" :rows="3" />
+      <UTextarea id="charter-description" v-model="draft.description" class="w-full" :readonly="readonly" :disabled="controlsDisabled" :rows="3" />
     </UFormField>
 
     <div v-if="show('type') || show('owning_unit')" class="liwan-auto-grid gap-(--liwan-gap-card)">

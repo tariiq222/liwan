@@ -6,24 +6,18 @@ import {
   type VendorFeatureDefinition,
 } from '../vendorPolicy'
 
-const HR_DEFINITIONS: readonly VendorFeatureDefinition[] = [
-  { key: 'hr.enabled' },
-  { key: 'hr.leave', parent: 'hr.enabled' },
-  { key: 'hr.shifts', parent: 'hr.enabled' },
-  { key: 'hr.warnings', parent: 'hr.enabled' },
-  { key: 'hr.expenses', parent: 'hr.enabled' },
-  { key: 'hr.custody', parent: 'hr.enabled', requires: ['hr.expenses'] },
-  { key: 'hr.assets', parent: 'hr.enabled' },
-  { key: 'hr.recruitment', parent: 'hr.enabled' },
-  { key: 'hr.onboarding', parent: 'hr.enabled' },
-  { key: 'hr.offboarding', parent: 'hr.enabled' },
-  { key: 'hr.insurance', parent: 'hr.enabled' },
-  { key: 'hr.payroll', parent: 'hr.enabled', requires: ['hr.leave'] },
+// Synthetic modules keep dependency-engine coverage independent of the product HR policy.
+const FIELDWORK_DEFINITIONS: readonly VendorFeatureDefinition[] = [
+  { key: 'fieldwork.enabled' },
+  { key: 'fieldwork.notes', parent: 'fieldwork.enabled' },
+  { key: 'fieldwork.maps', parent: 'fieldwork.enabled' },
+  { key: 'fieldwork.routes', parent: 'fieldwork.enabled', requires: ['fieldwork.maps'] },
+  { key: 'fieldwork.live', parent: 'fieldwork.enabled', requires: ['fieldwork.notes'] },
   { key: 'finance.enabled' },
 ]
 
-const allHr = (value: boolean): Record<string, boolean | number | string> =>
-  Object.fromEntries(HR_DEFINITIONS.filter(def => def.key.startsWith('hr.')).map(def => [def.key, value]))
+const allFieldwork = (value: boolean): Record<string, boolean | number | string> =>
+  Object.fromEntries(FIELDWORK_DEFINITIONS.filter(def => def.key.startsWith('fieldwork.')).map(def => [def.key, value]))
 
 describe('vendor numeric policy form', () => {
   it.each([25, '25'])('preserves the numeric input value %s and untouched policy fields', value => {
@@ -41,15 +35,15 @@ describe('vendor numeric policy form', () => {
 
 describe('vendor policy feature dependency cascade', () => {
   it('turns on the parent when a module is turned on', () => {
-    const initial = { ...allHr(false) }
-    const next = toggleVendorFeature(initial, 'hr.leave', true, HR_DEFINITIONS)
-    expect(next).toEqual({ ...allHr(false), 'hr.enabled': true, 'hr.leave': true })
-    expect(initial['hr.enabled']).toBe(false)
+    const initial = { ...allFieldwork(false) }
+    const next = toggleVendorFeature(initial, 'fieldwork.notes', true, FIELDWORK_DEFINITIONS)
+    expect(next).toEqual({ ...allFieldwork(false), 'fieldwork.enabled': true, 'fieldwork.notes': true })
+    expect(initial['fieldwork.enabled']).toBe(false)
   })
 
   it('turns on parent and required siblings transitively when a module with requirements is turned on', () => {
-    const next = toggleVendorFeature(allHr(false), 'hr.custody', true, HR_DEFINITIONS)
-    expect(next).toEqual({ ...allHr(false), 'hr.enabled': true, 'hr.expenses': true, 'hr.custody': true })
+    const next = toggleVendorFeature(allFieldwork(false), 'fieldwork.routes', true, FIELDWORK_DEFINITIONS)
+    expect(next).toEqual({ ...allFieldwork(false), 'fieldwork.enabled': true, 'fieldwork.maps': true, 'fieldwork.routes': true })
 
     const chain: VendorFeatureDefinition[] = [
       { key: 'app.enabled' },
@@ -62,11 +56,11 @@ describe('vendor policy feature dependency cascade', () => {
   })
 
   it('cascades off to direct and transitive dependents without turning off unrelated modules', () => {
-    const afterExpensesOff = toggleVendorFeature(allHr(true), 'hr.expenses', false, HR_DEFINITIONS)
-    expect(afterExpensesOff).toEqual({ ...allHr(true), 'hr.expenses': false, 'hr.custody': false })
+    const afterMapsOff = toggleVendorFeature(allFieldwork(true), 'fieldwork.maps', false, FIELDWORK_DEFINITIONS)
+    expect(afterMapsOff).toEqual({ ...allFieldwork(true), 'fieldwork.maps': false, 'fieldwork.routes': false })
 
-    const afterBaseOff = toggleVendorFeature(allHr(true), 'hr.enabled', false, HR_DEFINITIONS)
-    expect(afterBaseOff).toEqual(allHr(false))
+    const afterBaseOff = toggleVendorFeature(allFieldwork(true), 'fieldwork.enabled', false, FIELDWORK_DEFINITIONS)
+    expect(afterBaseOff).toEqual(allFieldwork(false))
 
     const chain: VendorFeatureDefinition[] = [
       { key: 'app.enabled' },
@@ -79,31 +73,31 @@ describe('vendor policy feature dependency cascade', () => {
   })
 
   it('leaves a key without parent, requirements, or dependents unaffected', () => {
-    const base = { ...allHr(false), 'finance.enabled': false }
-    expect(toggleVendorFeature(base, 'finance.enabled', true, HR_DEFINITIONS))
-      .toEqual({ ...allHr(false), 'finance.enabled': true })
-    expect(toggleVendorFeature({ ...allHr(true), 'finance.enabled': true }, 'finance.enabled', false, HR_DEFINITIONS))
-      .toEqual({ ...allHr(true), 'finance.enabled': false })
+    const base = { ...allFieldwork(false), 'finance.enabled': false }
+    expect(toggleVendorFeature(base, 'finance.enabled', true, FIELDWORK_DEFINITIONS))
+      .toEqual({ ...allFieldwork(false), 'finance.enabled': true })
+    expect(toggleVendorFeature({ ...allFieldwork(true), 'finance.enabled': true }, 'finance.enabled', false, FIELDWORK_DEFINITIONS))
+      .toEqual({ ...allFieldwork(true), 'finance.enabled': false })
   })
 
   it('touches no key outside the given definitions', () => {
-    const state = { ...allHr(false), 'users.limit': '25', 'pmo.enabled': true, 'hr.unlisted': true }
-    expect(toggleVendorFeature(state, 'hr.custody', true, HR_DEFINITIONS)).toEqual({
-      ...allHr(false),
-      'hr.enabled': true,
-      'hr.expenses': true,
-      'hr.custody': true,
+    const state = { ...allFieldwork(false), 'users.limit': '25', 'pmo.enabled': true, 'fieldwork.unlisted': true }
+    expect(toggleVendorFeature(state, 'fieldwork.routes', true, FIELDWORK_DEFINITIONS)).toEqual({
+      ...allFieldwork(false),
+      'fieldwork.enabled': true,
+      'fieldwork.maps': true,
+      'fieldwork.routes': true,
       'users.limit': '25',
       'pmo.enabled': true,
-      'hr.unlisted': true,
+      'fieldwork.unlisted': true,
     })
 
-    const allOn = { ...allHr(true), 'users.limit': '25', 'pmo.enabled': true, 'hr.unlisted': true }
-    expect(toggleVendorFeature(allOn, 'hr.enabled', false, HR_DEFINITIONS)).toEqual({
-      ...allHr(false),
+    const allOn = { ...allFieldwork(true), 'users.limit': '25', 'pmo.enabled': true, 'fieldwork.unlisted': true }
+    expect(toggleVendorFeature(allOn, 'fieldwork.enabled', false, FIELDWORK_DEFINITIONS)).toEqual({
+      ...allFieldwork(false),
       'users.limit': '25',
       'pmo.enabled': true,
-      'hr.unlisted': true,
+      'fieldwork.unlisted': true,
     })
   })
 
@@ -123,10 +117,10 @@ describe('catalogFeatureDefinitions', () => {
       {
         id: 'people',
         name: 'People',
-        features: ['limit:users.limit', 'boolean:hr.enabled', 'boolean:hr.expenses', 'boolean:hr.custody'],
+        features: ['limit:users.limit', 'boolean:fieldwork.enabled', 'boolean:fieldwork.maps', 'boolean:fieldwork.routes'],
         feature_modules: {
-          'hr.expenses': { parent: 'hr.enabled' },
-          'hr.custody': { parent: 'hr.enabled', requires: ['hr.expenses'] },
+          'fieldwork.maps': { parent: 'fieldwork.enabled' },
+          'fieldwork.routes': { parent: 'fieldwork.enabled', requires: ['fieldwork.maps'] },
         },
       },
       {
@@ -136,9 +130,9 @@ describe('catalogFeatureDefinitions', () => {
       },
     ])
     expect(defs).toEqual([
-      { key: 'hr.enabled' },
-      { key: 'hr.expenses', parent: 'hr.enabled' },
-      { key: 'hr.custody', parent: 'hr.enabled', requires: ['hr.expenses'] },
+      { key: 'fieldwork.enabled' },
+      { key: 'fieldwork.maps', parent: 'fieldwork.enabled' },
+      { key: 'fieldwork.routes', parent: 'fieldwork.enabled', requires: ['fieldwork.maps'] },
       { key: 'sales.enabled' },
     ])
     expect(catalogFeatureDefinitions(undefined)).toEqual([])

@@ -259,6 +259,22 @@ class TestChat(LiwanApiCase):
         zero = self.api('GET', '/api/v1/chat/conversations?filter=unread&limit=0&offset=0').json()
         self.assertEqual(len(zero['items']), len(unread.json()['items']))
 
+    def test_unread_counts_only_the_messages_the_thread_shows(self):
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        conversation = self._create_direct().json()
+        channel = self.env['discuss.channel'].browse(conversation['id']).with_user(self.employee)
+        # The stock "general" channel is seeded with such an `email` message.
+        channel.message_post(body='welcome', message_type='email', subtype_xmlid='mail.mt_comment')
+
+        self.authenticate('api_peer', 'api_peer_pass_123')
+        path = f"/api/v1/chat/conversations/{conversation['id']}"
+        self.assertEqual(self.api('GET', path).json()['unread_count'], 0)
+        unread = self.api('GET', '/api/v1/chat/conversations?filter=unread').json()
+        self.assertNotIn(conversation['id'], [item['id'] for item in unread['items']])
+
+        channel.message_post(body='ping', message_type='comment', subtype_xmlid='mail.mt_comment')
+        self.assertEqual(self.api('GET', path).json()['unread_count'], 1)
+
     def test_messages_page_by_stable_ids(self):
         self.authenticate('api_emp', 'api_emp_pass_123')
         conversation = self._create_direct().json()

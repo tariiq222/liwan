@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { SalesPublicQuotation } from '@liwan/contracts'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
+import { COMPANY_TIME_ZONE } from '@/utils/companyDay'
 import { quoteView, type QuoteView } from '@/composables/sales/salesQuote'
 
 // What became of a quotation the customer cannot answer now: they accepted or declined it, the sender confirmed or
@@ -22,7 +23,7 @@ const view = computed(() => quoteView(props.quote))
 const status = computed(() => (view.value === 'open' ? null : STATUS[view.value]))
 // An accepted quotation the sender's setting already turned into an order says so.
 const key = computed(() => (view.value === 'accepted' && props.quote.state === 'confirmed' ? 'acceptedConfirmed' : view.value))
-const answeredOn = computed(() => (props.quote.answered_at ? formatDate(props.quote.answered_at, 'Asia/Riyadh') : null))
+const answeredOn = computed(() => (props.quote.answered_at ? formatDate(props.quote.answered_at, COMPANY_TIME_ZONE) : null))
 // Post-acceptance/post-signature payment still required before the order is confirmed.
 const needsPayment = computed(() => view.value === 'accepted' && props.quote.payment?.state === 'payable')
 </script>

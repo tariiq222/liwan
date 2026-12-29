@@ -138,6 +138,9 @@ class CrmLead(models.Model):
         service never merges on its own. A caller who may not pick a customer is 403 ``forbidden`` first, so the answer
         never tells a hidden link from none.
 
+        A new customer takes this lead's agent as its owner only when the caller could have picked that agent; otherwise
+        it has none, and the link or the sale goes through.
+
         A customer of a company this lead's company may not use is 422 on ``customer_id``
         (``_liwan_check_customer_company``). The company is kept as it is: stock gives a lead with no agent and no team
         of a company the company of its customer, which is none for a shared customer, and nobody reads a lead without a
@@ -154,7 +157,9 @@ class CrmLead(models.Model):
                 raise ApiError(409, 'already_linked', 'the opportunity is already linked to a customer')
             return linked
         values = None if customer_id is not None else self._liwan_customer_values()
-        customer = service._liwan_resolve(customer_id=customer_id, values=values, create_new=create_new)
+        customer = service._liwan_resolve(
+            customer_id=customer_id, values=values, create_new=create_new, suggested_owner=self.user_id,
+        )
         self._liwan_check_customer_company(customer)
         with self.env.protecting([self._fields['company_id']], self):
             self.partner_id = customer

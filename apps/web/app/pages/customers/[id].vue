@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import type { RowAction } from '@liwan/ui/app/components/shared/data/RowActions.vue'
+import { formatDate } from '@liwan/ui/app/utils/formatDate'
+import CustomerOwnerHistory from '@/components/customers/CustomerOwnerHistory.vue'
 import StatementLinkCard from '@/components/payments/StatementLinkCard.vue'
 import { owningListBack, recordChildTo } from '@/utils/recordListOrigin'
 import { normalizedPath } from '@/utils/routePath'
@@ -107,12 +109,15 @@ const menuActions = computed<RowAction[]>(() => {
     <SharedIdentityCard v-if="customer" :id="customer.id" :name="displayName" :subtitle="t(customer.is_company ? 'customers.kind.company' : 'customers.kind.person')" />
     <!-- A contact pays through its company: only a commercial party has a statement. -->
     <StatementLinkCard v-if="customer && !customer.parent" :key="customer.id" :customer-id="customer.id" />
+    <CustomerOwnerHistory v-if="customer" :key="customer.id" :customer-id="customer.id" />
     <template v-if="customer" #aside>
       <SharedPropertiesPanel :title="t('customers.record.details')">
         <SharedPropertyRow v-if="customer.phone" :label="t('customers.form.phone')"><a :href="`tel:${customer.phone}`" class="hover:underline"><bdi dir="ltr" class="tabular-nums" data-testid="customer-phone-value">{{ customer.phone }}</bdi></a></SharedPropertyRow>
         <SharedPropertyRow v-else :label="t('customers.form.phone')" />
         <SharedPropertyRow v-if="customer.email" :label="t('customers.form.email')"><bdi dir="ltr" data-testid="customer-email-value">{{ emailParts.local }}<wbr>{{ emailParts.domain }}</bdi></SharedPropertyRow>
         <SharedPropertyRow v-else :label="t('customers.form.email')" />
+        <SharedPropertyRow :label="t('customers.owner')" :value="customer.owner?.name ?? t('customers.noOwner')" data-testid="customer-owner-value" />
+        <SharedPropertyRow :label="t('customers.record.since')"><bdi dir="ltr" class="tabular-nums" data-testid="customer-since-value">{{ formatDate(customer.created_at) }}</bdi></SharedPropertyRow>
         <SharedPropertyRow :label="t('customers.record.parent')" :value="customer.parent?.name" />
         <SharedPropertyRow :label="t('customers.record.scope')" :value="customer.company?.name ?? t('customers.sharedByAllBranches')" />
         <template v-if="!customer.parent">

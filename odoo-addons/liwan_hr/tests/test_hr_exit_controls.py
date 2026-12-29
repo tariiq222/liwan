@@ -176,12 +176,11 @@ class TestHrExitControls(PayrollCase):
         self.assertEqual((res.status_code, res.json()['code']), (422, 'custody_open'))
         self.assertEqual(res.json()['details']['employee_ids'], [employee.id])
 
-    def test_departure_blocker_applies_only_with_offboarding(self):
+    def test_departure_blocker_applies_without_offboarding(self):
         employee = self._leaver('No Departure Feature', departure=None)
         self._assert_refused(self._archive(employee), employee, 'departure_missing')
         set_hr_feature(self, 'hr.offboarding', False)
-        self.assertEqual(self._archive(employee).status_code, 200)
-        self.assertFalse(employee.active)
+        self._assert_refused(self._archive(employee), employee, 'departure_missing')
 
     def test_custody_blocker_applies_only_with_assets(self):
         employee = self._leaver('Custody Feature')
@@ -204,15 +203,14 @@ class TestHrExitControls(PayrollCase):
         self._custody(employee)
         set_hr_feature(self, 'hr.offboarding', False)
         set_hr_feature(self, 'hr.payroll', False)
-        self._assert_refused(self._archive(employee), employee, 'custody_open')
+        self._assert_refused(self._archive(employee), employee, 'departure_missing')
 
-    def test_every_sub_feature_off_blocks_nothing(self):
+    def test_every_sub_feature_off_still_requires_departure(self):
         employee = self._leaver('All Off', departure=None)
         self._custody(employee)
         for key in ('hr.offboarding', 'hr.assets', 'hr.payroll'):
             set_hr_feature(self, key, False)
-        self.assertEqual(self._blockers(employee), [])
-        self.assertEqual(self._archive(employee).status_code, 200)
+        self._assert_refused(self._archive(employee), employee, 'departure_missing')
 
     def test_all_features_enabled_keeps_the_documented_order(self):
         employee = self._leaver('All On', departure=None)
