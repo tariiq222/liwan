@@ -206,6 +206,7 @@ class PaymentProviderController(http.Controller):
         as ``key_replaced`` if it was asked earlier; a payment captured for it is found only by a person checking the gateway. The request holds the gateway's lock from
         here to its commit: while a card is being saved or charged it answers 409 ``provider_busy``.
         """
+        request.env['liwan.entitlement.service']._liwan_require_external_comms()
         unknown = set(payload) - UPDATE_FIELDS
         if unknown:
             field = sorted(unknown)[0]
@@ -238,6 +239,7 @@ class PaymentProviderController(http.Controller):
     @requires_feature(FEATURE, operation='write')
     @requires_capability(PROVIDERS_MANAGE)
     def sync_provider(self, provider_id, **_):
+        request.env['liwan.entitlement.service']._liwan_require_external_comms()
         provider = _offered_provider(provider_id)
         if provider.state == 'disabled':
             raise ApiError(422, 'provider_disabled', "switch the gateway to test or live first", field='state')
