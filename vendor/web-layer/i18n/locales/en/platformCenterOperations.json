@@ -1,0 +1,139 @@
+{
+  "platformCenterOperations": {
+    "title": "Operations",
+    "details": "Operation details",
+    "refresh": "Refresh",
+    "empty": "No operations found.",
+    "noResults": "No operations match the filter.",
+    "workspace": "Workspace",
+    "allWorkspaces": "All workspaces",
+    "workspaceSearch": "Search workspaces",
+    "workspacesFailed": "Could not load workspaces",
+    "type": "Operation",
+    "statusLabel": "Status",
+    "stage": "Stage",
+    "time": "Time",
+    "lastEvent": "Last recorded event",
+    "created": "Created",
+    "updated": "Updated",
+    "source": "Source",
+    "sources": {
+      "legacy": "Operation queue",
+      "shared": "Shared jobs"
+    },
+    "operationId": "Operation ID",
+    "requestId": "Request ID",
+    "workspaceId": "Workspace ID",
+    "customerId": "Customer ID",
+    "status": {
+      "all": "All",
+      "pending": "Pending",
+      "attention": "Needs attention",
+      "queued": "Queued",
+      "running": "Running",
+      "succeeded": "Succeeded",
+      "verified": "Execution verified",
+      "failed": "Failed",
+      "needs_intervention": "Needs attention"
+    },
+    "types": {
+      "tenant": {
+        "create": "Create workspace",
+        "inspect": "Inspect workspace",
+        "entitle": "Update workspace features"
+      },
+      "health": "Health check",
+      "backup": "Create backup",
+      "upgrade": "Upgrade workspace",
+      "restore": "Restore backup",
+      "provision": "Set up customer workspace",
+      "reconfigure": "Change workspace subscription",
+      "unknown": "Unknown operation"
+    },
+    "stages": {
+      "claimed": "Execution started",
+      "entitlement_commit": "Policy saved",
+      "candidate_backup": "Candidate backup created",
+      "health_verified": "Database and modules checked",
+      "snapshot": "Workspace inspected",
+      "health": "Database check completed",
+      "restore_verified": "Isolated restore verified",
+      "module_upgrade_verified": "Module upgrade verified",
+      "queued": "Queued",
+      "running": "In progress",
+      "deployment_incomplete": "Deployment needs attention",
+      "operator_failed": "Operator reported a failure",
+      "prepared": "Prepared",
+      "started": "Execution started",
+      "verified": "Execution verified",
+      "needs_intervention": "Needs attention",
+      "failed": "Failed",
+      "lease_expired": "Execution timed out",
+      "reconciliation_required": "Needs reconciliation",
+      "shared_execution_unavailable": "Shared execution is unavailable",
+      "grant_revoked": "Access was revoked",
+      "tenant_missing": "Workspace not found",
+      "target_not_authorized": "Target is not authorized",
+      "approval_revoked": "Approval was revoked",
+      "receipt_unverified": "Result could not be verified",
+      "worker_error": "Execution error",
+      "operator_timeout": "The operator tool timed out",
+      "operator_output_limit": "The operator tool output was too large",
+      "operator_group_unconfirmed": "The operator tool stop was not confirmed",
+      "operator_output_invalid": "The operator tool output was not valid"
+    },
+    "reasons": {
+      "shared_execution_pending": "The operation is queued or running.",
+      "shared_execution_verified": "The operation execution was verified.",
+      "shared_execution_needs_attention": "An operator must review this operation before continuing changes.",
+      "shared_execution_abandoned": "The operation was abandoned by an operator and closed as failed."
+    },
+    "sharedExecution": "Shared operation execution",
+    "sharedExecutionHint": "This is the operation execution state. Verified execution does not establish that the workspace is activated or ready; check its state on the workspace page.",
+    "deploymentIncomplete": "Workspace deployment needs attention before it can be treated as ready.",
+    "needsAttention": "This operation needs attention.",
+    "reconcileHint": "Review the recorded progress and reconcile the workspace before starting another change.",
+    "backupUnverified": "The backup was captured but has not been verified.",
+    "backupUnverifiedHint": "This backup is marked UNVERIFIED. It is not evidence of a successful restore.",
+    "publication": {
+      "title": "Restored workspace access",
+      "reconcile": "Waiting for the restored workspace to match the current subscription.",
+      "failure": "Operator review is required. Access was not opened automatically.",
+      "states": {
+        "not_requested": "Restore verified; access has not been requested.",
+        "queued": "Access request is being verified and processed.",
+        "published": "The restored workspace is available.",
+        "needs_intervention": "Publication stopped and requires operator review."
+      }
+    },
+    "recovery": {
+      "title": "Recovery request",
+      "states": {
+        "pending": "Recovery request is being checked against the workspace.",
+        "verified": "The effect was verified and the operation is complete.",
+        "still_needs_intervention": "The effect could not be confirmed, so the operation still needs review.",
+        "failed": "The recovery request could not run."
+      }
+    },
+    "abandonment": {
+      "title": "Abandon request",
+      "states": {
+        "pending": "Abandon request is being checked against the workspace.",
+        "abandoned": "The operation was closed as failed and the workspace is unblocked.",
+        "effect_present": "Refused: the effect exists in the workspace. Recover the operation instead.",
+        "failed": "The check could not confirm the effect is absent, so the operation was not closed."
+      }
+    },
+    "requestedAt": "Requested at",
+    "retry": {
+      "title": "Retry",
+      "hint": "This page is read-only; actions on the operation stay in the vendor console.",
+      "allowed": "This operation is eligible for a retry.",
+      "refused": "This operation is not eligible for a retry.",
+      "shared_not_retryable": "Shared operations are not retried.",
+      "only_failed_read_operation": "Only a failed read operation can be retried."
+    },
+    "events": "Progress",
+    "noEvents": "No progress events have been recorded."
+  }
+}

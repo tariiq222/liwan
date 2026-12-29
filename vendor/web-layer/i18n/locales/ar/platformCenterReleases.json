@@ -1,0 +1,44 @@
+{
+  "platformCenterReleases": {
+    "hosts": {
+      "title": "إصدار الخوادم",
+      "hint": "ما يبلّغه كل خادم عن الإصدار الذي يشغّله.",
+      "states": {
+        "fresh": "حديث",
+        "stale": "قديم",
+        "unreadable": "تعذّرت قراءته"
+      },
+      "observedAt": "وقت التقرير",
+      "unreadableHint": "تعذّرت قراءة تقرير هذا الخادم.",
+      "staleHint": "هذا التقرير أقدم من {minutes} دقيقة، فقد لا يصف الحالة الحالية.",
+      "truncated": "عدد التقارير أكبر من المعروض.",
+      "pool": "المجموعة {id}",
+      "served": "الإصدار العامل",
+      "run": "ترقية جارية",
+      "halted": "متوقفة",
+      "grace": "مهلة التراجع",
+      "graceExpires": "تنتهي",
+      "none": "لا يوجد",
+      "notes": {
+        "host_reports_not_configured": "لم تُضبط تقارير الخوادم بعد.",
+        "no_host_reports": "لم يصل تقرير من أي خادم بعد."
+      }
+    },
+    "catalog": {
+      "title": "إصدارات التطبيقات",
+      "version": "الإصدار",
+      "status": "الحالة",
+      "statuses": {
+        "draft": "مسودة",
+        "validated": "متحقق منه",
+        "published": "منشور"
+      },
+      "sellableApps": "التطبيقات المعروضة للبيع",
+      "baseModules": "وحدات الأساس",
+      "published": "النشر",
+      "imported": "الاستيراد",
+      "none": "لا يوجد",
+      "empty": "لا توجد إصدارات."
+    }
+  }
+}
