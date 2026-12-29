@@ -207,6 +207,54 @@ suite('billing archive export', () => {
     } finally { await asOwner("UPDATE entitlement_releases SET source = 'billing_source' WHERE id = $1", [ID.sourceRelease]) }
   })
 
+  it('archives founding delivery evidence and audits without exposing physical identity or request detail', async () => {
+    const jobId = '00000000-0000-4000-8000-000000000901'
+    const requestId = '00000000-0000-4000-8000-000000000902'
+    const actions = ['subscription.billing_source_founding_retry_requested', 'subscription.billing_source_founding_retry_stopped',
+      'subscription.billing_source_founding_retry_approved', 'subscription.billing_source_founding_retry_refused', 'billing_source.founding_confirmation_reconciled']
+    const c = await superClient()
+    const reader = new Pool({ connectionString: fx.readerUrl })
+    const privateDetail = 'FIXTURE_FOUNDING_OPERATIONAL_DETAIL'
+    try {
+      await c.query(`INSERT INTO billing_source_founding_retries(job_id,request_id,subscription_id,source_revision,queued_fence,issuer,actor_uid,operator,reason,state,retry_before,requested_at,completed_at)
+        VALUES($1,$2,41,3,7,'operator',0,$3,$3,'approved','2026-12-31T00:00:00Z','2026-12-29T00:00:00Z','2026-12-29T00:01:00Z')`, [jobId, requestId, privateDetail])
+      await c.query(`INSERT INTO billing_source_founding_executions(job_id,subscription_id,source_revision,request_id,control_tenant_id,attempt_id,fence,payload_digest,founding_digest,database_name,filestore,host,state,closure_receipt_id,execution_id,generation,deadline_at,created_at,updated_at)
+        SELECT $1,41,3,request_id,control_tenant_id,$2,7,$3,$4,'fixture_physical_db','fixture_physical_files','fixture-physical.example','closed',$5,$7,1,'2026-12-31T00:00:00Z','2026-12-29T00:00:00Z','2026-12-29T00:01:00Z'
+        FROM shared_onboardings WHERE control_tenant_id=$6`,
+      [jobId, '00000000-0000-4000-8000-000000000903', 'ab'.repeat(32), 'cd'.repeat(32), '00000000-0000-4000-8000-000000000904', ID.sourceTenant, '00000000-0000-4000-8000-000000000905'])
+      for (let i = 0; i < actions.length; i++) await c.query(`INSERT INTO audit_events(id,actor,action,subject,reason,metadata)
+        VALUES($1,'shared-worker',$2,$3,'fixture decision',$4)`,
+      [`00000000-0000-4000-8000-${String(910 + i).padStart(12, '0')}`, actions[i], jobId,
+        { subscription_id: '41', source_revision: 3, original_fence: 7, operator: privateDetail, binding: { host: 'fixture-physical.example' }, grant: { execution_id: requestId }, outcome: 'confirmed_held' }])
+      const { dir, manifest } = await exportArchive({ url: fx.readerUrl, out: target() })
+      expect(await lines(dir, 'billing_source_founding_retries')).toEqual([{ subscription_id: '41', source_revision: '3', retry_before: '2026-12-31T00:00:00.000000Z', requested_at: '2026-12-29T00:00:00.000000Z', state: 'approved', completed_at: '2026-12-29T00:01:00.000000Z' }])
+      expect(await lines(dir, 'billing_source_founding_executions')).toEqual([{ subscription_id: '41', source_revision: '3',
+        request_id: (await c.query('SELECT request_id FROM shared_onboardings WHERE control_tenant_id=$1', [ID.sourceTenant])).rows[0].request_id,
+        control_tenant_id: ID.sourceTenant, deadline_at: '2026-12-31T00:00:00.000000Z', state: 'closed', created_at: '2026-12-29T00:00:00.000000Z', updated_at: '2026-12-29T00:01:00.000000Z' }])
+      const audits = (await lines(dir, 'audit_events')).filter(row => actions.includes(row.action))
+      expect(audits).toHaveLength(5)
+      for (const row of audits) expect(row).toMatchObject({ subject: null, reason: 'fixture decision', actor: 'shared-worker', metadata: { subscription_id: '41', outcome: 'confirmed_held' } })
+      expect(manifest.redactions).toContainEqual({ table: 'audit_events', column: 'subject', key: 'host_job_id', count: 5 })
+      expect(manifest.anomalies).toEqual([])
+      expect((await verifyArchive(dir)).failures).toEqual([])
+      expect(await verifyAgainstLive(dir, fx.readerUrl)).toEqual([])
+      for (const table of ['billing_source_founding_retries', 'billing_source_founding_executions']) {
+        expect(manifest.tables[table]!.columns_excluded.map(w => w.column)).toContain('job_id')
+        await expect(reader.query(`SELECT job_id FROM ${table}`)).rejects.toMatchObject({ code: '42501' })
+      }
+      for (const file of await listFiles(dir)) {
+        const text = (await readFile(path.join(dir, file))).toString('latin1')
+        for (const secret of [jobId, requestId, privateDetail, 'fixture-physical.example', 'fixture_physical_db', 'fixture_physical_files', 'ab'.repeat(32), 'cd'.repeat(32)]) expect(text, `${file} holds founding detail`).not.toContain(secret)
+      }
+    } finally {
+      await c.query('DELETE FROM audit_events WHERE action=ANY($1)', [actions])
+      await c.query('DELETE FROM billing_source_founding_executions WHERE job_id=$1', [jobId])
+      await c.query('DELETE FROM billing_source_founding_retries WHERE job_id=$1', [jobId])
+      await c.end()
+      await reader.end()
+    }
+  })
+
   it('compares equal after the workers only touched their bookkeeping, and names a changed subscription and credit by key', async () => {
     const { dir } = await exportArchive({ url: fx.readerUrl, out: target() })
     await asOwner("UPDATE billing_source_subscriptions SET evaluated_at = now(), delivery_attempts = 2, delivery_attempts_key = 'other'")

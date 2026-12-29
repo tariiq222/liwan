@@ -61,6 +61,25 @@ describe('billing archive registry', () => {
     expect(withheld).toEqual(expect.arrayContaining(['snapshot.customer_portal_url', 'snapshot.admin']))
   })
 
+  it.each([
+    { table: 'billing_source_founding_retries',
+      row: { subscription_id: '41', source_revision: '3', retry_before: '2026-12-31T00:00:00.000000Z', requested_at: '2026-12-29T00:00:00.000000Z', state: 'approved', completed_at: '2026-12-29T00:01:00.000000Z' },
+      hidden: ['job_id', 'request_id', 'queued_fence', 'issuer', 'actor_uid', 'operator', 'reason', 'error'] },
+    { table: 'billing_source_founding_executions',
+      row: { subscription_id: '41', source_revision: '3', request_id: '00000000-0000-4000-8000-000000000401', control_tenant_id: '00000000-0000-4000-8000-000000000004', deadline_at: '2026-12-31T00:00:00.000000Z', state: 'confirmed_held', created_at: '2026-12-29T00:00:00.000000Z', updated_at: '2026-12-29T00:01:00.000000Z' },
+      hidden: ['job_id', 'attempt_id', 'fence', 'payload_digest', 'founding_digest', 'database_name', 'filestore', 'host', 'execution_id', 'generation', 'closure_receipt_id'] },
+  ])('keeps the delivery evidence of $table without reading or emitting its operational identity', ({ table, row, hidden }) => {
+    const spec = tableSpec(table)
+    const record = { ...row, ...Object.fromEntries(hidden.map(column => [column, 'sk_live_OPERATIONAL_SECRET'])) }
+    expect(JSON.parse(serializeRow(spec, record))).toEqual(row)
+    const grant = grantStatements('archive_reader').find(sql => sql.endsWith(`ON "${table}" TO archive_reader;`))!
+    expect(grant).toBeDefined()
+    for (const column of hidden) {
+      expect(grant).not.toContain(`"${column}"`)
+      expect(spec.withheld.map(w => w.column)).toContain(column)
+    }
+  })
+
   it('lets the modules a line chose and every key of a refused choice through', () => {
     const treeOf = (table: string, column: string) => tableSpec(table).columns.find(c => c.name === column)!.json!.tree
     const where = { table: 't', column: 'c', pk: 'k1' }

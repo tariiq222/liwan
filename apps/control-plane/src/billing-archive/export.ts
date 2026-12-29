@@ -9,7 +9,7 @@ import {
   dataChecksum, groupsFromSql, GROUPS, invoiceNumbersFromFiles, lineMismatchAnomalies, listFiles, MANIFEST_FILE, referenceClosure, schemaDocument, sortAnomalies, SUMS_FILE, sumsText, tableFile, totalsFromFiles,
   type ControlTotals, type ExclusionRecord, type GroupName, type Manifest, type Redaction, type TableEntry,
 } from './manifest.js'
-import { ARCHIVE_FORMAT, AUDIT_METADATA_DROPPED_SQL, BILLING_ACTION_PREFIXES, BILLING_ACTIONS, SCHEMA_VERSION, TABLES, tableSpec, TOOL_VERSION, type TableSpec } from './registry.js'
+import { ARCHIVE_FORMAT, AUDIT_JOB_SUBJECT_DROPPED_SQL, AUDIT_METADATA_DROPPED_SQL, BILLING_ACTION_PREFIXES, BILLING_ACTIONS, SCHEMA_VERSION, TABLES, tableSpec, TOOL_VERSION, type TableSpec } from './registry.js'
 import { proveCoverage, proveReadable, Snapshot, sourceFacts, type QueryHook } from './snapshot.js'
 
 export type ExportOptions = { url: string; out: string; label?: string | null; hook?: QueryHook }
@@ -157,6 +157,8 @@ async function redactions(snapshot: Snapshot): Promise<Redaction[]> {
   const out: Redaction[] = []
   const audit = tableSpec('audit_events')
   for (const row of await snapshot.rows(AUDIT_METADATA_DROPPED_SQL.replace('%WHERE%', archivedWhere(audit)))) out.push({ table: 'audit_events', column: 'metadata', key: row.key!, count: Number(row.count) })
+  const subjects = Number((await snapshot.rows(AUDIT_JOB_SUBJECT_DROPPED_SQL.replace('%WHERE%', archivedWhere(audit))))[0]!.count)
+  if (subjects > 0) out.push({ table: 'audit_events', column: 'subject', key: 'host_job_id', count: subjects })
   const outbox = tableSpec('commercial_outbox')
   const dropped = (await snapshot.rows(`SELECT count(*) FILTER (WHERE payload ? 'error')::text AS error, count(*) FILTER (WHERE payload ? 'token')::text AS token FROM commercial_outbox WHERE ${archivedWhere(outbox)}`))[0]!
   for (const key of ['error', 'token']) if (Number(dropped[key]) > 0) out.push({ table: 'commercial_outbox', column: 'payload', key, count: Number(dropped[key]) })
