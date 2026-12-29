@@ -40,6 +40,7 @@ class TestBookingDayFilter(LiwanAppointmentsCase):
         response = self.api('GET', f'{BOOKINGS}?from=2031-03-10&to=2031-03-10&limit=200')
         rows = {item['id']: item for item in response.json()['items']}
         self.assertEqual(rows[self.night_booking.id]['day'], '2031-03-10')
+        self.assertEqual(rows[self.night_booking.id]['timezone'], 'Asia/Riyadh')
 
     def test_the_open_ended_bounds_use_the_same_day(self):
         self.assertIn(self.night_booking.id, self._ids('from=2031-03-10'))

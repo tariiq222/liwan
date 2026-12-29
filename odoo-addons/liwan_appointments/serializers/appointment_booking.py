@@ -24,6 +24,7 @@ from odoo.addons.liwan_appointments.serializers.appointment_slot import (
     UTC_FORMAT,
     parse_iso_date,
     type_day,
+    type_timezone_name,
 )
 from odoo.addons.liwan_appointments.serializers.payload import (
     MAX_TEXT_LENGTH,
@@ -61,6 +62,7 @@ def dump_booking_row(booking):
         'type_name': booking.type_id.name,
         'combination_id': booking.combination_id.id or None,
         'day': type_day(booking.type_id, booking.start) if booking.start else None,
+        'timezone': type_timezone_name(booking.type_id) if booking.start else None,
         'start': timestamp(booking.start),
         'stop': timestamp(booking.stop),
         'duration_minutes': round(booking.duration * MINUTES_PER_HOUR),

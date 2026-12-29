@@ -69,6 +69,11 @@ def type_today(booking_type, now):
     return now.astimezone(_type_timezone(booking_type)).date()
 
 
+def type_timezone_name(booking_type):
+    """The IANA name of the zone ``type_day`` reads, for a client to print times in."""
+    return _type_timezone(booking_type).zone
+
+
 def type_day(booking_type, start):
     """The calendar day of ``start`` (naive UTC) in the type's timezone, as the day filter of the list reads it."""
     return pytz.UTC.localize(start).astimezone(_type_timezone(booking_type)).date().isoformat()

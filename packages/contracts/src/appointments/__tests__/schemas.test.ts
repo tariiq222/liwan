@@ -254,6 +254,7 @@ const BOOKING_ROW = {
   type_name: 'Consultation',
   combination_id: 4,
   day: '2026-11-02',
+  timezone: 'Asia/Riyadh',
   start: '2026-11-02T09:00:00Z',
   stop: '2026-11-02T09:30:00Z',
   duration_minutes: 30,
