@@ -25,6 +25,7 @@ const busy = ref(false)
 const attempted = ref(false)
 const failure = ref('')
 const issued = shallowRef<BuyLinkIssued | null>(null)
+const address = computed(() => issued.value && typeof window !== 'undefined' ? paymentLinkUrl(window.location.origin, issued.value.path) : '')
 const formId = `buy-link-${useId()}`
 const locked = computed(() => !hydrated.value || busy.value || !writable.value || !!issued.value)
 const body = computed(() => {
@@ -48,7 +49,7 @@ async function submit() {
 async function copy() {
   if (!issued.value || !hydrated.value) return
   try {
-    await navigator.clipboard.writeText(paymentLinkUrl(window.location.origin, issued.value.path))
+    await navigator.clipboard.writeText(address.value)
     toast.add({ title: t('payments.buyLinks.copied'), color: 'success' })
   } catch {
     toast.add({ title: t('payments.buyLinks.copyFailed'), color: 'warning' })
@@ -61,7 +62,7 @@ async function copy() {
   <div v-else-if="issued" class="grid gap-(--liwan-gap-card)" data-testid="buy-link-issued">
     <UAlert color="success" variant="subtle" :title="t('payments.buyLinks.created')" :description="t('payments.buyLinks.onceHint')" />
     <UFormField :label="t('payments.buyLinks.address')">
-      <UInput :model-value="issued.path" readonly dir="ltr" class="w-full" data-testid="buy-link-address" />
+      <UInput :model-value="address" readonly dir="ltr" class="w-full" data-testid="buy-link-address" />
     </UFormField>
     <UButton type="button" :label="t('payments.buyLinks.copy')" :disabled="!hydrated" data-testid="buy-link-copy" @click="copy" />
     <UButton type="button" color="neutral" variant="outline" :label="t('payments.buyLinks.done')" :disabled="!hydrated" @click="emit('done')" />
