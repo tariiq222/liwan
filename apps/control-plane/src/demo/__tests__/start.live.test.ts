@@ -52,7 +52,7 @@ describe.skipIf(!url)('demo start and resend on scratch PostgreSQL', { timeout: 
     const [row] = await requests()
     expect(answer).toEqual({ status: 200, data: { challenge_id: row.id, resend_after_seconds: 60 } })
     expect(calls).toEqual(['turnstile', 'crm.lead', 'mail'])
-    expect(crm.leads).toEqual([{ key: settings.crmKey, form: { name: 'طلب تجربة ليوان', email: 'sara+site@company.example.com', phone: '+966500000001' } }])
+    expect(crm.leads).toEqual([{ key: settings.crmKey, form: { name: 'Sara', company: 'Example Co', email: 'sara+site@company.example.com', phone: '+966500000001' } }])
     expect(row).toMatchObject({ intake_state: 'received', lead_id: 1, reference_state: 'pending', purged_at: null })
     expect((await intake())[0]).toMatchObject({ status: 'done', payload: { request_id: row.id } })
     expect((await pool.query('SELECT octet_length(code_digest) AS bytes, attempts FROM demo_codes')).rows).toEqual([{ bytes: 32, attempts: 0 }])
@@ -69,6 +69,15 @@ describe.skipIf(!url)('demo start and resend on scratch PostgreSQL', { timeout: 
     }
     expect(mail.sent).toEqual([])
     expect(await deliveries()).toBe(0)
+  })
+
+  it('does not issue codes or allocate a demo when registration identity is held for manual review', async () => {
+    const reviewed = { ...crm.client, submitLead: async () => 'review' as const }
+    expect(await start(handler({ crm: reviewed }))).toMatchObject({ status: 422, data: { code: 'validation_failed' } })
+    expect((await requests())[0]).toMatchObject({ intake_state: 'refused', name: null, email: null, mobile: null, company: null, lead_id: null })
+    expect(mail.sent).toEqual([])
+    expect(await deliveries()).toBe(0)
+    expect((await pool.query('SELECT id FROM demo_sessions')).rows).toEqual([])
   })
 
   it('keeps the request while the CRM cannot answer, and the worker stores the lead later', async () => {
@@ -90,7 +99,7 @@ describe.skipIf(!url)('demo start and resend on scratch PostgreSQL', { timeout: 
     await createLeadDelivery({ pool, crm: contactCrm, settings }).deliverDue(running)
     expect((await requests())[0]).toMatchObject({ intake_state: 'received', lead_id: 1, reference_state: 'pending' })
     expect((await intake())[0].status).toBe('done')
-    expect(submitLead.mock.calls.map(([key, form]) => ({ key, form }))).toEqual(Array(5).fill({ key: settings.crmKey, form: { name: 'طلب تجربة ليوان', email: 'sara@company.example.com', phone: '+966500000001' } }))
+    expect(submitLead.mock.calls.map(([key, form]) => ({ key, form }))).toEqual(Array(5).fill({ key: settings.crmKey, form: { name: 'Sara', company: 'Example Co', email: 'sara@company.example.com', phone: '+966500000001' } }))
     expect(mail.sent).toEqual([])
   })
 

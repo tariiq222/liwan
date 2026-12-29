@@ -17,7 +17,7 @@ const intake: CrmIntake = {
   tag_ids: [],
   tags: [],
   dedup: 'email_or_phone',
-  business_email_only: false,
+  business_email_only: false, allow_sales_requests: false,
   human_check: 'turnstile',
   human_check_available: true,
   turnstile_site_key: '0x4AAAA',
@@ -93,5 +93,17 @@ describe('crmIntakeSnippet', () => {
     const code = crmIntakeSnippet({ origin: 'https://acme.example', siteKey: null, labels: { ...labels, name: 'a"<b' } })
     expect(code).toContain('data-sitekey="YOUR_TURNSTILE_SITE_KEY"')
     expect(code).toContain('placeholder="a&quot;&lt;b"')
+  })
+})
+
+describe('sales-request intake opt-in', () => {
+  it('keeps sales handling off by default and explicitly sends server opt-in', () => {
+    expect(crmIntakeDraftOf().allowSalesRequests).toBe(false)
+    expect(crmIntakeCreateBody({ ...crmIntakeDraftOf(), name: 'Demo', sourceId: 2, allowSalesRequests: true })).toMatchObject({ body: { allow_sales_requests: true } })
+  })
+  it('sends a revisioned opt-in change and strips it from public forms', () => {
+    const server = { ...intake, mode: 'server' as const, human_check: 'off' as const, allow_sales_requests: false }
+    expect(crmIntakePatchBody(server, { ...crmIntakeDraftOf(server), allowSalesRequests: true })).toEqual({ body: { revision: 3, allow_sales_requests: true } })
+    expect(crmIntakeCreateBody({ ...crmIntakeDraftOf(), name: 'Public', sourceId: 2, mode: 'web_form', allowSalesRequests: true })).toMatchObject({ body: { allow_sales_requests: false } })
   })
 })

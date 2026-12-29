@@ -80,10 +80,10 @@ describe('billing archive registry', () => {
     }
   })
 
-  it('lets the modules a line chose and every key of a refused choice through', () => {
+  it('lets the modules and limit overrides of a line and every key of a refused choice through', () => {
     const treeOf = (table: string, column: string) => tableSpec(table).columns.find(c => c.name === column)!.json!.tree
     const where = { table: 't', column: 'c', pk: 'k1' }
-    const lines = [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null, options: ['fieldwork.maps', 'fieldwork.routes'] }, { product_code: 'APP-CRM', quantity: 1, free_until: null, options: [] }]
+    const lines = [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null, options: ['fieldwork.maps', 'fieldwork.routes'], limits: { 'inbox.channels': 2 } }, { product_code: 'APP-CRM', quantity: 1, free_until: null, options: [] }]
     expect(() => checkJson(JSON.stringify({ lines }), treeOf('billing_source_subscriptions', 'snapshot'), where)).not.toThrow()
     const detail = { hold: 'compile_refused', code: 'module_requirement_missing', ...Object.fromEntries(MODULE_CHOICE_FAULT_KEYS.map(key => [key, 'fieldwork.maps'])) }
     expect(() => checkJson(JSON.stringify(detail), treeOf('billing_source_issues', 'detail'), where)).not.toThrow()

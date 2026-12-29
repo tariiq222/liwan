@@ -16,7 +16,7 @@ describe.skipIf(!url)('what the demo keeps of a visitor', { timeout: 60_000 }, (
   beforeEach(async () => { await resetDemo(pool); host = await pretendHost() })
   afterAll(async () => { await resetDemo(pool); await pool.end() })
 
-  const QUOTE = 'please call me about fifty users'
+  const QUOTE = 'Retail for fifty users'
   /** Every table that could hold a visitor's text, as one string per table that still does. */
   async function tablesNaming(...texts: string[]): Promise<string[]> {
     const tables = (await pool.query<{ name: string }>("SELECT tablename AS name FROM pg_tables WHERE schemaname='public' AND (tablename LIKE 'demo\\_%' OR tablename IN ('commercial_outbox', 'audit_events')) ORDER BY 1")).rows
@@ -26,7 +26,7 @@ describe.skipIf(!url)('what the demo keeps of a visitor', { timeout: 60_000 }, (
     }
     return naming
   }
-  const visitorTexts = (email: string) => [email, VISITOR.name, VISITOR.company, VISITOR.mobile, VISITOR.pageUrl, QUOTE]
+  const visitorTexts = (email: string) => [email, VISITOR.name, VISITOR.company, VISITOR.mobile, VISITOR.pageUrl, QUOTE, 'Alternate Person', '+966500000099']
   const left = async (table: string) => (await pool.query<{ rows: number }>(`SELECT count(*)::int AS rows FROM ${table}`)).rows[0]!.rows
 
   it('keeps nothing the visitor typed once the demo is dropped, whichever form led to it', async () => {
@@ -35,9 +35,7 @@ describe.skipIf(!url)('what the demo keeps of a visitor', { timeout: 60_000 }, (
     const again = await acceptedRequest(pool, demo.email)
     await storeCode(pool, demo.email)
     await verifyCode(pool, again)
-    await requestQuote(pool, { tenantId: (await sessionRow(pool, demo.sessionId)).tenant_id })
-    // A historical quote's content is purged too, although new callbacks never accept or store a message.
-    await pool.query('UPDATE demo_quotes SET message=$1', [QUOTE])
+    await requestQuote(pool, { tenantId: (await sessionRow(pool, demo.sessionId)).tenant_id, quote: { company: 'New Co', activity: QUOTE, contact: 'alternate', contact_name: 'Alternate Person', contact_mobile: '+966500000099' } })
     expect(await tablesNaming(...visitorTexts(demo.email))).toEqual(['demo_quotes', 'demo_requests'])
     await ageSession(pool, demo.sessionId, '25 hours')
     await runUntilIdle(pool, host)
@@ -125,7 +123,7 @@ describe.skipIf(!url)('what the demo keeps of a visitor', { timeout: 60_000 }, (
     const demo = await startDemo(pool)
     await runUntilIdle(pool, host)
     // A pending contact callback, rather than a forbidden lifecycle job, protects its receipt until settlement.
-    await requestQuote(pool, { tenantId: (await sessionRow(pool, demo.sessionId)).tenant_id })
+    await requestQuote(pool, { tenantId: (await sessionRow(pool, demo.sessionId)).tenant_id, quote: { company: 'New Co', activity: QUOTE, contact: 'alternate', contact_name: 'Alternate Person', contact_mobile: '+966500000099' } })
     await endDemo(pool, demo.sessionId, 'operator')
     await runUntilIdle(pool, host)
     await ageSession(pool, demo.sessionId, '31 days')

@@ -15,9 +15,9 @@ per-environment input” applies to that implementation, not to a completed CP/e
 unchanged to the separated target, expose local CP database ports across hosts or copy CP secrets to a customer runtime.
 A role-specific implementation and verified recovery are prerequisites to an authorized transition. Existing protected staging trials block destructive drain/idle stop until actual expiry and cleanup. Staging can then
 return to authorized on-demand use. A standalone destination needs separate packaging/configuration and acceptance; no
-hosting selector/transport is established here. Keep one new-admission destination and stable entry/CRM API delivery. Only
-registration email/mobile plus demo source may reach ARM CRM; the current broader intake/lifecycle mechanism still needs
-narrowing and verification. Old sessions drain in place. Never clone/migrate trial DBs or fall back into customers; paid
+hosting selector/transport is established here. Keep one new-admission destination and stable entry.
+See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Old sessions drain in place. Never clone/migrate trial DBs or fall back into customers. Paid
 conversion creates a new clean Saudi workspace. Company/commercial/customer/primary-CP data stays Saudi-only.
 
 Every environment runs the one stack definition in `deploy/stack/`. The env file is the only per-environment input.

@@ -81,13 +81,18 @@ export async function failSession(client: Db, session: { id: string; requestId: 
   return true
 }
 
-/** Removes what the visitor typed, including historical quote text. Contact digests, the lead id and times stay. */
+/** Clears sales details on every terminal path; only the quote id and receipt remain. */
+export async function clearQuoteDetails(client: Db, requestIds: readonly string[]): Promise<void> {
+  await client.query('UPDATE demo_quotes SET company=NULL,activity=NULL,contact=NULL,contact_name=NULL,contact_mobile=NULL WHERE request_id=ANY($1::uuid[])', [requestIds])
+}
+
+/** Removes what the visitor typed. Contact digests, the lead id and times stay. */
 export async function clearVisitor(client: Db, requestIds: readonly string[]): Promise<void> {
   await client.query('DELETE FROM demo_codes WHERE request_id = ANY($1::uuid[])', [requestIds])
   await client.query(
     `UPDATE demo_requests SET name=NULL, company=NULL, email=NULL, mobile=NULL, lang=NULL, page_url=NULL, purged_at=now()
      WHERE id = ANY($1::uuid[]) AND purged_at IS NULL`, [requestIds])
-  await client.query('UPDATE demo_quotes SET message=NULL WHERE request_id = ANY($1::uuid[]) AND message IS NOT NULL', [requestIds])
+  await clearQuoteDetails(client, requestIds)
 }
 
 /** True for a request (`r`) that an unfinished demo was made from or re-entered with. */

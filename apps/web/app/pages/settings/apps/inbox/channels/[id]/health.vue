@@ -78,7 +78,7 @@ function runRefresh() {
     <template v-if="channel && id && whatsapp">
       <InboxChannelTabs :channel-id="id" :kind="channel.kind" />
       <p class="text-sm text-muted" data-testid="inbox-health-checked">{{ checked }}</p>
-      <UAlert v-if="channel.last_error" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('inbox.settings.channels.lastError')" :description="providerText(channel.last_error)" data-testid="inbox-channel-error" />
+      <UAlert v-if="channel.last_error" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('inbox.settings.channels.lastError')" :description="isTwilio ? channel.last_error : providerText(channel.last_error)" data-testid="inbox-channel-error" />
       <InboxChannelHealthCard :health="channel.health" :twilio="isTwilio" />
       <InboxChannelSending v-if="campaignsOn" :channel-id="id" :can-edit="manage" :readonly="!manage" />
       <InboxChannelAlerts :channel-id="id" />

@@ -40,8 +40,12 @@ export const demoVerifySchema = z.strictObject({
 const secret = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 export const demoStatusSchema = z.strictObject({ session_id: z.uuid(), status_secret: secret })
 export const demoRedeemSchema = z.strictObject({ token: secret })
-/** The demo callback uses the original registration only; the browser supplies no contact or text. */
-export const demoQuoteSchema = z.strictObject({})
+/** The visitor consents to these sales details; the registration identity is always read on the server. */
+export const demoQuoteSchema = z.discriminatedUnion('contact', [
+  z.strictObject({ company: displayName, activity: displayName, contact: z.literal('registered') }),
+  z.strictObject({ company: displayName, activity: displayName, contact: z.literal('alternate'), contact_name: displayName, contact_mobile: demoMobileSchema }),
+])
+export type DemoQuote = z.infer<typeof demoQuoteSchema>
 
 export const demoChallengeAnswerSchema = z.strictObject({ challenge_id: z.uuid(), resend_after_seconds: z.number().int().positive() })
 export const demoVerifyAnswerSchema = z.discriminatedUnion('outcome', [
@@ -55,7 +59,7 @@ export const demoStatusAnswerSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.enum(['preparing', 'failed', 'expired']) }),
 ])
 export const demoRedeemAnswerSchema = z.strictObject({ login: z.string(), password: z.string(), device_token: z.string(), expires_at: z.iso.datetime() })
-export const demoQuoteAnswerSchema = z.strictObject({ status: z.literal('received') })
+export const demoQuoteAnswerSchema = z.strictObject({ status: z.enum(['received', 'already_received']) })
 
 /** Every refusal code the six routes answer; the web server forwards these and nothing else. */
 export const DEMO_REFUSALS = ['forbidden', 'not_found', 'rate_limited', 'invalid_email', 'invalid_mobile', 'turnstile_required', 'validation_failed',

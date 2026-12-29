@@ -21,8 +21,8 @@ Staging is on-demand for tests/acceptance and may simulate demos with isolated s
 trials must remain in place until actual expiry/cleanup and pending work are confirmed; no drain, release interruption or
 idle stop before clearance. The current command drops demos and does not implement standalone OVH hosting or admission
 routing. A destination's active sessions drain there before deletion; exactly one destination admits new visitors. Keep a
-stable entry and scoped CRM/API delivery into ARM for registration email/mobile plus demo source only. Existing broader
-intake/lifecycle behavior still needs narrowing and verification. Never clone/migrate trial DBs or fall back into customers;
+stable entry. See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Never clone/migrate trial DBs or fall back into customers. A
 paid conversion creates a clean new Saudi workspace with no demo content. No resource, transfer or production action is
 authorized here. The old console remains protected until role
 acceptance and seven actual operating days of the unified interface, followed by a separately authorized retirement.
@@ -269,8 +269,9 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    carry no options are granted the whole application and need nothing sent. A release whose catalog removes a feature
    from an application that a subscription that has not ended has a line of, or from `core` while any subscription
    has not ended, is refused here too (`catalog_feature_removed`, with the keys in the message), with or without
-   options. There is no override for either refusal: publish a new version that keeps the key in its application,
-   or wait until the subscriptions the message counts have ended. Both rules are in item 6 of the
+   options. So is one that removes a limit such a subscription's line sets (`catalog_limit_removed`), until the line
+   no longer sets it. There is no override for these refusals: publish a new version that keeps the key in its application,
+   or wait until the subscriptions the message counts have ended. The rules are in item 6 of the
    [billing-source contradictions](../../apps/control-plane/src/billing-source/README.md#contradictions).
 8. Bring `db` up alone and run the database role check again (a first deploy included), so no application connects with a bad role. Then start `control-api` and `vendor-console` first (their project creates the networks the shared stack joins as external:
    the control ingress, the edge's own control network and the console's `admin_edge`, so a fresh host needs this
@@ -894,9 +895,8 @@ The approved target is a complete standalone public service beside the Liwan web
 signup, verification, per-trial temporary DB/files, 24-hour expiry and cleanup. Hosting remains movable; a separately limited
 domestic destination, including production, requires future explicit approval and fail-closed limits. No implicit fallback
 enters customer workloads. Provider/service and cost approval, privacy/transfer assessment, resource limits, purge and log
-safeguards precede deployment. Only registration email/mobile and demo-source identification go to ARM CRM over a stable
-scoped API; no other profile, files, activity, quotes or free text. The broader intake/lifecycle mechanism currently in code
-is not the approved payload. Conversion creates a brand-new clean paid Saudi workspace and transfers no demo content.
+safeguards precede deployment. See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Conversion creates a brand-new clean paid Saudi workspace and transfers no demo content.
 
 The destructive behavior below is the **current co-located implementation**, not standalone packaging or a hosting selector.
 Staging is on-demand isolated acceptance only, and can simulate the service with synthetic data. Existing protected staging

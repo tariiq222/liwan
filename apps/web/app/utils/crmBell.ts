@@ -6,6 +6,8 @@ type Translate = (key: string, named?: Record<string, unknown>) => string
 const SINGLE_KEYS: Record<Exclude<CrmBellRow['kind'], 'crm.assigned'>, string> = {
   'crm.followup_due': 'crm.bell.followupDue',
   'crm.needs_manager': 'crm.bell.needsManager',
+  'crm.sales_request': 'crm.bell.salesRequest',
+  'crm.sales_review': 'crm.bell.salesReview',
 }
 
 /**

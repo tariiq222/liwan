@@ -9,7 +9,7 @@ import { domainSuffix, fakeCrm, fakeMail, service, settings, signed } from './su
 // Everything a route decides before it reads a demo: the signature, the nonce, the order of its checks and its fixed answers. The fake
 // database knows the nonce table and records every other statement.
 
-function fakePool(activeDemo = false) {
+function fakePool(activeDemo: boolean | 'already' = false) {
   const nonces = new Set<string>()
   const statements: string[] = []
   const query = async (text: string, values: unknown[] = []) => {
@@ -21,7 +21,7 @@ function fakePool(activeDemo = false) {
     }
     statements.push(text)
     if (activeDemo && text.includes('SELECT s.request_id FROM demo_sessions s JOIN demo_requests r')) return { rows: [{ request_id: '00000000-0000-4000-8000-000000000002' }], rowCount: 1 }
-    if (activeDemo && text.includes('count(*)::int AS quotes')) return { rows: [{ quotes: 0, requested: false }], rowCount: 1 }
+    if (activeDemo && text.includes('count(*)::int AS quotes')) return { rows: [{ quotes: activeDemo === 'already' ? 1 : 0, requested: activeDemo === 'already' }], rowCount: 1 }
     return { rows: [], rowCount: 0 }
   }
   return { statements, pool: { query, connect: async () => ({ query, release: () => {} }) } as unknown as Pool }
@@ -33,7 +33,7 @@ const tenant = 'demo_0123456789ab'
 const bodies: Record<DemoAction, object> = {
   start: { name: 'Sara', company: 'Example Co', email: 'sara@company.example.com', mobile: '+966500000001', turnstile_token: 'good' },
   resend: { challenge_id: uuid, channel: 'email' }, verify: { challenge_id: uuid, channel: 'email', code: '123456' }, status: { session_id: uuid, status_secret: secret },
-  redeem: { token: secret }, quote: {},
+  redeem: { token: secret }, quote: { company: 'New Co', activity: 'Retail', contact: 'registered' },
 }
 const tenantOf = (action: DemoAction) => action === 'redeem' || action === 'quote' ? tenant : undefined
 
@@ -93,13 +93,19 @@ describe('demo routes', () => {
     expect(db.statements).toEqual([])
   })
 
-  it('receives an empty callback request for the signed demo', async () => {
+  it('receives a structured sales request for the signed demo', async () => {
     db = fakePool(true)
     expect(await call(handler(), 'quote')).toEqual({ status: 202, data: { status: 'received' } })
   })
 
+  it('returns the already-submitted receipt without pretending new details were accepted', async () => {
+    db = fakePool('already')
+    expect(await call(handler(), 'quote')).toEqual({ status: 202, data: { status: 'already_received' } })
+    expect(db.statements.some(text => text.includes('INSERT INTO demo_quotes'))).toBe(false)
+  })
+
   it.each([
-    { message: '' }, { message: 'private callback note' }, { message: null },
+    {}, { message: '' }, { message: 'private callback note' }, { message: null },
     { mobile: '+966500000099' }, { phone: '+966500000099' }, { email: 'private@example.test' },
     { name: 'Private visitor' }, { metadata: { email: 'private@example.test' } }, { status: 'received' }, { tenant_id: 'other' }, { extra: true },
   ])('refuses a nonempty callback body %j before reading demo data', async (body) => {
@@ -107,6 +113,12 @@ describe('demo routes', () => {
     expect(result).toEqual({ status: 422, data: { code: 'validation_failed', message: 'Request could not be accepted' } })
     expect(db.statements).toEqual([])
     for (const value of ['private callback note', '+966500000099', 'private@example.test', 'Private visitor']) expect(JSON.stringify(result)).not.toContain(value)
+  })
+
+  it('rejects forged identity and unselected alternate contact in a valid sales form before reading storage', async () => {
+    for (const extra of [{ email: 'forged@example.test' }, { name: 'Other' }, { phone: '+966500000099' }, { contact_name: 'Ali', contact_mobile: '+966500000099' }])
+      expect(await call(handler(), 'quote', signed('quote', { ...bodies.quote, ...extra }, { tenant }))).toMatchObject({ status: 422, data: { code: 'validation_failed' } })
+    expect(db.statements).toEqual([])
   })
 
   it('refuses a text the lead intake would refuse, before it reaches the database', async () => {

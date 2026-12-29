@@ -8,8 +8,8 @@ registry/runtime state and recovery keys need their own protected, tested artifa
 to the production executor or use the co-located rebuild commands as a split-host recovery recipe. The complete public
 demo planned beside the website at OVH has disposable DB/files excluded from permanent backups. Company/commercial/
 customer/primary-CP data and permanent backups remain Saudi-only. Conversion creates a clean new paid Saudi workspace;
-no demo content is restored or migrated into it. Only registration email/mobile and demo source may reach ARM CRM via a
-scoped API; the current broader intake/lifecycle mechanism still needs narrowing/verification.
+no demo content is restored or migrated into it. See the [Saudi CRM rules](environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Never replay historical visitor data during recovery.
 
 The control plane's own PostgreSQL database holds every customer, subscription, order, invoice, payment attempt, invoice adjustment (credit and debit notes), audit event, the commercial outbox, the tenant registry bindings and the vendor accounts. Tenant backups (`python3 -B -m deploy.backup`, described in `deploy/OPERATIONS.md`) cover only each tenant's Odoo database and filestore. This runbook covers the other database.
 

@@ -21,7 +21,7 @@ async function boardHtml(runtimeZone: string, userZone?: string, extra: { items?
   } as typeof Intl.DateTimeFormat)
   const formatting = await import('../../../../../../../packages/ui/app/utils/formatDate')
   const avatarTone = await import('../../../../../../../packages/ui/app/utils/avatarTone')
-  const CallButton = Vue.defineComponent({ setup: () => () => Vue.h('button', { disabled: true }, 'Call') })
+  const CallButton = loadShared(resolve(import.meta.dirname, '../CrmCallButton.vue'))
   const Board = loadShared(resolve(import.meta.dirname, '../CrmOpportunityBoard.vue'), {
     modules: {
       '@liwan/ui/app/utils/formatDate': formatting,
@@ -90,4 +90,10 @@ it('draws placeholder columns while loading, never an empty board, and fades the
   const loaded = await boardHtml('UTC')
   expect(loaded).toContain('liwan-soft-in')
   expect(loaded).not.toContain('crm-board-loading')
+})
+
+it('routes hot cards to contact detail without a quick phone call', async () => {
+  const html = await boardHtml('UTC', 'Asia/Riyadh', { items: [{ ...owned, sales_hot: true, sales_requests: [] }] })
+  expect(html).not.toContain('tel:+966511111111')
+  expect(html).toContain('crm.salesRequest.openContact')
 })

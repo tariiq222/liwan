@@ -60,6 +60,19 @@ export class ModuleChoiceError extends CommercialError {
   }
 }
 
+/** Why a limit override is refused. */
+export type LimitChoiceRefusal = 'limit_without_app' | 'limit_derived' | 'limit_of_other_app' | 'limit_unknown' | 'limit_conflict'
+
+/** A limit override that cannot be applied as it was made. It is refused, never repaired. */
+export class LimitChoiceError extends CommercialError {
+  readonly fault: ModuleChoiceFault
+  constructor(code: LimitChoiceRefusal, fault: ModuleChoiceFault) {
+    super(code, 'limits')
+    this.name = 'LimitChoiceError'
+    this.fault = fault
+  }
+}
+
 /** A module is a part of an application that can be sold or left out: a boolean that names its parent. */
 export const isModuleFeature = (feature: CatalogFeature) => feature.kind === 'boolean' && feature.parent !== undefined
 

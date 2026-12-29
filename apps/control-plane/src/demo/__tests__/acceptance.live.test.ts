@@ -88,7 +88,7 @@ describe.skipIf(!url)('demo acceptance across routes, engine and delivery', { ti
   it('refuses another key, a stale or early time and a tenant changed after signing', async () => {
     const h = handler()
     const bodies = { start: form, resend: { challenge_id: '00000000-0000-4000-8000-000000000001', channel: 'email' }, verify: { challenge_id: '00000000-0000-4000-8000-000000000001', channel: 'email', code: '123456' },
-      status: { session_id: '00000000-0000-4000-8000-000000000001', status_secret: 'A'.repeat(43) }, redeem: { token: 'A'.repeat(43) }, quote: {} } as const
+      status: { session_id: '00000000-0000-4000-8000-000000000001', status_secret: 'A'.repeat(43) }, redeem: { token: 'A'.repeat(43) }, quote: { company: 'New Co', activity: 'Retail', contact: 'registered' } } as const
     for (const action of Object.keys(bodies) as (keyof typeof bodies)[]) {
       const tenant = action === 'redeem' || action === 'quote' ? 'demo_0123456789ab' : undefined
       const raw = JSON.stringify(bodies[action]), ip = '203.0.113.10'
@@ -159,9 +159,7 @@ describe.skipIf(!url)('demo acceptance across routes, engine and delivery', { ti
       const session = await sessionRow(pool, demo.session_id)
       needles.push(token, demo.status_secret, mail.code())
       expect((await call(h, 'redeem', { token }, { tenant: session.tenant_id })).status).toBe(200)
-      expect(await call(h, 'quote', {}, { tenant: session.tenant_id })).toMatchObject({ status: 202 })
-      // Previously stored text is still purged; new callbacks cannot submit it.
-      await pool.query("UPDATE demo_quotes SET message='needle quote text'")
+      expect(await call(h, 'quote', { company: 'New Co', activity: 'needle quote text', contact: 'registered' }, { tenant: session.tenant_id })).toMatchObject({ status: 202 })
       expect(await naming()).toEqual(['demo_quotes', 'demo_requests'])
       crm.failure = undefined
       await ageSession(pool, demo.session_id, '25 hours')
@@ -172,7 +170,7 @@ describe.skipIf(!url)('demo acceptance across routes, engine and delivery', { ti
       expect(await sessionRow(pool, demo.session_id)).toMatchObject({ state: 'dropped' })
       expect(await naming()).toEqual([])
       expect(crm.references).toEqual([])
-      expect(crm.leads.at(-1)).toEqual({ key: SETTINGS.crmQuoteKey, form: { name: 'طلب اتصال من تجربة ليوان', email: EMAIL.toLowerCase(), phone: form.mobile } })
+      expect(crm.leads.at(-1)).toEqual({ key: SETTINGS.crmQuoteKey, form: { name: form.name, company: form.company, email: EMAIL.toLowerCase(), phone: form.mobile, sales_request: { id: expect.any(String), company: 'New Co', activity: 'needle quote text', contact: 'registered' } } })
       for (const needle of needles) expect(JSON.stringify(logs)).not.toContain(needle)
     } finally { for (const spy of spies) spy.mockRestore() }
   })

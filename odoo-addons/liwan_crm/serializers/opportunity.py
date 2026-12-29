@@ -13,6 +13,7 @@ from odoo.addons.liwan_api.serializers.properties import (
     parse_values as parse_property_values,
 )
 from odoo.addons.liwan_crm.models.crm_lead import EMAIL_MAX, NAME_MAX, PROPERTIES_FIELD
+from odoo.addons.liwan_crm.serializers.sales_request import dump_sales_request
 
 # Stable machine codes in `details.reason` of the 422 on `phone` and `email`; the UI translates them.
 INVALID_PHONE_REASON = 'invalid_phone'
@@ -56,7 +57,7 @@ def dump_reference(reference):
     }
 
 
-def dump_opportunity(lead, visible_customers=None, win=None):
+def dump_opportunity(lead, visible_customers=None, win=None, *, include_sales_requests=True):
     """``win`` is ``lead._liwan_win_shape()``; a list reads it once for every row."""
     customer = dump_customer_ref(lead, visible_customers)
     return {
@@ -88,6 +89,8 @@ def dump_opportunity(lead, visible_customers=None, win=None):
         'cycle': lead.liwan_cycle,
         'recycle_at': iso(lead.liwan_recycle_at),
         'needs_manager': lead.liwan_needs_manager,
+        'sales_hot': lead.liwan_sales_hot,
+        'sales_requests': [dump_sales_request(row) for row in lead.liwan_sales_request_ids] if include_sales_requests else [],
         'active': lead.active,
         'created_at': iso(lead.create_date),
         # Stock stamps `date_closed` on a loss too, so it is the won date only while the opportunity is won.

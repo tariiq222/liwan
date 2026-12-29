@@ -20,10 +20,11 @@ export const platformSubscriptionLineSchema = z.strictObject({
   product_code: z.string(), quantity: z.int().min(1), kind: z.string().nullable(), application: z.string().nullable(),
 })
 
-/** The modules of one application: the boolean features of the catalog release that name a parent, as the compiler reads them. */
+/** The modules of one application (the boolean features of the catalog release that name a parent, as the compiler reads them) and the keys of its limits. */
 export const platformSubscriptionApplicationSchema = z.strictObject({
   id: z.string(), name_ar: z.string(), name_en: z.string(),
   modules: z.array(z.strictObject({ key: platformPolicyKeySchema, parent: platformPolicyKeySchema, requires: z.array(z.string()) })),
+  limits: z.array(platformPolicyKeySchema),
 })
 
 /**

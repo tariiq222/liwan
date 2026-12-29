@@ -1203,7 +1203,7 @@ class TestCrmLeadIntake(LiwanCrmCase):
             'source_id': self.source.id, 'source_name': self.source.name, 'source_code': 'website',
             'team_id': team.id, 'team_name': 'Team', 'user_id': self.agent.id, 'user_name': self.agent.name,
             'tag_ids': [tag.id], 'tags': [{'id': tag.id, 'name': 'Tag'}], 'dedup': 'email_or_phone',
-            'business_email_only': False, 'human_check': 'off', 'human_check_available': True,
+            'business_email_only': False, 'allow_sales_requests': False, 'human_check': 'off', 'human_check_available': True,
             'turnstile_site_key': SITE_KEY, 'rate_limit_per_minute': 60, 'per_client_limit_per_minute': 5, 'revision': 1,
         })
         self.assertEqual(self.as_manager().api('GET', f'{INTAKES}/{self.server.id}').json(), item)

@@ -12,8 +12,8 @@ The [2026-12-29 topology](environment-bringup.md#liwan-topology) separates recov
 
 The separate public demo planned alongside the website at OVH is not recovered by cloning trial DBs or importing
 customer/company backups. Keep sessions at their original destination until expiry and cleanup. Temporary DB/files are
-excluded from permanent backups; paid conversion creates a new clean Saudi workspace with no demo content. Only registration
-email/mobile and demo source may go to ARM CRM, with the current broader mechanism still requiring narrowing/verification.
+excluded from permanent backups. Paid conversion creates a new clean Saudi workspace with no demo content. See the [Saudi CRM rules](environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Verify both intakes before activation.
 
 All three Saudi roles require encrypted off-host artifacts in existing Riyadh storage, independent recovery keys and a recorded
 restore drill. Storage readiness, complete configuration backup and an achieved RPO/RTO are unverified until measured.
