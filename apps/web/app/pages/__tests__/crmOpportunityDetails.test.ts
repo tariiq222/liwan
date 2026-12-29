@@ -26,11 +26,11 @@ const none = () => ({ data: Vue.ref(null), error: Vue.ref(null), isPending: Vue.
 async function render(locale: 'ar' | 'en', company_name: string, tags: { id: number; name: string }[], sales_requests: CrmSalesRequest[] = [], sales_hot = false) {
   const record = CrmOpportunitySchema.parse({ ...crmPreviewData('/api/v1/crm/opportunities/1', new URL('http://mock.test')), company_name, tags, sales_requests, sales_hot })
   const messages = Object.fromEntries(Object.entries((locale === 'ar' ? ar : en).crm.opportunities.record).map(([key, value]) => [`crm.opportunities.record.${key}`, value]))
-  const modules = Object.fromEntries([
+  const modules: Record<string, { __esModule: boolean; default: Vue.Component }> = Object.fromEntries([
     'CustomerConflictStep', 'CustomerLinkBlock',
   ].map(name => [`@/components/customers/${name}.vue`, emptyComponent]))
   for (const name of ['CrmOpportunityCallForm', 'CrmOpportunityCallLog', 'CrmOpportunityContactForm', 'CrmOpportunityConversations', 'CrmOpportunityMeetings', 'CrmOpportunityOrders', 'CrmOpportunityLostForm', 'CrmOpportunitySaleForm', 'CrmOpportunityTasks', 'CrmSourceChip', 'LeadReferences', 'CrmSalesRequestDetails']) modules[`@/components/crm/opportunity/${name}.vue`] = emptyComponent
-  modules['@/components/crm/opportunity/CrmSalesRequestDetails.vue'] = { __esModule: true, default: loadShared(resolve(import.meta.dirname, '../../components/crm/opportunity/CrmSalesRequestDetails.vue'), { stubs: { SharedPropertiesPanel: loadShared('PropertiesPanel'), SharedPropertyRow: loadShared('PropertyRow') } }) }
+  modules['@/components/crm/opportunity/CrmSalesRequestDetails.vue'] = { __esModule: true, default: loadShared(resolve(import.meta.dirname, '../../components/crm/opportunity/CrmSalesRequestDetails.vue')) }
   return renderShared(file, {}, {}, {
     messages,
     stubs: {

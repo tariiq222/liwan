@@ -130,7 +130,7 @@ const statusTone = (item: CrmOpportunity) => (item.status === 'won' ? 'success' 
             </div>
           </div>
         </template>
-        <template #phone-cell="{ row }"><NuxtLink v-if="row.original.sales_hot" :to="recordTo(row.original)" class="text-sm font-medium text-primary hover:underline" @click.stop>{{ t('crm.salesRequest.openContact') }}</NuxtLink><a v-else :href="`tel:${row.original.phone}`" class="text-sm hover:underline" @click.stop><bdi dir="ltr" class="tabular-nums">{{ row.original.phone }}</bdi></a></template>
+        <template #phone-cell="{ row }"><NuxtLink v-if="row.original.sales_hot" :to="recordTo(row.original)" class="text-sm font-medium text-primary hover:underline" @click.stop>{{ t('crm.salesRequest.openContact') }}</NuxtLink><a v-else-if="row.original.phone" :href="`tel:${row.original.phone}`" class="text-sm hover:underline" @click.stop><bdi dir="ltr" class="tabular-nums">{{ row.original.phone }}</bdi></a></template>
         <template #stage-cell="{ row }"><span class="text-sm">{{ row.original.stage?.name }}</span></template>
         <template #source-cell="{ row }"><CrmSourceChip v-if="row.original.source" :source="row.original.source" /><span v-else class="text-sm text-muted" aria-hidden="true">—</span></template>
         <template #probability-cell="{ row }"><span class="text-sm tabular-nums"><bdi dir="ltr">{{ row.original.probability }}%</bdi></span></template>
@@ -151,7 +151,7 @@ const statusTone = (item: CrmOpportunity) => (item.status === 'won' ? 'success' 
               <time v-if="row.next_call_at" class="text-sm" :class="isCallDue(row, now) ? 'text-warning' : 'text-muted'" :datetime="row.next_call_at">{{ relativeTime(row.next_call_at, now, locale) }}</time>
             </NuxtLink>
             <UButton v-if="row.sales_hot" :to="recordTo(row)" color="neutral" variant="soft" square icon="i-lucide-contact" :aria-label="t('crm.salesRequest.openContact')" :title="t('crm.salesRequest.openContact')" @click.stop />
-            <CrmCallButton v-else :phone="row.phone" :name="row.contact_name" />
+            <CrmCallButton v-else-if="row.phone" :phone="row.phone" :name="row.contact_name" />
           </div>
         </template>
       </SharedDataTable>

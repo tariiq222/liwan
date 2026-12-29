@@ -53,7 +53,7 @@ function toggle(id: number) {
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <UButton v-if="item.sales_hot" :to="`/crm/opportunities/${item.id}`" color="neutral" variant="outline" size="sm" class="max-sm:min-h-11" icon="i-lucide-contact" :label="t('crm.salesRequest.openContact')" data-testid="crm-due-contact" />
-          <UButton v-else :href="`tel:${item.phone}`" color="neutral" variant="outline" size="sm" class="max-sm:min-h-11" icon="i-lucide-phone" :aria-label="t('crm.dashboard.agent.call', { name: item.contact_name })" data-testid="crm-due-phone"><bdi>{{ item.phone }}</bdi></UButton>
+          <UButton v-else-if="item.phone" :href="`tel:${item.phone}`" color="neutral" variant="outline" size="sm" class="max-sm:min-h-11" icon="i-lucide-phone" :aria-label="t('crm.dashboard.agent.call', { name: item.contact_name })" data-testid="crm-due-phone"><bdi>{{ item.phone }}</bdi></UButton>
           <UButton
             v-if="canRecord"
             color="neutral"

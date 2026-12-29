@@ -148,6 +148,7 @@
         <field name="domain_force">([('company_id', '=', company_id)]
             if user.has_group('liwan_integrations_sa.group_integration_key') else [
             ('company_id', 'in', company_ids),
+            ('company_id', 'in', user.liwan_crm_read_company_ids.ids),
             '|',
             '&amp;', ('lead_id', '=', False), ('company_id', 'in', user.liwan_crm_assign_company_ids.ids),
             ('lead_id', 'any', [

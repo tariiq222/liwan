@@ -153,7 +153,7 @@ function columnCreateTo(column: Column): RouteLocationRaw | null {
             <div class="absolute end-[10px] top-[10px] flex gap-1.5">
             <UButton v-if="movable(item)" type="button" color="neutral" variant="soft" square :disabled="!hydrated" icon="i-lucide-arrow-left-right" class="size-(--liwan-card-action-size) shrink-0 bg-elevated text-muted hover:text-highlighted pointer-coarse:size-11" :aria-label="t('crm.opportunities.board.moveFor', { name: item.contact_name })" :title="t('crm.opportunities.board.move')" data-testid="crm-card-move" @click.stop="emit('move', { item, to: 'pick', revert })" />
             <UButton v-if="item.sales_hot" :to="to(item)" color="neutral" variant="soft" square icon="i-lucide-contact" class="pointer-coarse:size-11" :aria-label="t('crm.salesRequest.openContact')" :title="t('crm.salesRequest.openContact')" @click.stop />
-            <CrmCallButton v-else :phone="item.phone" :name="item.contact_name" class="pointer-coarse:size-11" />
+            <CrmCallButton v-else-if="item.phone" :phone="item.phone" :name="item.contact_name" class="pointer-coarse:size-11" />
           </div>
           </div>
         </VueDraggable>

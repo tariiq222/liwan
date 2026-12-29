@@ -47,7 +47,7 @@ describe('ShellNoticeBar demo', () => {
     expect(byId('demo-notice-time')?.text).toBe('23:45')
     expect(byId('demo-notice-time')?.props.dir).toBe('ltr')
     expect(byId('demo-notice-safety')).toBeUndefined()
-    expect(findNode(host, node => node.props['aria-live'])).toBeUndefined()
+    expect(findNode(host, node => Boolean(node.props['aria-live']))).toBeUndefined()
     app.unmount()
   })
 

@@ -12,8 +12,8 @@ const button = Vue.defineComponent({ props: ['phone'], setup: props => () => Vue
 const table = Vue.defineComponent({ props: ['rows'], setup: (props, { slots }) => () => Vue.h('div', (props.rows as object[]).flatMap(row => [slots['phone-cell']?.({ row: { original: row } }), slots['mobile-row']?.({ row })])) })
 const choice = () => ({ data: Vue.ref({ items: [] }), isLoading: Vue.ref(false) })
 
-async function render(sales_hot: boolean) {
-  const item = { ...opportunities[0]!, sales_hot, sales_requests: [] }
+async function render(sales_hot: boolean, phone?: string) {
+  const item = { ...opportunities[0]!, sales_hot, sales_requests: [], ...(phone === undefined ? {} : { phone }) }
   const html = await renderShared(resolve(import.meta.dirname, '../CrmOpportunityList.vue'), {}, {}, {
     stubs: { SharedListCard: pass, SharedDataTable: table, NuxtLink: link, SharedStatusBadge: empty },
     globals: {
@@ -46,6 +46,9 @@ describe('hot contact links on desktop and mobile opportunity lists', () => {
     expect(html).not.toContain('tel:')
     expect(html).toContain(`/crm/opportunities/${item.id}`)
     expect(html).toContain('crm.salesRequest.openContact')
+  })
+  it('does not offer a dial link after the contact phone was erased', async () => {
+    expect((await render(false, '')).html).not.toContain('tel:')
   })
   it('keeps normal quick calls for non-hot leads', async () => {
     const { html, item } = await render(false)

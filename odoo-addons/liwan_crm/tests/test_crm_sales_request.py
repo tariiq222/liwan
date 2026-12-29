@@ -339,3 +339,36 @@ class TestCrmSalesRequest(LiwanCrmCase):
         self.env['liwan.crm.followup']._liwan_record_call(lead, outcome)
         self.assertFalse(lead.liwan_sales_hot)
         self.assertFalse(lead.liwan_next_call_at)
+
+    def test_unlinked_conflict_privacy_matches_only_the_exact_subject_contact(self):
+        self.enable()
+        customer = self.env['res.partner'].create({'name': 'Approved customer', 'phone': self.identity['phone'],
+                                                   'email': 'approved@example.com', 'liwan_party': True})
+        self.make_lead(self.agent, email_from=self.identity['email'], phone='+966551234567')
+        self.make_lead(self.agent2, partner_id=customer.id, email_from='approved@example.com', phone=self.identity['phone'])
+        self.assertEqual(self.submit().json(), {'status': 'review'})
+        service = self.env['liwan.customers.privacy.hooks']
+        export = next(row for row in service._liwan_subject_export(customer) if row['key'] == 'crm_sales_requests')
+        values = dict(zip(export['header'], export['rows'][0], strict=True))
+        self.assertEqual(values['registration_phone'], self.identity['phone'])
+        self.assertFalse(values['registration_name'])
+        self.assertFalse(values['registration_email'])
+        self.assertFalse(values['request_company'])
+        self.assertEqual(service._liwan_subject_erase(customer)['crm_sales_requests'], 1)
+        row = self.requests()
+        self.assertTrue(row)
+        self.assertFalse(row.registration_phone)
+        self.assertEqual(row.registration_name, self.identity['name'])
+        self.assertEqual(row.registration_email, self.identity['email'])
+
+    def test_revoked_queue_access_does_not_keep_warm_records_readable(self):
+        self.enable()
+        self.make_lead(self.agent, email_from=self.identity['email'], phone='+966551234567')
+        self.make_lead(self.agent2, email_from='other@example.com', phone=self.identity['phone'])
+        self.assertEqual(self.submit().json(), {'status': 'review'})
+        reader = self.custom_user('crm_sales_reviewer', ['crm.leads.read', 'crm.leads.assign'])
+        row = self.requests().with_user(reader)
+        self.assertEqual(row.read(['registration_phone'])[0]['registration_phone'], self.identity['phone'])
+        self.env['liwan.access.service']._liwan_replace_assignments(reader, [])
+        with self.assertRaises(AccessError):
+            row.read(['registration_phone'])
