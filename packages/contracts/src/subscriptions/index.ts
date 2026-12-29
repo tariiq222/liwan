@@ -10,7 +10,7 @@ const HttpsUrl = z.url({ protocol: /^https$/ })
 const Count = z.number().int().nonnegative()
 const Money = z.number()
 
-export const SUBSCRIPTION_LIMITS = { quantity: 1_000_000, price: 1_000_000_000, deliveryReason: 500, pullPage: 200, optionKey: 64, options: 50 } as const
+export const SUBSCRIPTION_LIMITS = { quantity: 1_000_000, price: 1_000_000_000, deliveryReason: 500, pullPage: 200, optionKey: 64, options: 50, limitValue: 1_000_000_000, limits: 50 } as const
 
 export const SubscriptionCycleSchema = z.enum(['monthly', 'quarterly', 'yearly'])
 export const SubscriptionStatusSchema = z.enum(['founding', 'active', 'suspended', 'ended'])
@@ -32,13 +32,23 @@ export const SubscriptionLineOptionsSchema = z.array(
   z.string().min(1).max(SUBSCRIPTION_LIMITS.optionKey).refine((key) => key === key.trim()),
 ).max(SUBSCRIPTION_LIMITS.options).refine((keys) => new Set(keys).size === keys.length)
 
-// ---- The snapshot (spec section 7): strict, every key always present except `workspace_slug` and a line's `options` ----
+/**
+ * The limits set for a line's application, as limit keys such as `inbox.channels` to whole numbers; `0` is none allowed. The key rule and the
+ * largest value are those of the commercial capacity maps. A served line or snapshot leaves `limits` out when there are none.
+ */
+export const SubscriptionLineLimitsSchema = z.record(
+  z.string().max(SUBSCRIPTION_LIMITS.optionKey).regex(/^(?:[a-z][a-z0-9_]*\.)+[a-z][a-z0-9_]*$/),
+  z.number().int().min(0).max(SUBSCRIPTION_LIMITS.limitValue),
+).refine((limits) => Object.keys(limits).length <= SUBSCRIPTION_LIMITS.limits)
+
+// ---- The snapshot (spec section 7): strict, every key always present except `workspace_slug` and a line's `options` and `limits` ----
 
 const SnapshotLineSchema = z.object({
   product_code: z.string().min(1),
   quantity: z.number().int().min(1),
   free_until: IsoDay.nullable(),
   options: SubscriptionLineOptionsSchema.optional(),
+  limits: SubscriptionLineLimitsSchema.optional(),
 }).strict()
 
 const SnapshotAddressSchema = z.object({
@@ -133,6 +143,7 @@ export const SubscriptionLineSchema = z.object({
   usage_used: z.number().min(0),
   usage_limit: z.number().min(0),
   options: SubscriptionLineOptionsSchema.optional(),
+  limits: SubscriptionLineLimitsSchema.optional(),
 }).strict()
 
 export const SubscriptionChargeSchema = z.object({
@@ -256,6 +267,7 @@ const Reason = z.string()
  * A line of a write: price and trial end are optional (the server prices from the product when it is absent).
  * `options` left out keeps what is stored for an existing product and is no choice (the whole application) for a new line. `null` is no choice:
  * the server refuses it (422 on `lines`) for a line that already has a choice, `[]` included.
+ * `limits` left out keeps the stored map, present replaces it and `{}` clears it; `null` is a bad shape.
  */
 export const SubscriptionLineWriteSchema = z.object({
   product_id: Id,
@@ -263,6 +275,7 @@ export const SubscriptionLineWriteSchema = z.object({
   unit_price: z.number().min(0).max(SUBSCRIPTION_LIMITS.price).nullish(),
   free_until: IsoDay.nullish(),
   options: SubscriptionLineOptionsSchema.nullish(),
+  limits: SubscriptionLineLimitsSchema.optional(),
 }).strict()
 
 export const SubscriptionCreateSchema = z.object({

@@ -25,6 +25,7 @@ import {
   SubscriptionPullResponseSchema,
   SubscriptionSettleBodySchema,
   SubscriptionSettleRefusalDetailsSchema,
+  SubscriptionSetLinesSchema,
   SubscriptionSnapshotSchema,
   SubscriptionSummarySchema,
   SubscriptionUsageWriteSchema,
@@ -298,5 +299,43 @@ describe('the modules of a line', () => {
 
   it('may be left out of a write, and null there is no choice', () => {
     for (const line of [write, { ...write, options: null }, { ...write, options: [] }]) expect(SubscriptionLineWriteSchema.parse(line)).toEqual(line)
+  })
+})
+
+describe('the limits of a line', () => {
+  const snapshot = fixture('subscription.created')
+  const served = { id: 1, product_id: 2, product_code: 'APP-INBOX', product_name: 'Inbox', quantity: 5, unit_price: 100, free_until: null, usage_used: 3, usage_limit: 5 }
+  const write = { product_id: 2, quantity: 5 }
+  const shapes = {
+    snapshot: { schema: SubscriptionSnapshotSchema, body: (line: object) => ({ ...snapshot, lines: [{ ...snapshot.lines[0], ...line }] }) },
+    served: { schema: SubscriptionLineSchema, body: (line: object) => ({ ...served, ...line }) },
+    write: { schema: SubscriptionLineWriteSchema, body: (line: object) => ({ ...write, ...line }) },
+  }
+  const entries = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`inbox.limit_${index}`, index]))
+  const longKey = `inbox.${'x'.repeat(SUBSCRIPTION_LIMITS.optionKey - 'inbox.'.length)}`
+
+  it.each(Object.entries(shapes))('the %s line keeps a map of limit keys and may leave it out', (_name, { schema, body }) => {
+    for (const line of [{ limits: { 'inbox.channels': 2 } }, { limits: {} }, {}]) expect(schema.parse(body(line))).toEqual(body(line))
+  })
+
+  it.each(Object.entries(shapes))('the %s line refuses a bad limits map', (_name, { schema, body }) => {
+    const accepts = (limits: unknown) => schema.safeParse(body({ limits })).success
+    for (const limits of [{ 'inbox.channels': 0 }, { 'inbox.channels': SUBSCRIPTION_LIMITS.limitValue }, entries(SUBSCRIPTION_LIMITS.limits), { [longKey]: 1 }]) {
+      expect(accepts(limits), JSON.stringify(limits)).toBe(true)
+    }
+    for (const limits of [
+      null, [], { 'inbox.channels': -1 }, { 'inbox.channels': 1.5 }, { 'inbox.channels': SUBSCRIPTION_LIMITS.limitValue + 1 },
+      { 'inbox.channels': null }, { 'inbox.channels': '2' }, { ' inbox.channels': 1 }, { 'inbox.channels ': 1 }, { seats: 1 },
+      { [`${longKey}x`]: 1 }, entries(SUBSCRIPTION_LIMITS.limits + 1),
+    ]) expect(accepts(limits), JSON.stringify(limits)).toBe(false)
+  })
+
+  it('is not part of the reviewed line of a lines write', () => {
+    const body = {
+      expected_revision: 1, reason: 'change', lines: [write],
+      expected_lines: [{ id: 1, product_id: 2, quantity: 5, unit_price: 100, free_until: null, options: null }],
+    }
+    expect(SubscriptionSetLinesSchema.safeParse(body).success).toBe(true)
+    expect(SubscriptionSetLinesSchema.safeParse({ ...body, expected_lines: [{ ...body.expected_lines[0], limits: {} }] }).success).toBe(false)
   })
 })
