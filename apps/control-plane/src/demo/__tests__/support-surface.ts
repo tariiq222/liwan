@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from 'pg'
 import { demoSignedBody, type DemoAction } from '@liwan/commercial-contracts'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import type { MailAdapter, MailMessage } from '../../commercial/mail-adapter.js'
-import { CrmError, type CrmClient, type LeadForm, type LeadReference } from '../crm-client.js'
+import { CrmError, type CrmClient, type LeadForm } from '../crm-client.js'
 import { demoKeys, emailKey } from '../crypto.js'
 import type { DemoSettings } from '../settings.js'
 
@@ -50,8 +50,8 @@ export function fakeMail(calls: string[] = []) {
 export function fakeCrm(calls: string[] = []) {
   const byEmail = new Map<string, number>()
   const crm = {
-    leads: [] as { key: string; form: LeadForm }[], references: [] as { key: string; leadId: number; reference: LeadReference }[],
-    failure: undefined as CrmError | undefined, applied: true,
+    leads: [] as { key: string; form: LeadForm }[], references: [] as { key: string; leadId: number; reference: unknown }[],
+    failure: undefined as CrmError | undefined,
     client: {
       async submitLead(key: string, form: LeadForm): Promise<number> {
         calls.push('crm.lead')
@@ -60,13 +60,14 @@ export function fakeCrm(calls: string[] = []) {
         if (!byEmail.has(form.email)) byEmail.set(form.email, byEmail.size + 1)
         return byEmail.get(form.email)!
       },
-      async putReference(key: string, leadId: number, reference: LeadReference): Promise<boolean> {
+      // Trap any accidental reintroduction of external lifecycle delivery.
+      async putReference(key: string, leadId: number, reference: unknown): Promise<boolean> {
         calls.push('crm.reference')
         if (crm.failure) throw crm.failure
         crm.references.push({ key, leadId, reference })
-        return crm.applied
+        return true
       },
-    } satisfies CrmClient,
+    } satisfies CrmClient & { putReference(key: string, leadId: number, reference: unknown): Promise<boolean> },
   }
   return crm
 }

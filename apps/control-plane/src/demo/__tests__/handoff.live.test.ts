@@ -170,23 +170,45 @@ describe.skipIf(!url)('demo entry links', { timeout: 60_000 }, () => {
   describe('quote', () => {
     const quotes = async () => (await pool.query("SELECT kind, payload FROM commercial_outbox WHERE kind='demo.quote' OR dedupe_key LIKE 'quote:%' ORDER BY kind")).rows
 
-    it('stores the text, queues the quote and the reference by request id only, and stops at five', async () => {
+    it('queues one contact-only callback per demo even when clicks overlap, without a lifecycle job', async () => {
       const demo = await readyDemo()
       const { tenant_id: tenantId } = await sessionRow(pool, demo.sessionId)
-      expect(await requestQuote(pool, { tenantId, message: 'fifty users please' })).toBe('received')
-      const payload = { request_id: demo.requestId }
-      expect(await quotes()).toEqual([{ kind: 'demo.quote', payload }, { kind: 'demo.reference', payload }])
-      const answers = await Promise.all([1, 2, 3, 4, 5].map(() => requestQuote(pool, { tenantId, message: null })))
-      expect(answers.filter(answer => answer === 'received')).toHaveLength(4)
-      expect(answers.filter(answer => answer === 'rate_limited')).toHaveLength(1)
+      const answers = await Promise.all(Array.from({ length: 6 }, () => requestQuote(pool, { tenantId })))
+      expect(answers).toEqual(Array(6).fill('received'))
+      expect(await quotes()).toEqual([{ kind: 'demo.quote', payload: { request_id: demo.requestId } }])
+      expect((await pool.query('SELECT message FROM demo_quotes')).rows).toEqual([{ message: null }])
+      await pool.query('UPDATE demo_quotes SET sent_at=now()')
+      expect(await requestQuote(pool, { tenantId })).toBe('received')
+      expect((await pool.query('SELECT count(*)::int AS count FROM demo_quotes')).rows).toEqual([{ count: 1 }])
+    })
+
+    it('retains the attempt cap when all historical callbacks failed', async () => {
+      const demo = await readyDemo()
+      const { tenant_id: tenantId } = await sessionRow(pool, demo.sessionId)
+      for (let attempt = 0; attempt < 5; attempt++) {
+        expect(await requestQuote(pool, { tenantId })).toBe('received')
+        await pool.query("UPDATE commercial_outbox SET status='failed', processed_at=now() WHERE kind='demo.quote'")
+      }
+      expect(await requestQuote(pool, { tenantId })).toBe('rate_limited')
+    })
+
+    it.each([
+      "registry_published=false", "database_verified_at=NULL", "state='provisioning', registry_published=false, database_verified_at=NULL",
+      "state='dropping', end_reason='operator', ended_at=now()",
+    ])('does not accept a callback for a demo without live publication: %s', async change => {
+      const demo = await readyDemo()
+      const { tenant_id: tenantId } = await sessionRow(pool, demo.sessionId)
+      await pool.query(`UPDATE demo_sessions SET ${change}`)
+      expect(await requestQuote(pool, { tenantId })).toBe('not_found')
+      expect(await quotes()).toEqual([])
     })
 
     it('knows only a running demo', async () => {
       const demo = await readyDemo()
       const { tenant_id: tenantId } = await sessionRow(pool, demo.sessionId)
-      expect(await requestQuote(pool, { tenantId: 'demo_000000000000', message: null })).toBe('not_found')
+      expect(await requestQuote(pool, { tenantId: 'demo_000000000000' })).toBe('not_found')
       await ageSession(pool, demo.sessionId, '25 hours')
-      expect(await requestQuote(pool, { tenantId, message: null })).toBe('not_found')
+      expect(await requestQuote(pool, { tenantId })).toBe('not_found')
     })
   })
 })

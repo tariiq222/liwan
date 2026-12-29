@@ -50,13 +50,14 @@ describe.skipIf(!url)('demo allocation', { timeout: 60_000 }, () => {
     expect((await pool.query('SELECT 1 FROM demo_codes WHERE request_id=$1', [request.requestId])).rowCount).toBe(1)
   })
 
-  it('answers busy at the limit, reports it on the lead and makes no claim; a demo that is being dropped still holds its slot', async () => {
+  it('answers busy at the limit, records it locally and makes no claim; a demo that is being dropped still holds its slot', async () => {
     const first = await startDemo(pool)
     await endDemo(pool, first.sessionId, 'operator')
     const request = await acceptedRequest(pool)
     await storeCode(pool, request.email)
     expect(await verifyCode(pool, request, { settings: { maxConcurrent: 1 } })).toEqual({ outcome: 'busy' })
-    expect(await queuedReferences(pool, request.requestId)).toEqual(['refused'])
+    expect((await pool.query('SELECT reference_state FROM demo_requests WHERE id=$1', [request.requestId])).rows).toEqual([{ reference_state: 'refused' }])
+    expect(await queuedReferences(pool, request.requestId)).toEqual([])
     expect([await count('demo_sessions'), await count('demo_claims')]).toEqual([1, 1])
 
     await pool.query("UPDATE demo_sessions SET state='dropped', dropped_at=now()")

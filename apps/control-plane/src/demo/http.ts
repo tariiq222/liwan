@@ -203,7 +203,7 @@ export function demoHandler(pool: Pool, o: DemoHandlerOptions) {
     async quote(raw, { tenantId }) {
       const body = parse(raw, demoQuoteSchema)
       if ('refusal' in body) return body.refusal
-      const outcome = await requestQuote(pool, { tenantId, message: body.input.message || null })
+      const outcome = await requestQuote(pool, { tenantId })
       return outcome === 'received' ? { status: 202, data: { status: outcome } } : refuse(outcome)
     },
   }

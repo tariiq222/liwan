@@ -88,7 +88,10 @@ export const claimOf = async (pool: Pool, sessionId: string): Promise<'open' | '
   const row = (await pool.query<{ revoked_at: Date | null }>('SELECT revoked_at FROM demo_claims WHERE session_id=$1', [sessionId])).rows[0]
   return row ? row.revoked_at ? 'revoked' : 'open' : 'none'
 }
-/** The states queued for the lead of a request, oldest first. */
+/** The local lifecycle state; this bookkeeping never becomes an outbound CRM reference. */
+export const localReference = async (pool: Pool, requestId: string): Promise<string | null> => (await pool.query<{ state: string | null }>(
+  'SELECT reference_state AS state FROM demo_requests WHERE id=$1', [requestId])).rows[0]?.state ?? null
+/** Historical reference jobs, used only to assert no new lifecycle export is queued. */
 export const queuedReferences = async (pool: Pool, requestId: string): Promise<string[]> => (await pool.query<{ dedupe_key: string }>(
   "SELECT dedupe_key FROM commercial_outbox WHERE kind='demo.reference' AND aggregate_id=$1 ORDER BY created_at, dedupe_key", [requestId])).rows.map(row => row.dedupe_key.split(':')[0]!)
 /** Moves a whole demo back in time. */

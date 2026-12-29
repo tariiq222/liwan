@@ -189,10 +189,11 @@ describe('a demo visitor through the edge', () => {
     const csrf = await send('GET', demo.host, '/api/commercial/csrf', { cookie: jar })
     expect(pairs(csrf)).toEqual([`__Host-liwan_csrf=${csrf.body.token}`])
     const asking = { ...browser, origin: `https://${demo.host}`, cookie: `${jar}; ${pairs(csrf)[0]}`, 'x-liwan-csrf': csrf.body.token as string }
-    const quote = await send('POST', demo.host, '/api/commercial/demo/quote', asking, '{"message":"Call me"}')
+    const quote = await send('POST', demo.host, '/api/commercial/demo/quote', asking, '{}')
     expect([quote.status, quote.body]).toEqual([202, { status: 'received' }])
     const relayed = controlCalls.at(-1)!
     expect(relayed.path).toBe('/v1/customer/demo/quote')
+    expect(relayed.body).toBe('{}')
     expect(relayed.headers.cookie).toBeUndefined()
     expect(verifyServiceRequest({ method: 'POST', path: relayed.path, body: demoSignedBody('quote', IP, demo.tenantId, relayed.body), headers: relayed.headers, key: KEY, anonymous: true })).toMatchObject({ issuer: 'liwan-web' })
 
