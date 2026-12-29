@@ -58,31 +58,33 @@ function rejectRequest() {
 </script>
 
 <template>
-  <SharedUnsavedChanges :dirty="dirty" />
+  <SharedUnsavedChanges :dirty="dirty" guard-route-updates />
   <UAlert v-if="error" role="alert" color="error" variant="subtle" :title="error" data-testid="hr-shift-request-error" />
   <template v-if="open">
-    <SharedFormSection panel :title="t('hrShifts.requests.apply')">
-      <div class="grid justify-items-start gap-4">
-        <UFormField class="w-full" :label="t('hrShifts.requests.schedule')" name="hr-shift-request-schedule">
-          <USelect
-            id="hr-shift-request-schedule"
-            v-model="scheduleId"
-            class="w-full"
-            :items="scheduleOptions"
-            :disabled="locked"
-            data-testid="hr-shift-request-schedule"
+    <SharedPageState :loading="schedules.isLoading.value" :error="schedules.error.value" @retry="schedules.refetch()">
+      <SharedFormSection panel :title="t('hrShifts.requests.apply')">
+        <div class="grid justify-items-start gap-4">
+          <UFormField class="w-full" :label="t('hrShifts.requests.schedule')" name="hr-shift-request-schedule">
+            <USelect
+              id="hr-shift-request-schedule"
+              v-model="scheduleId"
+              class="w-full"
+              :items="scheduleOptions"
+              :disabled="locked"
+              data-testid="hr-shift-request-schedule"
+            />
+          </UFormField>
+          <UButton
+            color="primary"
+            :disabled="locked || !scheduleId"
+            :loading="applying"
+            :label="t('hrShifts.requests.apply')"
+            data-testid="hr-shift-request-apply"
+            @click="applyRequest"
           />
-        </UFormField>
-        <UButton
-          color="primary"
-          :disabled="locked || !scheduleId"
-          :loading="applying"
-          :label="t('hrShifts.requests.apply')"
-          data-testid="hr-shift-request-apply"
-          @click="applyRequest"
-        />
-      </div>
-    </SharedFormSection>
+        </div>
+      </SharedFormSection>
+    </SharedPageState>
     <SharedFormSection panel :title="t('hrShifts.requests.reject')">
       <div class="grid justify-items-start gap-4">
         <UFormField class="w-full" :label="t('hrShifts.requests.reason')" name="hr-shift-request-reason">

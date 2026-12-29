@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
-import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
+import { DEFAULT_STUBS, loadShared, pageStateStub } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, findNode, hostRenderer } from '@liwan/ui/test/helpers/hostRenderer'
 import { ApiError } from '../../../../composables/useApi'
 
@@ -17,7 +17,8 @@ const passthrough = (tag: string) => Vue.defineComponent({
 
 const settle = () => new Promise(resolve => setTimeout(resolve))
 
-function mount({ state = 'pending', manage = true, hydrated = true } = {}) {
+function mount({ state = 'pending', manage = true, hydrated = true, loading = false, failure = null as Error | null } = {}) {
+  const refetch = vi.fn()
   const apply = vi.fn(async () => undefined)
   const reject = vi.fn(async () => undefined)
   const stale = vi.fn()
@@ -27,7 +28,9 @@ function mount({ state = 'pending', manage = true, hydrated = true } = {}) {
     modules: {
       '@/composables/useApi': { ApiError },
       '@/composables/useHrShiftRequests': { useApplyHrShiftRequest: mutation(apply), useRejectHrShiftRequest: mutation(reject) },
-      '@/composables/useHrShifts': { useHrShiftSchedules: () => ({ data: Vue.ref({ items: [{ id: 5, name: 'evenings' }], total: 1 }) }) },
+      '@/composables/useHrShifts': {
+        useHrShiftSchedules: () => ({ data: Vue.ref({ items: [{ id: 5, name: 'evenings' }], total: 1 }), isLoading: Vue.ref(loading), error: Vue.ref(failure), refetch }),
+      },
     },
     globals: { useAccess: () => ({ can: (capability: string) => manage && capability === 'hr.shifts.manage' }) },
   })
@@ -35,7 +38,7 @@ function mount({ state = 'pending', manage = true, hydrated = true } = {}) {
   const stubs = {
     ...DEFAULT_STUBS, UAlert: passthrough('alert'), UButton: passthrough('button'), UFormField: passthrough('field'),
     USelect: control('select-field'), UTextarea: control('text-area'), SharedFormSection: passthrough('section'),
-    SharedUnsavedChanges: passthrough('unsaved'),
+    SharedUnsavedChanges: passthrough('unsaved'), SharedPageState: pageStateStub,
   }
   for (const [name, stub] of Object.entries(stubs)) app.component(name, stub)
   const host = createHostNode()
@@ -43,7 +46,8 @@ function mount({ state = 'pending', manage = true, hydrated = true } = {}) {
   const byId = (id: string) => findNode(host, node => node.props['data-testid'] === id)
   const node = (id: string) => byId(`hr-shift-request-${id}`)!
   return {
-    apply, reject, stale, byId, node,
+    apply, reject, stale, refetch, byId, node,
+    unsaved: () => findNode(host, candidate => candidate.type === 'unsaved')!,
     disabled: (id: string) => Boolean(node(id).props.disabled),
     async choose(id: string, value: unknown) {
       ;(node(id).props.choose as (value: unknown) => void)(value)
@@ -115,5 +119,24 @@ describe('ShiftRequestDecision', () => {
     await form.choose('schedule', '5')
     await form.choose('reason', 'no cover')
     for (const id of ['schedule', 'reason', 'apply', 'reject']) expect(form.disabled(id)).toBe(true)
+  })
+
+  it('guards a typed decision when the route moves to another request', async () => {
+    const form = mount()
+    await form.choose('reason', 'no cover')
+    expect(form.unsaved().props).toHaveProperty('guard-route-updates')
+    expect(form.unsaved().props.dirty).toBe(true)
+  })
+
+  it('shows the schedules still loading or failed with a retry, and keeps the rejection usable', () => {
+    const loading = mount({ loading: true })
+    expect(loading.byId('page-state-loading')).toBeTruthy()
+    expect(loading.byId('hr-shift-request-apply')).toBeUndefined()
+
+    const failed = mount({ failure: new Error('offline') })
+    ;(failed.byId('page-state-error')!.props.onRetry as () => void)()
+    expect(failed.refetch).toHaveBeenCalledTimes(1)
+    expect(failed.byId('hr-shift-request-apply')).toBeUndefined()
+    expect(failed.byId('hr-shift-request-reject')).toBeTruthy()
   })
 })
