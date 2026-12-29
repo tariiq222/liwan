@@ -10,7 +10,7 @@ from odoo.tools import convert_file, mute_logger
 
 from .common import ROLES, HealthcareBranchFixture
 from odoo.addons.liwan_api.tests.common import LiwanApiCase, set_probe_feature
-from odoo.addons.liwan_healthcare.controllers.settings import READ_CAPABILITIES
+from odoo.addons.liwan_healthcare.controllers.records import READ_CAPABILITIES
 from odoo.addons.liwan_healthcare.models.access_service import PERMISSIONS
 
 SETTINGS = '/api/v1/healthcare/settings'

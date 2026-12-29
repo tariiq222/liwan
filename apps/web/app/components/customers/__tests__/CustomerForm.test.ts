@@ -38,7 +38,7 @@ const options = {
   },
   stubs: {
     SharedFormSection: Section, SharedUnsavedChanges: nothing, SharedFormActions: passthrough, SharedCustomFieldRows: nothing,
-    UForm: passthrough, UFormField: passthrough, UInput: nothing, USelectMenu: nothing, URadioGroup: nothing,
+    UForm: passthrough, UFormField: passthrough, UInput: nothing, SharedPersonPicker: nothing, UButton: nothing, USelectMenu: nothing, URadioGroup: nothing,
   },
 }
 
@@ -80,7 +80,7 @@ function mount(customer: Customer | null, update = vi.fn(async () => customers[0
       '@/composables/customers/useCustomers': { useCreateCustomer: mutation, useUpdateCustomer: () => ({ mutateAsync: update, isPending: Vue.ref(false) }) },
     },
     messages: { 'customers.form.formerParentKeepsHistory': ar.customers.form.formerParentKeepsHistory },
-    stubs: { ...DEFAULT_STUBS, ...options.stubs, UForm: Form, UInput: Control, USelectMenu: Control, URadioGroup: Control },
+    stubs: { ...DEFAULT_STUBS, ...options.stubs, UForm: Form, UInput: Control, USelectMenu: Control, URadioGroup: Control, SharedPersonPicker: Control },
   }
   const app = hostRenderer.createApp(loadShared(filename, opts), { customer, settings, backTo: '/customers' })
   for (const [name, stub] of Object.entries(opts.stubs)) app.component(name, stub)
@@ -207,5 +207,66 @@ describe('CustomerForm refusal of a customer with documents', () => {
     await Vue.nextTick()
     expect(form.update).toHaveBeenCalledWith({ id: person.id, patch: { parent_id: 99 } })
     expect(form.alert()).toEqual(['customers.form.saveError', message])
+  })
+})
+
+describe('CustomerForm responsible employee', () => {
+  const owned = customers[0]!
+
+  it('is not sent with another edit', async () => {
+    const form = mount(owned)
+    await form.choose('customer-name', 'منى')
+    await form.submit()
+    expect(form.update).toHaveBeenCalledWith({ id: owned.id, patch: { name: 'منى' } })
+  })
+
+  it('is sent when changed', async () => {
+    const form = mount(owned)
+    await form.choose('customer-owner', 6)
+    await form.submit()
+    expect(form.update).toHaveBeenCalledWith({ id: owned.id, patch: { owner_id: 6 } })
+  })
+
+  it('is sent as null when cleared', async () => {
+    const form = mount(owned)
+    await form.choose('customer-owner', null)
+    await form.submit()
+    expect(form.update).toHaveBeenCalledWith({ id: owned.id, patch: { owner_id: null } })
+  })
+
+  it('shows the refusal of the server at its field, not at the top of the form', async () => {
+    const refusal = Object.assign(new Error('x'), { status: 422, code: 'invalid', field: 'owner_id' })
+    const form = mount(owned, vi.fn(async (): Promise<Customer> => { throw refusal }))
+    await form.choose('customer-owner', 6)
+    await form.submit()
+    await Vue.nextTick()
+    expect(form.alert()).toBeUndefined()
+  })
+})
+
+describe('CustomerForm responsible employee under a company', () => {
+  const ownerless: Customer = { ...customers[0]!, owner: null }
+
+  it('sends nothing for the untouched field of a contact moved under a company', async () => {
+    const form = mount(ownerless)
+    await form.choose('customer-parent', '99')
+    await form.submit()
+    expect(form.update).toHaveBeenCalledWith({ id: ownerless.id, patch: { parent_id: 99 } })
+  })
+
+  it('sends null once the untouched field is cleared', async () => {
+    const form = mount(ownerless)
+    await form.choose('customer-parent', '99')
+    await form.choose('customer-owner', null)
+    await form.submit()
+    expect(form.update).toHaveBeenCalledWith({ id: ownerless.id, patch: { parent_id: 99, owner_id: null } })
+  })
+
+  it('sends nothing for an employee changed and then chosen back', async () => {
+    const form = mount(customers[0]!)
+    await form.choose('customer-owner', 6)
+    await form.choose('customer-owner', 5)
+    await form.submit()
+    expect(form.update).not.toHaveBeenCalled()
   })
 })

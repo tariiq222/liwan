@@ -1,29 +1,14 @@
 import { z } from 'zod'
 import { HrRefSchema } from './ref'
+import { HrShiftAttendanceSchema, HrWorkCalendarSchema } from './workSchedule'
+export { HrShiftAttendanceSchema } from './workSchedule'
 
 /** The shifts area (`/api/v1/hr/shifts`), over the OCA hr_employee_calendar_planning engine. */
 const isoDate = z.iso.date()
 const nonEmptyTrimmedName = z.string().trim().min(1)
 const requirePatchField = (value: object) => Object.keys(value).length > 0
 const hour = z.number().min(0).max(24)
-
-export const HrShiftAttendanceSchema = z.object({
-  dayofweek: z.enum(['0', '1', '2', '3', '4', '5', '6']),
-  day_period: z.enum(['morning', 'lunch', 'afternoon', 'full_day']),
-  hour_from: hour,
-  hour_to: hour,
-  week_type: z.enum(['0', '1']).nullable(),
-}).strict()
-
-export const HrShiftScheduleSchema = z.object({
-  id: z.number().int().positive(),
-  name: z.string(),
-  tz: z.string(),
-  two_weeks: z.boolean(),
-  hours_per_week: z.number().nonnegative(),
-  active: z.boolean(),
-  attendances: z.array(HrShiftAttendanceSchema),
-}).strict()
+export const HrShiftScheduleSchema = HrWorkCalendarSchema.extend({ is_default: z.boolean() }).strict()
 
 export const HrShiftScheduleListSchema = z.object({
   items: z.array(HrShiftScheduleSchema),
@@ -125,14 +110,11 @@ export const HrShiftSettingsSchema = z.object({
   company_timezone: z.string().min(1),
   effective_timezone: z.string().min(1),
   today: isoDate,
-  /** The company's default work schedule (`resource_calendar_id`), the one new employees start on. */
-  default_schedule: z.object({ id: z.number().int().positive(), name: z.string().min(1) }).strict().nullable(),
   revision: z.number().int().nonnegative(),
 }).strict()
 
 export const HrShiftSettingsPatchSchema = z.object({
   day_reference: z.enum(['company', 'user']),
-  default_schedule_id: z.number().int().positive().optional(),
   revision: z.number().int().nonnegative(),
 }).strict()
 export type HrShiftSettings = z.infer<typeof HrShiftSettingsSchema>

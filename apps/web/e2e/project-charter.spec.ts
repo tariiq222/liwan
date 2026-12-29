@@ -31,6 +31,7 @@ test('simple creation preserves core objectives and uses one POST without charte
   await expect(page.getByTestId('charter-stepper')).toHaveCount(0)
   const name=`E2E basic ${Date.now()}`
   await page.getByTestId('project-create-name').fill(name)
+  await page.getByTestId('project-create-next').click()
   await page.getByTestId('project-objective-0').fill('First goal')
   await page.getByTestId('project-add-objective').click()
   await page.getByTestId('project-objective-1').fill('Second goal')

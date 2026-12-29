@@ -26,7 +26,7 @@ class LiwanHrNotificationTypes(models.AbstractModel):
     def _liwan_notification_types(self):
         return (
             *super()._liwan_notification_types(),
-            *({'kind': kind, 'owner': 'liwan_hr', 'model': LEAVE_MODEL, 'feature_key': 'hr.leave'} for kind in (*KINDS, *APPROVER_KINDS)),
+            *({'kind': kind, 'owner': 'liwan_hr', 'model': LEAVE_MODEL, 'feature_key': 'hr.enabled'} for kind in (*KINDS, *APPROVER_KINDS)),
             {'kind': STEP_KIND, 'owner': 'liwan_hr', 'model': RUN_MODEL, 'feature_key': 'hr.onboarding'},
             {'kind': WARNING_KIND, 'owner': 'liwan_hr', 'model': WARNING_MODEL, 'feature_key': 'hr.warnings'},
             {'kind': INSURANCE_KIND, 'owner': 'liwan_hr', 'model': INSURANCE_MODEL, 'feature_key': 'hr.insurance'},

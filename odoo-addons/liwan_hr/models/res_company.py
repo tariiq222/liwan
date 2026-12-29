@@ -50,7 +50,7 @@ class ResCompany(models.Model):
     def _liwan_write_default_schedule(self, calendar):
         """Set the company's default work schedule; the caller has already validated ``calendar``."""
         self.ensure_one()
-        self.env['liwan.access.service']._liwan_require_capability('hr.shifts.manage')
+        self.env['liwan.access.service']._liwan_require_capability('hr.employees.manage')
         if self != self.env.company:
             raise AccessError(self.env._('forbidden'))
         with marked(self.env, {DEFAULT_CALENDAR_MARKER: {self.id}}):

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { ActionStep } from '@liwan/ui/app/composables/useActionSteps'
+import type SharedActionModal from '@liwan/ui/app/components/shared/layout/ActionModal.vue'
 import ProjectCreateForm from '@/components/pmo/projects/ProjectCreateForm.vue'
 import { clearAiDraft, readAiDraft, withCreatedProject, withoutCreated } from '@/utils/aiDraft'
 import { owningListBack, recordEntryOrigin } from '@/utils/recordListOrigin'
@@ -7,12 +9,15 @@ import { createdProjectLocation } from '@/utils/projectCharter'
 import { parsePositiveId } from '@/utils/routeParams'
 import { errorStateKind } from '@liwan/ui/app/utils/errorState'
 
+type ProjectCreateStep = 'basics' | 'goals'
+
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
 const aiDraftId = computed(() => (typeof route.query.aiDraft === 'string' ? route.query.aiDraft : null))
+const isCopy = computed(() => Boolean(parsePositiveId(route.query.copyFrom)))
 // `/ai` is a valid way back only while a Liwan AI draft is being approved on this page.
 const sourcePaths = useRecordListPaths(() => ['/projects', '/projects/dashboard', ...(aiDraftId.value ? ['/ai'] : [])])
 const returnTo = computed(() => {
@@ -24,6 +29,38 @@ const { data: projects, isLoading, error: listError, refetch } = useProjectList(
 const canCreate = computed(() => projects.value?.can_create ?? false)
 // A refused list read means the same as a refused create policy: an in-page notice with the way back, not a bare 403.
 const forbidden = computed(() => errorStateKind(listError.value) === 'forbidden' || (!isLoading.value && !listError.value && !canCreate.value))
+const showSteps = computed(() => !forbidden.value && !isLoading.value && !listError.value && !isCopy.value)
+
+const step = ref<ProjectCreateStep>('basics')
+const modalRef = ref<InstanceType<typeof SharedActionModal> | null>(null)
+const formRef = ref<InstanceType<typeof ProjectCreateForm> | null>(null)
+
+const modalStep = computed<string>({
+  get: () => step.value,
+  set: (next) => {
+    if (next === 'basics' || next === 'goals') step.value = next
+  },
+})
+
+const steps = computed<ActionStep[]>(() => [
+  {
+    id: 'basics',
+    title: t('projects.charter.steps.basics'),
+    icon: 'i-lucide-folder-plus',
+    validate: () => formRef.value?.validateStep('basics') ?? true,
+  },
+  {
+    id: 'goals',
+    title: t('projects.basics.objectives'),
+    icon: 'i-lucide-target',
+    validate: () => formRef.value?.validateStep('goals') ?? true,
+  },
+])
+
+function onErrorStep(target: ProjectCreateStep) {
+  modalRef.value?.clearError()
+  modalRef.value?.jumpToStep(target, { markAsError: true })
+}
 
 async function onCreated(id: number) {
   toast.add({ title: t('projects.created'), color: 'success' })
@@ -54,7 +91,14 @@ function onCopied(id: number) {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('projects.new')" :back-to="returnTo">
+  <SharedActionModal
+    ref="modalRef"
+    v-model:step="modalStep"
+    :title="t('projects.new')"
+    :back-to="returnTo"
+    :steps="showSteps ? steps : undefined"
+    :pending="formRef?.isPending"
+  >
     <div v-if="forbidden" class="flex flex-col items-center gap-(--liwan-gap-card)">
       <SharedForbiddenState class="w-full" :description="t('projects.createForbidden')" />
       <UButton :to="returnTo" color="neutral" variant="outline">{{ t('projects.backToProjects') }}</UButton>
@@ -65,8 +109,17 @@ function onCopied(id: number) {
       :error="listError"
       @retry="refetch()"
     >
-      <ProjectCreateForm @created="onCreated" @copied="onCopied" @cancel="onCancel" />
+      <ProjectCreateForm
+        ref="formRef"
+        :active-step="isCopy ? undefined : step"
+        @next="modalRef?.next()"
+        @prev="modalRef?.prev()"
+        @error-step="onErrorStep"
+        @created="onCreated"
+        @copied="onCopied"
+        @cancel="onCancel"
+      />
     </SharedPageState>
     <p v-if="!hydrated" class="sr-only">{{ t('app.loading') }}</p>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

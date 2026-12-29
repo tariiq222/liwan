@@ -58,7 +58,7 @@ async function submit() {
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('hrRecruitment.jobs.new')" :back-to="backTo">
+  <SharedActionModal size="md" :title="t('hrRecruitment.jobs.new')" :back-to="backTo">
     <SharedUnsavedChanges :dirty="dirty" />
     <SharedForbiddenState v-if="!canManage" />
     <UForm v-else novalidate :state="{ name, departmentId, target, description }" class="liwan-form" method="post" data-testid="hr-recruitment-job-form" @submit="submit">
@@ -101,9 +101,9 @@ async function submit() {
         <span class="text-xs text-muted">{{ t('hrRecruitment.form.requiredHint') }}</span>
         <div class="ms-auto flex flex-wrap items-center gap-2">
           <UButton type="button" color="neutral" variant="outline" :to="backTo" :label="t('app.cancel')" />
-          <UButton type="submit" color="primary" :disabled="!hydrated || isPending" :loading="isPending" :label="t('hrRecruitment.form.submit')" data-testid="hr-recruitment-job-submit" />
+          <UButton type="submit" color="primary" :disabled="!hydrated || isPending" :loading="isPending" :label="t('hrRecruitment.jobs.form.submit')" data-testid="hr-recruitment-job-submit" />
         </div>
       </SharedFormActions>
     </UForm>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

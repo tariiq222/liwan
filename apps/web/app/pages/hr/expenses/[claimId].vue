@@ -8,7 +8,6 @@ import ExpensePostingPreview from '@/components/hr/expenses/ExpensePostingPrevie
 import { statusTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import { formatDate, formatDateTime, localIsoDay } from '@liwan/ui/app/utils/formatDate'
 import { ApiError } from '@/composables/useApi'
-import { hasFeature } from '@/modules/registry'
 import { formatExpenseAmount, hrExpenseClaimBadge, hrExpenseErrorMessage } from '@/utils/hrExpenses'
 import { owningListBack } from '@/utils/recordListOrigin'
 import { parsePositiveId } from '@/utils/routeParams'
@@ -22,7 +21,6 @@ const router = useRouter()
 const { t, te, locale } = useI18n()
 const hydrated = useHydrated()
 const { can } = useAccess()
-const { me } = useMe()
 
 const sourcePaths = useRecordListPaths(['/hr/expenses'])
 const id = computed(() => parsePositiveId(route.params.claimId))
@@ -39,7 +37,7 @@ const editing = computed(() => route.query.edit === '1' && !!claim.value?.allowe
 
 const settings = useHrExpenseSettings(editing)
 const categories = useHrExpenseCategories('true', editing)
-const custodyOn = computed(() => editing.value && hasFeature(me.value, 'hr.custody') && settings.data.value?.custody === 'on')
+const custodyOn = computed(() => editing.value && settings.data.value?.custody === 'on')
 const custodies = useHrCustodyList({ mine: true, state: 'issued', limit: 100 }, custodyOn)
 
 function retryEditor() {

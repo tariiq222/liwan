@@ -22,8 +22,8 @@ const SOURCE_URL = 'https://liwan-source.example.test'
 const SUBSCRIPTION = 41
 const REFUSED = {
   code: 'module_declaration_blocked', message: 'module_declaration_blocked', affected_count: 1,
-  issues: [{ code: 'module_declaration_blocked', field: 'hr.leave', affected_count: 1 }],
-  detail: { app: 'people', feature: 'hr.leave', subscriptions: '1' },
+  issues: [{ code: 'module_declaration_blocked', field: 'hr.shifts', affected_count: 1 }],
+  detail: { app: 'people', feature: 'hr.shifts', subscriptions: '1' },
 }
 
 const REMOVED = { code: 'catalog_feature_removed', message: 'catalog_feature_removed: hr.former of people is used by 1 subscription(s)', affected_count: 1 }
@@ -58,10 +58,10 @@ suite('a catalog release and the stored lines it would close a capability for', 
     origin = await listen(createApp(pool, { ...config, billingSource }))
     unmappedOrigin = await listen(createApp(pool, config))
   })
-  // The newest release has leave in the base of people; the publishable catalog declares it a module, and the stored line does not list it.
+  // The newest release has shifts in the base of people; the publishable catalog declares it a module, and the stored line does not list it.
   beforeEach(async () => {
-    await releaseEarlier(people => { delete people.feature_modules['hr.leave'] })
-    await store(['hr.shifts'])
+    await releaseEarlier(people => { delete people.feature_modules['hr.shifts'] })
+    await store(['hr.warnings'])
   })
   afterAll(async () => {
     rmSync(directory, { recursive: true, force: true })
@@ -129,7 +129,7 @@ suite('a catalog release and the stored lines it would close a capability for', 
     expect(await releasesOf(version)).toBe(0)
     expect(await releaseAudits()).toBe(before)
 
-    await store(['hr.shifts', 'hr.leave'])
+    await store(['hr.warnings', 'hr.shifts'])
     expect(await release(origin, version)).toMatchObject({ status: 201, body: { version } })
     expect(await releasesOf(version)).toBe(1)
     expect(await releaseAudits()).toBe(before + 1)
@@ -145,9 +145,9 @@ suite('a catalog release and the stored lines it would close a capability for', 
   it.each([['with a mapping', () => origin, 422], ['without a mapping', () => unmappedOrigin, 409]])('a suspended subscription still counts and an ended one does not, %s', async (_case, base, refusal) => {
     const version = `ended-${randomUUID()}`
     await addEntry(version, 'published')
-    await store(['hr.shifts'], 'suspended')
+    await store(['hr.warnings'], 'suspended')
     expect((await release(base(), version)).status).toBe(refusal)
-    await store(['hr.shifts'], 'ended')
+    await store(['hr.warnings'], 'ended')
     expect((await release(base(), version)).status).toBe(201)
   }, 60_000)
 
@@ -160,9 +160,9 @@ suite('a catalog release and the stored lines it would close a capability for', 
 
   it('catalog-sync leaves a refused version published without a release, and a rerun creates it once the line lists the module', async () => {
     const version = `sync-${randomUUID()}`
-    const published = await expectSyncRefused(version, 'module_declaration_blocked: hr.leave of people is missing from the options of 1 subscription(s)\n',
+    const published = await expectSyncRefused(version, 'module_declaration_blocked: hr.shifts of people is missing from the options of 1 subscription(s)\n',
       { code: 'module_declaration_blocked', affected_count: 1, issues: REFUSED.issues })
-    await store(['hr.shifts', 'hr.leave'])
+    await store(['hr.warnings', 'hr.shifts'])
     await expectSynced(version, published)
   }, 120_000)
 
@@ -170,7 +170,7 @@ suite('a catalog release and the stored lines it would close a capability for', 
   describe('a feature the release removes from an application', () => {
     beforeEach(() => releaseEarlier(people => { people.features.push('boolean:hr.former') }))
 
-    it.each<[string, string[] | undefined]>([['without options', undefined], ['with options', ['hr.leave']]])('the release route refuses while a subscription that has not ended has a line of it %s', async (_case, options) => {
+    it.each<[string, string[] | undefined]>([['without options', undefined], ['with options', ['hr.shifts']]])('the release route refuses while a subscription that has not ended has a line of it %s', async (_case, options) => {
       const version = `removed-${randomUUID()}`
       await addEntry(version, 'published')
       for (const status of ['active', 'suspended'] as const) {

@@ -55,7 +55,7 @@ describe('commercial error codes', () => {
   })
 
   it('names the refusal of a release that declares a module some subscriptions have not listed', () => {
-    const refusal = { code: 'module_declaration_blocked', affected_count: 2, detail: { app: 'people', feature: 'hr.leave', subscriptions: '2' } }
+    const refusal = { code: 'module_declaration_blocked', affected_count: 2, detail: { app: 'people', feature: 'fieldwork.maps', subscriptions: '2' } }
     expect(commercialErrorKey({ status: 422, data: refusal })).toBe('vendor.pricing.errors.module_declaration_blocked')
   })
 

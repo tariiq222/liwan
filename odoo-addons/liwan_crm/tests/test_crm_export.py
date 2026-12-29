@@ -88,6 +88,10 @@ class TestCrmExport(LiwanCrmCase):
         self.assertEqual(self.names(self.manager, f'?user_id={self.agent2.id}'), {'Teammate customer'})
         self.assertEqual(self.names(self.manager, '?unassigned=true'), {'Pool customer'})
         self.assertEqual(self.names(self.manager, '?q=outside'), {'Outside customer'})
+        customer = self.env['liwan.customers.service']._liwan_create({'name': 'Linked customer'})
+        self.mate.partner_id = customer
+        self.assertEqual(self.names(self.manager, f'?customer_id={customer.id}'), {self.mate.contact_name})
+        self.assertEqual(self.names(self.manager, '?customer_id=999999999'), set())
         self.assertEqual(self.as_manager().api('GET', f'{URL}?due=maybe').status_code, 422)
 
     def test_more_rows_than_the_limit_are_refused_and_a_filter_under_it_exports(self):

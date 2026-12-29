@@ -26,7 +26,7 @@ const PAGES: [file: string, capability: string, description?: string][] = [
   ['leave/allocations/index.vue', 'hr.leave.manage'],
   ['leave/allocations/[allocationId].vue', 'hr.leave.manage'],
   ['shifts/assignments/[assignmentId].vue', 'hr.shifts.read'],
-  ['offboarding/new.vue', 'hr.offboarding.manage', 'hrOffboarding.errors.forbidden'],
+  ['employees/[employeeId]/departure.vue', 'hr.employees.manage', 'hr.departure.forbidden'],
   ['offboarding/plans/new.vue', 'hr.offboarding.manage', 'hrOffboarding.errors.forbidden'],
   ['onboarding/new.vue', 'hr.onboarding.manage', 'hrOnboarding.errors.forbidden'],
   ['onboarding/plans/new.vue', 'hr.onboarding.manage', 'hrOnboarding.errors.forbidden'],
@@ -50,7 +50,7 @@ const MODULES: Record<string, unknown> = {
   'vue': Vue,
   '@/components/hr/payroll/CompensationForm.vue': component('CompensationForm'),
   '@/components/hr/DepartmentForm.vue': component('DepartmentForm'),
-  '@/components/hr/lifecycle/DepartureForm.vue': component('DepartureForm'),
+  '@/components/hr/DepartureForm.vue': component('DepartureForm'),
   '@/components/hr/EmployeeGeneralForm.vue': component('EmployeeGeneralForm'),
   '@/components/hr/EmployeeSearchSelect.vue': component('EmployeeSearchSelect'),
   '@/components/hr/assets/EquipmentForm.vue': component('EquipmentForm'),
@@ -66,6 +66,7 @@ const MODULES: Record<string, unknown> = {
   '@/utils/recordListOrigin': { owningListBack: () => '/hr', recordParentTo: () => '/hr' },
   '@/utils/formFeedback': { saveErrorMessage: () => 'error' },
   '@/utils/hrLifecycleErrors': { lifecycleLaunchErrorMessage: () => 'error' },
+  '@/composables/useHrDepartures': { useHrEmployeeDeparture: query },
   '@/composables/useHrPayrollCompensation': { useHrCompensation: query },
   '@/composables/useHrDepartments': { useHrDepartment: query, useHrDepartments: query },
   '@/composables/useHrEmployees': { useHrEmployee: query, useHrEmployees: query },
@@ -127,7 +128,7 @@ async function render(file: string, can: (capability: string) => boolean, mayDec
   const app = Vue.createSSRApp({ render: () => Vue.h(loadPage(file, can, mayDecide)) })
   app.config.globalProperties.$t = fakeT() as never
   const real = { SharedForbiddenState: loadShared('ForbiddenState'), SharedEmptyState: loadShared('EmptyState') }
-  for (const [tag, stub] of Object.entries({ ...DEFAULT_STUBS, ...TAGS, SharedCreatePanel: layout, SharedPageContainer: layout, ...real })) app.component(tag, stub)
+  for (const [tag, stub] of Object.entries({ ...DEFAULT_STUBS, ...TAGS, SharedActionModal: layout, SharedPageContainer: layout, ...real })) app.component(tag, stub)
   return renderToString(app)
 }
 
@@ -143,6 +144,11 @@ describe('HR pages gated on a capability show the forbidden state, not an empty 
   it.each(PAGES)('%s with %s renders no forbidden state', async (file, capability) => {
     const html = await render(file, granted => granted === capability)
     expect(html).not.toContain('data-slot="forbidden-state"')
+  })
+
+  it('names the job form submit after the job, not the applicant', async () => {
+    const app = await render('recruitment/jobs/new.vue', () => true)
+    expect(app).toContain('hrRecruitment.jobs.form.submit')
   })
 
   it('refuses the leave grant form, and only it, to a vendor support account that holds the capability', async () => {

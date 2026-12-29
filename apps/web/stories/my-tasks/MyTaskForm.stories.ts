@@ -10,7 +10,7 @@ import { storyContext } from '../support/context'
 const meta = {
   title: 'MyTasks/MyTaskForm',
   component: MyTaskForm,
-  parameters: storyContext('apps/web/app/pages/my-tasks/new.vue:43', 'داخل لوحة الإنشاء `SharedCreatePanel`. يطلق `create` بجسم الطلب نفسه، ولا يرسل `parent_id` أبدًا.'),
+  parameters: storyContext('apps/web/app/pages/my-tasks/new.vue:43', 'داخل نافذة الإجراء `SharedActionModal`. يطلق `create` بجسم الطلب نفسه، ولا يرسل `parent_id` أبدًا.'),
   args: { pending: false, error: null, onCreate: fn(), onUpdate: fn(), onCancel: fn() },
   render: args => ({
     components: { MyTaskForm },

@@ -7,6 +7,7 @@ import ProjectArchiveAction from './ProjectArchiveAction.vue'
 import ProjectToolsSettings from './ProjectToolsSettings.vue'
 import ProjectBasicsFields from './ProjectBasicsFields.vue'
 import type { ProjectBasicsDraft } from '@/utils/projectBasics'
+import { plainTextFromHtml } from '@/utils/htmlText'
 import { useProject, useUpdateProject } from '@/composables/useProjects'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import ProjectGeneralForm from './ProjectGeneralForm.vue'
@@ -20,7 +21,8 @@ const route = useRoute()
 const hydrated = useHydrated()
 const { mutateAsync: updateBasics, isPending: savingBasics } = useUpdateProject()
 const { refetch: refetchProject } = useProject(computed(() => props.project.id))
-const readBasics = (project: ProjectDetail): ProjectBasicsDraft => ({name:project.name,description:project.description_html,objectives:project.objectives.map(({goal,metric,target})=>({goal,metric,target})),success_criteria:project.success_criteria,user_id:project.manager?.id ?? null,date_start:project.date_start,date_end:project.date_end})
+// The description is stored as HTML and edited as plain text; an untouched one is not sent, so it keeps its markup.
+const readBasics = (project: ProjectDetail): ProjectBasicsDraft => ({name:project.name,description:plainTextFromHtml(project.description_html),objectives:project.objectives.map(({goal,metric,target})=>({goal,metric,target})),success_criteria:project.success_criteria,user_id:project.manager?.id ?? null,date_start:project.date_start,date_end:project.date_end})
 const basicsForm = useSettingsForm<ProjectDetail, ProjectBasicsDraft>({
   source: () => props.project,
   read: readBasics,

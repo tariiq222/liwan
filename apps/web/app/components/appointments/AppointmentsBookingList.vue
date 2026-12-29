@@ -2,13 +2,14 @@
 import type { TableColumn } from '@nuxt/ui'
 import type { AppointmentBookingRow, AppointmentBookingState } from '@liwan/contracts'
 import { formatCalendarDate } from '@liwan/ui/app/composables/calendarDate'
-import { formatDateTime, localIsoDay } from '@liwan/ui/app/utils/formatDate'
+import { localIsoDay } from '@liwan/ui/app/utils/formatDate'
 import { kpiLink } from '@liwan/ui/app/utils/kpiLink'
 import { recordNumberHeader } from '@liwan/ui/app/utils/recordNumberHeader'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import { useAppointmentBookings } from '@/composables/appointments/useAppointments'
 import { useAppointmentTypes } from '@/composables/appointments/useAppointmentTypes'
 import { appointmentStateTone } from '@/utils/appointmentKpis'
+import { bookingDateTime } from '@/utils/appointmentTime'
 import { APPOINTMENT_PAGE_SIZE, APPOINTMENT_SEARCH_LIMIT, appointmentListQuery, paginateClientFilter } from '@/utils/appointmentList'
 import { lastPageOffset, parseOffset } from '@/utils/routeQuery'
 
@@ -259,7 +260,7 @@ defineExpose({
         <span class="block truncate text-muted" :title="row.original.type_name">{{ row.original.type_name }}</span>
       </template>
       <template #start-cell="{ row }">
-        <bdi v-if="row.original.start" dir="ltr" class="tabular-nums">{{ formatDateTime(row.original.start) }}</bdi>
+        <bdi v-if="row.original.start" dir="ltr" class="tabular-nums">{{ bookingDateTime(row.original.start, row.original.timezone) }}</bdi>
         <span v-else class="text-muted">{{ t('appointments.list.unscheduled') }}</span>
       </template>
       <template #state-cell="{ row }">
@@ -274,7 +275,7 @@ defineExpose({
           <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
             <SharedRecordNumber :value="row.reference ?? row.id" />
             <span class="truncate" :title="row.type_name">{{ row.type_name }}</span>
-            <bdi v-if="row.start" dir="ltr" class="tabular-nums">{{ formatDateTime(row.start) }}</bdi>
+            <bdi v-if="row.start" dir="ltr" class="tabular-nums">{{ bookingDateTime(row.start, row.timezone) }}</bdi>
             <span v-else>{{ t('appointments.list.unscheduled') }}</span>
           </div>
         </NuxtLink>

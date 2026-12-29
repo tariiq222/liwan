@@ -41,8 +41,8 @@ describe('mapLines', () => {
   })
 
   it('carries the options of every line as they came, with the application the line buys', () => {
-    const { mapped } = mapLines(MAPPING, [{ ...line('APP-PEOPLE'), options: ['hr.leave'] }, { ...line('APP-PEOPLE'), options: [] }, line('APP-CRM'), { ...line('USERS-EXTRA'), options: ['hr.leave'] }])
-    expect(mapped.choices).toEqual([{ app: 'people', options: ['hr.leave'] }, { app: 'people', options: [] }, { app: 'crm', options: undefined }, { app: null, options: ['hr.leave'] }])
+    const { mapped } = mapLines(MAPPING, [{ ...line('APP-PEOPLE'), options: ['fieldwork.maps'] }, { ...line('APP-PEOPLE'), options: [] }, line('APP-CRM'), { ...line('USERS-EXTRA'), options: ['fieldwork.maps'] }])
+    expect(mapped.choices).toEqual([{ app: 'people', options: ['fieldwork.maps'] }, { app: 'people', options: [] }, { app: 'crm', options: undefined }, { app: null, options: ['fieldwork.maps'] }])
     expect(mapped.apps).toEqual(['crm', 'people'])
   })
 

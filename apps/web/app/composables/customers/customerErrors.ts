@@ -32,17 +32,18 @@ export const CUSTOMER_IDENTITY_FIELDS = [
   'address.street', 'address.street2', 'address.city', 'address.zip', 'address.country_id',
 ] as const
 export type CustomerIdentityField = typeof CUSTOMER_IDENTITY_FIELDS[number]
-export type CustomerFormField = 'phone' | 'is_company' | 'parent_id' | CustomerIdentityField
+export type CustomerFormField = 'phone' | 'is_company' | 'parent_id' | 'owner_id' | CustomerIdentityField
 
 const identityField = (field: string | undefined): field is CustomerIdentityField => CUSTOMER_IDENTITY_FIELDS.some(known => known === field)
 
-/** The form field a create or edit refusal belongs to: the phone, the party kind (`is_company`), the parent company or an identity input; null for any other refusal. */
+/** The form field a create or edit refusal belongs to: the phone, the party kind (`is_company`), the parent company, the responsible employee or an identity input; null for any other refusal. */
 export function customerFormField(error: unknown): CustomerFormField | null {
   const failure = error as Refusal | null
   if (failure?.status !== 422) return null
   if (failure.code === 'invalid_phone' || failure.field === 'phone') return 'phone'
   if (failure.field === 'is_company') return 'is_company'
   if (failure.field === 'parent_id') return 'parent_id'
+  if (failure.field === 'owner_id') return 'owner_id'
   return identityField(failure.field) ? failure.field : null
 }
 

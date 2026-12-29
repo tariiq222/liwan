@@ -597,6 +597,15 @@ it('reloads me but shows no global message for a refused write: its own error su
   expect(view.toasts.value).toEqual([])
 })
 
+it('says the company changed when the refused write\'s own view is disposed with it', async () => {
+  const view = fixture({ identityRefresh: async () => identity(2) })
+  await settle()
+  await new Query.MutationObserver(view.client, { mutationFn: () => Promise.reject(staleCompany()) }).mutate().catch(() => {})
+  await view.wait(); await settle()
+  expect(view.counts().layouts).toBe(2)
+  expect(view.toasts.value).toEqual([{ title: 'errors.codes.request_context_changed', color: 'warning' }])
+})
+
 it('stays silent for requests that fail while this tab switches company, and reports one that fails after it', async () => {
   const view = fixture()
   await settle()

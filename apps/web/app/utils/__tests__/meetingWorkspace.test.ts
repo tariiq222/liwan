@@ -3,6 +3,7 @@ import {
   calendarCoverage,
   filterMeetingResolutions,
   groupMeetingsByMonth,
+  meetingCalendarDays,
   meetingTimelinePhase,
   prioritizeTimelinePage,
   resolutionActions,
@@ -141,5 +142,33 @@ describe('meeting workspace projections', () => {
     expect(calendarCoverage(18, 2000)).toEqual({ status: 'complete', total: 18 })
     expect(calendarCoverage(2001, 2000)).toEqual({ status: 'truncated', total: 2001 })
     expect(calendarCoverage(null, 2000)).toEqual({ status: 'unknown', total: null })
+  })
+})
+
+describe('meetingCalendarDays', () => {
+  const originalTimezone = process.env.TZ
+  beforeAll(() => { process.env.TZ = 'UTC' })
+  afterAll(() => {
+    if (originalTimezone === undefined) delete process.env.TZ
+    else process.env.TZ = originalTimezone
+  })
+
+  it('places a meeting on its meeting_date when the browser day of its start is the one before', () => {
+    const meeting = { meeting_date: '2026-12-24', start_datetime: '2026-12-23T23:00:00Z', end_datetime: '2026-12-23T23:30:00Z' }
+    expect(meetingCalendarDays(meeting, 2026, 11)).toEqual(['2026-12-24'])
+  })
+
+  it('covers the following days of a longer meeting, not the one it ends on at midnight, within the month', () => {
+    const meeting = { meeting_date: '2026-11-30', start_datetime: '2026-11-30T09:00:00Z', end_datetime: '2026-12-02T00:00:00Z' }
+    expect(meetingCalendarDays(meeting, 2026, 10)).toEqual(['2026-11-30'])
+    expect(meetingCalendarDays(meeting, 2026, 11)).toEqual(['2026-12-01'])
+  })
+
+  it('returns only the shown month of a meeting that spans years', () => {
+    const meeting = { meeting_date: '2020-01-01', start_datetime: '2020-01-01T09:00:00Z', end_datetime: '9999-01-01T10:00:00Z' }
+    const days = meetingCalendarDays(meeting, 2026, 11)
+    expect(days).toHaveLength(31)
+    expect([days[0], days.at(-1)]).toEqual(['2026-12-01', '2026-12-31'])
+    expect(meetingCalendarDays(meeting, 2019, 11)).toEqual([])
   })
 })

@@ -19,7 +19,7 @@ class LiwanHrFeatureRegistry(models.AbstractModel):
                         'label_ar': 'شركة صغيرة',
                         'label_en': 'Small company',
                         'features': (
-                            'hr.leave', 'hr.payroll',
+                            'hr.payroll',
                         ),
                     },
                     {
@@ -27,7 +27,7 @@ class LiwanHrFeatureRegistry(models.AbstractModel):
                         'label_ar': 'شركة متوسطة',
                         'label_en': 'Medium company',
                         'features': (
-                            'hr.leave', 'hr.payroll', 'hr.shifts', 'hr.warnings', 'hr.expenses', 'hr.custody',
+                            'hr.payroll', 'hr.shifts', 'hr.warnings', 'hr.expenses',
                             'hr.assets',
                         ),
                     },
@@ -36,20 +36,11 @@ class LiwanHrFeatureRegistry(models.AbstractModel):
                         'label_ar': 'شركة كبيرة',
                         'label_en': 'Large company',
                         'features': (
-                            'hr.leave', 'hr.payroll', 'hr.shifts', 'hr.warnings', 'hr.expenses', 'hr.custody',
+                            'hr.payroll', 'hr.shifts', 'hr.warnings', 'hr.expenses',
                             'hr.assets', 'hr.recruitment', 'hr.onboarding', 'hr.offboarding', 'hr.insurance',
                         ),
                     },
                 ),
-            },
-            {
-                'key': 'hr.leave',
-                'type': 'boolean',
-                'owner': 'liwan_hr',
-                'module': 'liwan_hr',
-                'parent': 'hr.enabled',
-                'label_ar': 'الإجازات',
-                'label_en': 'Leave',
             },
             {
                 'key': 'hr.recruitment',
@@ -120,7 +111,6 @@ class LiwanHrFeatureRegistry(models.AbstractModel):
                 'owner': 'liwan_hr',
                 'module': 'liwan_hr',
                 'parent': 'hr.enabled',
-                'requires': ('hr.leave',),
                 'label_ar': 'الرواتب',
                 'label_en': 'Payroll',
             },
@@ -130,18 +120,8 @@ class LiwanHrFeatureRegistry(models.AbstractModel):
                 'owner': 'liwan_hr',
                 'module': 'liwan_hr',
                 'parent': 'hr.enabled',
-                'label_ar': 'المصروفات',
-                'label_en': 'Expenses',
-            },
-            {
-                'key': 'hr.custody',
-                'type': 'boolean',
-                'owner': 'liwan_hr',
-                'module': 'liwan_hr',
-                'parent': 'hr.enabled',
-                'requires': ('hr.expenses',),
-                'label_ar': 'العهد',
-                'label_en': 'Custody',
+                'label_ar': 'المصروفات والعهد',
+                'label_en': 'Expenses and custody',
             },
         )
 

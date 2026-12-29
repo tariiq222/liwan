@@ -190,9 +190,9 @@ class SaleOrder(models.Model):
         self.ensure_one()
 
     def _get_order_lines_to_report(self):
-        """The quotation PDF of a staff document lists what was sold, not stock's down payment section."""
+        """Every order PDF lists what was sold, not stock's down payment section or lines."""
         lines = super()._get_order_lines_to_report()
-        return lines.filtered(lambda line: not (line.is_downpayment and line.order_id.liwan_staff_document))
+        return lines.filtered(lambda line: not line.is_downpayment)
 
     def _liwan_public_subscription_terms(self):
         """Public billing terms of this document, supplied only by the subscription bridge."""

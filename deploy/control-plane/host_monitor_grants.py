@@ -38,11 +38,21 @@ def active_databases(registry: Path) -> list[str]:
     return sorted({row['database'] for row in rows if row['enabled'] is True})
 
 
+def connect(database: str) -> list[str]:
+    """Open a session that ignores the search_path and role its database sets.
+
+    pg_temp is listed last because PostgreSQL otherwise searches it first for relations.
+    RESET ROLE would return to the database's role, under which GRANT only warns.
+    """
+    return [f'\\connect {database}', 'SET search_path = pg_catalog, pg_temp;', 'SET ROLE NONE;']
+
+
 def build_sql(databases: list[str], *, apply: bool) -> str:
     """A preflight of every DB precedes all changes; each grant batch is atomic.
 
     This deliberately refuses unexpected grants rather than removing them. Only
-    the two obsolete broad memberships of the dedicated monitoring role are revoked.
+    the three obsolete memberships of the dedicated monitoring role are revoked, and
+    none is given: the owner of a probed table can run its code in the probe session.
     """
     if not databases or any(not re.fullmatch(r'[a-z_][a-z0-9_]{0,62}', name) or
                             name in ('postgres', 'template0', 'template1') for name in databases):
@@ -52,36 +62,42 @@ def build_sql(databases: list[str], *, apply: bool) -> str:
     preflight = f"""
 DO $monitor$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='{ROLE}' AND rolcanlogin AND rolinherit AND NOT
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='{ROLE}' AND rolcanlogin AND rolinherit AND NOT
     (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) THEN
     RAISE EXCEPTION 'monitor must already be an ordinary dedicated login';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid
-    WHERE m.member=(SELECT oid FROM pg_roles WHERE rolname='{ROLE}') AND
-    (r.rolname NOT IN ('pg_monitor','pg_read_all_data','pg_read_all_stats') OR m.admin_option OR
-     (r.rolname='pg_read_all_stats' AND NOT m.inherit_option))) THEN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.roleid
+    WHERE m.member=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{ROLE}') AND
+    (r.rolname NOT IN ('pg_monitor','pg_read_all_data','pg_read_all_stats') OR m.admin_option)) THEN
     RAISE EXCEPTION 'unexpected monitor membership';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname='pg_read_all_stats')) THEN
-    RAISE EXCEPTION 'pg_read_all_stats has unexpected inherited privileges';
-  END IF;
-  IF EXISTS (SELECT 1 FROM pg_database WHERE datallowconn AND datname NOT IN ('template0','template1',{allowed})
-    AND has_database_privilege('{ROLE}',oid,'CONNECT')) THEN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE datallowconn AND datname NOT IN ('template0','template1',{allowed})
+    AND pg_catalog.has_database_privilege('{ROLE}',oid,'CONNECT')) THEN
     RAISE EXCEPTION 'monitor can connect to an unregistered database; inspect its existing ACL';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_database WHERE datdba=(SELECT oid FROM pg_roles WHERE rolname='{ROLE}')) THEN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE datdba=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{ROLE}')) THEN
     RAISE EXCEPTION 'monitor owns a database';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_tablespace WHERE spcowner=(SELECT oid FROM pg_roles WHERE rolname='{ROLE}')
-    OR has_tablespace_privilege('{ROLE}',oid,'CREATE')) THEN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_tablespace WHERE spcowner=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{ROLE}')
+    OR pg_catalog.has_tablespace_privilege('{ROLE}',oid,'CREATE')) THEN
     RAISE EXCEPTION 'monitor owns or can create in a tablespace';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) x
-    WHERE x.grantee=(SELECT oid FROM pg_roles WHERE rolname='{ROLE}') AND x.privilege_type='TEMPORARY') THEN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_database d CROSS JOIN LATERAL pg_catalog.aclexplode(d.datacl) x
+    WHERE x.grantee=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{ROLE}') AND x.privilege_type='TEMPORARY') THEN
     RAISE EXCEPTION 'monitor has an explicit TEMP database grant';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_database WHERE has_database_privilege('{ROLE}',oid,'CREATE')) THEN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE pg_catalog.has_database_privilege('{ROLE}',oid,'CREATE')) THEN
     RAISE EXCEPTION 'monitor can create in a database';
+  END IF;
+END
+$monitor$;
+"""
+    # REVOKE only warns about a membership that another role granted, and leaves it in place.
+    no_membership = f"""
+DO $monitor$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members WHERE member=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{ROLE}')) THEN
+    RAISE EXCEPTION 'monitor still has a membership after the revoke; inspect its grantor';
   END IF;
 END
 $monitor$;
@@ -95,34 +111,34 @@ $monitor$;
     tenant_check = f"""
 DO $monitor$
 BEGIN
-  IF has_database_privilege('{ROLE}',current_database(),'CREATE') OR EXISTS
-    (SELECT 1 FROM pg_database d CROSS JOIN LATERAL aclexplode(d.datacl) x
-     WHERE d.datname=current_database() AND x.grantee=(SELECT oid FROM pg_roles WHERE rolname='{ROLE}')
+  IF pg_catalog.has_database_privilege('{ROLE}',pg_catalog.current_database(),'CREATE') OR EXISTS
+    (SELECT 1 FROM pg_catalog.pg_database d CROSS JOIN LATERAL pg_catalog.aclexplode(d.datacl) x
+     WHERE d.datname=pg_catalog.current_database() AND x.grantee=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{ROLE}')
        AND x.privilege_type='TEMPORARY') THEN
     RAISE EXCEPTION 'workspace grants monitor CREATE or explicit TEMP';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
-    AND (n.nspowner=(SELECT oid FROM pg_roles WHERE rolname='{ROLE}') OR
-      has_schema_privilege('{ROLE}',n.oid,'CREATE'))) THEN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+    AND (n.nspowner=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{ROLE}') OR
+      pg_catalog.has_schema_privilege('{ROLE}',n.oid,'CREATE'))) THEN
     RAISE EXCEPTION 'monitor owns or can write a workspace schema';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND
-      (c.relowner=(SELECT oid FROM pg_roles WHERE rolname='{ROLE}') OR EXISTS
-        (SELECT 1 FROM aclexplode(c.relacl) x WHERE x.grantee IN (0,(SELECT oid FROM pg_roles WHERE rolname='{ROLE}'))))) THEN
+      (c.relowner=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{ROLE}') OR EXISTS
+        (SELECT 1 FROM pg_catalog.aclexplode(c.relacl) x WHERE x.grantee IN (0,(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{ROLE}'))))) THEN
     RAISE EXCEPTION 'unexpected monitor/PUBLIC table or sequence ACL, or monitor ownership';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
-    JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(a.attacl) x
-    WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
-    AND x.grantee IN (0,(SELECT oid FROM pg_roles WHERE rolname='{ROLE}'))
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid=a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL pg_catalog.aclexplode(a.attacl) x
+    WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND NOT a.attisdropped
+    AND x.grantee IN (0,(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{ROLE}'))
     AND (x.grantee=0 OR x.privilege_type <> 'SELECT' OR x.is_grantable OR NOT ({allowed_columns}))) THEN
     RAISE EXCEPTION 'unexpected monitor/PUBLIC column ACL';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
     WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND
-      (p.proowner=(SELECT oid FROM pg_roles WHERE rolname='{ROLE}') OR
-       (p.prosecdef AND has_function_privilege('{ROLE}',p.oid,'EXECUTE')))) THEN
+      (p.proowner=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{ROLE}') OR
+       (p.prosecdef AND pg_catalog.has_function_privilege('{ROLE}',p.oid,'EXECUTE')))) THEN
     RAISE EXCEPTION 'monitor owns a function or can execute a security-definer function';
   END IF;
 END
@@ -133,13 +149,13 @@ $monitor$;
         mandatory = table in REQUIRED
         # payment_transaction is the probe's module-presence check: a partial
         # payment module must fail, never become an apparently empty count.
-        presence = ("to_regclass('public.payment_transaction') IS NOT NULL" if table == 'public.payment_provider'
-                    else f"to_regclass('{table}') IS NOT NULL")
+        presence = ("pg_catalog.to_regclass('public.payment_transaction') IS NOT NULL" if table == 'public.payment_provider'
+                    else f"pg_catalog.to_regclass('{table}') IS NOT NULL")
         grants.append(f"""
 DO $monitor$
 BEGIN
   IF {'true' if mandatory else presence} THEN
-    IF NOT EXISTS (SELECT 1 FROM pg_class WHERE oid=to_regclass('{table}') AND relkind='r' AND NOT relrowsecurity) THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE oid=pg_catalog.to_regclass('{table}') AND relkind='r' AND NOT relrowsecurity) THEN
       RAISE EXCEPTION 'missing or unsafe operational table: {table}';
     END IF;
     GRANT SELECT ({','.join(columns)}) ON {table} TO {ROLE};
@@ -150,21 +166,20 @@ $monitor$;
     # Validate all optional table shapes/columns before changes, rolling back
     # trial grants. This also catches absent required columns with native SQL.
     trial = ''.join(grants)
-    script = ['\\set ON_ERROR_STOP on', '\\connect postgres', 'BEGIN;', preflight, 'ROLLBACK;']
+    script = ['\\set ON_ERROR_STOP on', *connect('postgres'), 'BEGIN;', preflight, 'ROLLBACK;']
     for database in databases:
-        script += [f'\\connect {database}', 'BEGIN;', tenant_check, trial, 'ROLLBACK;']
+        script += [*connect(database), 'BEGIN;', tenant_check, trial, 'ROLLBACK;']
     if apply:
-        script += ['\\connect postgres', 'BEGIN;', preflight,
-                   f'REVOKE pg_monitor, pg_read_all_data FROM {ROLE};',
-                   f'GRANT pg_read_all_stats TO {ROLE};',
+        script += [*connect('postgres'), 'BEGIN;', preflight,
+                   f'REVOKE pg_monitor, pg_read_all_data, pg_read_all_stats FROM {ROLE};', no_membership,
                    f'ALTER ROLE {ROLE} SET default_transaction_read_only=on;',
-                   f'ALTER ROLE {ROLE} SET search_path=pg_catalog,public;', f'GRANT CONNECT ON DATABASE postgres TO {ROLE};', 'COMMIT;']
+                   f'ALTER ROLE {ROLE} SET search_path=pg_catalog;', f'GRANT CONNECT ON DATABASE postgres TO {ROLE};', 'COMMIT;']
         for database in databases:
-            script += [f'\\connect {database}', 'BEGIN;', tenant_check,
+            script += [*connect(database), 'BEGIN;', tenant_check,
                        f'GRANT CONNECT ON DATABASE {database} TO {ROLE};',
                        f'GRANT USAGE ON SCHEMA public TO {ROLE};',
                        f"SELECT 'GRANT USAGE ON SCHEMA liwan_ai TO {ROLE}' WHERE EXISTS "
-                       "(SELECT 1 FROM pg_namespace WHERE nspname='liwan_ai') \\gexec", trial, 'COMMIT;']
+                       "(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='liwan_ai') \\gexec", trial, 'COMMIT;']
     return '\n'.join(script) + '\n'
 
 

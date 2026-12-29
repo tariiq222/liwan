@@ -10,7 +10,7 @@ const meta = {
     layout: 'padded',
     a11y: { test: 'error' },
     ...storyContext(
-      'apps/web/app/pages/meetings/[id].vue:202',
+      'apps/web/app/pages/meetings/[id].vue:203',
       'بطاقة هوية السجل أعلى التبويبات: سطر الهوية، سطر التفاصيل الخافت، إجراء اختياري في الطرف، وبطاقات مؤشرات مدمجة بجانبها.',
     ),
   },

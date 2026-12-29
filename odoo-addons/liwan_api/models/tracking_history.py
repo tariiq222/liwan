@@ -8,6 +8,8 @@ from odoo import api, models
 from odoo.exceptions import AccessError
 from odoo.fields import Domain
 
+from odoo.addons.liwan_api.serializers.common import iso, readable_ref
+
 NEWEST_FIRST = 'date desc NULLS LAST, id desc'
 
 
@@ -22,6 +24,13 @@ def _change(tracking):
         'old': _display(tracking, new=False),
         'new': _display(tracking, new=True),
     }
+
+
+def _record_ids(tracking):
+    """The record ids of a many2one change, which ``mail`` stores in the integer columns next to the display names."""
+    if tracking.field_id.ttype != 'many2one':
+        return {'old_id': None, 'new_id': None}
+    return {'old_id': tracking.old_value_integer or None, 'new_id': tracking.new_value_integer or None}
 
 
 def _refuse_elevated(records):
@@ -66,3 +75,29 @@ class LiwanTrackingHistory(models.AbstractModel):
         """The tracked changes of ``message``, one the caller already reads (from ``_liwan_messages`` or just posted), as
         ``{field, label, old, new}``: those of the fields the user may read."""
         return [_change(tracking) for tracking in self._liwan_tracked_values(message)]
+
+    @api.model
+    def _liwan_history(self, record, fields, limit, offset):
+        """One ``{items, total}`` page of the changes of ``fields`` on ``record``, newest first.
+
+        Each change is ``{field, label, old, new, old_id, new_id}``: the ids are the records a many2one field left and
+        took, so a reader can join them; None for an empty side and for every other field type.
+        ``author`` is None when the caller cannot read the contact of who made the change."""
+        record.ensure_one()
+        # A field the user may not read is dropped before the search: no item comes back empty and the total counts none.
+        readable = [name for name in fields if record._has_field_access(record._fields[name], 'read')]
+        messages, total = self._liwan_messages(
+            record, Domain('tracking_value_ids.field_id.name', 'in', readable), limit, offset,
+        )
+        return {
+            'items': [{
+                'id': message.id,
+                'author': readable_ref(message.author_id),
+                'at': iso(message.date),
+                'changes': [
+                    {**_change(tracking), **_record_ids(tracking)}
+                    for tracking in self._liwan_tracked_values(message) if tracking.field_id.name in readable
+                ],
+            } for message in messages],
+            'total': total,
+        }

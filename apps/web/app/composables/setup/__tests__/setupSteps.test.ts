@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { SETUP_STEP_KEYS, SetupProgressSchema } from '@liwan/contracts'
 import { canUseSetup, firstOpenStep, handledSteps, handledVisibleSteps, isVisibleSetupComplete, setupIsOpen, setupTargetAccess, visibleSetupSteps } from '../setupSteps'
 
-const everything = ['settings.company.manage', 'settings.company.read', 'settings.branding.manage', 'access.users.read', 'inbox.channels.manage', 'customers.read']
+const everything = ['settings.company.manage', 'settings.company.read', 'settings.branding.manage', 'access.users.read', 'access.roles.read', 'inbox.channels.manage', 'customers.read']
 const platform = (features: string[]) => ({ readable_features: features, writable_features: features, state: 'active', read_only: false })
 const admin = { capabilities: everything, is_root_company: true, platform: platform(['inbox.enabled', 'customers.enabled']) }
 const progress = (outcomes: Array<'done' | 'skipped' | null>, closed_at: string | null = null) => SetupProgressSchema.parse({
@@ -33,7 +33,7 @@ describe('setupTargetAccess', () => {
     expect(setupTargetAccess(admin, 'company')).toEqual({ kind: 'open', to: '/settings/company' })
     expect(setupTargetAccess(admin, 'apps')).toEqual({ kind: 'open', to: '/apps' })
     expect(setupTargetAccess(admin, 'capacity', { commercialEnabled: true })).toEqual({ kind: 'open', to: '/subscription/change' })
-    expect(setupTargetAccess(admin, 'access')).toEqual({ kind: 'open', to: '/settings/team/users' })
+    expect(setupTargetAccess(admin, 'access')).toEqual({ kind: 'open', to: '/settings/team/roles' })
     expect(setupTargetAccess(admin, 'channels')).toEqual({ kind: 'open', to: '/settings/apps/inbox?tab=channels#channels' })
     expect(setupTargetAccess(admin, 'team')).toEqual({ kind: 'open', to: '/settings/team/users' })
     expect(setupTargetAccess(admin, 'contacts')).toEqual({ kind: 'open', to: '/customers' })

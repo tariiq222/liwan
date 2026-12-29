@@ -122,12 +122,24 @@ describe('row stripping', () => {
 })
 
 
+describe('charter description', () => {
+  it('loads the stored HTML as plain text and sends it only when changed', () => {
+    const original = project({ description_html: '<p>One<br>A &amp; B</p>' })
+    const draft = draftFromProject(original)
+    expect(draft.description).toBe('One\nA & B')
+    const loaded = draft.description
+    expect(charterPatchBody(draft, 'v4', nativeDateSnapshot(original), loaded)).not.toHaveProperty('description')
+    draft.description = 'Two'
+    expect(charterPatchBody(draft, 'v4', nativeDateSnapshot(original), loaded).description).toBe('Two')
+  })
+})
+
 describe('charterPatchBody dates', () => {
   it('omits unchanged native dates so a legacy one-sided range is not cleared', () => {
     const original = project()
     const draft = draftFromProject(original)
     draft.rationale = 'Need'
-    const patch = charterPatchBody(draft, 'v4', nativeDateSnapshot(original))
+    const patch = charterPatchBody(draft, 'v4', nativeDateSnapshot(original), draftFromProject(original).description)
     expect(patch.expected_updated_at).toBe('v4')
     expect(patch.charter?.rationale).toBe('Need')
     expect(patch).not.toHaveProperty('date_start')
@@ -139,7 +151,7 @@ describe('charterPatchBody dates', () => {
     const draft = draftFromProject(original)
     draft.dateStart = '2030-02-01'
     draft.dateEnd = '2030-06-01'
-    const patch = charterPatchBody(draft, 'v4', nativeDateSnapshot(original))
+    const patch = charterPatchBody(draft, 'v4', nativeDateSnapshot(original), draftFromProject(original).description)
     expect(patch.date_start).toBe('2030-02-01')
     expect(patch.date).toBe('2030-06-01')
   })
@@ -149,7 +161,7 @@ describe('charterPatchBody dates', () => {
     const draft = draftFromProject(original)
     draft.dateStart = null
     draft.dateEnd = null
-    const patch = charterPatchBody(draft, 'v4', nativeDateSnapshot(original))
+    const patch = charterPatchBody(draft, 'v4', nativeDateSnapshot(original), draftFromProject(original).description)
     expect(patch.date_start).toBeNull()
     expect(patch.date).toBeNull()
   })
@@ -158,7 +170,7 @@ describe('charterPatchBody dates', () => {
     const original = project({ date_start: '2030-01-01', date_end: '2030-06-01' })
     const draft = draftFromProject(original)
     draft.dateStart = null
-    const patch = charterPatchBody(draft, 'v4', nativeDateSnapshot(original))
+    const patch = charterPatchBody(draft, 'v4', nativeDateSnapshot(original), draftFromProject(original).description)
     expect(patch).not.toHaveProperty('date_start')
     expect(patch.date).toBe('2030-06-01')
   })
@@ -178,7 +190,7 @@ describe('charterPatchBody hidden charter values', () => {
     const draft = draftFromProject(original)
     draft.name = 'Renamed portal'
 
-    const patch = charterPatchBody(draft, 'v4', nativeDateSnapshot(original))
+    const patch = charterPatchBody(draft, 'v4', nativeDateSnapshot(original), draftFromProject(original).description)
 
     expect(patch.name).toBe('Renamed portal')
     expect(patch.charter).toMatchObject({
@@ -261,14 +273,14 @@ describe('charter state on the wire', () => {
     const draft = emptyCharterDraft()
     draft.name = 'P'
     draft.charterState = 'approved'
-    expect(charterPatchBody(draft, 'v3', { dateStart: null, dateEnd: null }).charter).not.toHaveProperty('state')
+    expect(charterPatchBody(draft, 'v3', { dateStart: null, dateEnd: null }, '').charter).not.toHaveProperty('state')
   })
 
   it('never sends the state; the server owns it', () => {
     const draft = emptyCharterDraft()
     draft.name = 'Portal'
     draft.charterState = 'approved'
-    expect(charterPatchBody(draft, 'v1', { dateStart: null, dateEnd: null }).charter).not.toHaveProperty('state')
+    expect(charterPatchBody(draft, 'v1', { dateStart: null, dateEnd: null }, '').charter).not.toHaveProperty('state')
   })
 
   it('loads the charter state and the type steps from the project detail', () => {

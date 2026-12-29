@@ -3,6 +3,7 @@ import type { TableColumn } from '@nuxt/ui'
 import type { RouteLocationRaw } from 'vue-router'
 import type { SalesOrderListItem } from '@liwan/contracts'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
+import { COMPANY_TIME_ZONE } from '@/utils/companyDay'
 import { formatCurrency } from '@/utils/formatCurrency'
 import { SALES_STATE_TONE } from './salesStatus'
 
@@ -38,7 +39,7 @@ const salesperson = (order: SalesOrderListItem) => order.salesperson?.name ?? t(
       </template>
       <template #customer-cell="{ row }">{{ row.original.customer.name }}</template>
       <template #salesperson-cell="{ row }">{{ salesperson(row.original) }}</template>
-      <template #date-cell="{ row }"><bdi dir="ltr" class="tabular-nums">{{ formatDate(row.original.date) }}</bdi></template>
+      <template #date-cell="{ row }"><bdi dir="ltr" class="tabular-nums">{{ formatDate(row.original.date, COMPANY_TIME_ZONE) }}</bdi></template>
       <template #state-cell="{ row }">
         <span class="flex items-center gap-1">
           <SharedStatusBadge :tone="SALES_STATE_TONE[row.original.state]" :label="t(`sales.state.${row.original.state}`)" size="sm" />

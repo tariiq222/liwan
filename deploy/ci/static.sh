@@ -126,6 +126,8 @@ policies() {
     tools/shared_isolation_acceptance/known-regressions.test.mjs tools/shared_isolation_acceptance/t17-image-negative.test.mjs
   PYTHONPATH=deploy/shared python3 -B -m unittest deploy/shared/test_odoo_config.py deploy/shared/test_assets.py deploy/shared/test_dbselect.py
   # The control-plane runtime tests drive the local-runtime scripts with fake docker/lsof/npm/curl and the Node on PATH (no Docker, database or fixed port).
+  # The host monitor grant tests also start a private cluster from the runner's PostgreSQL 16; on CI missing binaries fail instead of skipping.
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then export LIWAN_TEST_PG_BIN=/usr/lib/postgresql/16/bin; fi
   python3 -B -m unittest deploy/control-plane/test_*.py
   PYTHONPATH=tools/documents_acceptance python3 -B -m unittest tools/documents_acceptance/test_acceptance.py
   # The telephony package: the agent's tests (they put their own src on sys.path) and the renderer's. Neither tests
@@ -151,7 +153,7 @@ policies() {
   python3 -B -m unittest discover -s deploy/telephony/edge -p 'test_*.py'
   # The web app type check (vue-tsc --build) over the Nuxt types that `nuxt prepare` generates.
   npm -w apps/web run postinstall
-  # The cold vue-tsc --build reached ~8.2 GB (heap out of memory, exit 250) at the old 8 GB cap on the 16 GB runner, so the cap is 12 GB, the value local lanes use.
+  # The cold vue-tsc --build reached ~8.2 GB (heap out of memory, exit 250) at the old 8 GB cap, so the cap is 12 GB, the value local lanes use; the workflow adds a swapfile on top of the runner's RAM.
   NODE_OPTIONS=--max-old-space-size=12288 npm -w apps/web run lint
 }
 
@@ -166,7 +168,7 @@ tests() {
     python3 -m pip install --quiet docutils==0.23.1
   fi
   npm -w packages/contracts run build
-  npm test
+  NODE_OPTIONS=--max-old-space-size=4096 npm test
 }
 
 part="${1:-all}"

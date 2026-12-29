@@ -89,7 +89,7 @@ function budgetAmount(): string {
             <div v-if="draft.managerName?.trim()"><dt class="text-xs text-muted">{{ t('projects.charter.fields.manager') }}</dt><dd class="mt-1 text-sm text-default">{{ draft.managerName }}</dd></div>
             <div v-if="draft.dateStart"><dt class="text-xs text-muted">{{ t('projects.charter.fields.date_start') }}</dt><dd class="mt-1 text-sm text-default">{{ date(draft.dateStart) }}</dd></div>
             <div v-if="draft.dateEnd"><dt class="text-xs text-muted">{{ t('projects.charter.fields.date_end') }}</dt><dd class="mt-1 text-sm text-default">{{ date(draft.dateEnd) }}</dd></div>
-            <div v-if="draft.description.trim()" class="liwan-span-full"><dt class="text-xs text-muted">{{ t('projects.charter.fields.description') }}</dt><dd v-if="/<\/?[a-z][\s\S]*>/i.test(draft.description)" class="mt-1"><SharedRichText size="sm" :html="draft.description" /></dd><dd v-else class="mt-1 whitespace-pre-wrap text-sm text-default">{{ draft.description }}</dd></div>
+            <div v-if="draft.description.trim()" class="liwan-span-full"><dt class="text-xs text-muted">{{ t('projects.charter.fields.description') }}</dt><dd class="mt-1 whitespace-pre-wrap text-sm text-default">{{ draft.description }}</dd></div>
           </dl>
         </SharedRecordSection>
 

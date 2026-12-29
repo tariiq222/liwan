@@ -45,6 +45,30 @@ watch(columns, rebuild, { immediate: true })
 const revert = () => { void nextTick(rebuild) }
 
 const dragging = ref(false)
+// Removing the columns while a card is dragged (a reload, a filter with no result, leaving the page) destroys the
+// drag library's instances under its feet, and the drop that follows throws. So the drag is cancelled first: the
+// events that end it are sent while the columns still exist, and the drop they report moves nothing.
+let dragged: HTMLElement | null = null
+let cancelling = false
+function startDrag(event: { item: HTMLElement }) {
+  dragged = event.item
+  dragging.value = true
+}
+function endDrag() {
+  dragged = null
+  dragging.value = false
+}
+function cancelDrag() {
+  if (!dragged) return
+  const card = dragged
+  cancelling = true
+  card.dispatchEvent(new Event('dragend')) // a mouse drag listens on the card
+  card.ownerDocument.dispatchEvent(new Event('touchcancel')) // a touch drag listens on the document
+  cancelling = false
+  endDrag()
+}
+watch(() => props.loading, loading => { if (loading) cancelDrag() })
+onBeforeUnmount(cancelDrag)
 const movable = (item: CrmOpportunity) => props.canMove?.(item) ?? false
 const winByOrder = computed(() => props.items.some(item => item.win_by_order))
 const soldBlocked = (column: Column) => Boolean(column.stage?.is_won) && winByOrder.value
@@ -52,7 +76,7 @@ const groupOf = (column: Column) => (column.stage && !soldBlocked(column) ? GROU
 
 function onAdd(event: { data?: CrmOpportunity }, column: Column) {
   const item = event.data
-  if (item && column.stage && item.stage?.id !== column.stage.id) emit('move', { item, to: column.stage, revert })
+  if (!cancelling && item && column.stage && item.stage?.id !== column.stage.id) emit('move', { item, to: column.stage, revert })
 }
 
 // The lost zone holds nothing: a card dropped on it asks for a reason, and meanwhile stays in its own column.
@@ -60,7 +84,7 @@ const lostDrop = ref<CrmOpportunity[]>([])
 function onLost(event: { data?: CrmOpportunity }) {
   const item = event.data
   void nextTick(() => { lostDrop.value = [] })
-  if (item) emit('move', { item, to: 'lost', revert })
+  if (item && !cancelling) emit('move', { item, to: 'lost', revert })
   revert()
 }
 
@@ -106,8 +130,8 @@ function columnCreateTo(column: Column): RouteLocationRaw | null {
           ghost-class="liwan-card-ghost"
           filter="[data-readonly=true]"
         :prevent-on-filter="false"
-          @start="dragging = true"
-          @end="dragging = false"
+          @start="startDrag"
+          @end="endDrag"
           @add="(event: any) => onAdd(event, column)"
         >
           <div v-for="item in lists[column.key]" :key="item.id" :class="CARD" :data-readonly="!movable(item)" data-slot="crm-board-item">
