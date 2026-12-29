@@ -4,14 +4,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // Same recorder as the template query tests: what is asserted is the request each hook makes and the cache it refreshes.
 type Options = { queryKey?: unknown; enabled?: unknown; queryFn?: () => unknown; mutationFn?: (input: never) => unknown; onSuccess?: (data: unknown, input: unknown) => unknown; onSettled?: () => unknown }
 const seen: Options[] = []
-const queryClient = { invalidateQueries: vi.fn(async () => {}), setQueryData: vi.fn(), removeQueries: vi.fn() }
+const queryClient = { invalidateQueries: vi.fn(async () => {}), setQueryData: vi.fn(), getQueryData: vi.fn() }
 vi.mock('@tanstack/vue-query', () => ({
   keepPreviousData: undefined,
   useQuery: (options: Options) => { seen.push(options); return {} },
   useMutation: (options: Options) => { seen.push(options); return {} },
   useQueryClient: () => queryClient,
 }))
-const $api = vi.fn(async (_path: string, _options?: unknown) => ({ items: [], total: 0 }))
+const $api = vi.fn(async (_path: string, _options?: unknown): Promise<unknown> => ({ items: [], total: 0 }))
 vi.stubGlobal('useApi', () => ({ $api }))
 vi.stubGlobal('computed', Vue.computed)
 vi.stubGlobal('toValue', Vue.toValue)
@@ -78,23 +78,68 @@ describe('rule hooks', () => {
     expect(hooks.INBOX_RULES_LIMIT).toBe(500)
   })
 
-  it('creates without an id, edits with one, and reloads the list', async () => {
-    hooks.useSaveInboxRule()
-    await last().mutationFn!({ body: { name: 'a' } } as never)
-    expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/rules', expect.objectContaining({ method: 'POST' }))
-    await last().mutationFn!({ id: 7, body: { active: false } } as never)
+  const listed = (...ids: number[]) => ({ items: ids.map(id => ({ id, name: `rule ${id}` })), total: ids.length })
+  /** The list the cache holds after the last write to it. */
+  const cached = (before: unknown) => {
+    const next = queryClient.setQueryData.mock.lastCall![1]
+    return typeof next === 'function' ? next(before) : next
+  }
+
+  it('edits a rule, tells the form before the list changes, and shows the answer', async () => {
+    const order: string[] = []
+    queryClient.setQueryData.mockImplementationOnce(() => { order.push('list') })
+    hooks.useSaveInboxRule(() => order.push('form'))
+    const answer = await last().mutationFn!({ id: 7, body: { active: false } } as never)
     expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/rules/7', expect.objectContaining({ method: 'PATCH', body: { active: false } }))
-    await last().onSuccess!({}, {})
+    expect(answer).toBeDefined()
+    last().onSuccess!({ id: 7, name: 'new' }, {})
+    expect(order).toEqual(['form', 'list'])
+    expect(cached(listed(6, 7))).toEqual({ items: [{ id: 6, name: 'rule 6' }, { id: 7, name: 'new' }], total: 2 })
+    expect(cached(undefined)).toBeUndefined()
+    last().onSettled!()
     expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: hooks.inboxAutomationKeys.rules })
   })
 
-  it('deletes a rule and forgets it', async () => {
-    hooks.useDeleteInboxRule()
+  it('adds a rule and then puts it after the named one, hidden rules included', async () => {
+    queryClient.getQueryData.mockReturnValue(listed(1, 2, 3))
+    $api.mockResolvedValueOnce({ id: 9 }).mockResolvedValueOnce(listed(1, 9, 2, 3))
+    hooks.useAddInboxRule()
+    const added = await last().mutationFn!({ body: { name: 'a' }, after: 1 } as never)
+    expect($api.mock.calls.map(([path, options]) => [path, (options as { body: unknown }).body])).toEqual([
+      ['/api/v1/inbox/rules', { name: 'a' }], ['/api/v1/inbox/rules/reorder', { ids: [1, 9, 2, 3] }],
+    ])
+    expect(added).toEqual({ rule: { id: 9 }, list: listed(1, 9, 2, 3), refusal: null })
+    last().onSuccess!(added, {})
+    expect(cached(undefined)).toEqual(listed(1, 9, 2, 3))
+  })
+
+  it('keeps an added rule last, where the server put it, when its place is refused', async () => {
+    const refusal = new Error('ids must list every rule exactly once')
+    queryClient.getQueryData.mockReturnValue(listed(1, 2))
+    $api.mockResolvedValueOnce({ id: 9, name: 'rule 9' }).mockRejectedValueOnce(refusal)
+    hooks.useAddInboxRule()
+    const added = await last().mutationFn!({ body: { name: 'a' }, after: null } as never)
+    expect(added).toEqual({ rule: { id: 9, name: 'rule 9' }, list: listed(1, 2, 9), refusal })
+    last().onSettled!()
+    expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: hooks.inboxAutomationKeys.rules })
+  })
+
+  it('fails when the rule itself is refused, and asks for no place', async () => {
+    $api.mockRejectedValueOnce(new Error('no'))
+    hooks.useAddInboxRule()
+    await expect(last().mutationFn!({ body: { name: 'a' }, after: null } as never)).rejects.toThrow('no')
+    expect($api).toHaveBeenCalledOnce()
+  })
+
+  it('deletes a rule, tells the form first, and reloads the list', async () => {
+    const order: string[] = []
+    queryClient.invalidateQueries.mockImplementationOnce(async () => { order.push('list') })
+    hooks.useDeleteInboxRule(() => order.push('form'))
     await last().mutationFn!(7 as never)
     expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/rules/7', { method: 'DELETE' })
     await last().onSuccess!(undefined, 7)
-    expect(queryClient.removeQueries).toHaveBeenCalledWith({ queryKey: hooks.inboxAutomationKeys.rule(7) })
-    expect(queryClient.invalidateQueries).toHaveBeenCalled()
+    await last().onSettled!()
+    expect(order).toEqual(['form', 'list'])
   })
 
   it('posts the new order, reloads whatever the answer, and runs the dry run without a cache write', async () => {

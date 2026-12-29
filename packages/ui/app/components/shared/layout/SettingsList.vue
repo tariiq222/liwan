@@ -2,7 +2,8 @@
 /*
  * A settings card that holds a list of values (sources, reasons, stages, packages): the panel card with a stable anchor
  * `id`, the rows (`SharedSettingsListRow`) in the default slot, and an add form whose fields go in `#add`. Each row
- * saves on its own, so the card has no footer; a failed save shows once at the top. A viewer who may not edit sees the
+ * saves on its own, so the card has no footer; a failed save shows once at the top. A caller whose add field is a component
+ * with its own button puts it in `#after` instead of `#add`. A viewer who may not edit sees the
  * rows disabled, a «View only» badge and no add form.
  */
 const props = withDefaults(defineProps<{
@@ -41,6 +42,7 @@ const hydrated = useHydrated()
           <slot name="add" />
           <UButton type="submit" icon="i-lucide-plus" :label="t('app.list.add')" :loading="props.adding" :disabled="!hydrated || props.adding || props.addDisabled" />
         </form>
+        <slot name="after" />
       </div>
     </SharedPageState>
   </SharedRecordSection>

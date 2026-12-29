@@ -26,12 +26,13 @@ const button = defineComponent({
 
 let router: ReturnType<typeof createRouter>
 
-function loadUnsavedChanges(): Component {
+/** With `focus` the component runs as in a browser whose focused element is what `focus` answers. */
+function loadUnsavedChanges(focus?: () => unknown): Component {
   const sourcePath = resolve(dirname(fileURLToPath(import.meta.url)), '../UnsavedChanges.vue')
   const descriptor = parse(readFileSync(sourcePath, 'utf8'), { filename: sourcePath }).descriptor
   const compiled = compileScript(descriptor, { id: 'unsaved-changes-test', inlineTemplate: true }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '')
-    .replace(/import\.meta\.client/g, 'false')
+    .replace(/import\.meta\.client/g, String(focus !== undefined))
     .replace('export default', 'return')
   const runnable = ts.transpileModule(compiled, {
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None },
@@ -41,6 +42,7 @@ function loadUnsavedChanges(): Component {
     onBeforeRouteLeave: VueRouter.onBeforeRouteLeave, onBeforeRouteUpdate: VueRouter.onBeforeRouteUpdate,
     onMounted: () => undefined, onBeforeUnmount: () => undefined, ref: Vue.ref, watch: Vue.watch, computed: Vue.computed, inject: Vue.inject,
     navigateTo: (...args: Parameters<typeof router.push>) => router.push(...args),
+    takeNavigationFocus: () => null, HTMLElement: Object, document: { get activeElement() { return focus?.() } },
   }
   return new Function(...Object.keys(bindings), runnable)(...Object.values(bindings)) as Component
 }
@@ -247,8 +249,8 @@ describe('SharedUnsavedChanges route update guard', () => {
 describe('SharedUnsavedChanges for one draft over several places', () => {
   type Exposed = { confirmDiscard: () => Promise<boolean> }
 
-  async function mountDraft(props: Record<string, unknown>) {
-    const UnsavedChanges = loadUnsavedChanges()
+  async function mountDraft(props: Record<string, unknown>, focus?: () => unknown) {
+    const UnsavedChanges = loadUnsavedChanges(focus)
     const state = Vue.reactive({ dirty: true, ...props })
     const guard = ref<Exposed | null>(null)
     const BoardRoute = defineComponent({
@@ -332,6 +334,28 @@ describe('SharedUnsavedChanges for one draft over several places', () => {
     const saved = draft.guard.confirmDiscard()
     draft.state.dirty = false
     await expect(saved).resolves.toBe(true)
+  })
+
+  it('returns focus to where it was before the first question when a second one replaces it', async () => {
+    const refocused: string[] = []
+    const element = (name: string) => ({ isConnected: true, focus: () => refocused.push(name) })
+    let active = element('field')
+    const draft = await mountDraft({}, () => active)
+    const close = () => (draft.dialog()!.props.onCloseAutoFocus as (event: { preventDefault: () => void }) => void)({ preventDefault: () => {} })
+
+    void draft.guard.confirmDiscard()
+    await Vue.nextTick()
+    // The dialog holds focus while browser Back asks again.
+    active = element('dialog button')
+    await router.push({ path: '/other' })
+    close()
+    expect(refocused).toEqual(['field'])
+
+    await draft.stay()
+    active = element('another field')
+    await router.push({ path: '/other' })
+    close()
+    expect(refocused).toEqual(['field', 'another field'])
   })
 })
 

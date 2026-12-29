@@ -414,6 +414,19 @@ class TestRulesCompanyScope(AutomationCase):
         self.assertTrue(self.child_rule.exists())
         self.assertEqual([item['name'] for item in self.get(RULES).json()['items']], ['Parent rule'])
 
+    def test_a_parent_session_reads_the_rules_of_its_branches_and_which_company_each_belongs_to(self):
+        group_manager = new_test_user(
+            self.env, login='rules_group_manager', password=PASSWORD, name='Group manager', groups='base.group_user',
+            company_id=self.env.company.id, company_ids=[Command.set((self.env.company | self.child).ids)],
+        )
+        self.env['liwan.access.assignment'].create([{
+            'user_id': group_manager.id, 'company_id': company.id, 'role_id': self.env.ref('liwan_inbox.role_inbox_manager').id,
+        } for company in self.env.company | self.child])
+        self.login(group_manager)
+        self.assertEqual({item['name']: item['company_id'] for item in self.get(RULES).json()['items']}, {
+            'Parent rule': self.env.company.id, 'Child rule': self.child.id,
+        })
+
     def test_a_rule_cannot_name_another_company_channel_department_or_tag(self):
         self.login(self.manager)
         child_department = self.env['liwan.inbox.department'].create({'name': 'Child dept', 'company_id': self.child.id})

@@ -2,15 +2,16 @@ import {
   InboxAutoContentSchema, InboxChannelAutomationWriteSchema, InboxRuleWriteSchema, InboxWorkingHoursSchema,
   type InboxAutoContent, type InboxChannelAutomation, type InboxChannelAutomationWrite, type InboxChannelKind, type InboxFlow, type InboxFlowField, type InboxPriority, type InboxRule, type InboxRuleMatchKind, type InboxRuleWrite, type InboxWorkingHours,
 } from '@liwan/contracts'
+import { joinList } from '../../utils/listFormat'
 import { buildCommerceContent, commerceToDraft, emptyCommerceDraft, type CommerceDraft } from './inboxCommerce'
 import { TIKTOK_INTERACTIVE_LIMITS, buildInteractive, emptyInteractiveDraft, interactiveToDraft, type InteractiveDraft } from './inboxInteractive'
 
 // Pure helpers of the inbox automation screens: the weekly hours grid, the text-or-interactive content of an
 // automatic message, and a rule form. Each editor works on a draft; the contract schemas decide what may be saved.
 // A TikTok channel narrows the content to what TikTok carries (D3, D10): its welcome is a text of up to 250 characters
-// it pushes itself, and every other automatic message is a text or a button card.
+// it shows itself, and every other automatic message is a text or a button card.
 
-/** The longest TikTok welcome text: TikTok's own WELCOME_MESSAGE limit, which LiwanOS pushes rather than sends. */
+/** The longest TikTok welcome text: TikTok's own WELCOME_MESSAGE limit. */
 export const TIKTOK_WELCOME_MAX = 250
 /** TikTok's survey goes out as a button card, so its question is that card's title (40 characters). */
 export const TIKTOK_SURVEY_QUESTION_MAX = TIKTOK_INTERACTIVE_LIMITS.body
@@ -70,6 +71,20 @@ export function overlappingWeekdays(draft: HoursDraft): number[] {
 
 export const hoursValid = (draft: HoursDraft) => InboxWorkingHoursSchema.safeParse(draftToHours(draft)).success && !overlappingWeekdays(draft).length
 
+/** Days that follow each other with the same ranges, in the order the week is shown; a closed day is left out. */
+export function weekSummary(hours: InboxWorkingHours): { from: number; to: number; ranges: string[] }[] {
+  const { week } = hoursToDraft(hours)
+  const groups: { from: number; to: number; ranges: string[] }[] = []
+  let open: typeof groups[number] | undefined
+  for (const weekday of WEEK_ORDER) {
+    const ranges = week[weekday]!.map(range => `${range.from}–${range.to}`)
+    if (!ranges.length) open = undefined
+    else if (open && open.ranges.join() === ranges.join()) open.to = weekday
+    else groups.push(open = { from: weekday, to: weekday, ranges })
+  }
+  return groups
+}
+
 /** Timezones offered in the select; the saved one is kept even when it is not in the short list. */
 export function timezoneChoices(current: string): string[] {
   return TIMEZONES.includes(current as typeof TIMEZONES[number]) ? [...TIMEZONES] : [current, ...TIMEZONES]
@@ -111,16 +126,13 @@ export function buildAutoContent(draft: AutoContentDraft, kind: InboxChannelKind
 }
 
 /** One automatic message's content: TikTok's welcome is its plain text only and TikTok carries no products in an
- * automatic message (its away message is a text or a button card); every other message follows the channel. */
+ * automatic message; every other message follows the channel. */
 function autoMessageContent(content: AutoContentDraft, kind: InboxChannelKind, welcome: boolean, twilio?: TwilioAutoContentOptions): InboxAutoContent | null {
-  if (kind === 'tiktok') {
-    if (welcome) {
-      const body = content.mode === 'text' ? content.body.trim() : ''
-      return body && body.length <= TIKTOK_WELCOME_MAX ? { body } : null
-    }
-    if (content.mode === 'commerce') return null
+  if (kind === 'tiktok' && welcome) {
+    const body = content.mode === 'text' ? content.body.trim() : ''
+    return body && body.length <= TIKTOK_WELCOME_MAX ? { body } : null
   }
-  return buildAutoContent(content, kind, twilio)
+  return kind === 'tiktok' && content.mode === 'commerce' ? null : buildAutoContent(content, kind, twilio)
 }
 
 // ---------------------------------------------------------------- rules
@@ -204,23 +216,28 @@ export function flowInputFields(flow: Pick<InboxFlow, 'screens'> | null | undefi
   return flow.screens.flatMap(screen => screen.fields).filter((field): field is InboxFlowInputField => 'key' in field)
 }
 
-/** Human-readable field and answer labels for a form rule's optional answer condition, falling back to stored keys. */
-export function formatFlowRuleCondition(
-  rule: Pick<InboxRule, 'flow_field_key' | 'flow_answer_value'>,
-  flow: Pick<InboxFlow, 'screens'> | null | undefined,
-  t: (key: string) => string,
-): { fieldLabel: string; answerLabel: string } | null {
-  if (!rule.flow_field_key || !rule.flow_answer_value) return null
+type FlowScreens = Pick<InboxFlow, 'screens'> | null | undefined
+
+/** The form answer a rule asks for, as "field: answer"; the stored keys stand in for labels that cannot be read. */
+function flowAnswerCondition(rule: Pick<InboxRule, 'flow_field_key' | 'flow_answer_value'>, t: (key: string) => string, flow: FlowScreens): string | null {
+  const answer = rule.flow_answer_value
+  if (!rule.flow_field_key || !answer) return null
   const field = flowInputFields(flow).find(item => item.key === rule.flow_field_key)
-  const fieldLabel = field?.label ?? rule.flow_field_key
-  let answerLabel = rule.flow_answer_value
-  if (field && 'options' in field) {
-    answerLabel = field.options.find(opt => opt.key === rule.flow_answer_value)?.title ?? rule.flow_answer_value
-  } else if (field?.kind === 'opt_in') {
-    if (rule.flow_answer_value === 'true') answerLabel = t('inbox.automation.rules.flowOptInYes')
-    else if (rule.flow_answer_value === 'false') answerLabel = t('inbox.automation.rules.flowOptInNo')
-  }
-  return { fieldLabel, answerLabel }
+  let label = answer
+  if (field && 'options' in field) label = field.options.find(option => option.key === answer)?.title ?? answer
+  else if (field?.kind === 'opt_in') label = t(`inbox.automation.rules.${answer === 'true' ? 'flowOptInYes' : 'flowOptInNo'}`)
+  return `${field?.label ?? rule.flow_field_key}: ${label}`
+}
+
+/** What a rule waits for, in one line. `flow` is the form of a form rule, for the names of the field and the answer it asks for. */
+export function ruleCondition(
+  rule: Pick<InboxRule, 'match_kind' | 'keywords' | 'option_id' | 'flow' | 'flow_field_key' | 'flow_answer_value'>,
+  t: (key: string) => string,
+  flow?: FlowScreens,
+): string {
+  const match = t(`inbox.automation.rules.match.${rule.match_kind}`)
+  const wanted = [...rule.keywords, rule.option_id, rule.flow?.name, flowAnswerCondition(rule, t, flow)].filter(part => part != null)
+  return wanted.length ? `${match}: ${joinList(wanted, t)}` : match
 }
 
 /** The write body, or null while the draft is incomplete; a reply that is switched on but cannot be built is never sent as "no reply". */
@@ -231,21 +248,35 @@ export function ruleWrite(draft: RuleDraft, twilio?: TwilioAutoContentOptions, k
   return parsed.success ? parsed.data : null
 }
 
-/** Short readable preview of a rule's reply content for the visual flowchart. */
+export interface RuleProblem {
+  /** Its message key. */
+  message: string
+  /** The part of the rule that has it; null for the name and the channel, or when the contract refuses the rule without saying where. */
+  part: 'when' | 'then' | null
+}
+
+/** The first thing a draft still needs before the server takes it; null when it can be saved. */
+export function ruleProblem(draft: RuleDraft, twilio?: TwilioAutoContentOptions, kind: InboxChannelKind = 'whatsapp'): RuleProblem | null {
+  const write = ruleWriteCandidate(draft, twilio, kind) as InboxRuleWrite
+  const when = (message: string): RuleProblem => ({ message: `inbox.automation.rules.${message}`, part: 'when' })
+  const acts = draft.replyEnabled || write.department_id !== null || write.assignee_id !== null || write.tag_ids.length > 0 || write.priority !== null || write.resolve
+  if (!write.name) return { message: 'inboxBoard.rule.nameRequired', part: null }
+  if (TEXT_MATCH_KINDS.includes(write.match_kind) && !write.keywords.length) return when('keywordsRequired')
+  if (write.match_kind === 'option' && !write.option_id) return when('optionRequired')
+  // The channel is picked above the parts, so no part of the rule can fix its absence.
+  if (write.match_kind === 'flow' && write.channel_id === null) return { message: 'inbox.automation.rules.flowNeedsChannel', part: null }
+  if (write.match_kind === 'flow' && write.flow_id === null) return when('flowRequired')
+  if (write.flow_field_key && !write.flow_answer_value) return when('flowAnswerRequired')
+  if (!acts) return { message: 'inbox.automation.rules.actionRequired', part: 'then' }
+  if (draft.replyEnabled && !write.reply) return { message: 'inbox.automation.contentRequired', part: 'then' }
+  return ruleWrite(draft, twilio, kind) ? null : { message: 'inboxBoard.rule.invalid', part: null }
+}
+
+/** What a rule replies with, short enough for its step on the board. */
 export function ruleReplyPreview(content: InboxAutoContent): { kind: AutoContentMode; text: string } {
   if ('interactive' in content) return { kind: 'interactive', text: content.interactive.body }
   if ('commerce' in content) return { kind: 'commerce', text: content.commerce.body ?? '' }
   return { kind: 'text', text: content.body }
-}
-
-/** The order after moving one rule a step; the same list when it is already at that end. */
-export function moveRuleId(ids: readonly number[], id: number, step: -1 | 1): number[] {
-  const from = ids.indexOf(id)
-  const to = from + step
-  if (from < 0 || to < 0 || to >= ids.length) return [...ids]
-  const next = [...ids]
-  next.splice(to, 0, next.splice(from, 1)[0]!)
-  return next
 }
 
 // ---------------------------------------------------------------- channel automatic messages
@@ -264,16 +295,20 @@ export function automationToDraft(automation: InboxChannelAutomation): ChannelAu
   }
 }
 
-/** The body the server stores; a disabled message with an unfinished draft is saved without content. */
-export function automationCandidate(draft: ChannelAutomationDraft, kind: InboxChannelKind = 'whatsapp', twilio?: TwilioAutoContentOptions) {
-  return {
-    welcome: { enabled: draft.welcome.enabled, idle_days: draft.welcome.idleDays, content: autoMessageContent(draft.welcome.content, kind, true, draft.welcome.enabled ? twilio : undefined) },
-    away: { enabled: draft.away.enabled, repeat_hours: draft.away.repeatHours, content: autoMessageContent(draft.away.content, kind, false, draft.away.enabled ? twilio : undefined) },
-    csat: { enabled: draft.csat.enabled, question: draft.csat.question.trim(), good: draft.csat.good.trim(), neutral: draft.csat.neutral.trim(), bad: draft.csat.bad.trim() },
-  }
-}
+export type AutomationBlock = keyof ChannelAutomationDraft
 
-export function automationWrite(draft: ChannelAutomationDraft, kind: InboxChannelKind = 'whatsapp', twilio?: TwilioAutoContentOptions): InboxChannelAutomationWrite | null {
-  const parsed = InboxChannelAutomationWriteSchema.safeParse(automationCandidate(draft, kind, twilio))
-  return parsed.success ? parsed.data : null
+/**
+ * The body that saves one block of a channel's automatic messages, or null while the server would refuse it. A disabled
+ * message with an unfinished draft is saved without content.
+ */
+export function automationBlockWrite(draft: ChannelAutomationDraft, block: AutomationBlock, kind: InboxChannelKind = 'whatsapp', twilio?: TwilioAutoContentOptions): Partial<InboxChannelAutomationWrite> | null {
+  const message = (name: 'welcome' | 'away') => ({
+    enabled: draft[name].enabled, content: autoMessageContent(draft[name].content, kind, name === 'welcome', draft[name].enabled ? twilio : undefined),
+  })
+  const value = block === 'csat'
+    ? { enabled: draft.csat.enabled, question: draft.csat.question.trim(), good: draft.csat.good.trim(), neutral: draft.csat.neutral.trim(), bad: draft.csat.bad.trim() }
+    : { ...message(block), ...(block === 'welcome' ? { idle_days: draft.welcome.idleDays } : { repeat_hours: draft.away.repeatHours }) }
+  if ('content' in value && value.enabled && !value.content) return null
+  const parsed = InboxChannelAutomationWriteSchema.shape[block].safeParse(value)
+  return parsed.success ? { [block]: parsed.data } : null
 }

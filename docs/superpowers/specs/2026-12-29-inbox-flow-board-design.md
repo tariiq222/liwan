@@ -60,8 +60,10 @@ Nodes, top to bottom in the default arrangement:
    message goes out on a new conversation (or after `welcome_idle_days`), inside hours
    and also outside hours when the away message is off or empty. Each node states its
    condition in words. On TikTok channels LiwanOS sends the away message but not the
-   welcome; form responses get neither. A node that does not apply to the selected channel says
-   so.
+   welcome; form responses get neither. A node that does not apply to the selected channel is
+   not drawn: a TikTok channel shows no welcome part. TikTok itself shows that account's
+   welcome when a chat opens, so it is edited inside the TikTok node, beside the suggested
+   questions and chat prompts.
 3. One group per rule, in evaluation order. A group holds three nodes in a row: when it
    runs, what it does, what happens after (`stop` or continue).
 4. End: where a conversation lands when no rule moved it. A new conversation starts in
@@ -102,7 +104,7 @@ exist in the system today; the board is a new place to edit them.
 | Node | Position | Edits | Today |
 | --- | --- | --- | --- |
 | Opportunity in sales | after start, per channel | `crm_opportunity_mode` (manual, automatic on first message) | channel settings; drawn only with CRM (`liwan_crm_inbox` bridge) |
-| TikTok questions and chat prompts | after start, TikTok channels only | suggested questions (max 3) and chat prompts (max 6), each with its on/off | channel shortcuts page, removed |
+| TikTok welcome, questions and chat prompts | after start, TikTok channels only | the welcome TikTok shows when a chat opens (text, 250 characters), suggested questions (max 3) and chat prompts (max 6), each with its on/off | channel shortcuts page, removed |
 | Distribution | after the rules | `assignment_policy` (manual, round robin, fewest open) and `unavailable_release` | policy card in the app settings |
 | First-reply alert | after the team inbox | `first_response_alert_minutes`, 0 is off | policy card |
 | Auto-close | before the survey | `auto_close_hours`, 0 is never | policy card |

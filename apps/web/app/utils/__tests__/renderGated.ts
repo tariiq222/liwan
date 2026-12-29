@@ -7,6 +7,7 @@ import * as Vue from 'vue'
 import { vi } from 'vitest'
 import * as contracts from '@liwan/contracts'
 import * as VueUse from '@vueuse/core'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { hasFeature } from '../../modules/registry'
 import { canReach, canView } from '../accessPolicy'
 
@@ -19,6 +20,8 @@ vi.mock('@/composables/useApi', () => import('../../composables/useApi'))
 
 const APP = resolve(import.meta.dirname, '../..')
 const UI = resolve(APP, '../../../packages/ui/app')
+/** Composables that put data hooks together: compiled like a component, so that their hooks answer from the fixture too. */
+const COMPOSED = ['useInboxBoardAutomation']
 const sources = {
   ...import.meta.glob(['../../composables/**/*.ts', '../*.ts', '../../modules/registry.ts', '../../modules/inbox/companyHours.ts', '../../components/**/*.ts']),
   ...import.meta.glob('../../../../../packages/ui/app/utils/*.ts'),
@@ -26,9 +29,9 @@ const sources = {
 const utils = import.meta.glob(['../*.ts', '../../../../../packages/ui/app/utils/*.ts'], { eager: true })
 
 // The feature hooks run for real: they are part of what decides whether a control is offered.
-const REAL_HOOKS = /^useInbox(?:Writable|Feature|AnyKindWritable|(?:WhatsApp|TikTok|Team|Flows|Automation|Catalog|Campaigns|ChannelKind)(?:Enabled|Writable)|ModuleOff|ChannelKindOff|ChannelRefusal)$/
+const REAL_HOOKS = /^useInbox(?:Writable|Feature|AnyKindWritable|(?:WhatsApp|TikTok|Team|Flows|Automation|Catalog|Campaigns|ChannelKind)(?:Enabled|Writable)|ModuleOff|ChannelKindOff|ChannelRefusal|BoardDraft|BoardSettle|BoardGate)$/
 // Slots that take no row or item, so a marker can draw them.
-const SLOTS = ['default', 'filters', 'actions', 'action', 'emptyAction', 'add', 'before', 'footer', 'header', 'thread', 'composer', 'list', 'info', 'empty']
+const SLOTS = ['default', 'filters', 'actions', 'action', 'emptyAction', 'add', 'before', 'footer', 'header', 'thread', 'composer', 'list', 'info', 'empty', 'bar']
 
 const FEATURES = [
   'inbox.enabled', 'inbox.whatsapp', 'inbox.tiktok', 'inbox.team', 'inbox.campaigns', 'inbox.flows', 'inbox.automation', 'inbox.catalog', 'inbox.reports',
@@ -111,12 +114,18 @@ export async function renderGated(gated: GatedCase, writable: boolean) {
   }
   // The real feature hooks read these as Nuxt auto-imports.
   vi.stubGlobal('useMe', shared.useMe)
+  vi.stubGlobal('useI18n', shared.useI18n)
+  vi.stubGlobal('useToast', shared.useToast)
   vi.stubGlobal('computed', Vue.computed)
 
   /** One `.vue` file compiled against the fixture, its imported modules loaded. */
   const compile = async (filename: string): Promise<Vue.Component> => {
     const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: filename, inlineTemplate: true }).content
-    const code = ts.transpileModule(script, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText
+    return (await evaluate(filename, script)).default as Vue.Component
+  }
+  /** A module's source run with its imports and Nuxt's auto-imports answered. */
+  const evaluate = async (filename: string, source: string): Promise<Record<string, unknown>> => {
+    const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText
     const modules: Record<string, unknown> = { vue: Vue, '@liwan/contracts': contracts, '@vueuse/core': VueUse, '@tanstack/vue-query': vueQuery }
     for (const [, specifier] of code.matchAll(/require\("([^"]+)"\)/g)) {
       if (!specifier || specifier in modules) continue
@@ -126,6 +135,10 @@ export async function renderGated(gated: GatedCase, writable: boolean) {
       if (specifier.endsWith('.vue')) {
         const name = basename(specifier, '.vue')
         modules[specifier] = { __esModule: true, default: gated.real?.includes(name) ? await compile(path) : marker(name) }
+        continue
+      }
+      if (COMPOSED.includes(basename(path))) {
+        modules[specifier] = await evaluate(`${path}.ts`, readFileSync(`${path}.ts`, 'utf8'))
         continue
       }
       const key = relative(import.meta.dirname, `${path}.ts`)
@@ -139,15 +152,17 @@ export async function renderGated(gated: GatedCase, writable: boolean) {
       ...shared,
       ...gated.hooks,
     }
-    const exports: { default?: Vue.Component } = {}
+    const exports: Record<string, unknown> = {}
     const require = (specifier: string) => modules[specifier]
     const bound = Object.entries(auto).filter(([name]) => name !== 'default')
     new Function('require', 'exports', ...bound.map(([name]) => name), code)(require, exports, ...bound.map(([, value]) => value))
-    return exports.default!
+    return exports
   }
   const page = await compile(resolve(APP, gated.file))
 
   const app = Vue.createSSRApp({ render: () => Vue.h(page, props) })
+  // Read by what waits for the queries of the server; the queries themselves are answered by the fixture.
+  app.use(VueQueryPlugin, { queryClient: new QueryClient() })
   const registry: Record<string, Vue.Component> = { ...gated.stubs }
   // Every component the template names without importing it is a marker too.
   app._context.components = new Proxy(registry, {

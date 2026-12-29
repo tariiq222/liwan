@@ -422,7 +422,6 @@ const inboxEventCases: InboxEventCase[] = [
   { name: 'department hours', key: inboxAutomationKeys.departmentHours(1), conversation: 0, template: 0 },
   { name: 'automation configuration', key: inboxAutomationKeys.automation(5), conversation: 0, template: 0 },
   { name: 'rule list', key: inboxAutomationKeys.rules, conversation: 0, template: 0 },
-  { name: 'rule', key: inboxAutomationKeys.rule(8), conversation: 0, template: 0 },
   { name: 'catalog list', key: inboxCatalogKeys.catalogs, conversation: 0, template: 0 },
   { name: 'catalog', key: inboxCatalogKeys.catalog(6), conversation: 0, template: 0 },
   { name: 'catalog items', key: inboxCatalogKeys.items(6, {}), conversation: 0, template: 0 },

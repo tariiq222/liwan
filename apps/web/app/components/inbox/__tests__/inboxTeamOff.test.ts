@@ -1,6 +1,7 @@
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
-import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
+import type { InboxRule } from '@liwan/contracts'
+import { emptyRuleDraft, ruleToDraft } from '../../../composables/inbox/inboxAutomation'
 import { useInboxDepartments } from '../../../composables/inbox/useInboxSettings'
 import { answer, identity, renderGated, type GatedCase } from '../../../utils/__tests__/renderGated'
 import { mountScript } from './scriptHarness'
@@ -32,13 +33,6 @@ const empty = { items: [], total: 0 }
 const listed = (...items: unknown[]) => ({ items, total: items.length })
 const channelPage = 'pages/settings/apps/inbox/channels/[id]/index.vue'
 
-const policy: GatedCase = {
-  file: 'components/inbox/InboxPolicyCard.vue', props: { canEdit: true, settings: {
-    visibility_policy: 'department', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0,
-    report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep',
-  } },
-  hooks: { useSettingsForm, useApprovalSettingsLock: lock },
-}
 const panel = (department: typeof conversation.department | null): GatedCase => ({
   file: 'components/inbox/InboxContactPanel.vue', props: { conversation: { ...conversation, department } },
   hooks: {
@@ -49,13 +43,14 @@ const panel = (department: typeof conversation.department | null): GatedCase => 
 const newChannel: GatedCase = {
   file: 'components/inbox/InboxChannelForm.vue', props: { backTo: '/back', kinds: ['whatsapp'] }, data: { useInboxChannelAccounts: empty },
 }
-const ruleLists = { useInboxAutomationChannels: empty, useInboxDepartments: empty, useInboxTags: empty, useInboxAgents: empty }
+const ruleLists = { useInboxDepartments: empty, useInboxTags: empty, useInboxAgents: empty }
 const storedRule = (department: typeof conversation.department | null) => ({
-  id: 2, name: 'rule', active: true, sequence: 1, channel: null, flow: null, match_kind: 'any', keywords: [], option_id: null,
+  id: 2, company_id: 1, name: 'rule', active: true, sequence: 1, channel: null, flow: null, match_kind: 'any', keywords: [], option_id: null,
   flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true, department, assignee: null, tags: [], priority: null,
 })
-const ruleForm = (rule?: ReturnType<typeof storedRule>): GatedCase => ({
-  file: 'components/inbox/InboxRuleForm.vue', props: { backTo: '/inbox/rules', rule }, data: ruleLists,
+const ruleActions = (rule?: ReturnType<typeof storedRule>): GatedCase => ({
+  file: 'components/inbox/board/InboxBoardRuleThen.vue', data: ruleLists,
+  props: { rule, modelValue: rule ? ruleToDraft(rule as InboxRule) : emptyRuleDraft(), kind: 'whatsapp', disabled: false, errors: {} },
 })
 const channelSettings = (department: typeof channel.department | null): GatedCase => ({
   file: channelPage, params: { id: '4' }, data: { useInboxChannel: { ...channel, department }, useInboxDepartments: empty, useInboxChannelAccounts: empty },
@@ -67,15 +62,14 @@ type Shown = 'hidden' | 'locked'
 const stored = conversation.department
 const checks: Array<[string, GatedCase, string[], Shown, Shown]> = [
   // name, screen, fields, never held, retained off
-  ['the policy card', policy, ['inbox-assignment', 'inbox-agent-shifts-enabled', 'inbox-unavailable-release'], 'hidden', 'locked'],
   ['the department of a conversation', panel(stored), ['inbox-contact-department'], 'locked', 'locked'],
   ['a conversation with no department', panel(null), ['inbox-contact-department'], 'hidden', 'locked'],
   ['a new channel', newChannel, ['inbox-channel-department'], 'hidden', 'hidden'],
   ['a channel with a department', channelSettings(stored), ['inbox-channel-edit-department'], 'locked', 'locked'],
   ['a channel with no department', channelSettings(null), ['inbox-channel-edit-department'], 'hidden', 'locked'],
-  ['a new rule', ruleForm(), ['inbox-rule-department'], 'hidden', 'hidden'],
-  ['a rule with a department', ruleForm(storedRule(stored)), ['inbox-rule-department'], 'locked', 'locked'],
-  ['a rule with no department', ruleForm(storedRule(null)), ['inbox-rule-department'], 'hidden', 'locked'],
+  ['a new rule', ruleActions(), ['inbox-rule-department'], 'hidden', 'hidden'],
+  ['a rule with a department', ruleActions(storedRule(stored)), ['inbox-rule-department'], 'locked', 'locked'],
+  ['a rule with no department', ruleActions(storedRule(null)), ['inbox-rule-department'], 'hidden', 'locked'],
 ]
 
 describe('team fields while the team module is off', () => {
@@ -94,7 +88,7 @@ describe('team fields while the team module is off', () => {
   it.each([
     ['a conversation', panel(stored), 'inbox-contact-department'],
     ['a channel', channelSettings(stored), 'inbox-channel-edit-department'],
-    ['a rule', ruleForm(storedRule(stored)), 'inbox-rule-department'],
+    ['a rule', ruleActions(storedRule(stored)), 'inbox-rule-department'],
   ])('names the stored department of %s although the list is not asked for', async (_name, check, key) => {
     const screen = await renderGated({ ...check, featuresOff: ['inbox.team'] }, true)
     expect(screen.control(key)[0]!.attrs.items).toContainEqual({ value: '3', label: 'Sales' })
@@ -114,29 +108,15 @@ describe('team fields while the team module is off', () => {
     expect((await renderGated({ ...workspace, retained: ['inbox.team'] }, true)).child('InboxAvailabilitySwitch')).toEqual([])
   })
 
-  it('keeps a retained-off department list readable and offers no change to it', async () => {
-    const section: GatedCase = {
-      file: 'components/inbox/InboxDepartmentsSection.vue',
-      data: { useInboxDepartments: listed({ id: 3, name: 'Sales', members: [], assignment_policy: null }) },
-    }
-    const on = await renderGated(section, true)
-    expect([on.control('inbox-department-add').length, on.child('SharedRowActions').length]).toEqual([1, 1])
-    const kept = await renderGated({ ...section, retained: ['inbox.team'] }, true)
-    expect([kept.control('inbox-department-add').length, kept.child('SharedRowActions').length]).toEqual([0, 0])
-    expect(kept.html).toContain('Sales')
-  })
-
-  it('keeps the agents of a retained-off team listed with their switch disabled and no shift editor', async () => {
+  it('keeps the agents of a retained-off team listed with their switch disabled', async () => {
     const section: GatedCase = {
       file: 'components/inbox/InboxAgentsSection.vue',
-      data: { useInboxAgents: listed({ id: 1, name: 'Sara', available: true, in_shift: true }), useInboxSettings: { agent_shifts_enabled: true } },
+      data: { useInboxAgents: listed({ id: 1, name: 'Sara', available: true, in_shift: true }) },
       hooks: { refDebounced: (source: unknown) => source },
     }
     const switched = (screen: Awaited<ReturnType<typeof renderGated>>) => screen.control('inbox.settings.agents.available').map(found => found.attrs.disabled === true)
-    const on = await renderGated(section, true)
-    expect([switched(on), on.control('inbox-agent-shift-1').length]).toEqual([[false], 1])
-    const kept = await renderGated({ ...section, retained: ['inbox.team'] }, true)
-    expect([switched(kept), kept.control('inbox-agent-shift-1').length]).toEqual([[true], 0])
+    expect(switched(await renderGated(section, true))).toEqual([false])
+    expect(switched(await renderGated({ ...section, retained: ['inbox.team'] }, true))).toEqual([true])
   })
 
   it('asks for no department list', () => {
@@ -166,6 +146,7 @@ describe('team fields while the team module is off', () => {
         usePatchInboxChannel: idle, useTestInboxChannel: idle, useSyncInboxTemplates: idle, useDeleteInboxChannel: idle,
         useInboxChannelAccounts: () => ({ data: Vue.ref(empty) }), useInboxTeamWritable: () => Vue.ref(teamOn), useInboxTeamEnabled: () => Vue.ref(teamOn),
         useInboxChannelKindWritable: () => Vue.ref(true),
+        useInboxBoardGate: () => ({ features: () => true }), openChannels: () => [],
         useInboxCatalogEnabled: () => Vue.ref(false), useInboxWhatsAppEnabled: () => Vue.ref(true), useInboxFlowsEnabled: () => Vue.ref(false),
       }, {})
       state.name = 'New name'

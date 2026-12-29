@@ -18,12 +18,12 @@ export const isWhatsAppChannel = (kind: InboxChannelKind | null | undefined): bo
 /** The translated name of a channel kind, wherever the UI names one (a list row, a header, a settings field). */
 export const channelKindLabelKey = (kind: InboxChannelKind) => `inbox.channelKinds.${kind}`
 
-export type InboxChannelTab = 'details' | 'health' | 'profile' | 'templates' | 'automation' | 'shortcuts' | 'import'
+export type InboxChannelTab = 'details' | 'health' | 'profile' | 'templates' | 'import'
 
 // A WhatsApp number is read through Meta: its number health, its business profile and its templates. A TikTok account
-// has none of those: it has its own automation, its suggested questions and chat prompts, and its history import (D10, D11).
+// has none of those: it has its history import (D11), and what TikTok shows is a step of the auto-reply board (D10).
 const WHATSAPP_TABS: readonly InboxChannelTab[] = ['details', 'health', 'profile', 'templates']
-const TIKTOK_TABS: readonly InboxChannelTab[] = ['details', 'automation', 'shortcuts', 'import']
+const TIKTOK_TABS: readonly InboxChannelTab[] = ['details', 'import']
 
 /** The sections of a channel page: they follow the kind, never a second page per kind. */
 export function channelTabs(kind: InboxChannelKind): readonly InboxChannelTab[] {
@@ -37,23 +37,20 @@ export function channelTabPath(channelId: number, tab: InboxChannelTab): string 
   return tab === 'details' ? base : `${base}/${tab}`
 }
 
-/** What the viewer holds: a kind's sections need its module, templates and automation a capability of their own too. */
+/** What the viewer holds: a kind's sections need its module, templates a capability of their own too. */
 export interface InboxChannelTabAccess {
   whatsapp: boolean
   tiktok: boolean
-  automation: boolean
   canTemplates: boolean
   canChannels: boolean
-  canAutomation: boolean
 }
 
 /** The sections of a channel that both its kind and the viewer's capabilities and features offer. */
 export function visibleChannelTabs(kind: InboxChannelKind, access: InboxChannelTabAccess): readonly InboxChannelTab[] {
   return channelTabs(kind).filter((tab) => {
     if (tab === 'templates') return access.whatsapp && (access.canTemplates || access.canChannels)
-    if (tab === 'automation') return access.automation && access.canAutomation
     if (tab === 'health' || tab === 'profile') return access.whatsapp && access.canChannels
-    if (tab === 'shortcuts' || tab === 'import') return access.tiktok && access.canChannels
+    if (tab === 'import') return access.tiktok && access.canChannels
     // The details page belongs to channel administration itself.
     return access.canChannels
   })

@@ -12,7 +12,8 @@ import { api, ODOO_ONLY, slow, type Json, type PageContext } from '../scratch.ts
  * fresh phone number, because the database is reused between runs.
  */
 const CHANNEL_NAME = 'واتساب الاختبار';
-const CARD = 'inbox-channel-opportunity-mode';
+const STEP = 'inbox-board-opportunity';
+const PANEL = 'inbox-board-panel';
 const MANUAL = 'يدويًا';
 const AUTO = 'تلقائيًا عند أول رسالة';
 const SAVED = 'حُفظ وضع إنشاء الفرصة';
@@ -84,14 +85,15 @@ test('[CRM-150] a channel set to automatic opens an opportunity from a new custo
   const channel = await channelId(browser);
   await setMode(browser, channel, 'manual');
 
-  // The card offers both modes and starts on the manual one.
-  await app.open(`/settings/apps/inbox/channels/${channel}`);
-  await expect(screen.getByTestId(CARD)).toContainText('إنشاء الفرصة من المحادثة الجديدة', slow);
-  await expect(screen.getByTestId(CARD)).toContainText(MANUAL, slow);
-  await expect(screen.getByTestId(CARD)).toContainText(AUTO, slow);
+  // The step's panel offers both modes and starts on the manual one.
+  await app.open(`/inbox/rules?channel=${channel}&node=opportunity`);
+  await expect(screen.getByTestId(PANEL)).toContainText('إنشاء الفرصة من المحادثة الجديدة', slow);
+  await expect(screen.getByTestId(PANEL)).toContainText(MANUAL, slow);
+  await expect(screen.getByTestId(PANEL)).toContainText(AUTO, slow);
 
-  // Choosing the automatic mode saves at once.
+  // Choosing the automatic mode is a draft until Save.
   await screen.getByText(AUTO).tap();
+  await screen.getByTestId('inbox-board-panel-save').tap();
   await expect(screen.getByText(SAVED)).toBeVisible(slow);
   const saved = await api(browser, 'GET', `/api/v1/inbox/channels/${channel}/crm-settings`);
   expect([saved.status, saved.body.opportunity_mode]).toEqual([200, 'auto_first_message']);
@@ -133,14 +135,14 @@ test('[CRM-151] automatic mode links the open opportunity of the phone and opens
   await setMode(browser, channel, 'manual');
 });
 
-test('[CRM-152] without the CRM settings right the card is hidden and the route answers forbidden', {
+test('[CRM-152] without the CRM settings right the step is locked and the route answers forbidden', {
   tags: ['journey', 'inbox', 'crm'], timeout: 300_000, session: 'inbox_manager', skip: ODOO_ONLY,
 }, async ({ app, screen, browser }) => {
   await app.open('/inbox');
   const channel = await channelId(browser);
-  await app.open(`/settings/apps/inbox/channels/${channel}`);
-  await expect(screen.getByText(CHANNEL_NAME).first()).toBeVisible(slow);
-  await expect(screen.getByTestId(CARD)).toHaveCount(0, slow);
+  await app.open(`/inbox/rules?channel=${channel}&node=opportunity`);
+  await expect(screen.getByTestId(STEP)).toBeVisible(slow);
+  await expect(screen.getByTestId(PANEL)).toHaveCount(0, slow);
 
   const read = await api(browser, 'GET', `/api/v1/inbox/channels/${channel}/crm-settings`);
   expect([read.status, read.body.code]).toEqual([403, 'forbidden']);

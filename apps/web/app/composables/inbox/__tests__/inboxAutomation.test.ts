@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { InboxFlow, InboxInteractive, InboxRule } from '@liwan/contracts'
 import {
-  autoContentToDraft, automationToDraft, automationWrite, buildAutoContent, draftToHours, emptyAutoContentDraft, emptyHoursDraft, emptyRuleDraft,
-  flowInputFields, formatFlowRuleCondition, hoursToDraft, hoursValid, moveRuleId, overlappingWeekdays, ruleReplyPreview, ruleToDraft, ruleWrite, ruleWriteCandidate, timezoneChoices,
+  autoContentToDraft, automationBlockWrite, automationToDraft, weekSummary, buildAutoContent, draftToHours, emptyAutoContentDraft, emptyHoursDraft, emptyRuleDraft,
+  flowInputFields, hoursToDraft, hoursValid, overlappingWeekdays, ruleCondition, ruleProblem, ruleReplyPreview, ruleToDraft, ruleWrite, ruleWriteCandidate, timezoneChoices,
 } from '../inboxAutomation'
 import { buildInteractive, emptyInteractiveDraft, interactiveToDraft } from '../inboxInteractive'
 import { emptyCommerceDraft } from '../inboxCommerce'
@@ -87,20 +87,20 @@ describe('TikTok automatic messages', () => {
   const draft = () => automationToDraft(stored)
 
   it('keeps the welcome a text of up to 250 characters', () => {
-    expect(automationWrite(draft(), 'tiktok')).toMatchObject({ welcome: { content: { body: 'أهلًا بك' } } })
+    expect(automationBlockWrite(draft(), 'welcome', 'tiktok')).toMatchObject({ welcome: { content: { body: 'أهلًا بك' } } })
     const tooLong = draft()
     tooLong.welcome.content = { ...emptyAutoContentDraft(), body: 'س'.repeat(251) }
-    expect(automationWrite(tooLong, 'tiktok')).toBeNull()
+    expect(automationBlockWrite(tooLong, 'welcome', 'tiktok')).toBeNull()
     const interactive = draft()
     interactive.welcome.content = { ...emptyAutoContentDraft(), mode: 'interactive', interactive: { ...emptyInteractiveDraft(), body: 'اختر', buttons: ['حجز'] } }
-    expect(automationWrite(interactive, 'tiktok')).toBeNull()
+    expect(automationBlockWrite(interactive, 'welcome', 'tiktok')).toBeNull()
   })
 
   it('sends the away message as a button card', () => {
     const away = draft()
     away.away.enabled = true
     away.away.content = { ...emptyAutoContentDraft(), mode: 'interactive', interactive: { ...emptyInteractiveDraft(), body: 'خارج الدوام', buttons: ['حجز'] } }
-    expect(automationWrite(away, 'tiktok')).toMatchObject({ away: { content: { interactive: { type: 'buttons', body: 'خارج الدوام' } } } })
+    expect(automationBlockWrite(away, 'away', 'tiktok')).toMatchObject({ away: { content: { interactive: { type: 'buttons', body: 'خارج الدوام' } } } })
   })
 
   it('carries no products in the away message: TikTok sends a text or a button card only', () => {
@@ -110,9 +110,9 @@ describe('TikTok automatic messages', () => {
       ...emptyAutoContentDraft(), mode: 'commerce',
       commerce: { ...emptyCommerceDraft(), header: 'عروضنا', body: 'اختر ما يناسبك', sections: [{ title: 'منتجات', ids: ['wv-1', 'wv-2'] }] },
     }
-    expect(automationWrite(away, 'tiktok')).toBeNull()
+    expect(automationBlockWrite(away, 'away', 'tiktok')).toBeNull()
     // The same draft stays valid on WhatsApp, which carries the catalog.
-    expect(automationWrite(away, 'whatsapp')).not.toBeNull()
+    expect(automationBlockWrite(away, 'away', 'whatsapp')).not.toBeNull()
   })
 })
 
@@ -122,24 +122,37 @@ describe('channel automation draft', () => {
     away: { enabled: false, repeat_hours: 12, content: null },
     csat: { enabled: false, question: 'كيف تقيّم خدمتنا؟', good: 'راضٍ', neutral: 'محايد', bad: 'غير راضٍ' },
   }
+  const BLOCKS = ['welcome', 'away', 'csat'] as const
 
-  it('gives the stored automation back unchanged', () => {
-    expect(automationWrite(automationToDraft(automation))).toEqual(automation)
+  it('gives each stored block back unchanged, on its own', () => {
+    for (const block of BLOCKS) expect(automationBlockWrite(automationToDraft(automation), block)).toEqual({ [block]: automation[block] })
   })
 
-  it('refuses an enabled message without content, and a survey without a label', () => {
+  it('refuses an enabled message without content, and a survey without a label, each in its own block', () => {
     const draft = automationToDraft(automation)
     draft.away.enabled = true
-    expect(automationWrite(draft)).toBeNull()
-    draft.away.enabled = false
+    expect(automationBlockWrite(draft, 'away')).toBeNull()
+    expect(automationBlockWrite(draft, 'welcome')).not.toBeNull()
     draft.csat.bad = ''
-    expect(automationWrite(draft)).toBeNull()
+    expect(automationBlockWrite(draft, 'csat')).toBeNull()
+  })
+})
+
+describe('the week in words', () => {
+  it('joins the days that follow each other with the same ranges, from Sunday, and leaves closed days out', () => {
+    const day = (weekday: number, from = '09:00', to = '17:00') => ({ weekday, from, to })
+    expect(weekSummary({ timezone: 'UTC', holidays: [], days: [day(0), day(6), day(1, '10:00'), day(3, '10:00'), day(4, '13:00'), day(4, '08:00', '12:00')] })).toEqual([
+      { from: 6, to: 0, ranges: ['09:00–17:00'] },
+      { from: 1, to: 1, ranges: ['10:00–17:00'] },
+      { from: 3, to: 3, ranges: ['10:00–17:00'] },
+      { from: 4, to: 4, ranges: ['08:00–12:00', '13:00–17:00'] },
+    ])
   })
 })
 
 describe('rule draft', () => {
   const rule: InboxRule = {
-    id: 4, sequence: 10, channel: { id: 1, name: 'واتساب' }, flow: null, name: 'حجز', active: true, match_kind: 'contains', keywords: ['حجز'], option_id: null,
+    id: 4, company_id: 1, sequence: 10, channel: { id: 1, name: 'واتساب' }, flow: null, name: 'حجز', active: true, match_kind: 'contains', keywords: ['حجز'], option_id: null,
     flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true,
     reply: { body: 'تفضل' }, resolve: false, department: { id: 2, name: 'المبيعات' }, assignee: null, tags: [{ id: 1, name: 'حجز' }], priority: 'high',
   }
@@ -190,36 +203,64 @@ describe('rule draft', () => {
     expect(ruleWriteCandidate({ ...draft, matchKind: 'any' })).toMatchObject({ flow_id: null, flow_field_key: null, flow_answer_value: null })
   })
 
-  it('extracts input fields and formats flow rule conditions with readable labels and safe fallbacks', () => {
-    const flow: Pick<InboxFlow, 'screens'> = {
-      screens: [
-        {
-          id: 1, key: 'SCREEN_A', title: 'تفاصيل', footer_label: 'إرسال',
-          fields: [
-            { id: 1, kind: 'heading', text: 'مرحبًا' },
-            { id: 2, kind: 'dropdown', key: 'service', label: 'نوع الخدمة', required: true, sensitive: false, options: [{ key: 'o1', title: 'كشف', description: null }] },
-            { id: 3, kind: 'opt_in', key: 'consent', label: 'موافقة التواصل', required: false },
-            { id: 4, kind: 'text_input', key: 'city', label: 'المدينة', required: false, sensitive: false, input_type: 'text', helper_text: null, min_chars: null, max_chars: null },
-          ],
-        },
-      ],
-    }
-    const t = (key: string) => (key === 'inbox.automation.rules.flowOptInYes' ? 'نعم (موافق)' : key === 'inbox.automation.rules.flowOptInNo' ? 'لا' : key)
+  const flow: Pick<InboxFlow, 'screens'> = {
+    screens: [
+      {
+        id: 1, key: 'SCREEN_A', title: 'تفاصيل', footer_label: 'إرسال',
+        fields: [
+          { id: 1, kind: 'heading', text: 'مرحبًا' },
+          { id: 2, kind: 'dropdown', key: 'service', label: 'نوع الخدمة', required: true, sensitive: false, options: [{ key: 'o1', title: 'كشف', description: null }] },
+          { id: 3, kind: 'opt_in', key: 'consent', label: 'موافقة التواصل', required: false },
+          { id: 4, kind: 'text_input', key: 'city', label: 'المدينة', required: false, sensitive: false, input_type: 'text', helper_text: null, min_chars: null, max_chars: null },
+        ],
+      },
+    ],
+  }
+
+  it('lists the fields of a form that take an answer', () => {
     expect(flowInputFields(null)).toEqual([])
     expect(flowInputFields(flow).map(field => field.key)).toEqual(['service', 'consent', 'city'])
-    expect(formatFlowRuleCondition({ flow_field_key: null, flow_answer_value: null }, flow, t)).toBeNull()
-    expect(formatFlowRuleCondition({ flow_field_key: 'service', flow_answer_value: 'o1' }, flow, t)).toEqual({ fieldLabel: 'نوع الخدمة', answerLabel: 'كشف' })
-    expect(formatFlowRuleCondition({ flow_field_key: 'service', flow_answer_value: 'o9' }, flow, t)).toEqual({ fieldLabel: 'نوع الخدمة', answerLabel: 'o9' })
-    expect(formatFlowRuleCondition({ flow_field_key: 'consent', flow_answer_value: 'true' }, flow, t)).toEqual({ fieldLabel: 'موافقة التواصل', answerLabel: 'نعم (موافق)' })
-    expect(formatFlowRuleCondition({ flow_field_key: 'consent', flow_answer_value: 'false' }, flow, t)).toEqual({ fieldLabel: 'موافقة التواصل', answerLabel: 'لا' })
-    expect(formatFlowRuleCondition({ flow_field_key: 'city', flow_answer_value: 'الرياض' }, flow, t)).toEqual({ fieldLabel: 'المدينة', answerLabel: 'الرياض' })
-    expect(formatFlowRuleCondition({ flow_field_key: 'service', flow_answer_value: 'o1' }, null, t)).toEqual({ fieldLabel: 'service', answerLabel: 'o1' })
   })
 
-  it('moves a rule one step inside the list only', () => {
-    expect(moveRuleId([1, 2, 3], 2, -1)).toEqual([2, 1, 3])
-    expect(moveRuleId([1, 2, 3], 3, 1)).toEqual([1, 2, 3])
-    expect(moveRuleId([1, 2, 3], 1, -1)).toEqual([1, 2, 3])
+  it('says in one line what a rule waits for, the asked form answer included', () => {
+    const t = (key: string) => ({
+      'inbox.automation.rules.flowOptInYes': 'نعم', 'inbox.automation.rules.flowOptInNo': 'لا', 'app.listSeparator': '، ',
+    }[key] ?? key.replace('inbox.automation.rules.match.', ''))
+    const asks = (extra: Partial<InboxRule>, screens: typeof flow | null = flow) => ruleCondition({
+      match_kind: 'any', keywords: [], option_id: null, flow: null, flow_field_key: null, flow_answer_value: null, ...extra,
+    }, t, screens)
+    const form = { match_kind: 'flow', flow: { id: 6, name: 'طلب موعد' } } as const
+    expect(asks({})).toBe('any')
+    expect(asks({ match_kind: 'contains', keywords: ['سعر', 'كم'] })).toBe('contains: سعر، كم')
+    expect(asks({ match_kind: 'option', option_id: 'btn_1' })).toBe('option: btn_1')
+    expect(asks(form)).toBe('flow: طلب موعد')
+    expect(asks({ ...form, flow_field_key: 'service', flow_answer_value: 'o1' })).toBe('flow: طلب موعد، نوع الخدمة: كشف')
+    expect(asks({ ...form, flow_field_key: 'consent', flow_answer_value: 'true' })).toBe('flow: طلب موعد، موافقة التواصل: نعم')
+    expect(asks({ ...form, flow_field_key: 'consent', flow_answer_value: 'false' })).toBe('flow: طلب موعد، موافقة التواصل: لا')
+    expect(asks({ ...form, flow_field_key: 'city', flow_answer_value: 'الرياض' })).toBe('flow: طلب موعد، المدينة: الرياض')
+    // An option that is gone, or a form that cannot be read, falls back to what is stored.
+    expect(asks({ ...form, flow_field_key: 'service', flow_answer_value: 'o9' })).toBe('flow: طلب موعد، نوع الخدمة: o9')
+    expect(asks({ ...form, flow_field_key: 'service', flow_answer_value: 'o1' }, null)).toBe('flow: طلب موعد، service: o1')
+  })
+
+  it('names the first thing a draft still needs and the part that has it, and nothing once the server would take it', () => {
+    const draft = emptyRuleDraft()
+    const asks = (message: string, part: 'when' | 'then' | null, change: Partial<typeof draft>) => {
+      expect(ruleProblem(draft)).toEqual({ message, part })
+      expect(ruleWrite(draft)).toBeNull()
+      Object.assign(draft, change)
+    }
+    asks('inboxBoard.rule.nameRequired', null, { name: 'أسعار' })
+    asks('inbox.automation.rules.keywordsRequired', 'when', { matchKind: 'option' })
+    asks('inbox.automation.rules.optionRequired', 'when', { matchKind: 'flow' })
+    asks('inbox.automation.rules.flowNeedsChannel', null, { channelId: 3 })
+    asks('inbox.automation.rules.flowRequired', 'when', { flowId: 6, flowFieldKey: 'service' })
+    asks('inbox.automation.rules.flowAnswerRequired', 'when', { flowAnswerValue: 'o1' })
+    asks('inbox.automation.contentRequired', 'then', { replyEnabled: false })
+    asks('inbox.automation.rules.actionRequired', 'then', { tagIds: Array.from({ length: 21 }, (_, id) => id + 1) })
+    asks('inboxBoard.rule.invalid', null, { tagIds: [1] })
+    expect(ruleProblem(draft)).toBeNull()
+    expect(ruleWrite(draft)).not.toBeNull()
   })
 
   it('extracts a preview kind and body from text, interactive and commerce replies', () => {

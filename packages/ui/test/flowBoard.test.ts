@@ -13,6 +13,8 @@ type Node = HostNode & { props: Record<string, any>, listeners?: Record<string, 
 const VIEWPORT = { width: 1000, height: 600 }
 const PANEL_WIDTH = 300
 let focused: Node | undefined
+/** What the browser decides for a focused element: true after a key, false after a pointer. */
+let focusVisible = true
 const captured = new Set<number>()
 
 const slotOf = (node: Node) => node.props['data-slot']
@@ -30,6 +32,10 @@ Object.assign(prototype, {
   focus(this: Node) {
     focused = this
     fire(this, 'focusin')
+  },
+  matches(selector: string) {
+    if (selector !== ':focus-visible') throw new Error(`unexpected selector ${selector}`)
+    return focusVisible
   },
   contains(this: Node, other: HostNode) { return findNode(this, node => node === other) !== undefined },
   getAttribute(this: Node, name: string) { return this.props[name] ?? null },
@@ -62,13 +68,19 @@ for (const [name, side] of [['offsetWidth', 'width'], ['clientWidth', 'width'], 
 }
 
 const observed = new Set<unknown>()
+/** A browser reports a box after the frame that drew it; while held, none is reported. */
+let measuringHeld = false
+/** Reports every box, those held back included. */
+let reportBoxes = () => {}
 Object.assign(globalThis, {
   document: { get activeElement() { return focused } },
   ResizeObserver: class {
-    constructor(private readonly report: (entries: { target: unknown }[]) => void) {}
+    constructor(private readonly report: (entries: { target: unknown }[]) => void) {
+      reportBoxes = () => report([...observed].map(target => ({ target })))
+    }
     observe(target: unknown) {
       observed.add(target)
-      this.report([{ target }])
+      if (!measuringHeld) this.report([{ target }])
     }
     unobserve(target: unknown) { observed.delete(target) }
     disconnect() { observed.clear() }
@@ -142,10 +154,12 @@ async function mount(props: Record<string, unknown> = {}, options: MountOptions 
   const component = loadShared('FlowBoard', boardOptions(options))
   const state = Vue.reactive<Record<string, unknown>>({ nodes: NODES, edges: EDGES, positions: {}, label: 'Journey', selected: null, ...props })
   const caller = { refuses: false }
+  const exposed = Vue.ref<{ start: () => void }>()
   const root = createHostNode() as Node
   const app = hostRenderer.createApp({
     render: () => h(component, {
       ...state,
+      'ref': exposed,
       'onUpdate:selected': (id: string | null) => {
         emitted.push(['select', id])
         if (!caller.refuses) state.selected = id
@@ -156,8 +170,8 @@ async function mount(props: Record<string, unknown> = {}, options: MountOptions 
       onArrange: () => emitted.push(['arrange']),
     }, {
       // The rule has two stops of its own; the other nodes are one stop each.
-      node: ({ node, stop }: { node: { id: string, label: string }, stop: (id: string) => Record<string, unknown> }) => node.id === 'rule'
-        ? [h('div', stop('rule.when'), 'When'), h('div', stop('rule.then'), 'Then')]
+      node: ({ node, stop, open }: { node: { id: string, label: string }, stop: (id: string) => Record<string, unknown>, open: (id: string) => void }) => node.id === 'rule'
+        ? [h('div', stop('rule.when'), 'When'), h('div', stop('rule.then'), 'Then'), h('span', { 'data-shortcut': '', 'onClick': () => open('rule.then') }, 'Team')]
         : h('p', node.label),
       panel: ({ close }: { close: () => void }) => [h('input', { 'data-field': '' }), h('button', { 'data-close': '', onClick: close }, 'Done')],
       empty: () => h('p', 'Nothing yet'),
@@ -196,7 +210,7 @@ async function mount(props: Record<string, unknown> = {}, options: MountOptions 
     fire(target, 'click')
     await flush()
   }
-  return { app, state, caller, emitted, all, slot, node, stops, stop, field, place, tabStops, focusedStop, press, click, drag }
+  return { app, state, caller, exposed, emitted, all, slot, node, stops, stop, field, place, tabStops, focusedStop, press, click, drag }
 }
 
 /** Where a logical point of the board is on the screen. */
@@ -207,6 +221,8 @@ function onScreen(world: Node, x: number, y: number): [number, number] {
 
 beforeEach(() => {
   focused = undefined
+  focusVisible = true
+  measuringHeld = false
   observed.clear()
   captured.clear()
 })
@@ -245,6 +261,65 @@ describe('SharedFlowBoard', () => {
     expect(board.focusedStop()).toBe('start')
   })
 
+  it('reveals a stop focused by key, also after a press nobody released, and never one focused by a pointer', async () => {
+    const board = await mount({ positions: { end: { x: 0, y: 5000 } } })
+    const world = board.slot('flow-world')[0]!
+    const view = () => onScreen(world, 0, 0)
+    const before = view()
+    // Released outside the board, or a right click whose release macOS never sends.
+    fire(board.slot('flow-viewport')[0]!, 'pointerdown', { pointerId: 1, isPrimary: true, button: 0, clientX: 900, clientY: 500 })
+    board.stop('end').focus()
+    await flush()
+    const revealed = view()
+    expect(revealed).not.toEqual(before)
+
+    focusVisible = false
+    board.stop('start').focus()
+    await flush()
+    expect(view()).toEqual(revealed)
+  })
+
+  it('reveals a step added and selected at once as soon as it is measured', async () => {
+    const board = await mount()
+    const world = board.slot('flow-world')[0]!
+    const before = onScreen(world, 0, 0)
+    measuringHeld = true
+    board.state.positions = { late: { x: 0, y: 5000 } }
+    board.state.nodes = [...NODES, { id: 'late', kind: 'rule', label: 'New rule' }]
+    board.state.selected = 'late'
+    await flush()
+    expect(onScreen(world, 0, 0)).toEqual(before)
+
+    reportBoxes()
+    await flush()
+    const [x, y] = onScreen(world, 0, 5000)
+    expect(x).toBeLessThan(VIEWPORT.width - PANEL_WIDTH)
+    expect(y).toBeGreaterThan(0)
+    expect(y).toBeLessThan(VIEWPORT.height)
+
+    // Once: another box does not pull the view back.
+    fire(board.slot('flow-viewport')[0]!, 'wheel', { deltaX: 0, deltaY: 900, deltaMode: 0, clientX: 0, clientY: 0 })
+    reportBoxes()
+    await flush()
+    expect(onScreen(world, 0, 5000)[1]).toBe(y - 900)
+  })
+
+  it('forgets a step that was closed before it was measured', async () => {
+    const board = await mount()
+    const world = board.slot('flow-world')[0]!
+    const before = onScreen(world, 0, 0)
+    measuringHeld = true
+    board.state.positions = { late: { x: 0, y: 5000 } }
+    board.state.nodes = [...NODES, { id: 'late', kind: 'rule', label: 'New rule' }]
+    board.state.selected = 'late'
+    await flush()
+    board.state.selected = null
+    await flush()
+    reportBoxes()
+    await flush()
+    expect(onScreen(world, 0, 0)).toEqual(before)
+  })
+
   it('keeps a tab stop when the focused node goes', async () => {
     const board = await mount()
     board.stop('end').focus()
@@ -273,6 +348,21 @@ describe('SharedFlowBoard', () => {
     board.state.selected = 'end'
     await flush()
     expect(slotOf(focused!)).toBe('flow-panel')
+  })
+
+  it('content may open a stop from another place without being one itself', async () => {
+    const board = await mount()
+    const shortcut = () => board.all(node => 'data-shortcut' in node.props)[0]!
+    expect(board.stops().map(node => node.props['data-flow-stop'])).toEqual(['start', 'rule.when', 'rule.then', 'end'])
+    await board.click(shortcut())
+    expect(board.state.selected).toBe('rule.then')
+    expect(slotOf(focused!)).toBe('flow-panel')
+    await board.press('Escape')
+    expect(board.focusedStop()).toBe('rule.then')
+
+    const early = await mount({}, { hydrated: false })
+    await early.click(early.all(node => 'data-shortcut' in node.props)[0]!)
+    expect(early.emitted).toEqual([])
   })
 
   it('a press on the board leaves the focus in an open panel until the caller answers', async () => {
@@ -313,6 +403,38 @@ describe('SharedFlowBoard', () => {
     field.props.onKeydown = (event: Event) => event.preventDefault()
     await board.press('Escape', field)
     expect(board.emitted).toEqual([['select', null]])
+  })
+
+  it.each([
+    ['a field whose list is open', { 'aria-expanded': 'true' }, {}],
+    ['a field inside an open popup', {}, { 'data-state': 'open' }],
+  ])('Escape belongs to %s in the panel', async (_name, own, around) => {
+    const board = await mount({ selected: 'end' })
+    const field = board.field()!
+    const holder = createHostNode('div') as Node
+    Object.assign(holder.props, around)
+    Object.assign(field.props, own)
+    const form = field.parent!
+    form.children.splice(form.children.indexOf(field), 1, holder)
+    Object.assign(holder, { parent: form, children: [field] })
+    field.parent = holder
+    field.focus()
+    expect(await board.press('Escape')).toBe(false)
+    expect(board.emitted).toEqual([])
+
+    // The same key closes the panel once nothing is open.
+    Object.assign(holder.props, { 'data-state': undefined })
+    Object.assign(field.props, { 'aria-expanded': 'false' })
+    expect(await board.press('Escape')).toBe(true)
+    expect(board.emitted).toEqual([['select', null]])
+  })
+
+  it('Escape on the open stop itself still closes the panel', async () => {
+    const board = await mount({ selected: 'end' })
+    expect(board.stop('end').props['aria-expanded']).toBe(true)
+    board.stop('end').focus()
+    expect(await board.press('Escape')).toBe(true)
+    expect(board.state.selected).toBeNull()
   })
 
   it('takes no focus for a selection the caller makes, and gives it back when the caller closes a focused panel', async () => {
@@ -543,6 +665,32 @@ describe('SharedFlowBoard', () => {
     expect(onScreen(world, 0, 0)[0]).toBe((VIEWPORT.width - PANEL_WIDTH) / 2)
   })
 
+  it('opens at a readable scale from the top, and the fit button frames everything', async () => {
+    const board = await mount({ positions: { end: { x: 0, y: 5000 } } })
+    const world = board.slot('flow-world')[0]!
+    const scale = () => Number.parseFloat(world.props.style['--flow-scale'])
+    expect(scale()).toBe(1)
+    expect(onScreen(world, 0, 0)).toEqual([500, 32])
+    await board.click(board.all(node => node.props['data-value'] === 'fit')[0]!)
+    expect(scale()).toBe(flowBoard.FLOW_BOARD_MIN_ZOOM)
+  })
+
+  it('starts over with the first view when the caller arranged the steps, waiting for the new ones', async () => {
+    const board = await mount({ positions: { end: { x: 0, y: 5000 } } })
+    const world = board.slot('flow-world')[0]!
+    await board.click(board.all(node => node.props['data-value'] === 'fit')[0]!)
+    measuringHeld = true
+    board.state.nodes = [...NODES, { id: 'late', kind: 'rule', label: 'New rule' }]
+    board.exposed.value!.start()
+    await flush()
+    expect(Number.parseFloat(world.props.style['--flow-scale'])).toBe(flowBoard.FLOW_BOARD_MIN_ZOOM)
+    reportBoxes()
+    await flush()
+    expect(Number.parseFloat(world.props.style['--flow-scale'])).toBe(1)
+    expect(onScreen(world, 0, 0)).toEqual([500, 32])
+    expect(world.props['data-gliding']).toBe(true)
+  })
+
   it('leaves the panel side free in a right-to-left board', async () => {
     const board = await mount({ selected: 'end' }, { dir: 'rtl' })
     await board.click(board.all(node => node.props['data-value'] === 'fit')[0]!)
@@ -551,6 +699,8 @@ describe('SharedFlowBoard', () => {
 
   it('arranges on request, and shows the empty slot for a board without nodes', async () => {
     const board = await mount()
+    // The view buttons have a name of their own, not the one of a list's view switch.
+    expect(board.all(node => node.props['aria-label'] === 'app.flow.controls')).toHaveLength(1)
     await board.click(board.all(node => node.props['data-value'] === 'arrange')[0]!)
     expect(board.emitted).toEqual([['arrange']])
     board.state.nodes = []
@@ -566,6 +716,16 @@ describe('SharedFlowBoard', () => {
     board.state.nodes = NODES.slice(0, 2)
     await flush()
     expect(observed.has(removed)).toBe(false)
+  })
+
+  it('measures a node again when its id returns, so the old box is never framed', async () => {
+    const board = await mount()
+    board.state.nodes = NODES.slice(0, 2)
+    await flush()
+    measuringHeld = true
+    board.state.nodes = NODES
+    await flush()
+    expect(board.node('end').props['data-measuring']).toBe(true)
   })
 
   it('renders on the server without a layout', async () => {

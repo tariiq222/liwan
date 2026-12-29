@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { openChannels } from '@/composables/inbox/useInboxBoardChannels'
+import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
 import { useInboxProviderError } from '@/composables/inbox/inboxProviderError'
 import { InboxChannelPatchSchema } from '@liwan/contracts'
 import { statusTag } from '@liwan/ui/app/utils/pageHeaderTag'
@@ -49,6 +51,9 @@ const whatsappOn = useInboxWhatsAppEnabled()
 const flowsOn = useInboxFlowsEnabled()
 // A kind whose module is off takes no connection test, so it is neither tested nor enabled; disabling stays.
 const kindWritable = useInboxChannelKindWritable(() => channel.value?.kind)
+// The auto-reply board, where the automatic messages are, offers no channel of an off kind.
+const { features } = useInboxBoardGate()
+const onBoard = computed(() => !!channel.value && openChannels(features, [channel.value]).length > 0)
 const manageTemplates = computed(() => can('inbox.templates.manage'))
 const isTikTok = computed(() => channel.value?.kind === 'tiktok')
 const isTwilio = computed(() => channel.value?.connection.provider === 'twilio')
@@ -185,7 +190,8 @@ function confirmDelete() {
       <UButton v-if="manage && kindWritable" color="neutral" variant="outline" icon="i-lucide-plug-zap" :loading="testing" :disabled="busy" :label="t('inbox.settings.channels.test')" data-testid="inbox-channel-test" @click="runTest" />
       <UButton v-if="!isTikTok && whatsappOn" color="neutral" variant="outline" icon="i-lucide-file-text" :to="`/inbox/templates/channels/${channel?.id}`" :disabled="busy" :label="t('inbox.templates.title')" data-testid="inbox-channel-templates" />
       <UButton v-if="canManageMeta && flowsOn" color="neutral" variant="outline" icon="i-lucide-clipboard-list" :to="`/inbox/flows/channels/${channel?.id}`" :disabled="busy" :label="t('inbox.flows.title')" data-testid="inbox-channel-flows" />
-      <UButton v-if="!isTikTok && canView('inbox.automation.manage')" color="neutral" variant="outline" icon="i-lucide-bot-message-square" :to="`/settings/apps/inbox/auto-messages/${channel?.id}`" :disabled="busy" :label="t('inbox.automation.messages.title')" data-testid="inbox-channel-automation" />
+      <UButton v-if="canView('inbox.automation.manage') && onBoard" color="neutral" variant="outline" icon="i-lucide-bot-message-square" :to="`/inbox/rules?channel=${channel?.id}&node=${isTikTok ? 'away' : 'welcome'}`" :disabled="busy" :label="t('inbox.automation.messages.title')" data-testid="inbox-channel-automation" />
+      <UButton v-if="isTikTok && onBoard" color="neutral" variant="outline" icon="i-liwan-tiktok" :to="`/inbox/rules?channel=${channel?.id}&node=tiktok`" :disabled="busy" :label="t('inbox.tiktok.boardLink')" data-testid="inbox-channel-tiktok-board" />
       <UButton v-if="!isTikTok && whatsappOn && manageTemplates" color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="syncing" :disabled="busy" :label="t('inbox.settings.channels.syncTemplates')" data-testid="inbox-channel-sync" @click="runSync" />
     </template>
 
@@ -244,8 +250,6 @@ function confirmDelete() {
 
       <InboxTwilioWebhook v-if="readable && isTwilio" :url="channel.twilio_webhook_url ?? null" />
       <InboxChannelCommerceSection v-if="canManageMeta && catalogOn && readable && (canView('inbox.catalog.manage') || canView('inbox.conversations.reply'))" :channel-id="channel.id" :manage="can('inbox.catalog.manage')" />
-
-      <InboxChannelOpportunityMode v-if="manage" :channel-id="channel.id" />
 
       <SharedRecordSection v-if="manage" variant="panel" :title="t('inbox.settings.channels.dangerTitle')">
         <div class="flex flex-col gap-3">

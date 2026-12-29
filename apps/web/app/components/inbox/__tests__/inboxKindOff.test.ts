@@ -122,29 +122,33 @@ it('offers no test send on a campaign while WhatsApp is off', async () => {
   expect(off.child('InboxCampaignActions')).toHaveLength(1)
 })
 
-describe.each(['pages/settings/apps/inbox/channels/[id]/automation.vue', 'pages/settings/apps/inbox/auto-messages/[id].vue'])('%s of a TikTok channel', (file) => {
-  const page = (retained: string[]) => renderGated({
-    file, params: { id: '4' }, retained, real: ['InboxChannelAutomationForm', 'InboxChannelOffNotice'],
+// The messages of a channel are on the auto-reply board, which does not offer a channel of an off kind.
+describe.each(kinds)('the entries to the automatic messages of a %s channel', (kind, feature) => {
+  const entry = async (gated: GatedCase, id: string, writable: boolean, retained: string[]) =>
+    (await renderGated({ ...gated, retained }, writable)).control(id)
+  const section: GatedCase = {
+    file: 'components/inbox/InboxChannelsSection.vue', capabilities: ['inbox.automation.manage'],
+    data: { useInboxChannelWork: { items: [{ id: 4, name: 'Support', kind, department: null }], total: 1 } },
+  }
+  const page: GatedCase = {
+    file: 'pages/settings/apps/inbox/channels/[id]/index.vue', params: { id: '4' },
     data: {
-      useInboxAutomationChannels: { items: [{ id: 4, name: 'Support', kind: 'tiktok', state: 'connected' }], total: 1 },
-      useInboxChannelAutomation: {
-        welcome: { enabled: true, idle_days: 0, content: { body: 'Hi' } }, away: { enabled: true, repeat_hours: 4, content: { body: 'Later' } },
-        csat: { enabled: false, question: 'q', good: 'g', neutral: 'n', bad: 'b' },
+      useInboxChannel: {
+        id: 4, name: 'Support', kind, state: 'connected', connection: { id: 2, provider: kind === 'tiktok' ? 'tiktok' : 'meta', state: 'connected', label: 'x' },
+        department: null, last_event_at: null, last_error: null, needs_reconnect: false, tiktok_welcome_audit: null,
       },
+      useInboxChannelAccounts: { items: [] },
     },
-  }, true)
-  const disabled = (screen: Awaited<ReturnType<typeof renderGated>>, id: string) => screen.control(id).map(found => Boolean(found.attrs.disabled))
+    hooks: { useInboxProviderError: () => ({ providerText: String }), useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }) },
+  }
 
-  it('shows the welcome read only, with the reason, while TikTok is off', async () => {
-    const on = await page([])
-    expect(disabled(on, 'inbox-welcome-enabled')).toEqual([false])
-    expect(on.control('inbox-channel-off')).toEqual([])
-    const off = await page(['inbox.tiktok'])
-    expect(disabled(off, 'inbox-welcome-enabled')).toEqual([true])
-    expect(disabled(off, 'inbox-away-enabled')).toEqual([false])
-    expect(off.control('inbox-channel-off')).toHaveLength(1)
-    expect([...off.html.matchAll(/<fieldset[^>]*?( disabled)?>/g)].map(match => Boolean(match[1]))).toEqual([true, false])
-  })
+  it.each([['the channels list', section, 'inbox-work-automation-4'], ['the channel page', page, 'inbox-channel-automation']])(
+    '%s offers them only while the module is on', async (_name, gated, id) => {
+      expect(await entry(gated, id, true, [])).toHaveLength(1)
+      expect(await entry(gated, id, true, [feature])).toEqual([])
+      expect(await entry(gated, id, false, [])).toHaveLength(1)
+    },
+  )
 })
 
 describe('the WhatsApp business profile page', () => {
@@ -256,34 +260,6 @@ it('offers no channel to connect for templates or forms while WhatsApp, the kind
   }
 })
 
-it('offers only the saved first-response alert while automation is retained off, as the server takes no other', async () => {
-  const card = (retained: string[], writable: boolean, featuresOff: string[]) => renderGated({
-    file: 'components/inbox/InboxPolicyCard.vue', retained, featuresOff, props: { canEdit: writable, settings: {
-      visibility_policy: 'all', auto_close_hours: 0, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 15,
-      report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep',
-    } },
-    hooks: {
-      useSettingsForm: () => ({ draft: Vue.ref({ first_response_alert_minutes: 15 }), state: Vue.ref({}), save: () => {}, revert: () => {}, reload: () => {} }),
-      useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
-    },
-  }, writable)
-  const shown = async (writable: boolean, retained: string[] = [], featuresOff: string[] = []) => {
-    const screen = await card(retained, writable, featuresOff)
-    return [
-      screen.control('inbox.settings.policy.firstResponse').map(found => found.attrs.help),
-      screen.control('inbox-first-response').map(found => (found.attrs.items as Array<{ value: number }> | undefined)?.map(item => item.value)),
-    ]
-  }
-  const normal = [['inbox.settings.policy.firstResponseHint'], [undefined]]
-  const limited = [['inbox.settings.policy.automationLocked'], [[0, 15]]]
-  expect(await shown(true)).toEqual(normal)
-  expect(await shown(true, ['inbox.automation'])).toEqual(limited)
-  expect(await shown(true, [], ['inbox.automation'])).toEqual(limited)
-  // A read-only tenant keeps its modules; one that never held the module is still told so.
-  expect(await shown(false)).toEqual(normal)
-  expect(await shown(false, [], ['inbox.automation'])).toEqual(limited)
-})
-
 describe('the Meta account of a Twilio channel while WhatsApp is off', () => {
   const account = { id: 7, provider: 'meta', state: 'connected', app_id: '1', label: 'Shop' }
   const channelPage = (linked: boolean) => {
@@ -348,6 +324,7 @@ describe('the Meta account of a Twilio channel while WhatsApp is off', () => {
       useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }), useInboxDepartments: () => ({ data: Vue.ref({ items: [] }) }),
       usePatchInboxChannel: idle, useTestInboxChannel: idle, useSyncInboxTemplates: idle, useDeleteInboxChannel: idle,
       useInboxChannelAccounts: () => ({ data: Vue.ref(undefined) }), useInboxTeamWritable: () => Vue.ref(false), useInboxTeamEnabled: () => Vue.ref(false),
+      useInboxBoardGate: () => ({ features: () => true }), openChannels: () => [],
       useInboxChannelKindWritable: () => Vue.ref(false),
       useInboxCatalogEnabled: () => Vue.ref(false), useInboxWhatsAppEnabled: () => Vue.ref(false), useInboxFlowsEnabled: () => Vue.ref(false),
     }, {})

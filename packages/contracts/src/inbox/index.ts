@@ -811,6 +811,8 @@ const ruleShape = (rule: {
 
 export const InboxRuleSchema = z.object({
   id: Id,
+  // A parent session also reads the rules of its branches.
+  company_id: Id,
   sequence: z.number().int(),
   channel: InboxRefSchema.nullable(),
   ...RuleFields,

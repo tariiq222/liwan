@@ -118,22 +118,29 @@ test('a manager creates a keyword rule and tries it in the dry run', { tags: ['j
   await screen.getByRole('button', 'دخول').tap();
   await expect(browser).toHaveURL(/^(?!.*\/login)/, slow);
 
-  // The rules list: the seeded rules in the order they are tried.
+  // The board: the seeded rules stand after the working hours, in the order they are tried.
   await app.open('/inbox/rules');
-  await expect(screen.getByText('حجز موعد')).toBeVisible(slow);
+  await expect(screen.getByText('حجز موعد').first()).toBeVisible(slow);
 
-  // Create one: the route-backed stepped modal (when → then → after), a keyword and a text reply.
-  await screen.getByTestId('inbox-rule-add').tap();
-  await expect(browser).toHaveURL(/\/inbox\/rules\/new/, slow);
+  // The plus under the working hours may stand below the first view of the board, so frame the whole drawing first. One
+  // draft runs through the tabs, and Save waits for all of it.
+  await screen.getByRole('button', 'ملاءمة العرض').tap();
+  await screen.getByRole('button', 'إضافة قاعدة هنا، بعد «ساعات العمل»').tap();
+  await expect(browser).toHaveURL(/\/inbox\/rules\?node=new$/, slow);
   await screen.getByTestId('inbox-rule-name').fill(name);
   await screen.getByLabel('الكلمات').fill('أسعار');
   await screen.getByLabel('الكلمات').press('Enter');
-  await screen.getByTestId('inbox-rule-next').tap();
+  await expect(screen.getByTestId('inbox-board-panel-save')).toBeDisabled(slow);
+  await screen.getByTestId('inbox-rule-part-then').tap();
   await screen.getByTestId('inbox-auto-content-body').fill('الأسعار في القائمة المرفقة.');
-  await screen.getByTestId('inbox-rule-next').tap();
-  await screen.getByTestId('inbox-rule-submit').tap();
+  await screen.getByTestId('inbox-board-panel-save').tap();
+
+  // The saved rule has a step of its own, and keeps it after a reload.
+  await expect(browser).toHaveURL(/\/inbox\/rules\?node=rule-\d+\.then$/, slow);
+  await browser.reload();
+  await expect(screen.getByTestId('inbox-rule-name')).toHaveValue(name, slow);
+  await screen.getByTestId('inbox-board-panel-close').tap();
   await expect(browser).toHaveURL(/\/inbox\/rules$/, slow);
-  await expect(screen.getByText(name)).toBeVisible(slow);
 
   // Try it: a message with the keyword matches the new rule.
   await screen.getByTestId('inbox-rule-test-text').fill('ما هي الأسعار لديكم؟');

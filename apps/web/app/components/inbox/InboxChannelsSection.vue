@@ -2,8 +2,10 @@
 import type { InboxChannelWork } from '@liwan/contracts'
 import { channelCanManageMeta } from '@/composables/inbox/inboxChannelConnection'
 import { CHANNEL_KIND_ICON, channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
+import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
 import { useInboxAnyKindWritable, useInboxFlowsEnabled, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 import { CHANNEL_STATE_TONE } from '@/composables/inbox/inboxPresentation'
+import { openChannels } from '@/composables/inbox/useInboxBoardChannels'
 import { useInboxChannels, useInboxChannelWork } from '@/composables/inbox/useInboxSettings'
 
 // The channels, one row each by kind: a WhatsApp number or a TikTok account. A channel opens its own page (status, name,
@@ -13,6 +15,9 @@ import { useInboxChannels, useInboxChannelWork } from '@/composables/inbox/useIn
 // may work on and the entry to their own section, never the channel page, its secrets or its connect buttons.
 const { t } = useI18n()
 const hydrated = useHydrated()
+const { features } = useInboxBoardGate()
+/** The auto-reply board, where a channel's automatic messages are, offers no channel of an off kind. */
+const onBoard = (channel: InboxChannelWork) => openChannels(features, [channel]).length > 0
 const { can, canView } = useAccess()
 const administers = computed(() => canView('inbox.channels.manage'))
 const whatsappOn = useInboxWhatsAppEnabled()
@@ -79,7 +84,7 @@ const refetch = () => (administers.value ? admin.refetch() : work.refetch())
         <span class="flex flex-wrap items-center gap-2">
           <UButton v-if="channel.kind === 'whatsapp' && whatsappOn && canView('inbox.templates.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-file-text" :to="`/inbox/templates/channels/${channel.id}`" :label="t('inbox.templates.title')" :data-testid="`inbox-work-templates-${channel.id}`" />
           <UButton v-if="channelCanManageMeta(channel) && flowsOn && canView('inbox.flows.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-clipboard-list" :to="`/inbox/flows/channels/${channel.id}`" :label="t('inbox.flows.title')" :data-testid="`inbox-work-flows-${channel.id}`" />
-          <UButton v-if="canView('inbox.automation.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-bot-message-square" :to="`/settings/apps/inbox/auto-messages/${channel.id}`" :label="t('inbox.automation.messages.title')" :data-testid="`inbox-work-automation-${channel.id}`" />
+          <UButton v-if="canView('inbox.automation.manage') && onBoard(channel)" size="sm" color="neutral" variant="outline" icon="i-lucide-bot-message-square" :to="`/inbox/rules?channel=${channel.id}&node=${channel.kind === 'tiktok' ? 'away' : 'welcome'}`" :label="t('inbox.automation.messages.title')" :data-testid="`inbox-work-automation-${channel.id}`" />
         </span>
       </div>
     </template>

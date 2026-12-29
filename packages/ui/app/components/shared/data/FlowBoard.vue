@@ -57,8 +57,11 @@ const emit = defineEmits<{
   arrange: []
 }>()
 defineSlots<{
-  /** Bind `stop(id)` on each element that opens a panel; a node that binds none is one stop itself, under its own id. */
-  node?: (scope: { node: N; selected: string | null; highlighted: boolean; stop: (id: string) => Record<string, unknown> }) => unknown
+  /**
+   * Bind `stop(id)` on each element that opens a panel; a node that binds none is one stop itself, under its own id.
+   * `open(id)` opens a panel from any other element: a pointer shortcut to a stop that is bound elsewhere, once.
+   */
+  node?: (scope: { node: N; selected: string | null; highlighted: boolean; stop: (id: string) => Record<string, unknown>; open: (id: string) => void }) => unknown
   panel?: (scope: { close: () => void }) => unknown
   toolbar?: () => unknown
   bar?: () => unknown
@@ -100,7 +103,12 @@ function keepNode(id: string, element: unknown) {
     nodeElements.set(id, element as HTMLElement)
     observer?.observe(element as HTMLElement)
   }
-  else nodeElements.delete(id)
+  else {
+    nodeElements.delete(id)
+    // The id may come back with another box.
+    const { [id]: _removed, ...rest } = sizes.value
+    sizes.value = rest
+  }
 }
 
 /* Placing. */
@@ -143,7 +151,7 @@ const additionsAfter = (id: string) => (props.readonly ? [] : connections.value.
 const panelWidth = () => panel.value?.offsetWidth ?? 0
 /** On a phone the open panel covers the drawing. */
 const covered = computed(() => compact.value && selected.value !== null)
-const { view, fit: frame, zoomBy } = useFlowBoardView(viewport, () => ({
+const { view, start: frameStart, fit: frameAll, zoomBy } = useFlowBoardView(viewport, () => ({
   rects: [...rects.value.values()],
   panelWidth: covered.value ? 0 : panelWidth(),
   direction: direction.value,
@@ -165,22 +173,33 @@ function reveal(nodeId: string | undefined) {
   view.value = revealRect(view.value, rect, freeArea())
 }
 
-// Framing waits for every drawn node to be measured, so a caller may change the nodes and call `fit()` at once.
-const fitRequested = ref(true)
+/** The stop the panel opened on, until its node has a box: one added in the same tick is measured after the next frame. */
+const revealing = ref<string | null>(null)
+const revealingRect = computed(() => (revealing.value === null ? undefined : rects.value.get(nodeOf(revealing.value) ?? '')))
+watch(revealingRect, (rect) => {
+  if (!rect) return
+  reveal(nodeOf(revealing.value!))
+  revealing.value = null
+}, { flush: 'post' })
+
+// Framing waits for every drawn node to be measured, so a caller may change the nodes and call `start()` at once.
+const framing = ref<'start' | 'all' | null>('start')
 const measured = computed(() => viewportVisible.value && props.nodes.length > 0 && props.nodes.every(node => sizes.value[node.id]))
-watch([fitRequested, measured], () => {
-  if (!fitRequested.value || !measured.value) return
-  fitRequested.value = false
-  frame()
+watch([framing, measured], () => {
+  if (!framing.value || !measured.value) return
+  if (framing.value === 'start') frameStart()
+  else frameAll()
+  framing.value = null
   if (selected.value !== null) reveal(nodeOf(selected.value))
 }, { flush: 'post' })
-watch(compact, () => { fitRequested.value = true })
+watch(compact, () => { framing.value = 'start' })
 
-function fit() {
+function frame(scope: 'start' | 'all') {
   gliding.value = true
-  fitRequested.value = true
+  framing.value = scope
 }
-defineExpose({ fit })
+/** Shows the first view again, for a caller that has just arranged the nodes. */
+defineExpose({ start: () => frame('start') })
 
 const ZOOM_STEP = 1.25
 const controls = computed(() => [
@@ -192,7 +211,7 @@ const controls = computed(() => [
 ])
 function onControl(control: string) {
   if (control === 'arrange') emit('arrange')
-  else if (control === 'fit') fit()
+  else if (control === 'fit') frame('all')
   else {
     gliding.value = true
     zoomBy(control === 'zoomIn' ? ZOOM_STEP : 1 / ZOOM_STEP)
@@ -306,17 +325,24 @@ watch(selected, async (id, previous) => {
   asked = undefined
   const heldFocus = Boolean(panel.value?.contains(document.activeElement))
   await nextTick()
+  revealing.value = id
   if (id !== null) {
-    reveal(nodeOf(id))
     if (requested) focusPanel()
+    return
   }
   // A close the caller made on its own never pulls focus from elsewhere on the page.
-  else if (requested || heldFocus) focusStop(stops.value.some(stop => stop.id === previous) ? previous! : activeStop.value)
+  if (requested || heldFocus) focusStop(stops.value.some(stop => stop.id === previous) ? previous! : activeStop.value)
 })
 
+/** Whether a key pressed in the panel belongs to a popup there: its open trigger, or something inside it. */
+function inOpenPopup(target: HTMLElement) {
+  const popup = target.closest<HTMLElement>('[aria-expanded="true"], [data-state="open"]')
+  return popup !== null && Boolean(panel.value?.contains(popup))
+}
+
 function onEscape(event: KeyboardEvent) {
-  // A control that used Escape itself has already prevented it.
-  if (event.key !== 'Escape' || event.defaultPrevented || selected.value === null) return
+  // A control that used Escape itself has already prevented it, and one with an open popup is about to.
+  if (event.key !== 'Escape' || event.defaultPrevented || selected.value === null || inOpenPopup(event.target as HTMLElement)) return
   event.preventDefault()
   event.stopPropagation()
   close()
@@ -326,8 +352,6 @@ function onEscape(event: KeyboardEvent) {
    the board (useFlowBoardView) and is followed here only to keep its click from opening the node. */
 interface Press { kind: 'node' | 'port' | 'still'; id: string; pointerId: number; x: number; y: number; origin: FlowBoardPoint; moved: boolean }
 let press: Press | undefined
-/** A pointer is down, so a focus change is its doing and moves no view. */
-let pointing = false
 /** The connection being dragged: its loose end on the board and the node it would reach. */
 const loose = shallowRef<{ from: string; end: FlowBoardPoint; target: string | undefined } | null>(null)
 const loosePath = computed(() => {
@@ -345,7 +369,6 @@ function endPress() {
 function onPress() {
   // Also the second finger of a pinch, which drops what the first one was dragging.
   endPress()
-  pointing = true
   gliding.value = false
 }
 
@@ -396,7 +419,6 @@ function onPointermove(event: PointerEvent) {
 
 let swallowClick = false
 function onPointerup() {
-  pointing = false
   const drop = dragged.value
   const connection = loose.value
   if (press?.moved) {
@@ -407,11 +429,6 @@ function onPointerup() {
   endPress()
   if (drop) emit('move', drop.id, drop.point)
   else if (connection?.target) emit('connect', connection.from, connection.target)
-}
-
-function onPointercancel() {
-  pointing = false
-  endPress()
 }
 
 function onClickCapture(event: MouseEvent) {
@@ -427,10 +444,12 @@ function onMousedown(event: MouseEvent) {
 }
 
 function onFocusin(event: FocusEvent) {
-  const id = (event.target as HTMLElement).getAttribute('data-flow-stop')
+  const element = event.target as HTMLElement
+  const id = element.getAttribute('data-flow-stop')
   if (id === null) return
   focusedStop.value = id
-  if (!pointing) reveal(nodeOf(id))
+  // A pointer focuses what it already sees, and the view must not move under it.
+  if (element.matches(':focus-visible')) reveal(nodeOf(id))
 }
 
 onMounted(() => {
@@ -459,7 +478,7 @@ onBeforeUnmount(() => observer?.disconnect())
         @pointerdown.capture="onPress"
         @pointermove="onPointermove"
         @pointerup="onPointerup"
-        @pointercancel="onPointercancel"
+        @pointercancel="endPress"
         @wheel.passive="gliding = false"
         @click.capture="onClickCapture"
         @mousedown="onMousedown"
@@ -508,7 +527,7 @@ onBeforeUnmount(() => observer?.disconnect())
               @pointerdown="startPress($event, canDrag(node) ? 'node' : 'still', node)"
             >
               <SubCard :dir="direction" v-bind="ownStop(node.id)" class="liwan-flow-card">
-                <slot name="node" :node="node" :selected="selected" :highlighted="isHighlighted(node.id)" :stop="stopOf(node.id)">
+                <slot name="node" :node="node" :selected="selected" :highlighted="isHighlighted(node.id)" :stop="stopOf(node.id)" :open="open">
                   <p class="max-w-64 text-sm wrap-anywhere">{{ node.label }}</p>
                 </slot>
               </SubCard>
@@ -558,7 +577,7 @@ onBeforeUnmount(() => observer?.disconnect())
         icon-only
         size="sm"
         class="absolute start-3 bottom-3"
-        :label="t('states.view')"
+        :label="t('app.flow.controls')"
         :items="controls"
         :inert="covered"
         @select="onControl"

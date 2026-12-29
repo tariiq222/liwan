@@ -48,10 +48,10 @@ describe('the inbox sidebar menu', () => {
       translate: key => key,
     })
     expect(agent.sections.flatMap(section => section.items.map(item => item.id))).toEqual(['inbox-conversations', 'inbox-unassigned', 'inbox-mine', 'inbox-orders'])
-    expect(idsFor('inbox.channels.manage')).toEqual(['inbox-templates', 'inbox-flows', 'inbox-settings'])
+    expect(idsFor('inbox.channels.manage')).toEqual(['inbox-templates', 'inbox-flows', 'inbox-rules', 'inbox-settings'])
     expect(idsFor('inbox.templates.manage')).toEqual(['inbox-templates'])
     expect(idsFor('inbox.flows.manage')).toEqual(['inbox-flows'])
-    expect(idsFor('inbox.settings.manage')).toEqual(['inbox-canned-replies', 'inbox-settings'])
+    expect(idsFor('inbox.settings.manage')).toEqual(['inbox-canned-replies', 'inbox-rules', 'inbox-settings'])
     expect(idsFor('inbox.catalog.manage')).toEqual(['inbox-catalog'])
     expect(idsFor('inbox.automation.manage')).toEqual(['inbox-rules', 'inbox-settings'])
     expect(idsFor('inbox.conversations.assign')).toEqual(['inbox-settings'])
@@ -75,12 +75,11 @@ describe('the inbox sidebar menu', () => {
     expect(activeRows(route('/inbox/canned-replies'))).toEqual(['inbox-canned-replies'])
     expect(activeRows(route('/inbox/canned-replies/9/edit'))).toEqual(['inbox-canned-replies'])
     expect(activeRows(route('/inbox/catalog/3/items/9'))).toEqual(['inbox-catalog'])
-    expect(activeRows(route('/inbox/rules/4'))).toEqual(['inbox-rules'])
+    expect(activeRows(route('/inbox/rules', { node: 'hours' }))).toEqual(['inbox-rules'])
     expect(activeRows(route('/inbox/reports/templates'))).toEqual(['inbox-reports'])
     expect(activeRows(route('/settings/apps/inbox'))).toEqual(['inbox-settings'])
     expect(activeRows(route('/settings/apps/inbox', { tab: 'channels' }))).toEqual(['inbox-settings'])
     expect(activeRows(route('/settings/apps/inbox/channels/1'))).toEqual(['inbox-settings'])
-    expect(activeRows(route('/settings/apps/inbox/working-hours'))).toEqual(['inbox-settings'])
   })
 
   it('counts the conversations in one request to the counts endpoint', async () => {

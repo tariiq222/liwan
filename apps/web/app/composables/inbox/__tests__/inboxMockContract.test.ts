@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
-  InboxAudienceListSchema, InboxAudienceMemberListSchema, InboxAudienceSchema, InboxCampaignListSchema, InboxCampaignPreviewSchema, InboxCampaignRecipientListSchema,
+  InboxAudienceListSchema, InboxBoardLayoutSchema, InboxAudienceMemberListSchema, InboxAudienceSchema, InboxCampaignListSchema, InboxCampaignPreviewSchema, InboxCampaignRecipientListSchema,
   InboxCampaignSchema, InboxCampaignSettingsSchema, InboxCampaignTestResultSchema, InboxChannelSendingSchema, InboxContactImportResultSchema, InboxContactMarketingSchema,
   InboxAutomationChannelListSchema, InboxAttachmentSchema, InboxCannedReplyListSchema, InboxChannelAccountListSchema, InboxChannelListSchema, InboxChannelSchema, InboxChannelWorkListSchema, InboxConversationCountsSchema, InboxConversationDetailSchema, InboxConversationListSchema,
   InboxBusinessProfileSchema, InboxChannelAlertListSchema, InboxCostReportSchema, InboxReportBreakdownSchema, InboxReportOverviewSchema,
@@ -51,6 +51,26 @@ describe('inbox audit mock', () => {
     const enabled = InboxTikTokShortcutEnableResultSchema.parse(call('POST', '/api/v1/inbox/channels/2/tiktok/shortcuts/enable', { kind: 'prompt', enabled: true }).body)
     expect(enabled.items.every(item => item.kind === 'prompt')).toBe(true)
     expect(InboxTikTokSyncAnswerSchema.parse(call('GET', '/api/v1/inbox/channels/2/tiktok/sync').body).job?.state).toBe('done')
+  })
+
+  it('stores the places of the auto-reply board per node, like the server', () => {
+    const LAYOUT = '/api/v1/inbox/board/layout'
+    const layout = () => InboxBoardLayoutSchema.parse(call('GET', LAYOUT).body)
+    expect(layout()).toEqual({ items: [], total: 0 })
+    const hours = { key: 'hours', rule_id: null, x: 10, y: 20 }
+    const first = { key: null, rule_id: 1, x: -30, y: 200 }
+    expect(InboxBoardLayoutSchema.parse(call('PATCH', LAYOUT, { nodes: [hours, first] }).body).total).toBe(2)
+    call('PATCH', LAYOUT, { nodes: [{ ...hours, x: 11 }] })
+    expect(layout().items).toEqual([{ ...hours, x: 11 }, first])
+
+    expect(call('PATCH', LAYOUT, { nodes: [{ ...first, rule_id: 99 }] })).toMatchObject({ status: 422, body: { field: 'rule_id' } })
+    expect(call('PATCH', LAYOUT, { nodes: [{ ...hours, rule_id: 1 }] })).toMatchObject({ status: 422, body: { field: 'nodes' } })
+    expect(call('PATCH', LAYOUT, { nodes: [] }).status).toBe(422)
+    // A deleted rule takes its place with it.
+    call('DELETE', '/api/v1/inbox/rules/1')
+    expect(layout().items.map(node => node.key)).toEqual(['hours'])
+    expect(call('DELETE', LAYOUT).status).toBe(204)
+    expect(layout().total).toBe(0)
   })
 
   it('filters the list like the server', () => {

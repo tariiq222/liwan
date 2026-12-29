@@ -17,8 +17,8 @@ async function open(page: Page, path: string) {
 test('with the features on, the automation editor and templates entry are offered', async ({ page }) => {
   // The positive control: the absence assertions below are only meaningful when the entries exist with the features on.
   expect((await page.request.post('/api/auth/login', { data: { login: 'admin', password: 'admin' } })).status()).toBe(200)
-  await open(page, '/settings/apps/inbox/working-hours')
-  await expect(page.getByTestId('inbox-hours-form')).toBeVisible()
+  await open(page, '/inbox/rules?node=hours')
+  await expect(page.getByTestId('inbox-board-panel')).toBeVisible()
   await open(page, '/settings/apps/inbox/channels/1')
   await expect(page.getByTestId('inbox-channel-templates')).toBeVisible()
 })
@@ -30,9 +30,10 @@ test('automation off: its entries disappear and company hours stay for the other
   await expect(page.getByTestId('inbox-working-hours-row')).toBeVisible()
   await expect(page.getByRole('link', { name: 'الرسائل الآلية' })).toHaveCount(0)
   await open(page, '/inbox')
-  await expect(page.getByRole('link', { name: 'قواعد الرد الآلي' })).toHaveCount(0)
-  await open(page, '/settings/apps/inbox/working-hours')
-  await expect(page.getByTestId('inbox-hours-form')).toBeVisible()
+  // The auto-reply board stays for the steps of the other modules.
+  await expect(page.getByRole('link', { name: 'الرد الآلي', exact: true }).first()).toBeVisible()
+  await open(page, '/inbox/rules?node=hours')
+  await expect(page.getByTestId('inbox-board-panel')).toBeVisible()
 })
 
 test('automation, campaigns and team off: company hours are closed', async ({ page }) => {
@@ -40,9 +41,11 @@ test('automation, campaigns and team off: company hours are closed', async ({ pa
   await open(page, '/settings/apps/inbox?tab=replies')
   await expect(page.getByTestId('inbox-settings')).toBeVisible()
   await expect(page.getByTestId('inbox-working-hours-row')).toHaveCount(0)
-  // The route guard closes the page itself with the locked-application page, instead of rendering an editor the server would refuse.
-  await page.goto('/settings/apps/inbox/working-hours', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByRole('heading', { name: 'هذا التطبيق غير مشمول في باقتك' })).toBeVisible({ timeout: 30_000 })
+  // The board stays open for its other steps and draws no working hours, so the link opens no editor.
+  await open(page, '/inbox/rules?node=hours')
+  await expect(page.getByTestId('inbox-board')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('inbox-board-hours')).toHaveCount(0)
+  await expect(page.getByTestId('inbox-board-panel')).toHaveCount(0)
 })
 
 test('WhatsApp off: no templates entry or tab', async ({ page }) => {
