@@ -6,6 +6,8 @@ in place, before the models load: the table `liwan_inbox_department` and its seq
 and constraint named after them. It carries `visibility_policy` from `department` to `team`. Rows keep their ids. A database
 that has both `liwan_inbox_department` and `liwan_inbox_team` stops the upgrade: the operator keeps one of them.
 
+A tenant export that is mid-build during the upgrade still names the `inbox_departments` dataset in its stored plan, ends as `build_failed`, and can simply be requested again.
+
 - The script writes no Odoo metadata. The update creates the new model, field, access and rule records, and the cleanup at its
   end removes the old ones. That cleanup drops no renamed table or column: the old model is not in the registry
   (`odoo/addons/base/models/ir_model.py:333-353`) and the old columns no longer exist (`:864-879`).
