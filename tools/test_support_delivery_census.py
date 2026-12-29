@@ -97,6 +97,8 @@ DECLARED = {
     'liwan_core/models/access_service.py::LiwanAccessService._liwan_reactivate_user': Declared(AT_SOURCE, guard=ACCOUNT_TARGET),
     'liwan_core/models/access_service.py::LiwanAccessService._liwan_request_password_reset': Declared(AT_CALL),
     # liwan_notify
+    'liwan_notify/models/mail_mail.py::LiwanMailMail.create': Declared(
+        FORWARDS, 'only rejects forged restore-quarantine markers, then forwards unchanged recipient values to stock create'),
     'liwan_notify/models/notify_service.py::LiwanNotifyService._liwan_deliver': Declared(FORWARDS, count=2),
     'liwan_notify/models/mail_send.py::LiwanMailSend._liwan_send': Declared(FORWARDS, count=2),
     'liwan_notify/models/notify_mail.py::LiwanNotifyMail._liwan_send': Declared(FORWARDS),
@@ -352,7 +354,10 @@ def census(root, declared):
     watched = set(DELIVERIES)
     for key, item in declared.items():
         if item.way == FORWARDS:
-            watched.update((function.model, function.name) for function in by_key.get(key, ()))
+            # Direct row callers are already counted by their known model; a
+            # create override must not turn every unknown model's create into mail.
+            watched.update((function.model, function.name) for function in by_key.get(key, ())
+                           if (function.model, function.name) not in DIRECT_ROWS)
     names = {name for _model, name in watched}
     direct = {name for _model, name in DIRECT_ROWS}
     sites = Counter()
@@ -481,6 +486,28 @@ class SupportDeliveryCensusTest(unittest.TestCase):
         declared = {'liwan_probe/models/probe.py::Probe.tell': Declared(FORWARDS)}
         (problem,) = self.check(source, declared)
         self.assertIn('Probe.ring: delivers to a person', problem)
+
+    def test_a_direct_row_forwarder_keeps_known_creates_without_watching_unrelated_creates(self):
+        source = (
+            "class Mail:\n    _inherit = 'mail.mail'\n"
+            "    def create(self, values):\n        return super().create(values)\n"
+            "def queue(env):\n    env['mail.mail'].create({'email_to': 'customer@example.test'})\n"
+            "def unrelated(factory):\n    factory().create({'name': 'not a delivery'})\n"
+        )
+        declared = {'liwan_probe/models/probe.py::Mail.create': Declared(FORWARDS)}
+        found = self.check(source, declared)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn('::queue: delivers to a person', found[0])
+
+    def test_a_generic_forwarder_still_watches_an_unknown_receiver(self):
+        source = (
+            "class Probe:\n    _inherit = 'probe'\n"
+            "    def tell(self, partner):\n        self.env['liwan.notify.service']._liwan_deliver('m', 1, 'k', partner, 'b')\n"
+            "def ring(factory, partner):\n    factory().tell(partner)\n"
+        )
+        declared = {'liwan_probe/models/probe.py::Probe.tell': Declared(FORWARDS)}
+        (problem,) = self.check(source, declared)
+        self.assertIn('::ring: delivers to a person', problem)
 
     def test_a_stale_or_untrue_declaration_fails(self):
         key = 'liwan_probe/models/probe.py::Probe.ring'

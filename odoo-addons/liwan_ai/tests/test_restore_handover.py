@@ -30,16 +30,16 @@ class TestAiRestoreHandover(AiProbe, LiwanApiCase):
         super().setUp()
         self._install_probe(tools=(*PROBE_TOOLS, *HELP_TOOLS), agents=(PROBE_AGENT, HELP_AGENT))
         self._grant_ai_use(self.employee)
-        self.profile = self.env.ref('liwan_platform.tenant_profile').with_user(SUPERUSER_ID)
+        self.restore_profile = self.env.ref('liwan_platform.tenant_profile').with_user(SUPERUSER_ID)
         self.env['ir.config_parameter'].set_param('liwan.control.tenant_id', BINDING.tenant_id)
         self.env['ir.config_parameter'].set_param('database.uuid', BINDING.database_uuid)
         self.audit = self.env['liwan.ai.audit'].with_user(self.employee)
 
     def _hold(self):
-        self.profile._liwan_restore_begin_hold(BINDING)
+        self.restore_profile._liwan_restore_begin_hold(BINDING)
 
     def _ai_facts(self):
-        return dict(self.profile._liwan_restore_export_facts(BINDING).owner_facts)['ai']
+        return dict(self.restore_profile._liwan_restore_export_facts(BINDING).owner_facts)['ai']
 
     def test_hold_denies_direct_platform_tenant_key_setup_and_help_starts(self):
         self._hold()
@@ -64,13 +64,13 @@ class TestAiRestoreHandover(AiProbe, LiwanApiCase):
 
     def test_empty_equal_database_facts_cannot_claim_external_drain_or_identity(self):
         self._hold()
-        facts = self.profile._liwan_restore_export_facts(BINDING)
-        before = (self.profile.ai_paid_total, self.profile.quota_revision, self.profile.features)
+        facts = self.restore_profile._liwan_restore_export_facts(BINDING)
+        before = (self.restore_profile.ai_paid_total, self.restore_profile.quota_revision, self.restore_profile.features)
         for _attempt in range(2):
             with self.assertRaises(ValidationError):
-                self.profile._liwan_restore_validate_owner_facts(BINDING, facts.owner_facts)
-        self.assertEqual((self.profile.ai_paid_total, self.profile.quota_revision, self.profile.features), before)
-        self.assertTrue(self.profile.restore_hold)
+                self.restore_profile._liwan_restore_validate_owner_facts(BINDING, facts.owner_facts)
+        self.assertEqual((self.restore_profile.ai_paid_total, self.restore_profile.quota_revision, self.restore_profile.features), before)
+        self.assertTrue(self.restore_profile.restore_hold)
 
     def test_missing_malformed_duplicate_or_foreign_ai_facts_are_refused(self):
         self._hold()
@@ -80,17 +80,17 @@ class TestAiRestoreHandover(AiProbe, LiwanApiCase):
             (('ai', replace(ai, binding=replace(BINDING, candidate_id=BINDING.tenant_id))),),
         ):
             with self.subTest(facts=invalid), self.assertRaises(ValidationError):
-                self.profile._liwan_restore_validate_owner_facts(BINDING, invalid)
+                self.restore_profile._liwan_restore_validate_owner_facts(BINDING, invalid)
 
     def test_newer_paid_total_or_spend_policy_invalidates_prior_snapshot(self):
         self._hold()
         facts = self._ai_facts()
-        self.profile._liwan_add_ai_paid(17)
+        self.restore_profile._liwan_add_ai_paid(17)
         changed = self._ai_facts()
         self.assertNotEqual(changed, facts)
         self.assertEqual(changed.paid_total, facts.paid_total + 17)
         with self.assertRaises(ValidationError):
-            self.profile._liwan_restore_validate_owner_facts(BINDING, (('ai', facts),))
+            self.restore_profile._liwan_restore_validate_owner_facts(BINDING, (('ai', facts),))
         settings = self.env['liwan.ai.settings']._liwan_current().with_user(SUPERUSER_ID)
         settings.monthly_spend_ceiling += 19
         self.assertNotEqual(self._ai_facts(), changed)
@@ -98,7 +98,7 @@ class TestAiRestoreHandover(AiProbe, LiwanApiCase):
     def test_facts_require_offline_operator_even_with_customer_sudo(self):
         self._hold()
         with self.assertRaises(AccessError):
-            self.profile.with_user(self.employee).sudo()._liwan_restore_owner_facts(BINDING)
+            self.restore_profile.with_user(self.employee).sudo()._liwan_restore_owner_facts(BINDING)
 
     def test_legitimate_pre_hold_receipt_completes_once_and_changes_facts(self):
         conversation = 'r_restore_receipt'
@@ -115,29 +115,29 @@ class TestAiRestoreHandover(AiProbe, LiwanApiCase):
             'called_at': fields.Datetime.now().isoformat() + 'Z',
         }
         first = usage._liwan_ai_record_for([item], self.employee.id, self.employee.company_id.id)
-        paid = self.profile.ai_paid_total
+        paid = self.restore_profile.ai_paid_total
         after = self._ai_facts()
         again = usage._liwan_ai_record_for([item], self.employee.id, self.employee.company_id.id)
         self.assertEqual(first.ids, again.ids)
-        self.assertEqual(self.profile.ai_paid_total, paid)
+        self.assertEqual(self.restore_profile.ai_paid_total, paid)
         self.assertNotEqual(before, after)
         self.assertEqual(self._ai_facts(), after)
         with self.assertRaises(ValidationError):
-            self.profile._liwan_restore_validate_owner_facts(BINDING, (('ai', before),))
+            self.restore_profile._liwan_restore_validate_owner_facts(BINDING, (('ai', before),))
 
     def test_trial_window_and_absent_or_zero_balance_stay_distinct(self):
         # Reuse the shared classification fixture: production ORM conversion
         # stays forbidden, even for an offline operator.
         MembershipCase.set_mode(self, 'saas')
-        policy = self.profile.with_context(**{OPERATOR_CONTEXT: True})
+        policy = self.restore_profile.with_context(**{OPERATOR_CONTEXT: True})
         start = fields.Datetime.now()
         end = start + timedelta(days=2)
         policy.write({
-            'features': {**(self.profile.features or {}), 'ai.balance.granted': 91, 'ai.allowance.trial': 20},
+            'features': {**(self.restore_profile.features or {}), 'ai.balance.granted': 91, 'ai.allowance.trial': 20},
             'ai_trial_start': start,
             'ai_trial_end': end,
         })
-        self.profile._liwan_add_ai_paid(31)
+        self.restore_profile._liwan_add_ai_paid(31)
         self._hold()
         facts = self._ai_facts()
         self.assertEqual((facts.granted, facts.paid_total), (91, 31))
@@ -150,11 +150,11 @@ class TestAiRestoreHandover(AiProbe, LiwanApiCase):
         unlimited = self._ai_facts()
         self.assertIsNone(unlimited.granted)
         MembershipCase.set_mode(self, 'saas')
-        policy.write({'features': {**(self.profile.features or {}), 'ai.balance.granted': 0}})
+        policy.write({'features': {**(self.restore_profile.features or {}), 'ai.balance.granted': 0}})
         self.assertEqual(self._ai_facts().granted, 0)
-        self.assertEqual(self.profile.ai_paid_total, 31)
+        self.assertEqual(self.restore_profile.ai_paid_total, 31)
         with self.assertRaises(ValidationError):
-            self.profile._liwan_restore_validate_owner_facts(BINDING, (('ai', facts),))
+            self.restore_profile._liwan_restore_validate_owner_facts(BINDING, (('ai', facts),))
 
     def test_audit_payload_and_personal_text_never_leave_in_owner_facts(self):
         self.granted.add(READ_CAP)
@@ -173,7 +173,7 @@ class TestAiRestoreHandover(AiProbe, LiwanApiCase):
             'conversation_id': 'r_tool_restore', 'kind': 'read', 'result': 'ok',
             'agent': 'probe', 'tool_name': 'probe.list_things',
         }
-        profile_class = type(self.profile)
+        profile_class = type(self.restore_profile)
         original = profile_class._liwan_lock
 
         def tool_must_not_lock(profile, **kwargs):

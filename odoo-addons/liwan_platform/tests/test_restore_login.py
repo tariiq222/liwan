@@ -20,7 +20,7 @@ class TestRestoreLogin(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile').with_user(SUPERUSER_ID)
+        cls.restore_profile = cls.env.ref('liwan_platform.tenant_profile').with_user(SUPERUSER_ID)
         cls.user = new_test_user(cls.env, login='restore_login', email='restore@example.test', groups='liwan_core.group_employee')
         cls.user.write({'liwan_mobile': '+966590000099', 'liwan_mobile_verified_at': fields.Datetime.now()})
         cls.params = cls.env['ir.config_parameter']
@@ -30,7 +30,7 @@ class TestRestoreLogin(TransactionCase):
         cls.params.set_param('database.uuid', '22222222-2222-4222-8222-222222222222')
 
     def _hold(self):
-        self.profile._liwan_restore_begin_hold(RestoreBinding(
+        self.restore_profile._liwan_restore_begin_hold(RestoreBinding(
             '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222',
             '33333333-3333-4333-8333-333333333333', '44444444-4444-4444-8444-444444444444',
         ))
@@ -173,7 +173,7 @@ class TestRestoreLogin(TransactionCase):
             for values in ({'status': 'suspended', 'suspension_reason': 'non_payment'},
                            {'status': 'active', 'valid_until': fields.Date.today() - timedelta(days=2)}):
                 with self.subTest(held=held, values=values), self.cr.savepoint():
-                    self.profile.with_context(**{OPERATOR_CONTEXT: True}).write(values)
+                    self.restore_profile.with_context(**{OPERATOR_CONTEXT: True}).write(values)
                     with patch.object(IrMailServer, 'send_email') as send:
                         self.assertFalse(self.env['liwan.login.code']._liwan_issue(self.user, 'email').error)
                         self._deliver()

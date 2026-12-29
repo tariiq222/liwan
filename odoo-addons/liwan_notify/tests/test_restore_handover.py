@@ -25,7 +25,7 @@ QUARANTINED = 'liwan_restore_quarantine'
 class TestNotifyRestoreHandover(TransactionCase):
     def setUp(self):
         super().setUp()
-        self.profile = self.env.ref('liwan_platform.tenant_profile').with_user(SUPERUSER_ID)
+        self.restore_profile = self.env.ref('liwan_platform.tenant_profile').with_user(SUPERUSER_ID)
         self.binding = RestoreBinding(TENANT, DATABASE, OPERATION, CANDIDATE)
         self.env['ir.config_parameter'].set_param('liwan.control.tenant_id', TENANT)
         self.env['ir.config_parameter'].set_param('database.uuid', DATABASE)
@@ -45,13 +45,13 @@ class TestNotifyRestoreHandover(TransactionCase):
         return row
 
     def _hold(self):
-        self.profile._liwan_restore_begin_hold(self.binding)
+        self.restore_profile._liwan_restore_begin_hold(self.binding)
 
     def _facts(self):
-        return self.profile._liwan_notify_restore_facts(self.binding)
+        return self.restore_profile._liwan_notify_restore_facts(self.binding)
 
     def _quarantine(self, facts=None, binding=None):
-        return self.profile._liwan_notify_restore_quarantine(binding or self.binding, facts or self._facts())
+        return self.restore_profile._liwan_notify_restore_quarantine(binding or self.binding, facts or self._facts())
 
     def _transport(self):
         server = type(self.env['ir.mail_server'])
@@ -75,7 +75,7 @@ class TestNotifyRestoreHandover(TransactionCase):
         self.assertEqual((waiting.state, failed.state, failed.liwan_attempts, waiting.body_html), before)
 
     def test_ordinary_suspension_still_queues_and_retries(self):
-        self.profile.with_context(**{OPERATOR_CONTEXT: True}).write({'status': 'suspended'})
+        self.restore_profile.with_context(**{OPERATOR_CONTEXT: True}).write({'status': 'suspended'})
         # A suspended tenant cannot claim new attachment storage; its existing
         # attachment-free mail contract still queues and retries.
         row = self._queue(attachments=(), state='exception', failure_type='mail_smtp')
@@ -203,7 +203,7 @@ class TestNotifyRestoreHandover(TransactionCase):
         facts = self._facts()
         user = new_test_user(self.env, login='notify_restore_operator', groups='base.group_system')
         with self.assertRaises(AccessError):
-            self.profile.with_user(user).sudo()._liwan_notify_restore_quarantine(self.binding, facts)
+            self.restore_profile.with_user(user).sudo()._liwan_notify_restore_quarantine(self.binding, facts)
         with patch('odoo.addons.liwan_platform.models.restore_handover.request', True), self.assertRaises(AccessError):
             self._quarantine(facts)
 
@@ -212,8 +212,8 @@ class TestNotifyRestoreHandover(TransactionCase):
         self._hold()
         facts = self._facts()
         with self.assertRaises(ValidationError):
-            self.profile._liwan_restore_validate_owner_facts(self.binding, (('notify_mail', facts),))
-        self.assertTrue(self.profile.restore_hold)
+            self.restore_profile._liwan_restore_validate_owner_facts(self.binding, (('notify_mail', facts),))
+        self.assertTrue(self.restore_profile.restore_hold)
 
     def test_terminal_rows_never_dispatch_and_retention_keeps_future_accounting(self):
         future = fields.Datetime.now() + RETENTION + timedelta(days=5)
@@ -246,7 +246,7 @@ class TestNotifyRestoreProviderHolds(DomainFixture, TransactionCase):
     def setUp(self):
         super().setUp()
         self._install_provider()
-        self.profile = self.env.ref('liwan_platform.tenant_profile').with_user(SUPERUSER_ID)
+        self.restore_profile = self.env.ref('liwan_platform.tenant_profile').with_user(SUPERUSER_ID)
         self.binding = RestoreBinding(TENANT, DATABASE, OPERATION, CANDIDATE)
         self.env['ir.config_parameter'].set_param('liwan.control.tenant_id', TENANT)
         self.env['ir.config_parameter'].set_param('database.uuid', DATABASE)
