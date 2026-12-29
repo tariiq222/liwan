@@ -1,3 +1,4 @@
+import { identityOf, issuer, key, subjectOf, config as platformConfig } from '../platform/__tests__/helpers.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool, type QueryResult } from 'pg'
@@ -15,7 +16,8 @@ import { runAdminCli } from './helpers/admin-cli.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
 let runtimeUrl = ''
-const runCli = (args: string[]) => runAdminCli(args, { databaseUrl: runtimeUrl, installationId: 'cli-platform-test' })
+const actorFlags = (user: string) => ['--issuer', issuer, '--subject', subjectOf(/^[1-9][0-9]{0,15}$/.test(user) ? Number(user) : 42)]
+const runCli = (args: string[]) => runAdminCli(args[0] === 'actor-grant' || args[0] === 'actor-revoke' ? [...args, ...actorFlags(args[1]!)] : args, { databaseUrl: runtimeUrl, installationId: 'cli-platform-test', env: { PLATFORM_SERVICE_ISSUER: issuer, PLATFORM_SERVICE_KEY: key } })
 const reason = 'Operator checked on the host'
 
 const suite = url ? describe : describe.skip
@@ -26,24 +28,46 @@ suite('admin CLI actor-grant, actor-revoke and deletion-withdraw (requires CONTR
   afterAll(async () => { await pool.end() })
 
   const grants = async (userId: number) => (await pool.query('SELECT capability,granted_by,grant_reason,revoked_at,revoked_by,revoke_reason FROM platform_actors WHERE user_id=$1 ORDER BY granted_at', [userId])).rows
-  const audits = async (subject: string) => (await pool.query('SELECT actor,action,reason,metadata FROM audit_events WHERE subject=$1 ORDER BY created_at', [subject])).rows
+  const audits = async (subject: string) => subject.startsWith('platform-user:') ? (await pool.query("SELECT actor,action,reason,metadata FROM audit_events WHERE metadata->>'user_id'=$1 AND action LIKE 'platform_actor.%' ORDER BY created_at", [subject.slice(14)])).rows : (await pool.query('SELECT actor,action,reason,metadata FROM audit_events WHERE subject=$1 ORDER BY created_at', [subject])).rows
   const totalAudits = async () => (await pool.query('SELECT count(*)::int AS count FROM audit_events')).rows[0].count as number
 
   describe('actor-grant and actor-revoke', () => {
     const grant = (user: string, capability: string, ...rest: string[]) => runCli(['actor-grant', user, '--capability', capability, '--reason', reason, '--operator', 'alice', ...rest])
     const revoke = (user: string, capability: string, ...rest: string[]) => runCli(['actor-revoke', user, '--capability', capability, '--reason', reason, '--operator', 'bob', ...rest])
 
+    it('dispatches confirmed global revocation through the real admin entry, with a read-only dry run', async () => {
+      await grantPlatformActor(pool, { ...identityOf(42), capability: 'audit.read', by: 'cli:bob', reason })
+      const flags = ['actor-revoke-all', '--operator', 'alice', '--reason', reason]
+      const refused = await runCli(flags)
+      expect(refused.code).toBe(1)
+      expect(refused.stderr).toContain('--confirm revoke-all-platform-grants required')
+      const dry = await runCli([...flags, '--confirm', 'revoke-all-platform-grants', '--dry-run'])
+      expect(dry.code).toBe(0)
+      expect(dry.stdout).toBe('dry run: would revoke 1 platform grant(s)\n')
+      expect((await grants(42))[0].revoked_at).toBeNull()
+      const ended = await runCli([...flags, '--confirm', 'revoke-all-platform-grants'])
+      expect(ended.code).toBe(0)
+      expect(ended.stdout).toBe('revoked 1 platform grant(s); rematch verified identities before granting again\n')
+      expect((await grants(42))[0].revoked_by).toBe('cli:alice')
+      expect((await pool.query("SELECT actor,metadata FROM audit_events WHERE action='platform_actor.all_revoked'")).rows).toEqual([{ actor: 'cli:alice', metadata: { count: 1 } }])
+      const again = await runCli([...flags, '--confirm', 'revoke-all-platform-grants'])
+      expect(again.code).toBe(0)
+      expect(again.stdout).toBe('revoked 0 platform grant(s); rematch verified identities before granting again\n')
+      expect((await pool.query("SELECT metadata FROM audit_events WHERE action='platform_actor.all_revoked' ORDER BY created_at")).rows).toEqual([{ metadata: { count: 1 } }, { metadata: { count: 0 } }])
+      expect((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action='platform_actor.revoked'")).rows[0].n).toBe(1)
+    }, 60_000)
+
     it('grants once under the named operator and says already granted the second time', async () => {
       const first = await grant('42', 'workspaces.read')
       expect(first.stderr).toBe(''); expect(first.code).toBe(0)
-      expect(first.stdout).toBe('granted workspaces.read for Liwan user 42\n')
+      expect(first.stdout).toBe(`granted workspaces.read for ${issuer}/${subjectOf(42)} (Liwan user 42)\n`)
       expect(await grants(42)).toMatchObject([{ capability: 'workspaces.read', granted_by: 'cli:alice', grant_reason: reason, revoked_at: null }])
       const written = await audits('platform-user:42')
       expect(written).toHaveLength(1)
       expect(written[0]).toMatchObject({ actor: 'cli:alice', action: 'platform_actor.granted', reason, metadata: { capability: 'workspaces.read' } })
 
       const again = await grant('42', 'workspaces.read')
-      expect(again.code).toBe(0); expect(again.stdout).toBe('already granted: workspaces.read for Liwan user 42\n')
+      expect(again.code).toBe(0); expect(again.stdout).toBe(`already granted: workspaces.read for ${issuer}/${subjectOf(42)} (Liwan user 42)\n`)
       expect(await grants(42)).toHaveLength(1)
       expect(await audits('platform-user:42')).toHaveLength(1)
     }, 60_000)
@@ -64,12 +88,12 @@ suite('admin CLI actor-grant, actor-revoke and deletion-withdraw (requires CONTR
 
     it('--dry-run writes nothing for a grant and for a revoke', async () => {
       const dry = await grant('42', 'audit.read', '--dry-run')
-      expect(dry.code).toBe(0); expect(dry.stdout).toBe('dry run: would grant audit.read for Liwan user 42\n')
+      expect(dry.code).toBe(0); expect(dry.stdout).toBe(`dry run: would grant audit.read for ${issuer}/${subjectOf(42)} (Liwan user 42)\n`)
       expect(await grants(42)).toHaveLength(0)
       await grant('42', 'audit.read')
       const before = await totalAudits()
       const dryRevoke = await revoke('42', 'audit.read', '--dry-run')
-      expect(dryRevoke.code).toBe(0); expect(dryRevoke.stdout).toBe('dry run: would revoke audit.read for Liwan user 42\n')
+      expect(dryRevoke.code).toBe(0); expect(dryRevoke.stdout).toBe(`dry run: would revoke audit.read for ${issuer}/${subjectOf(42)} (Liwan user 42)\n`)
       expect(await grants(42)).toMatchObject([{ revoked_at: null }])
       expect(await totalAudits()).toBe(before)
     }, 120_000)
@@ -77,7 +101,7 @@ suite('admin CLI actor-grant, actor-revoke and deletion-withdraw (requires CONTR
     it('revokes an active grant once, keeps the row, and a second revoke is already revoked', async () => {
       await grant('42', 'operations.manage')
       const first = await revoke('42', 'operations.manage')
-      expect(first.stderr).toBe(''); expect(first.code).toBe(0); expect(first.stdout).toBe('revoked operations.manage for Liwan user 42\n')
+      expect(first.stderr).toBe(''); expect(first.code).toBe(0); expect(first.stdout).toBe(`revoked operations.manage for ${issuer}/${subjectOf(42)} (Liwan user 42)\n`)
       const rows = await grants(42)
       expect(rows).toHaveLength(1)
       expect(rows[0]).toMatchObject({ revoked_by: 'cli:bob', revoke_reason: reason }); expect(rows[0].revoked_at).not.toBeNull()
@@ -86,10 +110,10 @@ suite('admin CLI actor-grant, actor-revoke and deletion-withdraw (requires CONTR
       expect(written[1]).toMatchObject({ actor: 'cli:bob', reason, metadata: { capability: 'operations.manage' } })
 
       const again = await revoke('42', 'operations.manage')
-      expect(again.code).toBe(0); expect(again.stdout).toBe('already revoked: operations.manage for Liwan user 42\n')
+      expect(again.code).toBe(0); expect(again.stdout).toBe(`already revoked: operations.manage for ${issuer}/${subjectOf(42)} (Liwan user 42)\n`)
       expect(await audits('platform-user:42')).toHaveLength(2)
       const dryAgain = await revoke('42', 'operations.manage', '--dry-run')
-      expect(dryAgain.code).toBe(0); expect(dryAgain.stdout).toBe('already revoked: operations.manage for Liwan user 42\n')
+      expect(dryAgain.code).toBe(0); expect(dryAgain.stdout).toBe(`already revoked: operations.manage for ${issuer}/${subjectOf(42)} (Liwan user 42)\n`)
     }, 120_000)
 
     it('fails to revoke a capability the user never had and writes nothing', async () => {
@@ -108,7 +132,7 @@ suite('admin CLI actor-grant, actor-revoke and deletion-withdraw (requires CONTR
       await grant('42', 'backups.read')
       await revoke('42', 'backups.read')
       const regrant = await grant('42', 'backups.read')
-      expect(regrant.code).toBe(0); expect(regrant.stdout).toBe('granted backups.read for Liwan user 42\n')
+      expect(regrant.code).toBe(0); expect(regrant.stdout).toBe(`granted backups.read for ${issuer}/${subjectOf(42)} (Liwan user 42)\n`)
       expect((await grants(42)).map(row => row.revoked_at === null)).toEqual([false, true])
     }, 120_000)
   })
@@ -214,26 +238,26 @@ suite('admin CLI actor-grant, actor-revoke and deletion-withdraw (requires CONTR
         },
       })
       const lines: string[] = []
-      await command({ pool: stalePool, config: {} as Config, out: line => lines.push(line) }, args)
+      await command({ pool: stalePool, config: { platform: platformConfig } as Config, out: line => lines.push(line) }, command === actorGrant || command === actorRevoke ? [...args, ...actorFlags(args[0]!)] : args)
       expect(served).toBe(true)
       return lines
     }
     const who = ['--reason', reason, '--operator', 'alice']
 
     it('actor-grant: the other operator granted first, so it reports already granted and writes nothing', async () => {
-      await grantPlatformActor(pool, { user_id: 42, capability: 'workspaces.read', by: 'cli:bob', reason })
-      const lines = await runStale(actorGrant, ['42', '--capability', 'workspaces.read', ...who], /^SELECT 1 FROM platform_actors/, { rows: [], rowCount: 0 })
-      expect(lines).toEqual(['already granted: workspaces.read for Liwan user 42'])
+      await grantPlatformActor(pool, { ...identityOf(42), capability: 'workspaces.read', by: 'cli:bob', reason })
+      const lines = await runStale(actorGrant, ['42', '--capability', 'workspaces.read', ...who], /^SELECT id,issuer,subject,user_id,capability FROM platform_actors/, { rows: [], rowCount: 0 })
+      expect(lines).toEqual([`already granted: workspaces.read for ${issuer}/${subjectOf(42)} (Liwan user 42)`])
       expect(await grants(42)).toMatchObject([{ granted_by: 'cli:bob' }])
       expect(await audits('platform-user:42')).toHaveLength(1)
     }, 60_000)
 
     it('actor-revoke: the other operator revoked first, so it reports already revoked and writes nothing more', async () => {
-      await grantPlatformActor(pool, { user_id: 42, capability: 'audit.read', by: 'cli:bob', reason })
+      await grantPlatformActor(pool, { ...identityOf(42), capability: 'audit.read', by: 'cli:bob', reason })
       const active = (await pool.query('SELECT * FROM platform_actors WHERE user_id=42')).rows
-      await revokePlatformActor(pool, { user_id: 42, capability: 'audit.read', by: 'cli:bob', reason })
+      await revokePlatformActor(pool, { ...identityOf(42), capability: 'audit.read', by: 'cli:bob', reason })
       const lines = await runStale(actorRevoke, ['42', '--capability', 'audit.read', ...who], /^SELECT \* FROM platform_actors/, { rows: active, rowCount: active.length })
-      expect(lines).toEqual(['already revoked: audit.read for Liwan user 42'])
+      expect(lines).toEqual([`already revoked: audit.read for ${issuer}/${subjectOf(42)} (Liwan user 42)`])
       expect(await grants(42)).toMatchObject([{ revoked_by: 'cli:bob' }])
       expect(await audits('platform-user:42')).toHaveLength(2)
     }, 60_000)

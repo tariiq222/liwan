@@ -49,8 +49,8 @@ These host-side commands of `apps/control-plane/src/admin.ts` talk only to the c
 - requires `--reason "<3-1000 characters>"` and `--operator <name>` (letters, digits, `.` `_` `@` `-`, up to 64; `operator` and `system` are refused). There is no default: a command without `--operator` is refused before it reads or writes anything. The audit actor is `cli:<name>`;
 - checks every argument before it writes anything, so a wrong id fails with a message and changes nothing;
 - accepts `--dry-run`: it runs the same checks and reads, prints what it would do, and writes nothing, not even an audit row;
-- is safe to repeat: a second run says it is already done, exits 0 and adds no second effect or audit row;
-- writes one audit row and prints one line with ids only (`entitlement-grant` writes a second row when it turns automatic renewal off, and its dry run prints more lines: application ids and what the grant would end).
+- treats an already completed change as a replay, except for the explicit replacement receipt described below;
+- records the change and prints a result without credentials (`entitlement-grant` writes a second row when it turns automatic renewal off, and its dry run prints more lines: application ids and what the grant would end).
 
 | Command | Arguments | What it does |
 | --- | --- | --- |
@@ -58,8 +58,9 @@ These host-side commands of `apps/control-plane/src/admin.ts` talk only to the c
 | `resume` | `<tenant-id> --reason ...` | Lifts a vendor suspension. For a billing tenant by the vendor route's own rule (an overdue invoice puts the subscription back to past due with a fresh grace period); for a `billing_source` or `manual` tenant the entitlement status returns to `active`. A non-payment suspension is not the vendor's to lift (`not suspended by the vendor`); an `ended` tenant and one not hosted on the shared runtime (`tenant_hosted_elsewhere`) are refused. |
 | `operation-retry` | `<operation-id> --reason ...` | Asks for a stuck shared job in `needs_intervention` to be reconciled by observation; the worker never re-executes it. A legacy `operations` id is refused (`legacy operations cannot be retried from the host; retry shared jobs only`). |
 | `operation-cancel` | `<operation-id> --confirm <operation-id> --reason ...` | Asks for a stuck shared job to be closed as failed; the worker closes it only when the effect is observed absent. The id is repeated in `--confirm` on purpose. |
-| `actor-grant` | `<liwan-user-id> --capability <capability> --reason ...` | Gives a Liwan user a capability on the platform API (`workspaces.read`, `workspaces.suspend`, `workspaces.deletion.withdraw`, `workspaces.admin_contact.manage`, `operations.manage`, `releases.read`, `backups.read`, `backups.start`, `health.read`, `ai_provider.manage`, `audit.read`). An unknown capability is refused before anything is written. |
-| `actor-revoke` | `<liwan-user-id> --capability <capability> --reason ...` | Ends the user's active grant of the capability; the row stays as history. A user who never held the capability is an error (usually a typo); one whose grant is already revoked gets `already revoked`. |
+| `actor-grant` | `<liwan-user-id> --issuer <trusted-issuer> --subject <account-uuid> --capability <capability> --reason ...` | Gives a Liwan user a capability on the platform API (`workspaces.read`, `workspaces.suspend`, `workspaces.deletion.withdraw`, `workspaces.admin_contact.manage`, `workspaces.support.enter`, `operations.manage`, `releases.read`, `backups.read`, `backups.start`, `health.read`, `ai_provider.manage`, `audit.read`). An unknown capability is refused before anything is written. |
+| `actor-revoke` | `<liwan-user-id> --issuer <trusted-issuer> --subject <account-uuid> --capability <capability> --reason ...` | Ends the user's active grant of the capability; the row stays as history. A user who never held the capability is an error (usually a typo); one whose grant is already revoked gets `already revoked`. |
+| `actor-revoke-all` | `--confirm revoke-all-platform-grants --reason ...` | Ends every active platform grant across all issuers in one transaction. See [Replacing the Liwan instance](#replacing-the-liwan-instance) before using it. |
 | `deletion-withdraw` | `<customer-id> --reason ...` | Withdraws the customer's open deletion request as the vendor route does. Refused once the deletion has passed its point of no return (`deletion_in_progress`). |
 | `billing-source-adopt` | `<tenant-id> <liwan-subscription-id> --reason ...` | Hands the workspace to the Liwan instance as its billing source (`handOver`): the stored Liwan subscription is bound to the tenant and feeds its entitlement from now on, and billing's renewal is parked. Only a settled zero-total billing workspace, or a `manual` one, is taken; money open in billing, an ended or already bound subscription and an unknown tenant are refused with `handOver`'s own message. Needs `LIWAN_BILLING_SOURCE_MAPPING` (`billing_source_unavailable` otherwise). The source switch and the audit row are written in one transaction; a tenant that already follows this subscription gets `already adopted`. |
 | `billing-source-activate` | `<liwan-subscription-id> --valid-until <YYYY-MM-DD> --reason ...` | Keeps a suspended Liwan subscription active until that day (today or later, UTC), or until a later `founding` or `active` snapshot or `billing-source-deactivate`. It never overrides an ended subscription. A live activation with another date is superseded; the same date gives `already activated`, and a subscription the source already keeps active gives `already active`. |
@@ -86,6 +87,17 @@ Founding stops by itself in two cases, and resumes when the shared worker has ru
 
 - The two newest foundings failed one after the other: the issue `founding_failed` with the subject `founding:paused` is open, and new subscriptions wait. Find the cause first (the effect gate, usually), because a started, partial or unknown founding cannot be executed again through this operation. Recovering one of the two with `operation-retry` also ends the pause.
 - The control-plane database was restored: follow steps 5 to 7 of [Reconcile after a restore](../../docs/operations/control-plane-backup-restore.md#reconcile-after-a-restore-up-to-one-hour-old).
+
+`workspaces.support.enter` requires an explicit grant in each authority: this command grants the control-plane capability only.
+In the Liwan workspace, assign `platform_center.workspaces.support.enter` through a custom role, together with its required
+`platform_center.workspaces.read`; its named capability group is
+`liwan_platform_center.group_cap_platform_center_workspaces_support_enter`. No manager, platform administrator, system administrator,
+legacy support group or root account receives support entry automatically. The Liwan grant must be assigned in the working company;
+branch inheritance does not supply it. Schema migration 112 expands the allowed capability names without creating any grant.
+
+A capability grant alone opens no customer session. Support-ticket issuance and visit authorization must still verify both current
+grants, customer approval and the exact target workspace; they must require a visit reason and resolve the staff name from the trusted
+staff record. The operator's grant reason records why the capability was granted; it is not a visit reason.
 
 None of these commands starts, confirms or runs a tenant deletion or a restore.
 
@@ -116,6 +128,39 @@ The wait covers every effect whose gate is alive. It does not cover an effect wh
    ```sql
    SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='<workspace database>' AND pid<>pg_backend_pid();
    ```
+
+## Private support visits
+
+The [vendor broker](../../vendor/web-layer/SUPPORT_BROKER.md) is off by default.
+Configure the control API with the matching `SUPPORT_ENTRY_SIGNING_KEY_ID` and
+`SUPPORT_ENTRY_SIGNING_KEY` as specified by the [entry contract](../../packages/commercial-contracts/src/support-entry.ts).
+Use a separate pair per environment. Only the control API needs the private seed. Provision the corresponding public keys
+in the [customer Odoo service](../../odoo-addons/liwan_platform/README.md). Never paste the seed into a public-key map.
+Install the protected account and the trusted customer database-to-workspace mapping before enabling issuance.
+
+The staff launch page lives at
+`/platform-center/workspaces/support/<workspace UUID>` in the vendor build. Require both the direct staff assignment
+and its matching platform grant. A fresh request obtains the trusted employee name and original assignment fingerprint.
+The control API checks the active binding and both original grant identifiers for each request. The ticket is redeemable
+once within 60 seconds. The visit ends within 30 minutes. Keep the source browser origin configured identically as
+`LIWAN_SUPPORT_BROKER_BROWSER_ORIGIN` on the vendor server and `LIWAN_SUPPORT_BROWSER_ORIGIN` on the customer web server.
+The browser handoff requires HTTPS, same-site navigation and a fresh target session. Use the registered primary host.
+The handoff refuses a cross-site custom domain, a demonstration, a restore host or a browser already signed into the target.
+
+Verify refusal after revoking either original grant and after switching customer support off and on. A failed live check
+ends the visit. To suspend the feature, first disable issuance and drain the broker, which discards its in-memory references.
+Do not reuse an old broker instance or session store across a replacement. Follow the replacement steps below, including
+revocation before the swap and explicit rematching. Verify denial with an old cookie before reopening admission.
+
+## Replacing the Liwan instance
+
+A grant belongs to one trusted service issuer, one permanent account UUID and one capability. The signed user number must also match. A reused number cannot establish identity. Only the vendor instance issues account subjects. The authenticated capabilities response identifies the current account. An authorized administrator can check the subject on the corresponding user record. Obtain the service issuer from the trusted deployment configuration.
+
+1. Before replacing or restoring the Liwan database, close platform admissions and stop new staff grant changes. Drain affected platform workers and confirm that no capture is running. Keep the old instance fenced throughout the change. If a prior effect is uncertain, reconcile it against the original request and its receipt before proceeding.
+2. Preview `actor-revoke-all --confirm revoke-all-platform-grants --operator <name> --reason "<change reference>" --dry-run`. During the freeze, run the same command without `--dry-run`. Confirm the revocation count and the `platform_actor.all_revoked` audit receipt. Each affected grant retains its own history. Every confirmed invocation records a receipt, including a zero count. If the result is uncertain, inspect audit history and active grants before trying again. A later invocation would also revoke any intervening new grants.
+3. Keep admissions closed on a failed transaction, an unexpected active grant or a missing receipt. The initial identity migration also revokes unresolved numeric grants. Preserve their historical records without assigning them to the new account. Keep earlier captures and operation requests tied to their original authority.
+4. Verify the replacement instance, invalidate previous sessions and check the trusted signing configuration. Match each authorized employee to their current account, permanent UUID and intended capabilities. Reissue individual grants using the new command arguments. A rollback also requires a fresh match. Never restore an old list by user number.
+5. Verify refusal of an old signed identity and a queued action from an ended grant, then verify the new approved account. Admissions and workers may resume after these checks. Reconcile outstanding operations before submitting any new request. A new grant cannot resume a request made under its predecessor.
 
 ## Evidence boundary
 

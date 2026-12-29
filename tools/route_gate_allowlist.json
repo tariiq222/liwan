@@ -260,6 +260,12 @@
       ]
     },
     {
+      "reason": "The server-to-server support entry starts without an authenticated employee in this workspace. The tenant validates a one-use signed ticket for this workspace, checks its support switch and resolves both original live grants through the private support broker before opening a rotated session. Customer capabilities are evaluated after admission.",
+      "routes": [
+        "liwan_api/controllers/support_entry.py:enter_support"
+      ]
+    },
+    {
       "reason": "The second step of a sign-in runs with no session (auth='public'): the password step named the account and the session holds only pre_uid, so no capability and no application feature applies. Every answer is limited to that one pending account's own channels, send and code.",
       "routes": [
         "liwan_api/controllers/auth.py:channels",

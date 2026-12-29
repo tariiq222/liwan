@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The platform center capabilities of the signed-in person (the Platform API names, without the namespace).
 
-The route needs the feature on and at least one of the eleven capabilities; it answers the ones the caller holds, in the
+The route needs the feature on and at least one platform capability; it answers the ones the caller holds, in the
 platform list order. It reads nothing else and calls no control plane.
 """
 from odoo import http
@@ -32,4 +32,6 @@ class PlatformCenterCapabilitiesController(http.Controller):
         user = request.env.user
         return {
             'capabilities': [name for name, key in CAPABILITY_KEYS.items() if service._liwan_has_capability(user, key)],
+            'actor_subject': user.liwan_platform_actor_subject,
+            'actor_user_id': user.id,
         }

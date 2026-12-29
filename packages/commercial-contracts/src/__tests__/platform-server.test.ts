@@ -1,3 +1,4 @@
+const subject = 'a9e00877-ec70-45ec-a031-e667fbd97394'
 import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { signServiceRequest } from '../server'
@@ -6,7 +7,7 @@ import { signPlatformRequest, verifyPlatformRequest } from '../platform/server'
 const key = randomBytes(32).toString('hex')
 const issuer = 'liwan-instance'
 const path = '/v1/platform/workspaces/6f1c3d8e-0000-4000-8000-000000000002/deletion/withdraw'
-const envelope = { actor_user_id: 42, input: { reason: 'Customer asked' } }
+const envelope = { actor_user_id: 42, actor_subject: subject, input: { reason: 'Customer asked' } }
 const sign = (extra: Partial<Parameters<typeof signPlatformRequest>[0]> = {}) => signPlatformRequest({ method: 'POST', path, envelope, issuer, key, ...extra })
 const verify = (signed: { headers: Record<string, string>; body: string }, extra: Partial<Parameters<typeof verifyPlatformRequest>[0]> = {}) =>
   verifyPlatformRequest({ method: 'POST', path, raw: signed.body, headers: signed.headers, issuer, key, ...extra })

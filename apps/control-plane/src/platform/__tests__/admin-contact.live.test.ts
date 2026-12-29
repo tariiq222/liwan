@@ -1,3 +1,4 @@
+import { actorLabelFor, identityOf, freshUser } from './helpers.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
@@ -11,7 +12,6 @@ import { grantPlatformActor } from '../actors.js'
 import { ADMIN_CONTACT_ROUTES } from '../admin-contact.js'
 import { askAs, auditRows, expectInvalidInput, grantedActor } from '../read/__tests__/workspace-fixtures.js'
 import { probeReadOnly } from '../read/__tests__/read-only-pool.js'
-import { freshUser } from './helpers.js'
 
 const CAPABILITY = 'workspaces.admin_contact.manage'
 const reason = 'The first manager left the company'
@@ -78,7 +78,7 @@ describe.skipIf(!url)('platform admin contact (live PostgreSQL)', () => {
   ])('%s is refused to an actor holding every other capability, with an audit row and nothing written', async (tail, route, input) => {
     const { customer } = await workspace({ activated: tail !== 'invitation/resend' })
     const actor = freshUser()
-    for (const capability of PLATFORM_CAPABILITIES) if (capability !== CAPABILITY) await grantPlatformActor(pool, { user_id: actor, capability, by: 'test:operator', reason: 'Live test grant' })
+    for (const capability of PLATFORM_CAPABILITIES) if (capability !== CAPABILITY) await grantPlatformActor(pool, { ...identityOf(actor), capability, by: 'test:operator', reason: 'Live test grant' })
     const before = await written(customer)
     expect(await askAs(pool, actor, path(customer, tail), input)).toEqual({ status: 403, data: { code: 'forbidden', message: 'Forbidden' } })
     expect(await auditRows(pool, actor)).toEqual([{ capability: CAPABILITY, method: 'POST', route, target: customer, result: 'refused', status: 403, code: 'forbidden' }])
@@ -124,8 +124,8 @@ describe.skipIf(!url)('platform admin contact (live PostgreSQL)', () => {
     expect(notices.map(notice => [notice.payload.role, notice.payload.to, notice.status]).sort()).toEqual([['new', next, 'pending'], ['previous', old, 'pending']])
     const audits = (await pool.query("SELECT action,actor,reason,metadata FROM audit_events WHERE subject=$1 AND action IN ('customer.admin_login_changed','tenant_deletion.code_invalidated') ORDER BY action", [customer])).rows
     expect(audits).toEqual([
-      { action: 'customer.admin_login_changed', actor: `platform:${actor}`, reason, metadata: { previous_admin_login: old, admin_login: next, tenant_id: tenant, deletion_code_invalidated: true, client_address: null } },
-      { action: 'tenant_deletion.code_invalidated', actor: `platform:${actor}`, reason, metadata: expect.anything() },
+      { action: 'customer.admin_login_changed', actor: (await actorLabelFor(pool, actor, 'workspaces.admin_contact.manage', false)), reason, metadata: { previous_admin_login: old, admin_login: next, tenant_id: tenant, deletion_code_invalidated: true, client_address: null } },
+      { action: 'tenant_deletion.code_invalidated', actor: (await actorLabelFor(pool, actor, 'workspaces.admin_contact.manage', false)), reason, metadata: expect.anything() },
     ])
     expect(await change(actor, customer, next)).toEqual(refusal(409, 'admin_login_unchanged'))
   })
@@ -156,7 +156,7 @@ describe.skipIf(!url)('platform admin contact (live PostgreSQL)', () => {
     expect(await live(customer)).toEqual([{ id: invitation_id, admin_login: address }])
     expect((await pool.query("SELECT status FROM commercial_outbox WHERE kind='invitation.send' AND aggregate_id=$1", [invitation_id])).rows).toEqual([{ status: 'pending' }])
     expect((await pool.query('SELECT actor,action,reason,metadata FROM audit_events WHERE subject=$1', [invitation_id])).rows).toEqual([
-      { actor: `platform:${actor}`, action: 'invitation.reissued', reason, metadata: { source: 'platform', tenant_id: tenant, customer_id: customer, expires_at } }])
+      { actor: (await actorLabelFor(pool, actor, 'workspaces.admin_contact.manage', false)), action: 'invitation.reissued', reason, metadata: { source: 'platform', tenant_id: tenant, customer_id: customer, expires_at } }])
   })
 
   it('the resend names why it cannot invite, and issues nothing', async () => {

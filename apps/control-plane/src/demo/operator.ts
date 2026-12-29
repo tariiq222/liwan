@@ -3,15 +3,21 @@ import type { PlatformDemoAction } from '@liwan/commercial-contracts/platform'
 import { runAudited } from '../admin-cli/audit.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { transaction } from '../db.js'
-import { actorHasCapability } from '../platform/actors.js'
+import { platformActorLabel, platformJobActor, platformJobHasCapability, type PlatformAuthority } from '../platform/actors.js'
 import { endSession } from './transitions.js'
 
-type Operator = { operator: string; reason: string; dryRun?: boolean; platformUserId?: number }
+type Operator = { reason: string; dryRun?: boolean } & (
+  { operator: string; platformActor?: never } | { platformActor: PlatformAuthority; operator?: never }
+)
 type Session = { id: string; expires_at: Date }
 
 /** A platform grant is checked again and pinned until the mutation and its audit row commit together. */
 async function authorize(client: PoolClient, who: Operator) {
-  if (who.platformUserId !== undefined && !await actorHasCapability(client, who.platformUserId, 'operations.manage', true)) throw new CommercialHttpError('forbidden', 403)
+  if (who.platformActor !== undefined && !await platformJobHasCapability(client, platformJobActor(who.platformActor), 'operations.manage', true)) throw new CommercialHttpError('forbidden', 403)
+}
+
+function auditWho(who: Operator) {
+  return { operator: who.platformActor === undefined ? who.operator : platformActorLabel(who.platformActor), reason: who.reason, dryRun: who.dryRun ?? false }
 }
 
 async function sessionForUpdate(client: PoolClient, slug: string): Promise<Session> {
@@ -23,7 +29,7 @@ async function sessionForUpdate(client: PoolClient, slug: string): Promise<Sessi
 /** Move an active expiry, recording only the slug, hours and reason. The worker applies the new expiry to the runtime. */
 export async function extendDemo(pool: Pool, who: Operator, input: { slug: string; hours: number; expectedExpiresAt?: string }): Promise<PlatformDemoAction> {
   if (!Number.isInteger(input.hours) || input.hours < 1 || input.hours > 24) throw new CommercialHttpError('invalid', 422, 'hours')
-  return runAudited(pool, { ...who, dryRun: who.dryRun ?? false }, { action: 'demo.extended', subject: input.slug, metadata: { hours: input.hours } }, handle => transaction(handle, async client => {
+  return runAudited(pool, auditWho(who), { action: 'demo.extended', subject: input.slug, metadata: { hours: input.hours } }, handle => transaction(handle, async client => {
     await authorize(client, who)
     const session = await sessionForUpdate(client, input.slug)
     if (input.expectedExpiresAt !== undefined && session.expires_at.getTime() !== new Date(input.expectedExpiresAt).getTime()) throw new CommercialHttpError('demo_expiry_changed', 409)
@@ -37,7 +43,7 @@ export async function extendDemo(pool: Pool, who: Operator, input: { slug: strin
 
 /** End a session now; cleanup is asynchronous. An explicit clear also works after the session ended. */
 export async function dropDemo(pool: Pool, who: Operator, input: { slug: string; clearCooldown: boolean }): Promise<PlatformDemoAction> {
-  return runAudited(pool, { ...who, dryRun: who.dryRun ?? false }, { action: 'demo.dropped', subject: input.slug }, handle => transaction(handle, async client => {
+  return runAudited(pool, auditWho(who), { action: 'demo.dropped', subject: input.slug }, handle => transaction(handle, async client => {
     await authorize(client, who)
     const session = await sessionForUpdate(client, input.slug)
     let outcome: PlatformDemoAction['outcome'] = 'already_ended'

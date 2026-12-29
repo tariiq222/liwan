@@ -187479,6 +187479,34 @@
         }
       }
     },
+    "/api/v1/auth/support/enter": {
+      "post": {
+        "operationId": "liwan_api.SupportEntryController.enter_support.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "enter_support",
+        "tags": [
+          "liwan_api"
+        ],
+        "x-liwan": {
+          "addon": "liwan_api",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "SupportEntryController",
+          "feature_keys": [],
+          "feature_operation": null,
+          "handler": "enter_support",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/auth/verify": {
       "post": {
         "operationId": "liwan_api.AuthController.verify.post",

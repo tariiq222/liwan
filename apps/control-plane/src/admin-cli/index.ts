@@ -1,5 +1,6 @@
 import { actorGrant } from './actor-grant.js'
 import { actorRevoke } from './actor-revoke.js'
+import { actorRevokeAll } from './actor-revoke-all.js'
 import type { CliCommand } from './args.js'
 import { billingSourceActivate } from './billing-source-activate.js'
 import { billingSourceAdopt } from './billing-source-adopt.js'
@@ -25,6 +26,7 @@ export const commands: Record<string, CliCommand> = {
   'operation-cancel': operationCancel,
   'actor-grant': actorGrant,
   'actor-revoke': actorRevoke,
+  'actor-revoke-all': actorRevokeAll,
   'deletion-withdraw': deletionWithdraw,
   'billing-source-adopt': billingSourceAdopt,
   'billing-source-activate': billingSourceActivate,

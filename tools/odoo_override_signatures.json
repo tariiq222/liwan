@@ -2399,7 +2399,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/account_move.py",
-      "line": 48,
+      "line": 81,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_compute_invoice_default_sale_person",
@@ -2420,7 +2420,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/account_move.py",
-      "line": 66,
+      "line": 99,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_compute_access_url",
@@ -3240,7 +3240,26 @@
     {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/ir_http.py",
-      "line": 112,
+      "line": 111,
+      "class": "LiwanPlatformIrHttp",
+      "model": "ir.http",
+      "method": "_generate_routing_rules",
+      "stock": [
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/ir_http.py",
+          "line": 381,
+          "class": "IrHttp",
+          "decorators": [],
+          "params": "self, modules, converters",
+          "body_sha256": "83843b347a2462e8"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_platform",
+      "file": "odoo-addons/liwan_platform/models/ir_http.py",
+      "line": 138,
       "class": "LiwanPlatformIrHttp",
       "model": "ir.http",
       "method": "_auth_method_bearer",
@@ -3261,7 +3280,7 @@
     {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/ir_http.py",
-      "line": 135,
+      "line": 161,
       "class": "LiwanPlatformIrHttp",
       "model": "ir.http",
       "method": "_auth_method_user",
@@ -3282,7 +3301,7 @@
     {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/ir_http.py",
-      "line": 152,
+      "line": 178,
       "class": "LiwanPlatformIrHttp",
       "model": "ir.http",
       "method": "_match",
@@ -3314,7 +3333,39 @@
     {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/ir_http.py",
-      "line": 171,
+      "line": 237,
+      "class": "LiwanPlatformIrHttp",
+      "model": "ir.http",
+      "method": "_post_logout",
+      "stock": [
+        {
+          "module": "web",
+          "file": "addons/web/models/ir_http.py",
+          "line": 67,
+          "class": "IrHttp",
+          "decorators": [
+            "classmethod"
+          ],
+          "params": "cls",
+          "body_sha256": "7742be33c01572ed"
+        },
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/ir_http.py",
+          "line": 363,
+          "class": "IrHttp",
+          "decorators": [
+            "classmethod"
+          ],
+          "params": "cls",
+          "body_sha256": "d3fd7bddbb4aee42"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_platform",
+      "file": "odoo-addons/liwan_platform/models/ir_http.py",
+      "line": 252,
       "class": "LiwanPlatformIrHttp",
       "model": "ir.http",
       "method": "_authenticate_explicit",
@@ -3335,7 +3386,7 @@
     {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/ir_http.py",
-      "line": 187,
+      "line": 269,
       "class": "LiwanPlatformIrHttp",
       "model": "ir.http",
       "method": "_serve_fallback",
@@ -3356,7 +3407,7 @@
     {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/ir_http.py",
-      "line": 204,
+      "line": 287,
       "class": "LiwanPlatformIrHttp",
       "model": "ir.http",
       "method": "_pre_dispatch",
@@ -3746,7 +3797,7 @@
     {
       "addon": "liwan_sales",
       "file": "odoo-addons/liwan_sales/models/sale_order.py",
-      "line": 314,
+      "line": 318,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_is_confirmation_amount_reached",

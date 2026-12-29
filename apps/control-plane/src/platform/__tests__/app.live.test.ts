@@ -1,3 +1,4 @@
+import { actorLabelFor, identityOf, freshUser } from './helpers.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { Server } from 'node:http'
@@ -11,7 +12,6 @@ import { url } from '../../__tests__/commercial-helpers.js'
 import { requestDeletion } from '../../commercial/tenant-deletion.js'
 import { grantPlatformActor } from '../actors.js'
 import { platformConfig } from '../config.js'
-import { freshUser } from './helpers.js'
 
 /** The real server, as the Liwan instance reaches it: HTTP in, the whole routing chain, the control database behind. */
 describe.skipIf(!url)('platform API through the control plane server (live PostgreSQL)', () => {
@@ -45,7 +45,7 @@ describe.skipIf(!url)('platform API through the control plane server (live Postg
   type Signing = { key?: string; issuer?: string; nonce?: string; timestamp?: number }
   /** A platform call signed as the Liwan instance signs it, sent over HTTP. */
   function send(origin: string, path: string, actor: number, signing: Signing = {}): Promise<Response> {
-    const { headers, body } = signPlatformRequest({ method: 'POST', path, envelope: { actor_user_id: actor, input: { reason } },
+    const { headers, body } = signPlatformRequest({ method: 'POST', path, envelope: { actor_user_id: actor, actor_subject: identityOf(actor).subject, input: { reason } },
       issuer: signing.issuer ?? platform.issuer, key: signing.key ?? platform.key, nonce: signing.nonce, timestamp: signing.timestamp })
     return fetch(origin + path, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body })
   }
@@ -79,11 +79,11 @@ describe.skipIf(!url)('platform API through the control plane server (live Postg
     expect(await auditResults(actor)).toEqual([{ result: 'refused', status: 403 }])
     expect((await requestOf(customer)).state).toBe('requested')
 
-    await grantPlatformActor(pool, { user_id: actor, capability: 'workspaces.deletion.withdraw', by: 'test:operator', reason: 'Server test grant' })
+    await grantPlatformActor(pool, { ...identityOf(actor, platform.issuer), capability: 'workspaces.deletion.withdraw', by: 'test:operator', reason: 'Server test grant' })
     const signing = { nonce: randomBytes(16).toString('hex'), timestamp: Math.floor(Date.now() / 1000) }
     const done = await send(withPlatform, path, actor, signing)
     expect(done.status).toBe(200)
-    expect(await requestOf(customer)).toEqual({ state: 'withdrawn', withdrawn_by: 'vendor', withdrawn_actor: `platform:${actor}`, withdraw_reason: reason })
+    expect(await requestOf(customer)).toEqual({ state: 'withdrawn', withdrawn_by: 'vendor', withdrawn_actor: (await actorLabelFor(pool, actor, 'workspaces.deletion.withdraw', false, platform.issuer)), withdraw_reason: reason })
     expect((await send(withPlatform, path, actor, signing)).status).toBe(401)
     expect(await auditResults(actor)).toEqual([{ result: 'refused', status: 403 }, { result: 'authorized', status: null }, { result: 'succeeded', status: 200 }])
   })
@@ -91,7 +91,7 @@ describe.skipIf(!url)('platform API through the control plane server (live Postg
   it('refuses a bad signature the same way for a known and an unknown actor, and writes nothing for it', async () => {
     const customer = await customerAsking()
     const known = freshUser(), unknown = freshUser()
-    await grantPlatformActor(pool, { user_id: known, capability: 'workspaces.deletion.withdraw', by: 'test:operator', reason: 'Server test grant' })
+    await grantPlatformActor(pool, { ...identityOf(known, platform.issuer), capability: 'workspaces.deletion.withdraw', by: 'test:operator', reason: 'Server test grant' })
     const wrongKey = { key: randomBytes(32).toString('hex') }
     const first = await send(withPlatform, withdrawPath(customer), known, wrongKey)
     const second = await send(withPlatform, withdrawPath(customer), unknown, wrongKey)
@@ -104,7 +104,7 @@ describe.skipIf(!url)('platform API through the control plane server (live Postg
   it('refuses the customer web tier\'s key and issuer on the platform namespace', async () => {
     const customer = await customerAsking()
     const actor = freshUser()
-    await grantPlatformActor(pool, { user_id: actor, capability: 'workspaces.deletion.withdraw', by: 'test:operator', reason: 'Server test grant' })
+    await grantPlatformActor(pool, { ...identityOf(actor, platform.issuer), capability: 'workspaces.deletion.withdraw', by: 'test:operator', reason: 'Server test grant' })
     const path = withdrawPath(customer)
     expect((await send(withPlatform, path, actor, { key: base.customerCommercialServiceKey, issuer: base.customerCommercialIssuer })).status).toBe(401)
     expect((await send(withPlatform, path, actor, { key: base.customerCommercialServiceKey })).status).toBe(401)
@@ -133,7 +133,7 @@ describe.skipIf(!url)('platform API through the control plane server (live Postg
   it('has no route that starts or confirms a deletion or restores a workspace', async () => {
     const customer = await customerAsking()
     const actor = freshUser()
-    await grantPlatformActor(pool, { user_id: actor, capability: 'workspaces.deletion.withdraw', by: 'test:operator', reason: 'Server test grant' })
+    await grantPlatformActor(pool, { ...identityOf(actor, platform.issuer), capability: 'workspaces.deletion.withdraw', by: 'test:operator', reason: 'Server test grant' })
     for (const tail of ['deletion/request', 'deletion/confirm', 'deletion', 'restore', 'deletion/restore']) {
       expect((await send(withPlatform, `/v1/platform/workspaces/${customer}/${tail}`, actor)).status, tail).toBe(404)
     }

@@ -14,8 +14,8 @@ const start: PlatformRoute<PlatformWorkspaceBackupStartInput> = {
   capability: 'backups.start',
   input: platformWorkspaceBackupStartInputSchema,
   target: match => match[1]!,
-  async handler({ pool, actor_user_id, match, input }) {
-    const { id, state, replay } = await requestWorkspaceBackup(pool, { tenant_id: match[1]!, request_id: input.request_id, user_id: actor_user_id, reason: input.reason })
+  async handler({ pool, actor, match, input }) {
+    const { id, state, replay } = await requestWorkspaceBackup(pool, { tenant_id: match[1]!, request_id: input.request_id, actor, reason: input.reason })
     return { status: replay ? 200 : 202, data: platformWorkspaceBackupStartSchema.parse({ operation_id: id, state, replay }) }
   },
 }
