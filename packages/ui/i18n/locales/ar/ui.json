@@ -8,6 +8,14 @@
     "create": "إنشاء",
     "discardAndLeave": "المغادرة بدون حفظ",
     "finish": "إنهاء",
+    "flow": {
+      "zoomIn": "تكبير",
+      "zoomOut": "تصغير",
+      "fit": "ملاءمة العرض",
+      "arrange": "ترتيب تلقائي",
+      "addStep": "{action}، بعد «{step}»",
+      "portHint": "اسحب إلى خطوة لتأتي بعد هذه"
+    },
     "hideKpis": "إخفاء المؤشرات",
     "kpis": "المؤشرات",
     "list": {

@@ -8,6 +8,14 @@
     "create": "Create",
     "discardAndLeave": "Leave without saving",
     "finish": "Finish",
+    "flow": {
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "fit": "Fit to view",
+      "arrange": "Arrange automatically",
+      "addStep": "{action}, after \"{step}\"",
+      "portHint": "Drag to a step to place it after this one"
+    },
     "hideKpis": "Hide key figures",
     "kpis": "Key figures",
     "list": {

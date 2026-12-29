@@ -244,6 +244,84 @@ describe('SharedUnsavedChanges route update guard', () => {
   })
 })
 
+describe('SharedUnsavedChanges for one draft over several places', () => {
+  type Exposed = { confirmDiscard: () => Promise<boolean> }
+
+  async function mountDraft(props: Record<string, unknown>) {
+    const UnsavedChanges = loadUnsavedChanges()
+    const state = Vue.reactive({ dirty: true, ...props })
+    const guard = ref<Exposed | null>(null)
+    const BoardRoute = defineComponent({
+      setup: () => () => h('div', [h(UnsavedChanges, { ref: guard, guardRouteUpdates: true, ...state })]),
+    })
+    router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/board', component: BoardRoute }, { path: '/other', component: BoardRoute }] })
+    await router.push({ path: '/board', query: { node: 'rule-1.when' } })
+    await router.isReady()
+    const host = mountGuarded(router)
+    const dialog = () => findNode(host, node => node.props['data-testid'] === 'unsaved-changes-dialog')
+    const [stay, discard] = [0, 1].map(index => async () => {
+      await (findNodes(host, node => node.type === 'button')[index]!.props.onClick as () => unknown)()
+      await Vue.nextTick()
+    })
+    return { state, guard: guard.value!, dialog, stay: stay!, discard: discard! }
+  }
+
+  it('a same-path update the caller names the same draft is not a departure', async () => {
+    const unitOf = (query: Record<string, unknown>) => String(query.node).split('.')[0]
+    const draft = await mountDraft({ sameDraft: (to: { query: Record<string, unknown> }, from: { query: Record<string, unknown> }) => unitOf(to.query) === unitOf(from.query) })
+
+    await router.push({ path: '/board', query: { node: 'rule-1.then' } })
+    expect(router.currentRoute.value.query.node).toBe('rule-1.then')
+    expect(draft.dialog()).toBeFalsy()
+
+    await router.push({ path: '/board', query: { node: 'rule-2.when' } })
+    expect(router.currentRoute.value.query.node).toBe('rule-1.then')
+    expect(draft.dialog()).toBeTruthy()
+    await draft.stay()
+
+    // Another path is a departure whatever the caller says about the query.
+    await router.push({ path: '/other', query: { node: 'rule-1.when' } })
+    expect(router.currentRoute.value.path).toBe('/board')
+    expect(draft.dialog()).toBeTruthy()
+  })
+
+  it("confirmDiscard resolves true when clean and with the reader's choice when dirty", async () => {
+    const draft = await mountDraft({ dirty: false })
+    await expect(draft.guard.confirmDiscard()).resolves.toBe(true)
+    expect(draft.dialog()).toBeFalsy()
+
+    draft.state.dirty = true
+    await Vue.nextTick()
+    const kept = draft.guard.confirmDiscard()
+    await Vue.nextTick()
+    expect(draft.dialog()).toBeTruthy()
+    await draft.stay()
+    await expect(kept).resolves.toBe(false)
+    expect(draft.dialog()).toBeFalsy()
+
+    const dropped = draft.guard.confirmDiscard()
+    await Vue.nextTick()
+    await draft.discard()
+    await expect(dropped).resolves.toBe(true)
+    expect(draft.dialog()).toBeFalsy()
+    // It answers the caller and goes nowhere by itself.
+    expect(router.currentRoute.value.fullPath).toBe('/board?node=rule-1.when')
+  })
+
+  it('answers an open question when another departure replaces it or the draft becomes clean', async () => {
+    const draft = await mountDraft({})
+    const replaced = draft.guard.confirmDiscard()
+    await router.push({ path: '/other' })
+    await expect(replaced).resolves.toBe(false)
+    expect(draft.dialog()).toBeTruthy()
+    await draft.stay()
+
+    const saved = draft.guard.confirmDiscard()
+    draft.state.dirty = false
+    await expect(saved).resolves.toBe(true)
+  })
+})
+
 function mountGuarded(guardedRouter: ReturnType<typeof createRouter>): HostNode {
   const app = hostRenderer.createApp(defineComponent({ render: () => h(RouterView) }))
   app.component('UButton', button)

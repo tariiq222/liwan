@@ -6,7 +6,7 @@ const departure = { confirmed: false }
 
 <script setup lang="ts">
 import type { ModalProps } from '@nuxt/ui'
-import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, type RouteLocationNormalized } from 'vue-router'
 import { takeNavigationFocus } from '../../../composables/useNavigationFocus'
 
 const props = withDefaults(defineProps<{
@@ -15,11 +15,15 @@ const props = withDefaults(defineProps<{
   // Query keys the guarded form itself rewrites while editing (a wizard step,
   // for instance): a same-path update that changes only these is not a departure.
   ignoreQueryKeys?: readonly string[]
+  // Several places of one page may share one draft (the tabs of a step): a same-path update it accepts is not a departure.
+  sameDraft?: (to: RouteLocationNormalized, from: RouteLocationNormalized) => boolean
 }>(), {
   guardRouteUpdates: false,
   ignoreQueryKeys: () => [],
 })
 const pendingPath = ref<string | null>(null)
+/** Answers the caller waiting on `confirmDiscard`. */
+const answer = ref<((discard: boolean) => void) | null>(null)
 const leaving = ref(false)
 let returnFocus: HTMLElement | null = null
 
@@ -31,13 +35,41 @@ function guardBrowserUnload(event: BeforeUnloadEvent) {
 onMounted(() => window.addEventListener('beforeunload', guardBrowserUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', guardBrowserUnload))
 
-function guard(to: { fullPath: string }) {
-  if (!props.dirty || leaving.value || departure.confirmed) return true
+function rememberFocus() {
   // An overlay that started this navigation and is closing (the palette) hands over where focus belongs.
   if (import.meta.client) returnFocus = takeNavigationFocus() ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+}
+
+function guard(to: { fullPath: string }) {
+  if (!props.dirty || leaving.value || departure.confirmed) return true
+  settle(false)
+  rememberFocus()
   pendingPath.value = to.fullPath
   return false
 }
+
+function settle(discarded: boolean) {
+  answer.value?.(discarded)
+  answer.value = null
+}
+
+/**
+ * Asks before the page itself drops the draft without a navigation (another step is selected, a step is moved): true at
+ * once when there is nothing to lose, otherwise the reader's choice in the same dialog. The caller drops the draft.
+ */
+function confirmDiscard(): Promise<boolean> {
+  if (!props.dirty) return Promise.resolve(true)
+  stay()
+  rememberFocus()
+  return new Promise((resolve) => { answer.value = resolve })
+}
+defineExpose({ confirmDiscard })
+
+function stay() {
+  pendingPath.value = null
+  settle(false)
+}
+onBeforeUnmount(() => settle(false))
 
 onBeforeRouteLeave(guard)
 type Place = { path: string; query: Record<string, unknown> }
@@ -56,11 +88,14 @@ function sameExcept(to: Place, from: Place, ignored: readonly string[]): boolean
 // A hash-only change (scrolling to another card of the page) never is.
 onBeforeRouteUpdate((to, from) => {
   if (!props.guardRouteUpdates || sameExcept(to, from, []) || (props.ignoreQueryKeys.length > 0 && sameExcept(to, from, props.ignoreQueryKeys))) return true
+  if (to.path === from.path && props.sameDraft?.(to, from)) return true
   return guard(to)
 })
 
 watch(() => props.dirty, dirty => {
-  if (!dirty) pendingPath.value = null
+  if (dirty) return
+  pendingPath.value = null
+  settle(true)
 })
 
 function restoreFocus() {
@@ -68,6 +103,12 @@ function restoreFocus() {
 }
 
 async function discard() {
+  if (answer.value) {
+    // The caller moves on, and decides where focus goes.
+    returnFocus = null
+    settle(true)
+    return
+  }
   const destination = pendingPath.value
   if (!destination || leaving.value) return
   leaving.value = true
@@ -84,13 +125,13 @@ const dialogContent = computed<NonNullable<ModalProps['content']> & { 'data-test
 </script>
 
 <template>
-  <UModal :open="pendingPath !== null" :title="$t('app.unsavedChangesTitle')" :description="$t('app.unsavedChanges')" :close="false"
+  <UModal :open="pendingPath !== null || answer !== null" :title="$t('app.unsavedChangesTitle')" :description="$t('app.unsavedChanges')" :close="false"
     :content="dialogContent"
     :ui="{ content: 'z-[150] max-w-md', overlay: 'z-[149]' }"
-    @update:open="open => { if (!open && !leaving) pendingPath = null }">
+    @update:open="open => { if (!open && !leaving) stay() }">
     <template #footer>
       <div class="flex w-full flex-wrap justify-end gap-2">
-        <UButton type="button" color="neutral" variant="outline" :disabled="leaving" @click="pendingPath = null">{{ $t('app.stay') }}</UButton>
+        <UButton type="button" color="neutral" variant="outline" :disabled="leaving" @click="stay">{{ $t('app.stay') }}</UButton>
         <UButton type="button" :disabled="leaving" @click="discard">{{ $t('app.discardAndLeave') }}</UButton>
       </div>
     </template>
