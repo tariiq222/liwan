@@ -16,9 +16,6 @@ from odoo.addons.liwan_hr.serializers.hr_work_schedule import (
     parse_work_schedule_patch,
 )
 
-# Avoid hr_work_entry's restricted work_entry_type_id in the published attendance read.
-ATTENDANCE_SOURCE_FIELDS = ('dayofweek', 'day_period', 'hour_from', 'hour_to', 'week_type')
-
 
 def timezones():
     """Every timezone the engine's Selection field accepts."""
@@ -26,20 +23,8 @@ def timezones():
     return dict(calendar._fields['tz']._description_selection(calendar.env))
 
 
-def attendance_lines(calendars):
-    """Contract work-time lines in the engine's own order, without two-week sections."""
-    rows = request.env['resource.calendar.attendance'].search_read(
-        [('calendar_id', 'in', calendars.ids), ('display_type', '=', False)],
-        ['calendar_id', *ATTENDANCE_SOURCE_FIELDS],
-    )
-    lines = {}
-    for row in rows:
-        lines.setdefault(row['calendar_id'][0], []).append(row)
-    return lines
-
-
 def schedule_body(schedule):
-    return dump_schedule(schedule, attendance_lines(schedule).get(schedule.id, ()))
+    return dump_schedule(schedule, schedule._liwan_attendance_lines().get(schedule.id, ()))
 
 
 def lock_work_schedule_company():

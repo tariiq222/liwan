@@ -4,7 +4,7 @@
 A week is seven consecutive days from a start date. For each employee and day the roster names
 the work schedule whose planning row covers the day and the work-time lines of that weekday.
 """
-from datetime import date, timedelta
+from datetime import date
 
 from odoo import fields
 
@@ -45,40 +45,16 @@ def parse_week_set(payload):
     return values
 
 
-def _week_type(day):
-    """The engine's alternation of a two-week calendar (``resource.calendar.get_week_type``)."""
-    return str((day.toordinal() - 1) // 7 % 2)
-
-
-def _covering_row(rows, day):
-    """The planning row that covers ``day``; the engine keeps one per employee and day."""
-    for row in rows:
-        if (not row.date_start or row.date_start <= day) and (not row.date_end or row.date_end >= day):
-            return row
-    return None
-
-
-def _shifts_of(row, day, lines_by_calendar):
-    if not row:
-        return []
-    weekday = str(day.weekday())
-    week_type = _week_type(day)
-    return [
-        {'hour_from': line['hour_from'], 'hour_to': line['hour_to'], 'day_period': line['day_period']}
-        for line in lines_by_calendar.get(row.calendar_id.id, ())
-        if line['dayofweek'] == weekday and line['week_type'] in (False, None, week_type)
-    ]
-
-
-def dump_roster_employee(employee, rows, week_start, lines_by_calendar):
-    """One employee's seven days; ``rows`` are the employee's planning rows meeting the week."""
-    days = []
-    for offset in range(WEEK_DAYS):
-        day = week_start + timedelta(days=offset)
-        row = _covering_row(rows, day)
-        days.append({
-            'date': fields.Date.to_string(day),
-            'schedule': ref(row.calendar_id) if row else None,
-            'shifts': _shifts_of(row, day, lines_by_calendar),
-        })
-    return {'employee': ref(employee), 'days': days}
+def dump_roster_employee(employee, days):
+    """One employee's week; ``days`` is the employee's entry of ``_liwan_day_shifts``."""
+    return {
+        'employee': ref(employee),
+        'days': [
+            {
+                'date': fields.Date.to_string(day),
+                'schedule': ref(entry['row'].calendar_id) if entry['row'] else None,
+                'shifts': entry['shifts'],
+            }
+            for day, entry in days.items()
+        ],
+    }
