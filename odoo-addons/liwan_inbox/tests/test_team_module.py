@@ -16,6 +16,7 @@ from odoo.addons.liwan_inbox.models.constants import (
     TEAM_FEATURE,
 )
 from odoo.addons.liwan_inbox.models.presets import PRESETS
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 SETTINGS = '/api/v1/settings/inbox'
 HOURS = f'{BASE}/working-hours'
@@ -152,6 +153,24 @@ class TestInboxTeamModule(AgentCase):
         self.assertEqual(self.state(self.agent), (True, True))
         self.switch(TEAM_FEATURE, enabled=True)
         self.assertEqual(self.state(self.agent), (False, False))
+
+    def test_an_unpaid_tenant_with_team_keeps_the_stored_availability(self):
+        self.distribute('round_robin', self.agent | self.agent2)
+        self.set_available(self.agent, False)
+        self.env.ref('liwan_platform.tenant_profile').sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
+            'status': 'suspended', 'suspension_reason': 'non_payment',
+        })
+        self.login(self.manager)
+
+        def available():
+            items = self.get(f'{BASE}/agents').json()['items']
+            return {item['id']: item['effective_available'] for item in items if item['id'] in (self.agent.id, self.agent2.id)}
+
+        self.assertEqual(available(), {self.agent.id: False, self.agent2.id: True})
+        # Distribution is a write: it waits for payment although an agent is available.
+        self.assertFalse(self.new_conversation(1).assignee_id)
+        self.switch(TEAM_FEATURE, enabled=False, retained=True)
+        self.assertEqual(available(), {self.agent.id: True, self.agent2.id: True})
 
     # visibility
 

@@ -30,12 +30,53 @@ MODULE_ROUTES = {
 }
 
 
+# The routes of the base: `inbox.enabled` alone. A route that is neither here nor matched by a module rule fails the table.
+BASE_ROUTES = {
+    f'{B}/agents': ('GET',),
+    f'{B}/agents/<int:user_id>': ('GET',),
+    f'{B}/channels': ('GET', 'POST'),
+    f'{B}/channels/accounts': ('GET',),
+    f'{B}/channels/work': ('GET',),
+    f'{B}/channels/<int:channel_id>': ('GET', 'PATCH', 'DELETE'),
+    f'{B}/channels/<int:channel_id>/events': ('GET',),
+    f'{B}/channels/<int:channel_id>/test': ('POST',),
+    f'{B}/events/<int:event_id>/retry': ('POST',),
+    f'{B}/conversations': ('GET',),
+    f'{B}/conversations/counts': ('GET',),
+    f'{B}/conversations/export.csv': ('GET',),
+    f'{B}/conversations/<int:conversation_id>': ('GET', 'PATCH'),
+    f'{B}/conversations/<int:conversation_id>/messages': ('GET', 'POST'),
+    f'{B}/conversations/<int:conversation_id>/notes': ('POST',),
+    f'{B}/conversations/<int:conversation_id>/read': ('POST',),
+    f'{B}/conversations/<int:conversation_id>/typing': ('POST',),
+    f'{B}/conversations/<int:conversation_id>/uploads': ('POST',),
+    f'{B}/messages/<int:message_id>/reaction': ('POST',),
+    f'{B}/messages/<int:message_id>/retry': ('POST',),
+    f'{B}/messages/<int:message_id>/attachments/<int:attachment_id>/download': ('GET',),
+    f'{B}/contacts/<int:contact_id>': ('GET', 'PATCH'),
+    f'{B}/contacts/<int:contact_id>/customer': ('POST',),
+    f'{B}/canned-replies': ('GET', 'POST'),
+    f'{B}/canned-replies/<int:reply_id>': ('PATCH', 'DELETE'),
+    f'{B}/tags': ('GET', 'POST'),
+    f'{B}/tags/<int:tag_id>': ('PATCH', 'DELETE'),
+    '/api/v1/settings/inbox': ('GET', 'PATCH'),
+    '/api/v1/settings/inbox/presets/<string:key>': ('GET', 'POST'),
+}
+# A gate reads for GET and writes for every other method, except on these routes.
+OPERATION_EXCEPTIONS = {
+    (f'{B}/rules/test', 'POST'): 'read',  # a dry run of the rules: nothing is stored
+    (f'{B}/flows/<int:flow_id>/preview', 'GET'): 'write',  # calls Meta for a preview link: an outward call a read-only tenant does not make
+    (f'{B}/hooks/whatsapp', 'POST'): 'read',  # a delivery is recorded even for a tenant that may not write
+    (f'{B}/hooks/tiktok', 'POST'): 'read',  # a delivery is recorded even for a tenant that may not write
+}
+
+
 def all_of(*keys):
     return {(frozenset(keys), 'all')}
 
 
 def expected_keys(path, methods):
-    """The route-to-module table: the (keys, match) pairs the route at `path` must declare."""
+    """The route-to-module table: the (keys, match) pairs the route at `path` must declare, or None for an unlisted route."""
     if path == f'{B}/hooks/whatsapp':
         return all_of('inbox.whatsapp')
     if path == f'{B}/hooks/tiktok':
@@ -71,16 +112,18 @@ def expected_keys(path, methods):
         module = 'inbox.flows'
     elif path.startswith(f'{B}/reports'):
         module = 'inbox.reports'
-    return all_of(ROOT, module) if module else all_of(ROOT)
+    if module:
+        return all_of(ROOT, module)
+    return all_of(ROOT) if set(methods) <= set(BASE_ROUTES.get(path, ())) else None
 
 
-def declared_keys(endpoint):
-    """The (keys, match) pairs a route declares, from every wrapper around it (some routes stack two gates)."""
+def declared_gates(endpoint):
+    """The (keys, match, operation) of every gate a route declares, from every wrapper around it (some routes stack two)."""
     declared = set()
     while endpoint is not None:
         keys = getattr(endpoint, '_liwan_feature_keys', None)
         if keys:
-            declared.add((frozenset(keys), endpoint._liwan_feature_match))
+            declared.add((frozenset(keys), endpoint._liwan_feature_match, endpoint._liwan_feature_operation))
         endpoint = getattr(endpoint, '__wrapped__', None)
     return declared
 
@@ -164,10 +207,16 @@ class TestInboxModules(LiwanInboxCase):
         for rule in self.env['ir.http'].routing_map().iter_rules():
             if not route_owner_module(rule).startswith('odoo.addons.liwan_inbox.'):
                 continue
-            declared = declared_keys(rule.endpoint)
-            with self.subTest(route=rule.rule, methods=sorted(rule.methods)):
-                self.assertEqual(declared, expected_keys(rule.rule, rule.methods))
-            seen.update(*(keys for keys, _match in declared))
+            gates = declared_gates(rule.endpoint)
+            methods = sorted(rule.methods - {'HEAD', 'OPTIONS'})
+            with self.subTest(route=rule.rule, methods=methods):
+                expected = expected_keys(rule.rule, methods)
+                self.assertIsNotNone(expected, f'{rule.rule} {methods} is neither a base route nor matched by a module rule')
+                self.assertEqual({(keys, match) for keys, match, _operation in gates}, expected)
+                for method in methods:
+                    operation = OPERATION_EXCEPTIONS.get((rule.rule, method), 'read' if method == 'GET' else 'write')
+                    self.assertEqual({declared for _keys, _match, declared in gates}, {operation}, f'{method} {rule.rule}')
+            seen.update(*(keys for keys, _match, _operation in gates))
         self.assertLessEqual(set(MODULE_ROUTES), seen)
 
     # --- the lock of each module --------------------------------------------------------------------------

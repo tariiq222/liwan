@@ -100,7 +100,8 @@ class LiwanInboxTikTokSync(models.Model):
     def _liwan_run_step(self):
         """Read one page of conversations, or import up to `MESSAGES_PER_STEP` conversations' messages (D11)."""
         self.ensure_one()
-        if self.state not in ACTIVE_STATES:
+        # A module switched off during the run leaves the job as it is, to go on once the module is back.
+        if self.state not in ACTIVE_STATES or self.channel_id.kind not in self.channel_id._liwan_open_kinds():
             return
         if self.state == 'queued':
             self.write({'state': 'running', 'started_at': fields.Datetime.now()})

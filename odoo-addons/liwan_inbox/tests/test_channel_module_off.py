@@ -387,6 +387,50 @@ class TestChannelModuleOutbound(ChannelModuleCase):
 
 
 @tagged('post_install', '-at_install', 'liwan')
+class TestChannelModuleTikTokJobs(ChannelModuleCase):
+
+    def test_a_history_import_caught_by_a_switch_off_waits(self):
+        channels = self.channels['tiktok'] | self.make_tiktok_channel(business_id='business-open-id-2')
+        Sync = self.env['liwan.inbox.tiktok.sync']
+        first, second = (Sync.create({'channel_id': channel.id}) for channel in channels)
+
+        def read_then_switch_off(*_args):
+            self.switch_off(TIKTOK_FEATURE)
+            return [], None
+
+        with patch.object(tiktok, 'list_conversations', side_effect=read_then_switch_off) as listed:
+            Sync._liwan_run_tiktok_sync()
+        self.assertEqual(listed.call_count, 1)
+        self.assertEqual((first.state, first.phase), ('running', 'stranger'))
+        self.assertEqual((second.state, second.phase, second.error, second.started_at), ('queued', 'single', False, False))
+        self.switch_on(TIKTOK_FEATURE)
+        with patch.object(tiktok, 'list_conversations', return_value=([], None)):
+            Sync._liwan_run_tiktok_sync()
+        self.assertEqual((second.state, second.phase), ('running', 'stranger'))
+
+    def test_a_queued_suggested_question_caught_by_a_switch_off_stays_queued(self):
+        Shortcut = self.env['liwan.inbox.tiktok.shortcut']
+        first, second = Shortcut.create([
+            {'channel_id': self.channels['tiktok'].id, 'kind': 'question', 'question': question, 'answer': 'Yes.'}
+            for question in ('Do you deliver?', 'Are you open?')
+        ])
+
+        def push_then_switch_off(*_args):
+            self.switch_off(TIKTOK_FEATURE)
+            return 'am-1'
+
+        with patch.object(tiktok, 'create_auto_message', side_effect=push_then_switch_off) as create:
+            Shortcut._liwan_run_pushes()
+        self.assertEqual(create.call_count, 1)
+        self.assertEqual((first.audit, first.provider_id), ('reviewing', 'am-1'))
+        self.assertEqual((second.audit, second.provider_id, second.sync_error), ('draft', False, False))
+        self.switch_on(TIKTOK_FEATURE)
+        with patch.object(tiktok, 'create_auto_message', return_value='am-2'):
+            Shortcut._liwan_run_pushes()
+        self.assertEqual((second.audit, second.provider_id), ('reviewing', 'am-2'))
+
+
+@tagged('post_install', '-at_install', 'liwan')
 class TestChannelModuleAutomation(ChannelModuleCase):
 
     def deliver_accepted(self, kind):

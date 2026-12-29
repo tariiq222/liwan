@@ -29,15 +29,13 @@ from odoo.addons.liwan_inbox.models.access_service import (
     READ,
 )
 from odoo.addons.liwan_inbox.models.constants import (
-    AUTOMATION_FEATURE,
     FLOWS_FEATURE,
     TEAM_FEATURE,
 )
 from odoo.addons.liwan_inbox.models.presets import PRESETS
 from odoo.addons.liwan_inbox.models.settings import (
-    ALERT_OFF_MINUTES,
     ASSIGNMENT_POLICIES,
-    MANUAL_ASSIGNMENT,
+    FEATURE_SETTINGS,
     MAX_ALERT_MINUTES,
     MAX_AUTO_CLOSE_HOURS,
     MAX_RETENTION_MONTHS,
@@ -56,13 +54,6 @@ from odoo.addons.liwan_inbox.serializers.settings import (
 SETTINGS_FIELDS = {
     'visibility_policy', 'auto_close_hours', 'retention_months', 'assignment_policy', 'first_response_alert_minutes',
     'report_retention_months', 'agent_shifts_enabled', 'unavailable_release',
-}
-# The settings that act only while a module is writable: that module and the setting's model default, which is always accepted.
-FEATURE_SETTINGS = {
-    'first_response_alert_minutes': (AUTOMATION_FEATURE, ALERT_OFF_MINUTES),
-    'assignment_policy': (TEAM_FEATURE, MANUAL_ASSIGNMENT),
-    'agent_shifts_enabled': (TEAM_FEATURE, False),
-    'unavailable_release': (TEAM_FEATURE, 'keep'),
 }
 
 

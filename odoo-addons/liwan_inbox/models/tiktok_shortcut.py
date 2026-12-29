@@ -140,6 +140,9 @@ class LiwanInboxTikTokShortcut(models.Model):
     def _liwan_push(self):
         """Create or update the item at TikTok; a refusal is kept on the row so the administrator can retry."""
         self.ensure_one()
+        # A module switched off during the run leaves the item queued.
+        if self.channel_id.kind not in self.channel_id._liwan_open_kinds():
+            return
         auto_type = AUTO_TYPES[self.kind]
         try:
             credentials = self.channel_id._liwan_credentials()

@@ -2,7 +2,7 @@
 from odoo import Command, api, fields, models
 from odoo.exceptions import ValidationError
 
-from .constants import AUTOMATION_FEATURE, DEFAULT_TIMEZONE
+from .constants import AUTOMATION_FEATURE, DEFAULT_TIMEZONE, TEAM_FEATURE
 from .hours_text import hours_sentence
 from .presets import PRESETS, fill_hours
 
@@ -22,8 +22,14 @@ UNAVAILABLE_RELEASES = [
     ('keep', 'Keep the conversations'),
     ('release', 'Release the open conversations'),
 ]
-# The settings that act only while the team module is writable.
-TEAM_SETTINGS = ('assignment_policy', 'agent_shifts_enabled', 'unavailable_release')
+# The settings that act only while a module is writable: that module and the setting's model default, which is always accepted.
+FEATURE_SETTINGS = {
+    'first_response_alert_minutes': (AUTOMATION_FEATURE, ALERT_OFF_MINUTES),
+    'assignment_policy': (TEAM_FEATURE, MANUAL_ASSIGNMENT),
+    'agent_shifts_enabled': (TEAM_FEATURE, False),
+    'unavailable_release': (TEAM_FEATURE, 'keep'),
+}
+TEAM_SETTINGS = tuple(name for name, (feature, _default) in FEATURE_SETTINGS.items() if feature == TEAM_FEATURE)
 MAX_AUTO_CLOSE_HOURS = 720
 MAX_ALERT_MINUTES = 1440
 MAX_RETENTION_MONTHS = 120
