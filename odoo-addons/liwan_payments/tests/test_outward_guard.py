@@ -14,7 +14,7 @@ from .test_saved_cards import (
     SavedCardCase,
     payment_of,
 )
-from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_api.tests.common import _linked_features, set_probe_feature
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_payments.models.card_setup_service import CardSetupRefused
 from odoo.addons.liwan_payments.models.payer_service import RECONCILE_AFTER
@@ -441,7 +441,10 @@ class TestCommittedPaymentPolicy(CommittedChargeCase):
                 else:
                     profile._liwan_initialize_legacy_policy(env['liwan.feature.registry']._liwan_installed_module_ids())
                     profile.with_context(**{OPERATOR_CONTEXT: True}).write({
-                        'features': {**profile.features, 'payments.enabled': initially_enabled},
+                        'features': {
+                            **profile.features,
+                            **dict.fromkeys(_linked_features(env, 'payments.enabled', initially_enabled), initially_enabled),
+                        },
                         'retained_read_features': [],
                     })
                 cursor.commit()

@@ -124,6 +124,14 @@ async function renderPage(opts: {
 }
 
 describe('setup page', () => {
+  it('offers only the app picker for a demo even with cached business setup progress', async () => {
+    const { html, useSetupProgress, mutate } = await renderPage({ me: { ...rootAdmin, platform: { is_demo: true } }, progress: makeProgress([]) })
+    expect(html).toContain('setup-demo-open')
+    expect(html).not.toContain('step-stub-company')
+    expect(html).not.toContain('setup-toggle-closed')
+    expect(useSetupProgress.mock.calls[0]![0]()).toBe(false)
+    expect(mutate).not.toHaveBeenCalled()
+  })
   it('sets page header and document title and renders all 7 steps indexed 1..7', async () => {
     const { html, usePageHeader, useHead } = await renderPage({ progress: makeProgress(['done', 'skipped', null, null, null, null, null]) })
     expect((usePageHeader.mock.calls[0] as [() => string])[0]()).toBe('إعداد ليوان')

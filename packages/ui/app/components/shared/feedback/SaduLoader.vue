@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import { MARK_ARCHES, MARK_DIAMOND_SOLID, MARK_TRIANGLES } from '../../../utils/brandMark'
 
-// The small loading indicator of the LiwanOS Sadu identity, for small places (a card body, a side panel, the
-// assistant). Pages and lists keep LoadingSkeleton. `mark`: the logo's courtyard with its four Sadu triangles lighting
-// in turn, clockwise; `dots`: five Sadu dots lighting in sequence, inline beside text. Announced once with `label`
-// (app.loading by default); under reduced motion it stands still.
-const props = withDefaults(defineProps<{ variant?: 'mark' | 'dots', label?: string }>(), { variant: 'mark' })
+// The shared LiwanOS loading identity. A region that already announces its loading state uses
+// `decorative` so its mark is silent; standalone indicators announce `label` once.
+const props = withDefaults(defineProps<{ variant?: 'mark' | 'dots', label?: string, decorative?: boolean }>(), { variant: 'mark', decorative: false })
 const { t } = useI18n()
 const DOTS = [0, 1, 2, 3, 4] as const
 const TRIANGLE_STEP_MS = 400
@@ -13,7 +11,7 @@ const DOT_STEP_MS = 150
 </script>
 
 <template>
-  <span role="status" :aria-label="props.label ?? t('app.loading')" data-slot="sadu-loader" :data-variant="props.variant" class="inline-flex items-center text-primary">
+  <span :role="props.decorative ? undefined : 'status'" :aria-label="props.decorative ? undefined : props.label ?? t('app.loading')" :aria-hidden="props.decorative || undefined" data-slot="sadu-loader" :data-variant="props.variant" class="inline-flex items-center text-primary">
     <svg v-if="props.variant === 'mark'" viewBox="-2 -2 68 68" class="size-10" aria-hidden="true">
       <path :d="MARK_ARCHES" fill="none" stroke="currentColor" stroke-width="6" stroke-linejoin="round" stroke-linecap="round" />
       <path :d="MARK_DIAMOND_SOLID" fill="currentColor" />

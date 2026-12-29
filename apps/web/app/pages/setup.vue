@@ -16,12 +16,14 @@ type PendingAction =
 const { t } = useI18n()
 const { me, ready } = useMe()
 await ready
-usePageHeader(() => t('setup.title'))
-useHead(() => ({ title: `${t('setup.title')} — ${t('app.productName')}` }))
+const isDemo = computed(() => me.value?.platform?.is_demo === true)
+const title = computed(() => t(isDemo.value ? 'setup.demoApps.title' : 'setup.title'))
+usePageHeader(() => title.value)
+useHead(() => ({ title: `${title.value} — ${t('app.productName')}` }))
 const hydrated = useHydrated()
 const inBranch = computed(() => isBranchSession(me.value))
 const commercialEnabled = computed(() => me.value !== null && isSetupSaas(me.value.commercial?.mode))
-const { data: progress, isLoading, error, refetch } = useSetupProgress(() => !inBranch.value)
+const { data: progress, isLoading, error, refetch } = useSetupProgress(() => !isDemo.value && !inBranch.value)
 const change = useChangeSetupProgress()
 const { openWizard } = useSetupWizard()
 const pending = ref<PendingAction>(null)
@@ -32,13 +34,13 @@ const complete = computed(() => (progress.value ? (steps.value.length > 0 ? isVi
 const done = computed(() => (progress.value ? handledVisibleSteps(me.value, progress.value, { commercialEnabled: commercialEnabled.value }) : 0))
 
 function toggleClosed() {
-  if (change.isPending.value) return
+  if (isDemo.value || change.isPending.value) return
   pending.value = { kind: 'closed', source: 'header' }
   change.mutate({ closed: !closed.value }, { onSettled: () => { pending.value = null } })
 }
 
 function finishAndGoHome() {
-  if (change.isPending.value) return
+  if (isDemo.value || change.isPending.value) return
   pending.value = { kind: 'closed', source: 'complete' }
   change.mutate({ closed: true }, {
     onSuccess: () => { void navigateTo('/') },
@@ -47,7 +49,7 @@ function finishAndGoHome() {
 }
 
 function stepChange(step: SetupStepKey, outcome: SetupOutcome | null) {
-  if (change.isPending.value) return
+  if (isDemo.value || change.isPending.value) return
   pending.value = { kind: 'step', step, action: outcome ?? 'reopen' }
   change.mutate({ step, outcome }, { onSettled: () => { pending.value = null } })
 }
@@ -55,10 +57,10 @@ function stepChange(step: SetupStepKey, outcome: SetupOutcome | null) {
 
 <template>
   <SharedPageContainer data-testid="setup-page">
-    <SharedPageHeader :title="t('setup.title')" :description="t('setup.description')" icon="i-lucide-list-checks">
+    <SharedPageHeader :title="title" :description="t(isDemo ? 'setup.demoApps.description' : 'setup.description')" icon="i-lucide-list-checks">
       <template #actions>
         <UButton
-          v-if="progress && !closed"
+          v-if="!isDemo && progress && !closed"
           color="neutral"
           variant="outline"
           icon="i-lucide-sparkles"
@@ -69,7 +71,7 @@ function stepChange(step: SetupStepKey, outcome: SetupOutcome | null) {
           @click="openWizard({ progress })"
         />
         <UButton
-          v-if="progress"
+          v-if="!isDemo && progress"
           :color="closed || complete ? 'neutral' : 'primary'"
           :variant="closed || complete ? 'outline' : 'solid'"
           :label="closed ? t('setup.actions.reopenWizard') : t('setup.actions.finish')"
@@ -81,8 +83,12 @@ function stepChange(step: SetupStepKey, outcome: SetupOutcome | null) {
         />
       </template>
     </SharedPageHeader>
+    <div v-if="isDemo" class="flex flex-wrap gap-3">
+      <UButton :label="t('setup.demoApps.open')" :disabled="!hydrated" data-testid="setup-demo-open" @click="openWizard({ view: 'welcome' })" />
+      <UButton to="/apps" color="neutral" variant="outline" :label="t('setup.demoApps.allApps')" />
+    </div>
     <SharedEmptyState
-      v-if="inBranch"
+      v-else-if="inBranch"
       icon="i-lucide-building-2"
       bordered
       :title="t('setup.branch.title')"

@@ -48,3 +48,18 @@ describe('payments manifest', () => {
     expect(firstAllowedPath(admin)).toBe('/settings/apps/payments')
   })
 })
+
+const BUY_ROUTE = '/settings/apps/payments/buy-links/new'
+const buyWriter = { role: 'admin', capabilities: ['payments.links.manage', 'payments.settings.manage'], platform: { readable_features: ['payments.enabled', 'payments.buy_links'], writable_features: ['payments.enabled', 'payments.buy_links'] } }
+it('buy creation needs both grants and the optional buy-links feature', () => {
+  expect(settingsPartForPath(BUY_ROUTE)?.part.id).toBe('buy-links')
+  expect(canReachPath(buyWriter, BUY_ROUTE)).toBe(true)
+  for (const capability of buyWriter.capabilities) expect(canReachPath({ ...buyWriter, capabilities: [capability] }, BUY_ROUTE)).toBe(false)
+  const baseOnly = { ...buyWriter, platform: open }
+  expect(canReachPath(baseOnly, BUY_ROUTE)).toBe(false)
+  expect(planDenialCode(baseOnly, BUY_ROUTE)).toBe('feature_not_included')
+  expect(visibleSettingsPages(baseOnly).find(entry => entry.page.id === 'payments')?.parts.map(part => part.id)).not.toContain('buy-links')
+  const readonly = { ...buyWriter, platform: { ...buyWriter.platform, writable_features: [] } }
+  expect(canReachPath(readonly, BUY_ROUTE)).toBe(false)
+  expect(visibleSettingsPages(buyWriter).find(entry => entry.page.id === 'payments')?.parts.map(part => part.id)).toContain('buy-links')
+})

@@ -31,7 +31,7 @@ const health = computed(() => {
           <SharedStatusBadge :tone="health === 'ready' ? 'success' : health === 'unavailable' ? 'warning' : 'neutral'" :label="t(`telephony.supervision.healthState.${health}`)" />
         </p>
         <UAlert v-if="error" role="alert" color="warning" variant="subtle" :title="t(snapshot ? 'telephony.supervision.refreshFailed' : 'telephony.supervision.loadFailed')" />
-        <USkeleton v-if="loading && !snapshot" class="h-28" />
+        <div v-if="loading && !snapshot" class="flex h-28 items-center justify-center"><SharedSaduLoader /></div>
         <ul v-else-if="rows.length" class="grid min-w-0 gap-(--liwan-gap-card)">
           <SharedSubCard v-for="row in rows" :key="row.queue.id" as="li" class="grid gap-3" :data-testid="`queue-snapshot-${row.queue.id}`">
             <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
