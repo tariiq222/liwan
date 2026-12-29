@@ -46,6 +46,56 @@ class TestPeopleDirectory(LiwanApiCase):
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json()['field'], 'limit')
 
+    def test_exact_user_lookup_finds_a_person_beyond_the_first_page_and_keeps_search(self):
+        for index in range(51):
+            self._user('dir_exact_%d' % index, name='Dir exact %02d' % index)
+        target = self._user('dir_exact_last', name='Dir exact Z last')
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        first_page = self.api('GET', '/api/v1/people?q=Dir%20exact&limit=50').json()
+        self.assertEqual(len(first_page), 50)
+        self.assertNotIn(target.id, [person['id'] for person in first_page])
+        expected = [{'id': target.id, 'name': target.name, 'user_id': target.id}]
+        self.assertEqual(self.api('GET', '/api/v1/people?user_id=%d' % target.id).json(), expected)
+        self.assertEqual(self.api('GET', '/api/v1/people?user_id=%d&q=does-not-match' % target.id).json(), [])
+
+    def test_bad_exact_user_id_is_422(self):
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        for value in ('', '0', '-1', '1.5', 'abc', 'true', '%2B1', '%201', '2147483648', '9' * 5000):
+            with self.subTest(user_id=value):
+                response = self.api('GET', '/api/v1/people?user_id=%s' % value)
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json()['field'], 'user_id')
+
+    def test_exact_user_lookup_silently_excludes_people_outside_the_search_population(self):
+        inactive = self._user('dir_exact_inactive')
+        inactive.active = False
+        portal = self._user('dir_exact_portal', groups='base.group_portal')
+        foreign = self._user('dir_exact_foreign', company=self.env['res.company'].create({'name': 'Dir exact company B'}))
+        support = self._user('dir_exact_support', groups='liwan_core.group_vendor_support')
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        for user_id in (inactive.id, portal.id, foreign.id, support.id, 2147483647):
+            with self.subTest(user_id=user_id):
+                response = self.api('GET', '/api/v1/people?user_id=%d' % user_id)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), [])
+
+    def test_exact_user_lookup_keeps_the_callers_record_rules(self):
+        target = self._user('dir_exact_hidden', name='Dir exact hidden')
+        self.env['ir.rule'].create({
+            'name': 'Directory exact hidden user',
+            'model_id': self.env['ir.model']._get_id('res.users'),
+            'domain_force': "[('id', '!=', %d)]" % target.id,
+        })
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        self.assertEqual(self.api('GET', '/api/v1/people?user_id=%d' % target.id).json(), [])
+
+    def test_exact_user_lookup_keeps_the_registered_feature_gate(self):
+        set_probe_feature(self, enabled=False)
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        response = self.api('GET', '/api/v1/people?user_id=%d' % self.employee.id)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()['code'], 'feature_not_included')
+
     def test_offset_skips_rows_and_a_bad_offset_is_422(self):
         for index in range(3):
             self._user('dir_page_%d' % index, name='Dir page %d' % index)
