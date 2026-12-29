@@ -68,7 +68,7 @@ describe('InboxChannelOpportunityMode', () => {
   })
 })
 
-function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: 'connected' | 'error', manage = true, view = manage, { locked = false, department = null as { id: number; name: string } | null } = {}) {
+function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: 'connected' | 'error', manage = true, view = manage, { locked = false, department = null as { id: number; name: string } | null, lastError = null as string | null } = {}) {
   const kind = provider === 'tiktok' ? 'tiktok' : 'whatsapp'
   const mutation = () => ({ mutate: vi.fn(), isPending: Vue.ref(false) })
   const query = () => ({ data: Vue.ref(null), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() })
@@ -94,7 +94,7 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
       '@/components/inbox/InboxTwilioWebhook.vue': empty,
       '@/components/inbox/InboxMetaLinkFields.vue': empty,
       '@/components/inbox/InboxChannelTabs.vue': empty,
-      '@/composables/inbox/inboxProviderError': { useInboxProviderError: () => ({ providerText: String }) },
+      '@/composables/inbox/inboxProviderError': { useInboxProviderError: () => ({ providerText: (value: string) => `Meta: ${value}` }) },
       '@/composables/inbox/useInboxCatalog': { useInboxCatalogEnabled: () => Vue.ref(true) },
       '@/composables/inbox/inboxFeatures': { useInboxFlowsEnabled: () => Vue.ref(true), useInboxWhatsAppEnabled: () => Vue.ref(true), useInboxTeamWritable: () => Vue.ref(true), useInboxTeamEnabled: () => Vue.ref(true), useInboxChannelKindWritable: () => Vue.ref(true) },
       '@/composables/inbox/inboxChannelKind': { channelKindLabelKey },
@@ -105,7 +105,7 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
       '@/composables/inbox/useInboxSettings': {
         useInboxChannel: () => ({
           ...query(), isPending: Vue.ref(false), data: Vue.ref({
-            id: 4, name: 'Support', kind, state: 'connected', department, connection: { id: 2, provider, state: 'connected' },
+            id: 4, name: 'Support', kind, state: 'connected', department, last_error: lastError, connection: { id: 2, provider, state: 'connected' },
             meta_connection: metaState ? { id: 3, provider: 'meta', state: metaState } : null,
           }),
         }),
@@ -116,6 +116,7 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
     },
     stubs: {
       SharedRecordPage: recordPage, SharedRecordSection: section, SharedUnsavedChanges: empty,
+      UAlert: Vue.defineComponent({ props: ['description'], setup: props => () => Vue.h('p', { 'data-testid': 'channel-error' }, props.description) }),
       UFormField: Vue.defineComponent({ props: ['description'], setup: (props, { slots }) => () => Vue.h('div', [props.description, slots.default?.()]) }),
       UInput: empty, USelect: Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('select', { 'data-testid': attrs['data-testid'], disabled: attrs.disabled }) }),
       InboxChannelOpportunityMode: marker('inbox-channel-opportunity-mode'),
@@ -125,6 +126,13 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
 }
 
 describe('the channel page', () => {
+  it.each(['twilio', 'tiktok', 'meta'] as const)('attributes channel errors to %s', async (provider) => {
+    const message = 'Unable to configure the incoming webhook.'
+    const html = await renderChannelPage(provider, undefined, true, true, { lastError: message })
+    expect(html).toContain(provider === 'meta' ? `Meta: ${message}` : message)
+    if (provider !== 'meta') expect(html).not.toContain(`Meta: ${message}`)
+  })
+
   it.each([
     { provider: 'meta', metaState: undefined, whatsapp: true, advanced: true },
     { provider: 'tiktok', metaState: undefined, whatsapp: false, advanced: false },

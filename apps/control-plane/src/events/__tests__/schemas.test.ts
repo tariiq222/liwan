@@ -57,6 +57,29 @@ describe('catalogue data schemas', () => {
     expect(subscriptionSnapshotSchema.parse(data).lines[0]).not.toHaveProperty('options')
     for (const options of [null, 'fieldwork.maps', [1], { 'fieldwork.maps': true }]) expect(subscriptionSnapshotSchema.safeParse({ ...data, lines: [{ ...line, options }] }).success).toBe(false)
   })
+  it('parses lines with their limit overrides, with an empty map and without one, and refuses any other shape', () => {
+    const [line] = data.lines as Record<string, unknown>[]
+    for (const limits of [{ 'inbox.channels': 2 }, {}]) {
+      const overridden = { ...data, lines: [{ ...line, limits }, line] }
+      expect(subscriptionSnapshotSchema.parse(overridden)).toEqual(overridden)
+    }
+    expect(subscriptionSnapshotSchema.parse(data).lines[0]).not.toHaveProperty('limits')
+    for (const limits of [null, [], { 'inbox.channels': -1 }, { 'inbox.channels': 1.5 }, { 'inbox.channels': 1_000_000_001 }, { 'inbox.channels': '2' }]) {
+      expect(subscriptionSnapshotSchema.safeParse({ ...data, lines: [{ ...line, limits }] }).success, JSON.stringify(limits)).toBe(false)
+    }
+  })
+  it('bounds the limit keys of a line to dotted feature keys of at most 64 characters, 50 to a line', () => {
+    const [line] = data.lines as Record<string, unknown>[]
+    const parses = (limits: Record<string, number>) => subscriptionSnapshotSchema.safeParse({ ...data, lines: [{ ...line, limits }] }).success
+    const entries = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`inbox.limit_${index}`, index]))
+    // `token` and `email` are denied keys of the billing archive: one stored here would stop every export.
+    for (const key of ['', 'token', 'email', 'Inbox.channels', 'inbox.', '.channels', 'inbox..channels', ' inbox.channels', 'inbox.channels ', 'inbox.chan nels', `inbox.${'a'.repeat(59)}`]) {
+      expect(parses({ [key]: 1 }), JSON.stringify(key)).toBe(false)
+    }
+    expect(parses({ [`inbox.${'a'.repeat(58)}`]: 1 })).toBe(true)
+    expect(parses(entries(50))).toBe(true)
+    expect(parses(entries(51))).toBe(false)
+  })
   it('accepts a snapshot with the workspace address the customer chose, null included, and one without the key', () => {
     for (const workspace_slug of ['najd-trading', null]) expect(subscriptionSnapshotSchema.parse({ ...data, workspace_slug })).toEqual({ ...data, workspace_slug })
     expect(subscriptionSnapshotSchema.parse(data)).not.toHaveProperty('workspace_slug')

@@ -37,7 +37,10 @@ class TestTwilioChannel(LiwanInboxCase):
 
     def setUp(self):
         super().setUp()
-        sender_patch = patch.object(twilio_sender, 'find_sender', return_value={'status': 'ONLINE'})
+        sender_patch = patch.object(twilio_sender, 'find_sender', return_value={
+            'sid': 'XE' + 'c' * 32, 'sender_id': f'whatsapp:{NUMBER}', 'status': 'ONLINE',
+            'webhook': {'callback_url': 'https://liwan.test/api/v1/inbox/hooks/whatsapp', 'callback_method': 'POST'},
+        })
         self.sender = sender_patch.start()
         self.addCleanup(sender_patch.stop)
         detail_patch = patch.object(twilio_sender, 'read_sender', side_effect=lambda access, sender: sender)
@@ -232,7 +235,7 @@ class TestTwilioChannel(LiwanInboxCase):
         channel_id = response.json()['id']
         url = f'{CHANNELS}/{channel_id}'
         self.sender.return_value = {
-            'status': 'ONLINE', 'profile': {'name': 'Sender name'},
+            **self.sender.return_value, 'status': 'ONLINE', 'profile': {'name': 'Sender name'},
             'properties': {'quality_rating': 'HIGH', 'messaging_limit': '10K Customers/24hr'},
         }
         healthy = self.api('POST', f'{url}/test', {}).json()

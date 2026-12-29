@@ -110,7 +110,7 @@ const OUTBOX_PAYLOAD: Tree = {
 const SOURCE_SNAPSHOT: Tree = {
   id: true, revision: true, external_ref: true, customer: { id: true, external_ref: true },
   company_profile: { name: true, legal_name: true, tax_number: true, commercial_registration: true },
-  lines: { product_code: true, quantity: true, free_until: true, options: true }, cycle: true, status: true, founding_ends_on: true, renewal_date: true, covered_until: true,
+  lines: { product_code: true, quantity: true, free_until: true, options: true, limits: true }, cycle: true, status: true, founding_ends_on: true, renewal_date: true, covered_until: true,
   delivery_state: true, workspace_slug: true, updated_at: true,
 }
 /** The detail of a billing-source issue (billing-source/issues.ts): codes, counts, dates, names of changed fields and fixed error classes, so `code`, `error` and `to` are named here past the deny list. */

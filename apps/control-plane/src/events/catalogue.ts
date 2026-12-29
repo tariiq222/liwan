@@ -1,13 +1,19 @@
 import { z } from 'zod'
+import { capacityMapSchema, MAX_ENTITLEMENT_LIMIT } from '@liwan/commercial-contracts'
 import { calendarDateSchema, utcTimestampSchema } from './envelope.js'
 
 // The `data` schemas of catalogue v1 that the control plane handles (contract sections 6 and 7), proven on the shared fixtures.
-// Every key is always present, except a line's `options` and the snapshot's `workspace_slug`; "or null" means present with null.
+// Every key is always present, except a line's `options` and `limits` and the snapshot's `workspace_slug`; "or null" means present with null.
 
 const text = z.string()
 const nullableText = z.string().nullable()
 const recordId = z.int().positive()
 const httpsUrl = z.string().refine(value => URL.canParse(value) && new URL(value).protocol === 'https:')
+
+/** The most limits one line may override. */
+const MAX_LINE_LIMITS = 50
+/** The shape of a catalog limit key. A key like `token` or `email` stored here would stop every export of the billing archive, which denies those names. */
+const lineLimitKey = capacityMapSchema.keyType.max(64)
 
 const addressSchema = z.strictObject({
   street: nullableText,
@@ -37,6 +43,8 @@ export const subscriptionSnapshotSchema = z.strictObject({
     // The modules chosen for the line's application, as feature keys: the full choice, so an empty list is the base alone.
     // Optional only until the sender always sends it; a line without the key buys the application whole.
     options: z.array(text).optional(),
+    // The line's own numbers for limits of its application, as limit key to whole number; absent when it overrides none.
+    limits: z.record(lineLimitKey, z.int().min(0).max(MAX_ENTITLEMENT_LIMIT)).refine(limits => Object.keys(limits).length <= MAX_LINE_LIMITS).optional(),
   })),
   cycle: z.enum(['monthly', 'quarterly', 'yearly']),
   status: z.enum(['founding', 'active', 'suspended', 'ended']),

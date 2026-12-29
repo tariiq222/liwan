@@ -58,8 +58,8 @@ export function loadMapping(path: string): BillingSourceMapping {
   return parsed.data
 }
 
-/** The modules one line chose (undefined when it carries no choice) and the application it buys, null for a line that buys none. */
-export type LineChoice = { app: string | null; options: readonly string[] | undefined }
+/** The modules one line chose and the limits it overrides (undefined when it carries none) and the application it buys, null for a line that buys none. */
+export type LineChoice = { app: string | null; options: readonly string[] | undefined; limits: Readonly<Record<string, number>> | undefined }
 /** What the lines of one snapshot add up to; `unmapped` holds the codes that grant nothing and block the entitlement. */
 export type MappedLines = { apps: string[]; choices: LineChoice[]; users: number; storageMb: number; extraBranches: number }
 export type LineMapping = { mapped: MappedLines; unmapped: string[] }
@@ -76,15 +76,15 @@ type Line = SubscriptionSnapshot['lines'][number]
 /**
  * Every line counts. An application line grants the application (its quantity is not read); users, storage and branches add
  * `quantity * per_unit` to the base. A pack code on a subscription line grants nothing and counts as unmapped there.
- * The options of every line are carried as they came: the release compiler, which knows the catalog, judges them.
+ * The options and limits of every line are carried as they came: the release compiler, which knows the catalog, judges them.
  */
-export function mapLines(mapping: BillingSourceMapping, lines: readonly Pick<Line, 'product_code' | 'quantity' | 'options'>[]): LineMapping {
+export function mapLines(mapping: BillingSourceMapping, lines: readonly Pick<Line, 'product_code' | 'quantity' | 'options' | 'limits'>[]): LineMapping {
   const apps = new Set<string>()
   const unmapped = new Set<string>()
   const mapped: MappedLines = { apps: [], choices: [], users: mapping.base.users, storageMb: mapping.base.storage_mb, extraBranches: mapping.base.extra_branches }
-  for (const { product_code, quantity, options } of lines) {
+  for (const { product_code, quantity, options, limits } of lines) {
     const product = Object.hasOwn(mapping.products, product_code) ? mapping.products[product_code]! : undefined
-    mapped.choices.push({ app: product?.kind === 'app' ? product.app : null, options })
+    mapped.choices.push({ app: product?.kind === 'app' ? product.app : null, options, limits })
     switch (product?.kind) {
       case 'app': apps.add(product.app); break
       case 'ignored': break

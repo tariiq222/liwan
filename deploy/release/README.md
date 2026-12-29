@@ -269,8 +269,9 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    carry no options are granted the whole application and need nothing sent. A release whose catalog removes a feature
    from an application that a subscription that has not ended has a line of, or from `core` while any subscription
    has not ended, is refused here too (`catalog_feature_removed`, with the keys in the message), with or without
-   options. There is no override for either refusal: publish a new version that keeps the key in its application,
-   or wait until the subscriptions the message counts have ended. Both rules are in item 6 of the
+   options. So is one that removes a limit such a subscription's line sets (`catalog_limit_removed`), until the line
+   no longer sets it. There is no override for these refusals: publish a new version that keeps the key in its application,
+   or wait until the subscriptions the message counts have ended. The rules are in item 6 of the
    [billing-source contradictions](../../apps/control-plane/src/billing-source/README.md#contradictions).
 8. Bring `db` up alone and run the database role check again (a first deploy included), so no application connects with a bad role. Then start `control-api` and `vendor-console` first (their project creates the networks the shared stack joins as external:
    the control ingress, the edge's own control network and the console's `admin_edge`, so a fresh host needs this
