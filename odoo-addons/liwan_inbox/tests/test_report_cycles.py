@@ -67,10 +67,10 @@ class TestReportCycles(ReportCase):
         (cycle,) = self.cycles(conversation)
         self.assertEqual(cycle.csat_score, 'good')
 
-    def test_the_department_follows_the_conversation_while_the_cycle_is_open(self):
+    def test_the_team_follows_the_conversation_while_the_cycle_is_open(self):
         conversation = self.inbound('wamid.D1')
-        conversation.department_id = self.other_department
-        self.assertEqual(self.cycles(conversation).department_id, self.other_department)
+        conversation.team_id = self.other_team
+        self.assertEqual(self.cycles(conversation).team_id, self.other_team)
 
     def test_only_one_cycle_is_open_per_conversation(self):
         conversation = self.make_conversation()

@@ -39,7 +39,7 @@ def dump_conversation(conversation):
             'id': conversation.channel_id.id, 'name': conversation.channel_id.name,
             'kind': conversation.channel_id.kind, **dump_channel_provider(conversation.channel_id),
         },
-        'department': dump_ref(conversation.department_id),
+        'team': dump_ref(conversation.team_id),
         'assignee': dump_ref(conversation.assignee_id),
         'state': conversation.state,
         'priority': conversation.priority,

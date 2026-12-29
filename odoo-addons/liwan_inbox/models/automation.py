@@ -27,7 +27,7 @@ from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 NOTE_WELCOME = 'رد آلي: رسالة الترحيب'
 NOTE_AWAY = 'رد آلي: رسالة خارج أوقات الدوام'
 NOTE_RULE_REPLY = 'رد آلي: القاعدة «%s»'
-NOTE_DEPARTMENT = 'القاعدة «%s» حوّلت المحادثة إلى الفريق «%s»'
+NOTE_TEAM = 'القاعدة «%s» حوّلت المحادثة إلى الفريق «%s»'
 NOTE_UNASSIGNED_TRANSFER = 'أُلغي إسناد المحادثة من %s بعد نقلها إلى الفريق «%s» لإعادة توزيعها'
 NOTE_ASSIGNEE = 'القاعدة «%s» أسندت المحادثة إلى %s'
 NOTE_ASSIGNEE_SKIPPED = 'القاعدة «%s» لم تسند المحادثة إلى %s لأنه غير متاح أو لم يعد يملك صلاحية الرد في هذه الشركة'
@@ -86,7 +86,7 @@ class LiwanInboxAutomation(models.AbstractModel):
     @api.model
     def _liwan_answer(self, conversation, message, settings):
         """Send the welcome or away message, then apply the triggered rules in order."""
-        inside = settings._liwan_is_open(message.date, conversation.department_id)
+        inside = settings._liwan_is_open(message.date, conversation.team_id)
         if message.kind != 'flow_response':
             self._liwan_greet(conversation, message, inside)
         text = message.body if message.kind in TEXT_KINDS else None
@@ -104,7 +104,7 @@ class LiwanInboxAutomation(models.AbstractModel):
     def _liwan_dry_run(self, channel, text, option_id, at, flow_id=None, flow_answers=None):
         """(inside working hours, the greeting, the rules) for a customer message (or form answer) on `channel`; writes nothing."""
         settings = self.env['liwan.inbox.settings']._get_for_company(channel.owner_company_id)
-        inside = settings._liwan_is_open(at or fields.Datetime.now(), channel.department_id)
+        inside = settings._liwan_is_open(at or fields.Datetime.now(), channel.team_id)
         greeting = self._liwan_greeting(channel, inside, away_due=True, welcome_due=True)
         return inside, greeting, self.env['liwan.inbox.rule']._liwan_triggered(
             channel, text, option_id, inside, flow_id, flow_answers=flow_answers,
@@ -203,18 +203,18 @@ class LiwanInboxAutomation(models.AbstractModel):
                 note(NOTE_ASSIGNEE % (rule.name, rule.assignee_id.name))
             else:
                 note(NOTE_ASSIGNEE_SKIPPED % (rule.name, rule.assignee_id.name))
-        if rule.department_id:
-            values['department_id'] = rule.department_id.id
-            note(NOTE_DEPARTMENT % (rule.name, rule.department_id.name))
+        if rule.team_id:
+            values['team_id'] = rule.team_id.id
+            note(NOTE_TEAM % (rule.name, rule.team_id.name))
             if (
                 'assignee_id' not in values
-                and rule.department_id != conversation.department_id
+                and rule.team_id != conversation.team_id
                 and conversation.assignee_id
-                and rule.department_id.member_ids
-                and conversation.assignee_id not in rule.department_id.member_ids
+                and rule.team_id.member_ids
+                and conversation.assignee_id not in rule.team_id.member_ids
             ):
                 values['assignee_id'] = False
-                note(NOTE_UNASSIGNED_TRANSFER % (conversation.assignee_id.name, rule.department_id.name))
+                note(NOTE_UNASSIGNED_TRANSFER % (conversation.assignee_id.name, rule.team_id.name))
         if rule.tag_ids:
             values['tag_ids'] = [(4, tag.id) for tag in rule.tag_ids]
             note(NOTE_TAGS % (rule.name, '، '.join(rule.tag_ids.mapped('name'))))
@@ -244,14 +244,14 @@ class LiwanInboxAutomation(models.AbstractModel):
 
     @api.model
     def _liwan_auto_assign(self, conversation, settings):
-        """Give an unassigned conversation to an agent by the department's or company's policy (round robin or fewest open)."""
-        policy = conversation.department_id.assignment_policy or settings.assignment_policy
+        """Give an unassigned conversation to an agent by the team's or company's policy (round robin or fewest open)."""
+        policy = conversation.team_id.assignment_policy or settings.assignment_policy
         if conversation.assignee_id or policy == MANUAL_ASSIGNMENT or conversation.state != 'open':
             return
         agents = self.env['liwan.inbox.agent']._liwan_available_agents(conversation._liwan_agents(), conversation.company_id).sorted('id')
         if not agents:
             return
-        holder = conversation.department_id or settings
+        holder = conversation.team_id or settings
         if policy == 'round_robin':
             pointer = holder.round_robin_user_id
             chosen = next((agent for agent in agents if pointer and agent.id > pointer.id), agents[0])

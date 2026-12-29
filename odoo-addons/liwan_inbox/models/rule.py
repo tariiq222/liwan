@@ -46,7 +46,7 @@ class LiwanInboxRule(models.Model):
     hours_condition = fields.Selection(HOURS_CONDITIONS, required=True, default='any')
     stop = fields.Boolean(default=True)
     reply_ids = fields.One2many('liwan.inbox.auto.message', 'rule_id')
-    department_id = fields.Many2one('liwan.inbox.department', ondelete='set null')
+    team_id = fields.Many2one('liwan.inbox.team', ondelete='set null')
     assignee_id = fields.Many2one('res.users', ondelete='set null')
     tag_ids = fields.Many2many('liwan.inbox.tag', 'liwan_inbox_rule_tag_rel', 'rule_id', 'tag_id')
     priority = fields.Selection(PRIORITIES)

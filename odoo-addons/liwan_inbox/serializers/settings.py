@@ -32,7 +32,7 @@ def dump_preset_preview(key, preview):
     return {
         'key': key,
         'applied': preview['applied'],
-        'departments': [{'name': name, 'exists': name in existing['departments']} for name in preset['departments']],
+        'teams': [{'name': name, 'exists': name in existing['teams']} for name in preset['teams']],
         'tags': [{'name': name, 'exists': name in existing['tags']} for name in preset['tags']],
         'canned_replies': [
             {'shortcut': shortcut, 'body': body, 'exists': shortcut in existing['canned_replies']}
@@ -43,7 +43,7 @@ def dump_preset_preview(key, preview):
         'rules': [
             {
                 'name': rule['name'], 'button': buttons[rule['option_id']], 'reply': rule['reply']['body'],
-                'department': rule['department'], 'tags': rule['tags'], 'exists': rule['name'] in existing['rules'],
+                'team': rule['team'], 'tags': rule['tags'], 'exists': rule['name'] in existing['rules'],
             }
             for rule in automation['rules']
         ],
@@ -52,12 +52,12 @@ def dump_preset_preview(key, preview):
     }
 
 
-def dump_department(department, members=True):
-    """The department and, when the reader has a settings or agent right, its members."""
+def dump_team(team, members=True):
+    """The team and, when the reader has a settings or agent right, its members."""
     return {
-        'id': department.id, 'name': department.name,
-        'members': [dump_ref(user) for user in department.member_ids] if members else [],
-        'assignment_policy': department.assignment_policy or None,
+        'id': team.id, 'name': team.name,
+        'members': [dump_ref(user) for user in team.member_ids] if members else [],
+        'assignment_policy': team.assignment_policy or None,
     }
 
 
@@ -116,12 +116,12 @@ def dump_template(template):
 
 
 def dump_channel_work(channel):
-    """A channel the caller works on (its conversations, templates, forms, automation or catalog): id, name, kind and department only.
+    """A channel the caller works on (its conversations, templates, forms, automation or catalog): id, name, kind and team only.
 
     Nothing an administrator sees (provider ids, secrets, health) belongs in this reference list.
     """
     return {
-        'id': channel.id, 'name': channel.name, 'kind': channel.kind, 'department': dump_ref(channel.department_id) if channel.department_id.has_access('read') else None,
+        'id': channel.id, 'name': channel.name, 'kind': channel.kind, 'team': dump_ref(channel.team_id) if channel.team_id.has_access('read') else None,
         **dump_channel_provider(channel),
     }
 
@@ -162,7 +162,7 @@ def dump_channel(channel):
         'name': channel.name,
         'kind': channel.kind,
         'state': channel.state,
-        'department': dump_ref(channel.department_id),
+        'team': dump_ref(channel.team_id),
         'connection': dump_connection(connection),
         'phone_number_id': None if tiktok else channel.phone_number_id or None,
         'last_error': channel.last_error or None,

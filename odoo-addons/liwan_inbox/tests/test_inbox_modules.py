@@ -21,7 +21,7 @@ ROOT, AUTO, CAMP, TEAM = 'inbox.enabled', 'inbox.automation', 'inbox.campaigns',
 MODULE_ROUTES = {
     'inbox.whatsapp': (f'{B}/channels/{{wa}}/templates', ('POST', f'{B}/channels/{{wa}}/templates/sync')),
     'inbox.tiktok': (f'{B}/channels/{{tt}}/tiktok/shortcuts', ('POST', f'{B}/channels/{{tt}}/tiktok/sync')),
-    TEAM: (f'{B}/departments', ('POST', f'{B}/departments')),
+    TEAM: (f'{B}/teams', ('POST', f'{B}/teams')),
     AUTO: (f'{B}/rules', ('POST', f'{B}/rules')),
     CAMP: (f'{B}/campaigns', ('POST', f'{B}/campaigns')),
     'inbox.catalog': (f'{B}/catalogs', ('POST', f'{B}/catalogs')),
@@ -86,7 +86,7 @@ def expected_keys(path, methods):
         return all_of(ROOT) | {(frozenset({AUTO, CAMP, TEAM}), 'any')}
     if path == f'{B}/automation/channels':
         return all_of(ROOT) | {(frozenset({AUTO, CAMP}), 'any')}
-    if path == f'{B}/departments/<int:department_id>/working-hours':
+    if path == f'{B}/teams/<int:team_id>/working-hours':
         return all_of(ROOT, AUTO, TEAM)
     if path.endswith('/sending/refresh'):
         return all_of(ROOT, 'inbox.whatsapp', CAMP)
@@ -98,7 +98,7 @@ def expected_keys(path, methods):
     elif re.search(r'/channels/<int:channel_id>/(alerts|profile|profile/picture|display-name|two-step-pin|register|template-insights|analytics/sync|ref|templates(/sync|/uploads)?)$', path) \
             or path.startswith((f'{B}/templates/', '/api/v1/public/inbox/twilio/')):
         module = 'inbox.whatsapp'
-    elif path in (f'{B}/departments', f'{B}/departments/<int:department_id>') or path.endswith('/shifts') \
+    elif path in (f'{B}/teams', f'{B}/teams/<int:team_id>') or path.endswith('/shifts') \
             or (path == f'{B}/agents/<int:user_id>' and 'PATCH' in methods):
         module = TEAM
     elif path.startswith(f'{B}/rules') or path == f'{B}/channels/<int:channel_id>/automation':

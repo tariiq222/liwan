@@ -51,7 +51,7 @@ class TestInboxModulesMigration(TransactionCase):
     def setUp(self):
         super().setUp()
         self.env.flush_all()
-        self.env.cr.execute('DELETE FROM liwan_inbox_department')
+        self.env.cr.execute('DELETE FROM liwan_inbox_team')
         self.env.cr.execute('DELETE FROM liwan_inbox_agent')
         self.env.invalidate_all()
 
@@ -75,8 +75,8 @@ class TestInboxModulesMigration(TransactionCase):
         migration.migrate(self.env.cr, version)
         return self.stored()
 
-    def make_department(self):
-        self.env['liwan.inbox.department'].create({'name': 'Migration department'})
+    def make_team(self):
+        self.env['liwan.inbox.team'].create({'name': 'Migration team'})
 
     def make_tiktok_channel(self):
         connection = self.env['liwan.integration.connection'].create({'provider': 'tiktok', 'external_id': 'migration-open-id'})
@@ -108,7 +108,7 @@ class TestInboxModulesMigration(TransactionCase):
         self.assertEqual(retained, ['inbox.enabled'])
 
     def test_used_modules_follow_the_application(self):
-        self.make_department()
+        self.make_team()
         self.make_tiktok_channel()
         self.seed({'inbox.enabled': True}, {'inbox.enabled': False})
         features, post_trial, _retained = self.migrate(self.grant_modules)
@@ -116,7 +116,7 @@ class TestInboxModulesMigration(TransactionCase):
         self.assertEqual(post_trial, {'inbox.enabled': False, 'inbox.tiktok': False, 'inbox.team': False})
 
     def test_a_retained_application_retains_what_it_uses(self):
-        self.make_department()
+        self.make_team()
         self.seed({'inbox.enabled': False}, None, ['inbox.enabled'])
         features, _post_trial, retained = self.migrate(self.grant_modules)
         self.assertEqual(features, {'inbox.enabled': False, 'inbox.tiktok': False, 'inbox.team': False})
@@ -152,14 +152,14 @@ class TestInboxModulesMigration(TransactionCase):
         self.assertIs(self.migrate(self.grant_modules)[0]['inbox.team'], False)
 
     def test_a_second_run_keeps_what_an_operator_changed(self):
-        self.make_department()
+        self.make_team()
         self.seed({'inbox.enabled': True})
         self.assertIs(self.migrate(self.grant_modules)[0]['inbox.team'], True)
         self.seed({'inbox.enabled': True, 'inbox.tiktok': False, 'inbox.team': False})
         self.assertIs(self.migrate(self.grant_modules)[0]['inbox.team'], False)
 
     def test_fresh_install_runs_no_update(self):
-        self.make_department()
+        self.make_team()
         lists = ({'inbox.enabled': True, 'inbox.templates': True}, {'inbox.templates': True}, ['inbox.enabled', 'inbox.templates'])
         self.seed(*lists)
         self.assertEqual(self.migrate(self.remove_templates, version=False), lists)

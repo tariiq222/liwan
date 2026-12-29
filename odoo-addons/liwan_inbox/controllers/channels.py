@@ -19,7 +19,7 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
     parse_provider_id,
     parse_text,
     reject,
-    require_team_for_department,
+    require_team_module,
     unique_as_invalid,
 )
 from odoo.addons.liwan_inbox.models.access_service import (
@@ -54,8 +54,8 @@ WORK_SCOPES = (
     (READ, INBOX_FEATURE), (MANAGE_TEMPLATES, WHATSAPP_FEATURE), (MANAGE_FLOWS, FLOWS_FEATURE), (MANAGE_AUTOMATION, AUTOMATION_FEATURE), (CATALOG_MANAGE, CATALOG_FEATURE),
 )
 META_FIELDS = {'meta_connection_id', 'meta_phone_number_id'}
-CREATE_FIELDS = {'name', 'kind', 'department_id', 'connection_id', 'phone_number_id'} | META_FIELDS
-PATCH_FIELDS = {'name', 'department_id', 'state'} | META_FIELDS
+CREATE_FIELDS = {'name', 'kind', 'team_id', 'connection_id', 'phone_number_id'} | META_FIELDS
+PATCH_FIELDS = {'name', 'team_id', 'state'} | META_FIELDS
 KINDS = tuple(CHANNEL_PROVIDERS)
 
 
@@ -96,7 +96,7 @@ def parse_create(payload):
     is_twilio = connection.provider == 'twilio'
     values = {
         'name': parse_text(payload, 'name', 128), 'kind': kind, 'connection_id': connection.id,
-        **parse_department(payload, company), **parse_meta_management(payload, is_twilio, company),
+        **parse_team(payload, company), **parse_meta_management(payload, is_twilio, company),
     }
     if is_twilio:
         phone = payload['phone_number_id']
@@ -111,18 +111,18 @@ def parse_create(payload):
     return values
 
 
-def parse_department(payload, company, current_id=False):
-    """The department values of a payload: a department of `company`, the channel's own company.
+def parse_team(payload, company, current_id=False):
+    """The team values of a payload: a team of `company`, the channel's own company.
 
-    `current_id` is the department the channel has; naming another one needs the team module.
+    `current_id` is the team the channel has; naming another one needs the team module.
     """
-    if 'department_id' not in payload:
+    if 'team_id' not in payload:
         return {}
-    if payload['department_id'] is None:
-        return {'department_id': False}
-    department_id = find_one('liwan.inbox.department', payload['department_id'], 'department_id', company).id
-    require_team_for_department(department_id, current_id)
-    return {'department_id': department_id}
+    if payload['team_id'] is None:
+        return {'team_id': False}
+    team_id = find_one('liwan.inbox.team', payload['team_id'], 'team_id', company).id
+    require_team_module(team_id, current_id)
+    return {'team_id': team_id}
 
 
 def parse_patch(channel, payload):
@@ -131,7 +131,7 @@ def parse_patch(channel, payload):
     if META_FIELDS & payload.keys():
         channel._liwan_require_destination_writer(channel.owner_company_id)
     values = {
-        **parse_department(payload, channel.owner_company_id, channel.department_id.id),
+        **parse_team(payload, channel.owner_company_id, channel.team_id.id),
         **parse_meta_management(payload, channel._liwan_is_twilio(), channel.owner_company_id),
     }
     if 'name' in payload:

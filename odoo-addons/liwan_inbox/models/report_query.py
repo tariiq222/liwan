@@ -79,7 +79,7 @@ class LiwanInboxReportQuery(models.AbstractModel):
 
     @api.model
     def _liwan_domain(self, company, date_from, date_to, **filters):
-        """The report rows of `company` between the local days, narrowed by channel, department and agent records."""
+        """The report rows of `company` between the local days, narrowed by channel, team and agent records."""
         domain = [('company_id', '=', company.id), ('day', '>=', date_from), ('day', '<=', date_to)]
         return domain + [(f'{name}_id', '=', record.id) for name, record in filters.items() if record]
 
@@ -127,7 +127,7 @@ class LiwanInboxReportQuery(models.AbstractModel):
 
     @api.model
     def _liwan_breakdown(self, company, date_from, date_to, by, **filters):
-        """[(record or empty, metrics)] per agent, department or channel, most resolved conversations first."""
+        """[(record or empty, metrics)] per agent, team or channel, most resolved conversations first."""
         domain = self._liwan_domain(company, date_from, date_to, **filters)
         rows = [
             (subject, metrics_of(sums_of(values)))

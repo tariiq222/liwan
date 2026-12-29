@@ -47,7 +47,7 @@ class TestChannelsApi(LiwanInboxCase):
         for secret in (ACCESS_TOKEN, APP_SECRET, connection._liwan_secret('verify_token')):
             self.assertNotIn(secret, read.text)
 
-    def test_a_department_of_another_company_is_refused_for_a_channel(self):
+    def test_a_team_of_another_company_is_refused_for_a_channel(self):
         branch = self.env['res.company'].create({'name': 'Channel lists branch', 'parent_id': self.env.company.id})
         user = new_test_user(
             self.env, login='inbox_channel_two_companies', password=PASSWORD, name='Two companies', groups='liwan_core.group_employee',
@@ -56,24 +56,24 @@ class TestChannelsApi(LiwanInboxCase):
         role = self.env.ref('liwan_inbox.role_inbox_manager')
         for company in self.env.company | branch:
             self.env['liwan.access.assignment'].create({'user_id': user.id, 'company_id': company.id, 'role_id': role.id})
-        foreign = self.env['liwan.inbox.department'].create({'name': 'Branch desk', 'company_id': branch.id})
+        foreign = self.env['liwan.inbox.team'].create({'name': 'Branch desk', 'company_id': branch.id})
         self.login(user)
-        self.assertError(self.api('PATCH', f'{CHANNELS}/{self.channel.id}', {'department_id': foreign.id}), 422, 'invalid')
-        self.assertError(self.api('POST', CHANNELS, self.body(department_id=foreign.id)), 422, 'invalid')
-        own = self.api('PATCH', f'{CHANNELS}/{self.channel.id}', {'department_id': self.department.id})
+        self.assertError(self.api('PATCH', f'{CHANNELS}/{self.channel.id}', {'team_id': foreign.id}), 422, 'invalid')
+        self.assertError(self.api('POST', CHANNELS, self.body(team_id=foreign.id)), 422, 'invalid')
+        own = self.api('PATCH', f'{CHANNELS}/{self.channel.id}', {'team_id': self.team.id})
         self.assertEqual(own.status_code, 200, own.text)
         with self.assertRaises(ValidationError):
-            self.channel.write({'department_id': foreign.id})
+            self.channel.write({'team_id': foreign.id})
 
     def test_create_returns_the_shape_of_a_channel_on_its_connection(self):
         self.login(self.manager)
-        result = self.api('POST', CHANNELS, self.body(department_id=self.department.id))
+        result = self.api('POST', CHANNELS, self.body(team_id=self.team.id))
         self.assertEqual(result.status_code, 200, result.text)
         body = result.json()
         self.assertEqual(set(body), CHANNEL_KEYS)
         self.assertEqual(
-            (body['state'], body['phone_number_id'], body['connection']['id'], body['department']['id']),
-            ('draft', '300000000001', self.channel.connection_id.id, self.department.id),
+            (body['state'], body['phone_number_id'], body['connection']['id'], body['team']['id']),
+            ('draft', '300000000001', self.channel.connection_id.id, self.team.id),
         )
         channel = self.env['liwan.inbox.channel'].browse(body['id'])
         self.assertEqual(channel._liwan_credentials().access_token, ACCESS_TOKEN)
@@ -140,7 +140,7 @@ class TestChannelsApi(LiwanInboxCase):
     def test_validation_errors(self):
         self.login(self.manager)
         for change in (
-            {'phone_number_id': 'abc'}, {'kind': 'telegram'}, {'bogus': 1}, {'name': ''}, {'department_id': 999999},
+            {'phone_number_id': 'abc'}, {'kind': 'telegram'}, {'bogus': 1}, {'name': ''}, {'team_id': 999999},
             {'access_token': 'x' * 20}, {'business_account_id': '400000000001'},
         ):
             self.assertError(self.api('POST', CHANNELS, {**self.body(), **change}), 422, 'invalid')
@@ -258,27 +258,27 @@ class TestChannelsApi(LiwanInboxCase):
             with self.assertRaisesRegex(UserError, 'cannot be decrypted'):
                 self.channel._liwan_credentials()
 
-    def test_a_channels_only_role_reads_a_channel_that_has_a_department(self):
-        self.channel.department_id = self.department
-        self.login(self._capability_user('inbox_channels_dept_only', 'inbox.channels.manage'))
+    def test_a_channels_only_role_reads_a_channel_that_has_a_team(self):
+        self.channel.team_id = self.team
+        self.login(self._capability_user('inbox_channels_team_only', 'inbox.channels.manage'))
         listing = self.api('GET', '/api/v1/inbox/channels')
         self.assertEqual(listing.status_code, 200, listing.text)
         detail = self.api('GET', f'/api/v1/inbox/channels/{self.channel.id}')
         self.assertEqual(detail.status_code, 200, detail.text)
-        self.assertEqual(detail.json()['department']['id'], self.department.id)
-        # The channel form's department picker: readable, never writable, for the channel manager.
-        departments = self.api('GET', '/api/v1/inbox/departments')
-        self.assertEqual(departments.status_code, 200, departments.text)
-        row = next(row for row in departments.json()['items'] if row['id'] == self.department.id)
+        self.assertEqual(detail.json()['team']['id'], self.team.id)
+        # The channel form's team picker: readable, never writable, for the channel manager.
+        teams = self.api('GET', '/api/v1/inbox/teams')
+        self.assertEqual(teams.status_code, 200, teams.text)
+        row = next(row for row in teams.json()['items'] if row['id'] == self.team.id)
         self.assertEqual(row['members'], [], 'a channel-only role reads the picker, not the staff list')
         self.assertError(
-            self.api('POST', '/api/v1/inbox/departments', {'name': 'Z', 'member_ids': [], 'assignment_policy': None}),
+            self.api('POST', '/api/v1/inbox/teams', {'name': 'Z', 'member_ids': [], 'assignment_policy': None}),
             403, 'forbidden',
         )
         self.assertError(
-            self.api('PATCH', f'/api/v1/inbox/departments/{self.department.id}', {'name': 'Z'}), 403, 'forbidden',
+            self.api('PATCH', f'/api/v1/inbox/teams/{self.team.id}', {'name': 'Z'}), 403, 'forbidden',
         )
-        self.assertError(self.api('DELETE', f'/api/v1/inbox/departments/{self.department.id}'), 403, 'forbidden')
+        self.assertError(self.api('DELETE', f'/api/v1/inbox/teams/{self.team.id}'), 403, 'forbidden')
 
     def test_a_failed_delivery_is_listed_and_reprocessed_from_the_channel(self):
         event = self.store_event(self.channel, '{"entry": "x"')
@@ -312,21 +312,21 @@ class TestChannelsApi(LiwanInboxCase):
         self.assertNotIn(foreign.id, [row['id'] for row in body['items']])
 
     def test_catalog_manager_reads_only_work_refs_without_channel_administration(self):
-        self.channel.department_id = self.department
+        self.channel.team_id = self.team
         user = self._capability_user('inbox_work_catalog_only', 'inbox.catalog.manage')
         self.login(user)
         response = self.get('/api/v1/inbox/channels/work')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual([row['id'] for row in response.json()['items']], [self.channel.id])
-        self.assertIsNone(response.json()['items'][0]['department'])
-        self.assertTrue(all(set(row) == {'id', 'name', 'kind', 'department'} for row in response.json()['items']))
+        self.assertIsNone(response.json()['items'][0]['team'])
+        self.assertTrue(all(set(row) == {'id', 'name', 'kind', 'team'} for row in response.json()['items']))
         self.assertError(self.get('/api/v1/inbox/channels'), 403, 'forbidden')
         self.assertError(self.get(f'/api/v1/inbox/channels/{self.channel.id}'), 403, 'forbidden')
         set_probe_feature(self, key='inbox.catalog', enabled=False)
         self.assertEqual(self.get('/api/v1/inbox/channels/work').json()['items'], [])
 
     def test_the_work_channel_list_is_a_picker_of_the_work_capabilities_only(self):
-        self.channel.department_id = self.department
+        self.channel.team_id = self.team
         self.login(self.templates_only)
         listing = self.api('GET', '/api/v1/inbox/channels/work')
         self.assertEqual(listing.status_code, 200, listing.text)
@@ -334,7 +334,7 @@ class TestChannelsApi(LiwanInboxCase):
         self.assertEqual((body['total'], [row['id'] for row in body['items']]), (1, [self.channel.id]))
         self.assertEqual(body['items'][0], {
             'id': self.channel.id, 'name': self.channel.name, 'kind': 'whatsapp',
-            'department': {'id': self.department.id, 'name': self.department.name},
+            'team': {'id': self.team.id, 'name': self.team.name},
         })
         self.login(self.outsider)
         self.assertError(self.get('/api/v1/inbox/channels/work'), 403, 'forbidden')
@@ -343,7 +343,7 @@ class TestChannelsApi(LiwanInboxCase):
             self.login(user)
             reading = self.get('/api/v1/inbox/channels/work')
             self.assertEqual(reading.status_code, 200, reading.text)
-            self.assertEqual([set(row) for row in reading.json()['items']], [{'id', 'name', 'kind', 'department'}])
+            self.assertEqual([set(row) for row in reading.json()['items']], [{'id', 'name', 'kind', 'team'}])
             self.assertEqual([row['id'] for row in reading.json()['items']], [self.channel.id])
         # Automation is the third work right the picker serves: it sees the same channel without channel administration.
         self.login(self._capability_user('inbox_automation_only', 'inbox.automation.manage'))

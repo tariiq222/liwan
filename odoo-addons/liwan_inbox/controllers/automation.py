@@ -100,27 +100,27 @@ class AutomationController(http.Controller):
         hours_service()._liwan_write(settings, data)
         return hours_service()._liwan_dump(settings)
 
-    @http.route('/api/v1/inbox/departments/<int:department_id>/working-hours', type='json2', auth='user', methods=['GET'], readonly=False)
+    @http.route('/api/v1/inbox/teams/<int:team_id>/working-hours', type='json2', auth='user', methods=['GET'], readonly=False)
     @api_handler
     @requires_feature('inbox.enabled', AUTOMATION_FEATURE, TEAM_FEATURE, operation='read')
     @requires_capability(MANAGE_AUTOMATION)
-    def get_department_hours(self, department_id, **_):
-        department = get_record('liwan.inbox.department', department_id)
-        return {'working_hours': hours_service()._liwan_dump(department) if department.hours_own else None}
+    def get_team_hours(self, team_id, **_):
+        team = get_record('liwan.inbox.team', team_id)
+        return {'working_hours': hours_service()._liwan_dump(team) if team.hours_own else None}
 
-    @http.route('/api/v1/inbox/departments/<int:department_id>/working-hours', type='json2', auth='user', methods=['PUT'], readonly=False)
+    @http.route('/api/v1/inbox/teams/<int:team_id>/working-hours', type='json2', auth='user', methods=['PUT'], readonly=False)
     @api_handler
     @requires_feature('inbox.enabled', AUTOMATION_FEATURE, TEAM_FEATURE, operation='write')
     @requires_capability(MANAGE_AUTOMATION)
-    def put_department_hours(self, department_id, **payload):
-        department = get_record('liwan.inbox.department', department_id)
+    def put_team_hours(self, team_id, **payload):
+        team = get_record('liwan.inbox.team', team_id)
         parse_object(payload, 'body', {'working_hours'}, ('working_hours',))
         if payload['working_hours'] is None:
-            hours_service()._liwan_clear(department)
+            hours_service()._liwan_clear(team)
             return {'working_hours': None}
         data = parse_working_hours(payload['working_hours'])
-        hours_service()._liwan_write(department, data)
-        return {'working_hours': hours_service()._liwan_dump(department)}
+        hours_service()._liwan_write(team, data)
+        return {'working_hours': hours_service()._liwan_dump(team)}
 
     # channel automation
 

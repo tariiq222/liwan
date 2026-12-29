@@ -25,7 +25,7 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
     parse_ids,
     parse_text,
     reject,
-    require_team_for_department,
+    require_team_module,
     unique_as_invalid,
     visible_conversation,
     visible_message,
@@ -54,10 +54,10 @@ CSAT_SCORES = ('good', 'neutral', 'bad')
 # `waiting`: customers waiting for an agent first, the longest wait first, then the rest in the default order.
 CONVERSATION_SORTS = {'recent': None, 'waiting': 'waiting_since asc nulls last, last_message_at desc nulls last, id desc'}
 LINK_FIELDS = {'customer_id', 'create_new'}
-PATCH_FIELDS = {'revision', 'state', 'priority', 'tag_ids', 'assignee_id', 'department_id'}
+PATCH_FIELDS = {'revision', 'state', 'priority', 'tag_ids', 'assignee_id', 'team_id'}
 REPLY_FIELDS = {'state', 'priority', 'tag_ids'}
-ASSIGN_FIELDS = {'assignee_id', 'department_id'}
-COUNT_SCOPE_FIELDS = ('q', 'priority', 'channel_kind', 'channel_id', 'department_id', 'csat', 'unread')
+ASSIGN_FIELDS = {'assignee_id', 'team_id'}
+COUNT_SCOPE_FIELDS = ('q', 'priority', 'channel_kind', 'channel_id', 'team_id', 'csat', 'unread')
 COUNT_DIMENSIONS = {
     'open': {'state': 'open'},
     'pending': {'state': 'pending'},
@@ -67,7 +67,7 @@ COUNT_DIMENSIONS = {
 
 
 def conversation_domain(args):
-    """The list filters of the query string (state, priority, assignee, department_id, channel_id, channel_kind, csat, unread, q)."""
+    """The list filters of the query string (state, priority, assignee, team_id, channel_id, channel_kind, csat, unread, q)."""
     domain = []
     if args.get('state'):
         if args['state'] not in CONVERSATION_STATES:
@@ -88,7 +88,7 @@ def conversation_domain(args):
         if args['priority'] not in PRIORITIES:
             reject(f'priority must be one of {PRIORITIES}', 'priority')
         domain.append(('priority', '=', args['priority']))
-    for key in ('department_id', 'channel_id'):
+    for key in ('team_id', 'channel_id'):
         if args.get(key):
             domain.append((key, '=', parse_positive_int(args[key], key)))
     if args.get('channel_kind'):
@@ -142,12 +142,12 @@ def parse_assignment(conversation, payload):
         values['assignee_id'] = (
             find_agent(payload['assignee_id'], 'assignee_id', conversation.company_id) if payload['assignee_id'] is not None else False
         )
-    if 'department_id' in payload:
-        values['department_id'] = (
-            find_one('liwan.inbox.department', payload['department_id'], 'department_id', conversation.company_id).id
-            if payload['department_id'] is not None else False
+    if 'team_id' in payload:
+        values['team_id'] = (
+            find_one('liwan.inbox.team', payload['team_id'], 'team_id', conversation.company_id).id
+            if payload['team_id'] is not None else False
         )
-        require_team_for_department(values['department_id'], conversation.department_id.id)
+        require_team_module(values['team_id'], conversation.team_id.id)
     return values
 
 

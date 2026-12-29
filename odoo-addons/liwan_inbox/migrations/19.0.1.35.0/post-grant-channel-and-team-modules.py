@@ -4,7 +4,7 @@ APPLICATION = 'inbox.enabled'
 MODULE_USE = {
     'inbox.tiktok': "SELECT EXISTS (SELECT 1 FROM liwan_inbox_channel WHERE kind = 'tiktok')",
     'inbox.team': '''
-        SELECT EXISTS (SELECT 1 FROM liwan_inbox_department)
+        SELECT EXISTS (SELECT 1 FROM liwan_inbox_team)
             OR EXISTS (SELECT 1 FROM liwan_inbox_agent WHERE NOT available)
             OR EXISTS (SELECT 1 FROM liwan_inbox_hours_range WHERE agent_id IS NOT NULL)
             OR EXISTS (

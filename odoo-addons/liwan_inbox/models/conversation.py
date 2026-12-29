@@ -25,7 +25,7 @@ _logger = logging.getLogger(__name__)
 
 BUS_CHANNEL = 'liwan/inbox'
 # What an agent edits on a conversation; a change to any of them is a new revision (INB-114).
-REVISION_FIELDS = frozenset({'state', 'priority', 'tag_ids', 'assignee_id', 'department_id'})
+REVISION_FIELDS = frozenset({'state', 'priority', 'tag_ids', 'assignee_id', 'team_id'})
 
 
 class LiwanInboxConversation(models.Model):
@@ -46,7 +46,7 @@ class LiwanInboxConversation(models.Model):
     # The ad or short link the customer arrived from (D9); a referral says nothing else.
     referral_source = fields.Selection([('ad', 'Ad'), ('short_link', 'Short link')], copy=False)
     referral_ref = fields.Char(copy=False)
-    department_id = fields.Many2one('liwan.inbox.department', index=True, ondelete='set null')
+    team_id = fields.Many2one('liwan.inbox.team', index=True, ondelete='set null')
     assignee_id = fields.Many2one('res.users', index=True, ondelete='set null')
     state = fields.Selection(
         [('open', 'Open'), ('pending', 'Pending'), ('resolved', 'Resolved'), ('closed', 'Closed')],
@@ -180,12 +180,12 @@ class LiwanInboxConversation(models.Model):
         self.write({'typing_requested_at': now, 'typing_pending': True})
         self.env['liwan.inbox.message']._liwan_wake_outbox()
 
-    @api.constrains('company_id', 'department_id', 'tag_ids')
+    @api.constrains('company_id', 'team_id', 'tag_ids')
     def _check_lists_of_own_company(self):
-        """The department and the tags of a conversation belong to its company, never to another company of the same user."""
+        """The team and the tags of a conversation belong to its company, never to another company of the same user."""
         for conversation in self:
-            if (conversation.department_id.company_id | conversation.tag_ids.company_id) - conversation.company_id:
-                raise ValidationError(self.env._('The department and tags of a conversation belong to its own company.'))
+            if (conversation.team_id.company_id | conversation.tag_ids.company_id) - conversation.company_id:
+                raise ValidationError(self.env._('The team and tags of a conversation belong to its own company.'))
 
     @api.constrains('state')
     def _check_single_open(self):
@@ -231,8 +231,8 @@ class LiwanInboxConversation(models.Model):
         else:
             predicate = (
                 mine
-                | Domain('department_id.member_ids', 'in', [user.id])
-                | (Domain('assignee_id', '=', False) & Domain('department_id', '=', False))
+                | Domain('team_id.member_ids', 'in', [user.id])
+                | (Domain('assignee_id', '=', False) & Domain('team_id', '=', False))
             )
         return Domain('company_id', '=', company.id) & predicate
 

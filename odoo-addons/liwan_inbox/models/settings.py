@@ -8,7 +8,7 @@ from .presets import PRESETS, fill_hours
 
 VISIBILITY_POLICIES = [
     ('assigned_only', 'Assigned conversations only'),
-    ('department', 'Own department and unassigned'),
+    ('team', 'Own team and unassigned'),
     ('all', 'All conversations'),
 ]
 MANUAL_ASSIGNMENT = 'manual'
@@ -45,7 +45,7 @@ class LiwanInboxSettings(models.Model):
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade',
                                  default=lambda self: self.env.company)
-    visibility_policy = fields.Selection(VISIBILITY_POLICIES, required=True, default='department')
+    visibility_policy = fields.Selection(VISIBILITY_POLICIES, required=True, default='team')
     auto_close_hours = fields.Integer(default=72, help='Idle hours before a conversation closes; 0 never closes.')
     retention_months = fields.Integer(default=24)
     applied_preset_ids = fields.One2many('liwan.inbox.applied.preset', 'settings_id')
@@ -58,7 +58,7 @@ class LiwanInboxSettings(models.Model):
     # `release` takes the open conversations off an agent who is switched to unavailable.
     agent_shifts_enabled = fields.Boolean(default=False)
     unavailable_release = fields.Selection(UNAVAILABLE_RELEASES, required=True, default='keep')
-    # The agent who got the last conversation of a company without departments (the round robin pointer).
+    # The agent who got the last conversation of a company without teams (the round robin pointer).
     round_robin_user_id = fields.Many2one('res.users', ondelete='set null')
     # How long the daily report rows are kept, and the timezone they were built in (a change rebuilds them).
     report_retention_months = fields.Integer(default=36)
@@ -107,21 +107,21 @@ class LiwanInboxSettings(models.Model):
             return ALERT_OFF_MINUTES
         return self._liwan_read_for_company(company).first_response_alert_minutes
 
-    def _liwan_is_open(self, at, department=None):
-        """Whether the UTC moment `at` is inside the working hours that apply (the department's, else the company's)."""
+    def _liwan_is_open(self, at, team=None):
+        """Whether the UTC moment `at` is inside the working hours that apply (the team's, else the company's)."""
         self.ensure_one()
-        owner = department if department and department.hours_own else self
+        owner = team if team and team.hours_own else self
         return self.env['liwan.inbox.working.hours']._liwan_is_open(owner, at)
 
     def _liwan_apply_preset(self, key, automation=True, flows=False, team=True):
-        """Create the missing departments, tags and canned replies of a sector preset the first time, set its policy and fill its
+        """Create the missing teams, tags and canned replies of a sector preset the first time, set its policy and fill its
         opt-out keywords and empty confirmation replies.
 
         The preset is recorded as applied, so a later application does not bring back items the company renamed or deleted.
 
         `automation` also fills the channels' welcome and away messages and adds the menu rules, on the first application only;
         `flows` adds the sector's missing starter forms to the channels as drafts, whenever it is asked for. Without `team` no
-        department is created or named by a rule, and the settings of the team module keep their values.
+        team is created or named by a rule, and the settings of the team module keep their values.
         """
         self.ensure_one()
         preset = self._liwan_preset(key)
@@ -151,7 +151,7 @@ class LiwanInboxSettings(models.Model):
         company = [('company_id', '=', self.company_id.id)]
         Rule = self.env['liwan.inbox.rule'].with_context(active_test=False)
         existing = {
-            'departments': set(self.env['liwan.inbox.department'].search(company).mapped('name')),
+            'teams': set(self.env['liwan.inbox.team'].search(company).mapped('name')),
             'tags': set(self.env['liwan.inbox.tag'].search(company).mapped('name')),
             'canned_replies': set(self.env['liwan.inbox.canned.reply'].search(company).mapped('shortcut')),
             'rules': set(Rule.search(company).mapped('name')),
@@ -159,10 +159,10 @@ class LiwanInboxSettings(models.Model):
         return {'preset': preset, 'existing': existing, 'applied': key in self.applied_preset_ids.mapped('key')}
 
     def _liwan_seed_preset_items(self, preset, team):
-        """Create the departments (with `team` only), tags and canned replies of `preset` that the company lacks."""
+        """Create the teams (with `team` only), tags and canned replies of `preset` that the company lacks."""
         company_id = self.company_id.id
         for model, field, names in (
-            ('liwan.inbox.department', 'name', preset['departments'] if team else []),
+            ('liwan.inbox.team', 'name', preset['teams'] if team else []),
             ('liwan.inbox.tag', 'name', preset['tags']),
         ):
             Model = self.env[model]
@@ -178,7 +178,7 @@ class LiwanInboxSettings(models.Model):
     def _liwan_seed_automation(self, automation, team):
         """Fill the missing welcome and away messages of the company's channels and add the missing menu rules, switched off.
 
-        A rule names its department with `team` only.
+        A rule names a receiving team only when the `team` module is on.
         """
         company = self.company_id
         channels = self.env['liwan.inbox.channel'].search([('owner_company_id', '=', company.id)])
@@ -194,11 +194,11 @@ class LiwanInboxSettings(models.Model):
             rule = Rule.create({
                 'company_id': company.id, 'sequence': sequence, 'name': spec['name'], 'match_kind': 'option', 'active': False,
                 'option_id': spec['option_id'],
-                'department_id': team and self._liwan_named('liwan.inbox.department', spec.get('department')),
+                'team_id': team and self._liwan_named('liwan.inbox.team', spec.get('team')),
                 'tag_ids': [(6, 0, list(filter(None, (self._liwan_named('liwan.inbox.tag', name) for name in spec.get('tags', [])))))],
             })
             rule._liwan_set_reply(spec['reply'])
 
     def _liwan_named(self, model, name):
-        """The id of the company's department or tag called `name` (False without a name)."""
+        """The id of the company's team or tag called `name` (False without a name)."""
         return self.env[model].search([('company_id', '=', self.company_id.id), ('name', '=', name)], limit=1).id if name else False

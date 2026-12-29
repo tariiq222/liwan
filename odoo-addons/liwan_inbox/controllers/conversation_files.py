@@ -37,7 +37,7 @@ from odoo.addons.liwan_inbox.models.access_service import EXPORT, READ, REPLY
 from odoo.addons.liwan_inbox.serializers.conversation import dump_attachment
 
 EXPORT_HEADER = (
-    'id', 'contact', 'phone', 'channel', 'department', 'assignee', 'state', 'priority', 'tags', 'last_message_at',
+    'id', 'contact', 'phone', 'channel', 'team', 'assignee', 'state', 'priority', 'tags', 'last_message_at',
 )
 UPLOAD_FIELDS = {'name', 'mimetype', 'data'}
 MAX_FILENAME = 255
@@ -50,7 +50,7 @@ def export_row(conversation):
         safe_cell(conversation.contact_id.name),
         phone_cell(conversation.contact_id.phone or ''),
         safe_cell(conversation.channel_id.name),
-        safe_cell(conversation.department_id.name or ''),
+        safe_cell(conversation.team_id.name or ''),
         safe_cell(conversation.assignee_id.name or ''),
         conversation.state,
         conversation.priority,
