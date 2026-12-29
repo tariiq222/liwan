@@ -53,8 +53,8 @@ Storybook هو فهرس المكونات الملزم، وقاعدة ما يُش
 
 | المكوّن | القصة | مكونات الأساس المستخدمة فعليًا |
 | --- | --- | --- |
-| `packages/ui/app/components/shared/feedback/LoadingSkeleton.vue` | `apps/web/stories/shared/LoadingSkeleton.stories.ts` | `USkeleton`؛ صفوف، سجل، بطاقات |
-| `packages/ui/app/components/shared/feedback/SaduLoader.vue` | `apps/web/stories/shared/SaduLoader.stories.ts` | لودر السدو للأماكن الصغيرة: `mark` (مثلثات الشعار تضيء بالتناوب) و`dots` (نقاط سدو بجانب النص)، حالة واحدة باسم `label` أو `app.loading`؛ ثابت مع تقليل الحركة |
+| `packages/ui/app/components/shared/feedback/LoadingSkeleton.vue` | `apps/web/stories/shared/LoadingSkeleton.stories.ts` | علامة سدو واحدة فوق هيكل التحميل للصفوف والسجل والبطاقات |
+| `packages/ui/app/components/shared/feedback/SaduLoader.vue` | `apps/web/stories/shared/SaduLoader.stories.ts` | شعار تحميل ليوان للصفحات والقوائم والأقسام. `mark` (مثلثات الشعار تضيء بالتناوب) و`dots` لمؤشر الكتابة، حالة واحدة باسم `label` أو `app.loading`؛ ثابت مع تقليل الحركة |
 | `packages/ui/app/components/shared/layout/SaduDivider.vue` | `apps/web/stories/shared/SaduDivider.stories.ts` | فاصل زخرفي: خط رمل في وسطه نقطة سدو بلون `--primary`، مخفي عن قارئ الشاشة |
 | `packages/ui/app/components/shared/feedback/ErrorState.vue` | `apps/web/stories/shared/ErrorState.stories.ts` | `UIcon` في دائرة بصبغة الخطأ و`UButton` لإعادة المحاولة بعد الترطيب؛ وصفة الثيم المشتركة |
 | `packages/commercial-ui/app/components/shared/data/InvoiceLines.vue` | `apps/web/stories/shared/InvoiceLines.stories.ts` | جدول أو قائمة لبنود الفاتورة مع إشعار وإجماليات اختيارية؛ `UBadge` لنوع البند؛ المبالغ ينسّقها المستدعي (`invoiceLinesView`) |

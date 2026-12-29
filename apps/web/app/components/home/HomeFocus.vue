@@ -33,7 +33,7 @@ const items = computed(() => rows.value.slice(0, FOCUS_ROWS).map(row => {
         <HomeFocusCard v-for="item in items" :key="item.row.id" :row="item.row" :app-label="item.label" :app-icon="item.icon" />
       </ul>
       <div v-if="pending" class="mt-2 flex items-center gap-2 text-xs text-muted" role="status" data-testid="home-focus-loading-more">
-        <SharedSaduLoader variant="dots" />
+        <SharedSaduLoader decorative class="[&_svg]:size-4" />
         <span>{{ t('app.loading') }}</span>
       </div>
     </template>

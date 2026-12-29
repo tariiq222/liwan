@@ -404,6 +404,8 @@ describe('ShellPanelStatus', () => {
   it('loads as placeholder rows shaped like panel rows, keeping the message for assistive technology', async () => {
     const html = await render({ kind: 'loading' })
     expect(html).toContain('liwan-panel-loading')
+    expect(html.match(/data-slot="sadu-loader"/g)).toHaveLength(1)
+    expect(html.match(/role="status"/g)).toHaveLength(1)
     expect(html.match(/liwan-panel-loading-row/g)).toHaveLength(4)
     expect(html).toContain('aria-busy="true"')
     expect(html).toContain('<span class="sr-only">جارٍ التحميل</span>')

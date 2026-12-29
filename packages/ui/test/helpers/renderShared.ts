@@ -158,7 +158,7 @@ export async function renderShared(
   // transformer, so the helper is reachable on the app as well.
   ;(app.config.globalProperties as Record<string, unknown>).joinList = (items: readonly string[], translate: (key: string) => string) => items.join(translate('app.listSeparator'))
   // Components the layer's own shared components draw through their auto-import name are compiled for real.
-  const layerComponents = { SharedHeaderTags: loadShared('HeaderTags', options) }
+  const layerComponents = { SharedHeaderTags: loadShared('HeaderTags', options), SharedSaduLoader: loadShared('SaduLoader', options) }
   for (const [tag, component] of Object.entries({ ...DEFAULT_STUBS, ...layerComponents, ...options.stubs })) app.component(tag, component)
   return renderToString(app)
 }

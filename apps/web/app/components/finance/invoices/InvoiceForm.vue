@@ -443,7 +443,7 @@ async function submit() {
                 v-if="line.pendingWithholding?.length"
                 :color="previewError ? 'warning' : 'info'"
                 variant="subtle"
-                :icon="previewError ? 'i-lucide-triangle-alert' : 'i-lucide-loader-circle'"
+                :icon="previewError ? 'i-lucide-triangle-alert' : 'i-sadu-loader'"
                 :title="t(previewError ? 'financeDocuments.withholding.pendingFailed' : waitingForFields ? 'financeDocuments.withholding.pendingIncomplete' : 'financeDocuments.withholding.pendingTitle')"
                 role="status"
                 :data-testid="`finance-line-taxes-pending-${index}`"

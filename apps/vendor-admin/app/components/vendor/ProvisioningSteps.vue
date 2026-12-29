@@ -14,8 +14,8 @@ const steps = computed(() => STEPS.map((key, index) => {
   return { key, state }
 }))
 const noteKey = computed(() => (props.stage === 'needs_intervention' ? 'needs_intervention' : 'pending'))
-const ICONS = { done: 'i-lucide-circle-check', current: 'i-lucide-loader-circle', failed: 'i-lucide-circle-x', pending: 'i-lucide-circle' } as const
-const ICON_CLASS = { done: 'text-success', current: 'text-info animate-spin motion-reduce:animate-none', failed: 'text-error', pending: 'text-muted' } as const
+const ICONS = { done: 'i-lucide-circle-check', current: 'i-sadu-loader', failed: 'i-lucide-circle-x', pending: 'i-lucide-circle' } as const
+const ICON_CLASS = { done: 'text-success', current: 'text-info motion-safe:animate-spin', failed: 'text-error', pending: 'text-muted' } as const
 </script>
 
 <template>
