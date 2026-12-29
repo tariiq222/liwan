@@ -339,6 +339,32 @@
       "features": [
         "boolean:healthcare.enabled"
       ]
+    },
+    {
+      "id": "queue",
+      "name": "Queue",
+      "description": "The Queue application.",
+      "sellable": false,
+      "modules": [
+        "liwan_queue"
+      ],
+      "features": [
+        "boolean:queue.enabled",
+        "boolean:queue.kiosk",
+        "boolean:queue.display",
+        "boolean:queue.mobile"
+      ],
+      "feature_modules": {
+        "queue.kiosk": {
+          "parent": "queue.enabled"
+        },
+        "queue.display": {
+          "parent": "queue.enabled"
+        },
+        "queue.mobile": {
+          "parent": "queue.enabled"
+        }
+      }
     }
   ]
 }
