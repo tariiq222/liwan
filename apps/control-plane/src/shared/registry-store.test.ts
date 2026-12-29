@@ -16,7 +16,7 @@ function fixture() {
   let state = { revision: 0, targets: [] as Record<string, unknown>[], audit: [] as unknown[][] }
   let backup = structuredClone(state)
   let tail = Promise.resolve()
-  const flags = { authorized: true, commitUnknown: false, reservedHost: false, failInsert: false, onboarding: false, onboardingStage: 'activating', operationsEnabled: true, operationsCapability: true, hosting: 'shared_managed', maintenance: false }
+  const flags = { authorized: true, commitUnknown: false, reservedHost: false, failInsert: false, onboarding: false, onboardingStage: 'activating', operationsEnabled: true, operationsCapability: true, hosting: 'shared_managed', maintenance: false, founding: false }
   const queries: string[] = []
   const pool = { connect: async () => {
     let releaseLock: () => void = () => {}
@@ -34,6 +34,8 @@ function fixture() {
       if (sql === 'COMMIT') { backup = structuredClone(state); if (flags.commitUnknown) { flags.commitUnknown = false; throw new Error('connection_lost_after_commit') }; return result() }
       if (sql.startsWith('INSERT INTO service_nonces')) return result([{ nonce: values[1] }])
       if (sql.startsWith('DELETE FROM service_nonces')) return result()
+      if (sql.includes('FROM billing_source_subscriptions') || sql.includes('FROM billing_source_founding_executions') || sql.includes('FROM entitlement_state') || sql.includes('FROM customers') || sql.includes('FROM shared_jobs')) return result()
+      if (sql.includes('SELECT control_tenant_id FROM shared_registry_bindings')) return result()
       if (sql.includes('FROM shared_onboardings')) return result(flags.onboarding ? [{control_tenant_id: input.controlTenantId, issuer: actor.issuer, actor_uid: actor.actorUid, stage: flags.onboardingStage}] : [])
       if (sql.includes('FROM vendor_accounts WHERE id')) return result(flags.authorized ? [{}] : [])
       if (sql.includes('FROM vendor_account_roles')) return result(flags.operationsCapability ? [{ role: 'sales_manager' }, { role: 'operations' }] : [{ role: 'sales_manager' }])
@@ -439,4 +441,12 @@ it('refuses any move over an unfinished publication, and a move with nothing to 
   await expect(nothing()).rejects.toMatchObject({ code: 'registry_publication_incomplete' })
   await recoverRegistry(f.pool, path, actor, 'Finish the publication')
   expect(await nothing()).toBe('unchanged')
+})
+
+it('does not enable a founding route when the source delivery confirmation refuses', async () => {
+  const f = fixture(), path = await publicationPath()
+  const permit = { state: 'publishing', binding: { control_tenant_id: input.controlTenantId, host: 'a.invalid', database: 'db_a', filestore: 'db_a' }, grant: {} } as any
+  await expect(publishRegistryMutation(f.pool, path, actor, input, { founding: { permit, confirm: async () => { throw Error('founding_execution_expired') }, onPublished: async () => {} } })).rejects.toThrow()
+  expect(f.state().targets).toEqual([])
+  await expect(access(path)).rejects.toThrow()
 })

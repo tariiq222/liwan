@@ -260,18 +260,18 @@ class TestSellerActions(LiwanSubscriptionsCase):
         subscription = self.make()
         specs = self.default_lines()
         specs[0]['quantity'] = 7
-        subscription._liwan_set_lines(specs, 'more seats')
+        subscription._liwan_set_lines(specs, 'more seats', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         self.assertEqual(subscription.line_ids.filtered(lambda line: line.product_id == self.crm.product_variant_id).quantity, 7)
         self.today = subscription.founding_ends_on
         self.bill(subscription)
-        self.refused(lambda: subscription._liwan_set_lines(specs, 'x'), 409, 'conflict', reason='charge_invoiced')
+        self.refused(lambda: subscription._liwan_set_lines(specs, 'x', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines()), 409, 'conflict', reason='charge_invoiced')
 
     def test_an_active_subscription_edits_lines_for_the_next_charge_and_keeps_the_invoiced_lines(self):
         subscription = self.active()
         frozen = subscription.charge_ids.line_ids.mapped('quantity')
         specs = self.default_lines()
         specs[0]['quantity'] = 9
-        subscription._liwan_set_lines(specs, 'growth')
+        subscription._liwan_set_lines(specs, 'growth', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         self.assertEqual(subscription.charge_ids.line_ids.mapped('quantity'), frozen)
         self.today = subscription.renewal_date
         due = subscription._liwan_due_charge(self.today)
@@ -283,15 +283,15 @@ class TestSellerActions(LiwanSubscriptionsCase):
         subscription._liwan_settle_timers()
         self.today = subscription.grace_ends_on + timedelta(days=1)
         subscription._liwan_settle_timers()
-        self.refused(lambda: subscription._liwan_set_lines(self.default_lines(), 'x'), 409, 'conflict', reason='not_editable')
+        self.refused(lambda: subscription._liwan_set_lines(self.default_lines(), 'x', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines()), 409, 'conflict', reason='not_editable')
         subscription._liwan_end('x')
-        self.refused(lambda: subscription._liwan_set_lines(self.default_lines(), 'x'), 409, 'conflict', reason='not_editable')
+        self.refused(lambda: subscription._liwan_set_lines(self.default_lines(), 'x', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines()), 409, 'conflict', reason='not_editable')
 
     def test_every_money_edit_is_logged_with_its_old_and_new_value(self):
         subscription = self.make()
         specs = self.default_lines()
         specs[0].update(quantity=6, unit_price=110.0, free_until=self.day(20))
-        subscription._liwan_set_lines(specs, 'renegotiated')
+        subscription._liwan_set_lines(specs, 'renegotiated', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         notes = subscription.log_ids.filtered(lambda row: row.kind == 'line').mapped('detail')
         self.assertEqual(len(notes), 3)
         self.assertTrue(any('quantity 5 -> 6' in note for note in notes))

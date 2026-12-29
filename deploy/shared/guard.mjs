@@ -56,6 +56,30 @@ export const isIntegrationBearer = req => typeof req.headers.authorization === '
 const forwardingHeader = /^(forwarded$|x-forwarded-)/i
 const SIGN_IN_ROUTE = '/web/session/authenticate'
 const SIGN_OUT_ROUTE = '/web/session/destroy'
+const SUPPORT_BROWSER_ROUTE = '/api/auth/support/enter'
+const SUPPORT_INTERNAL_ROUTE = '/api/v1/auth/support/enter'
+const SUPPORT_ENTRY_HEADER = 'x-liwan-support-entry'
+const SUPPORT_TOKEN_LIMIT = 2048
+const SUPPORT_FORM_LIMIT = 6 + 3 * SUPPORT_TOKEN_LIMIT
+const SUPPORT_JSON_LIMIT = SUPPORT_TOKEN_LIMIT + 64
+const supportRoute = rawUrl => resolvedPaths(rawUrl).some(path => [SUPPORT_BROWSER_ROUTE, SUPPORT_INTERNAL_ROUTE].some(route => path === route || path.startsWith(`${route}/`)))
+const validSupportToken = token => typeof token === 'string' && token.length <= SUPPORT_TOKEN_LIMIT && /^[A-Za-z0-9_-]{1,32}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)
+const supportSessionPresent = header => (header ?? '').split(';').some(pair => /^(?:__Host-)?session_id$/.test(pair.split('=')[0].replace(/[^\w-]/g, '')))
+/** These two fixed schemas reject duplicates and selectors before either hop is dispatched. */
+function inspectSupportBody(body, internal) {
+  const raw = body.toString('utf8')
+  let token
+  if (internal) {
+    if (!/^\s*\{\s*"token"\s*:\s*"[A-Za-z0-9_.-]+"\s*\}\s*$/.test(raw)) throw Error('invalid_support_body')
+    token = JSON.parse(raw).token
+  } else {
+    const separator = raw.indexOf('=')
+    if (separator < 0 || raw.slice(0, separator) !== 'token' || raw.includes('&')) throw Error('invalid_support_body')
+    const encodedFormComponent = raw.slice(separator + 1).replace(/\+/g, ' ')
+    token = decodeURIComponent(encodedFormComponent)
+  }
+  if (!validSupportToken(token)) throw Error('invalid_support_body')
+}
 /** The session routes only the trusted hop may POST to Odoo; no browser reaches them. */
 export const ODOO_SESSION_ROUTES = [SIGN_IN_ROUTE, SIGN_OUT_ROUTE]
 // `X_Liwan_...` too: a CGI-style reader folds `_` into `-` and would take it for the real header.
@@ -410,11 +434,18 @@ export function requestPlan(req, registry, token, codec) {
   const tenant = { ...resolveTenantHost(host, registry.targets), host }
   const demo = isDemoTarget(tenant)
   const internal = equal(req.headers['x-liwan-proxy-token'], token)
+  const supportEntry = supportRoute(req.url)
+  const supportInternal = supportEntry && internal && req.url === SUPPORT_INTERNAL_ROUTE
+  if (supportEntry && (req.method !== 'POST' || isDemoHost(host) || isRestoreHost(host)
+      || registry.targets.find(target => target.tenantId === tenant.tenantId)?.host !== host
+      || (internal ? !supportInternal || req.headers[SUPPORT_ENTRY_HEADER] !== 'server-to-server'
+        : req.url !== SUPPORT_BROWSER_ROUTE || !/^application\/x-www-form-urlencoded(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] ?? ''))
+      || (supportInternal && req.headers['content-type'] !== 'application/json') || supportSessionPresent(req.headers.cookie))) throw Error('forbidden_support_entry')
   if (!token || token.length < 32) throw Error('invalid_proxy_token')
   for (const name of Object.keys(req.headers)) {
     // Client forwarding headers are dropped silently below with the other routing headers (owner decision 2026-12-08).
     if (forwardingHeader.test(name)) continue
-    if (forbidden.test(name) && !browserHeaders.has(name) && !(name === CLIENT_ADDRESS_HEADER && isVisitorAddress(req.headers[name])) && !(internal && name === UI_LOCALE_HEADER && uiLocale(req.headers[name])) && !(EXPECTED_ID_HEADERS.has(name) && expectedId(req.headers[name])) && !(internal && ['x-liwan-proxy-token', 'x-liwan-tenant-revision', 'x-liwan-release-pool', 'x-liwan-release-revision', 'x-liwan-release-fence', 'x-liwan-release-admission'].includes(name))) throw Error('forbidden_header')
+    if (forbidden.test(name) && !browserHeaders.has(name) && !(supportInternal && name === SUPPORT_ENTRY_HEADER) && !(name === CLIENT_ADDRESS_HEADER && isVisitorAddress(req.headers[name])) && !(internal && name === UI_LOCALE_HEADER && uiLocale(req.headers[name])) && !(EXPECTED_ID_HEADERS.has(name) && expectedId(req.headers[name])) && !(internal && ['x-liwan-proxy-token', 'x-liwan-tenant-revision', 'x-liwan-release-pool', 'x-liwan-release-revision', 'x-liwan-release-fence', 'x-liwan-release-admission'].includes(name))) throw Error('forbidden_header')
   }
   if (internal && req.headers['x-liwan-tenant-revision'] !== String(tenant.registryRevision)) throw Error('stale_binding')
   if (!req.url.startsWith('/') || req.url.startsWith('//') || /[\\\r\n]/.test(req.url)) throw Error('invalid_path')
@@ -485,6 +516,12 @@ export function requestPlan(req, registry, token, codec) {
     if (!headers.cookie) delete headers.cookie
   }
   if (integration) delete headers.cookie
+  if (supportInternal) {
+    // A server exchange carries only its fixed schema and trusted locale. In particular no browser
+    // credential, Origin, Fetch Metadata, user-agent or arbitrary client header may reach Odoo.
+    for (const name of Object.keys(headers)) if (!['content-type', 'content-length', UI_LOCALE_HEADER].includes(name)) delete headers[name]
+    headers[SUPPORT_ENTRY_HEADER] = 'server-to-server'
+  }
   headers.host = odoo ? tenant.database : host
   // Validated above. Of the hops to Odoo only the integration namespace reads it, for its per-client limit.
   if ((!odoo || integration) && req.headers[CLIENT_ADDRESS_HEADER] !== undefined) headers[CLIENT_ADDRESS_HEADER] = req.headers[CLIENT_ADDRESS_HEADER]
@@ -494,10 +531,10 @@ export function requestPlan(req, registry, token, codec) {
   }
   const signedIn = Boolean(rawSid)
   // Odoo answers any request with a session of its own, an anonymous one too. Only a request that already held a session, or the
-  // trusted hop's sign-in on its exact target, gets it sealed: an anonymous visitor cannot collect envelopes.
-  const sealSession = signedIn || (internal && method === 'POST' && req.url === SIGN_IN_ROUTE)
+  // trusted hop's sign-in or successful support exchange on its exact target, gets it sealed.
+  const sealSession = signedIn || supportInternal || (internal && method === 'POST' && req.url === SIGN_IN_ROUTE)
   const signOut = odoo && url.pathname === SIGN_OUT_ROUTE
-  return { tenant, demo, internal, odoo, websocket, download: isExportDownloadRequest(req.url), signedIn, sealSession, signOut, headers, path: url.pathname + url.search, clearSession, writeDevice }
+  return { tenant, demo, internal, odoo, websocket, download: isExportDownloadRequest(req.url), signedIn, sealSession, signOut, headers, path: url.pathname + url.search, clearSession, writeDevice, supportEntry }
 }
 /** The Set-Cookie list of the reply to one planned request: prefixed for a browser, Odoo's own names for the web server's trusted hop. */
 function cookiesForBrowser(cookies, codec, { tenant, odoo, internal, writeDevice, sealSession, signOut }) {
@@ -613,7 +650,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
   const refuse = (req, res, error) => {
     auditRefusal(req, error)
     const refusal = refusalResponse(error)
-    res.writeHead(refusal.statusCode, { 'content-type': refusal.contentType })
+    res.writeHead(refusal.statusCode, { 'content-type': refusal.contentType, ...(supportRoute(req.url) ? { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } : {}) })
     res.end(refusal.body)
   }
   // A long-lived stream keeps what admitted it: the same tenant binding and, with release routing, the route generation its
@@ -634,6 +671,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
     let p
     try { p = await plan(req) } catch (error) { refuse(req, res, error); return }
     if (p.redirect) { res.writeHead(302, { location: p.redirect, 'cache-control': 'no-store' }); res.end(); return }
+    if (p.supportEntry) { res.setHeader('cache-control', 'no-store'); res.setHeader('referrer-policy', 'no-referrer') }
     // The bus is served by the upgrade handler only; a request that did not upgrade never reaches Odoo.
     if (p.websocket) { p.closeLease?.(); refuse(req, res, Error('forbidden_websocket')); return }
     if (p.status) {
@@ -672,7 +710,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
     // H3/radix accepts one trailing slash on these BFF routes. Bound the same aliases.
     const publicPath = p.path.split('?')[0].replace(/\/$/, '')
     const demoCall = p.prospect ? publicDemoApi.test(publicPath) : p.demo && [demoEnterApi, demoQuoteApi].includes(publicPath)
-    const publicBodyLimit = p.prospect && publicPath === humanCheckApi ? 4096 : p.internal ? undefined : demoCall ? DEMO_BODY_LIMIT
+    const publicBodyLimit = p.supportEntry ? (p.internal ? SUPPORT_JSON_LIMIT : SUPPORT_FORM_LIMIT) : p.prospect && publicPath === humanCheckApi ? 4096 : p.internal ? undefined : demoCall ? DEMO_BODY_LIMIT
       : publicAuthBodyLimits[publicPath] ?? (publicPath.startsWith('/api/auth/') ? PUBLIC_AUTH_BODY_LIMIT : undefined)
     if ((p.odoo || publicBodyLimit !== undefined || p.path.startsWith('/api/auth/')) && !['GET', 'HEAD'].includes(req.method)) {
       try {
@@ -682,7 +720,9 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
         const hookPath = p.path.split('?')[0]
         const formHook = req.method === 'POST' && (integrationHookPath.test(hookPath) || hookPath === '/api/v1/inbox/hooks/whatsapp') &&
           String(req.headers['content-type']).split(';')[0].trim().toLowerCase() === 'application/x-www-form-urlencoded'
-        if (body.length && formHook) {
+        if (p.supportEntry) {
+          inspectSupportBody(body, p.internal)
+        } else if (body.length && formHook) {
           for (const key of new URLSearchParams(body.toString()).keys()) if (selectors.test(key) || /[$.]/.test(key)) throw Error()
         } else if (body.length) {
           if (!String(req.headers['content-type']).startsWith('application/json')) throw Error()
@@ -712,6 +752,32 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
     }
     const target = p.release ? new URL(p.odoo ? p.release.odooUrl : p.release.webUrl) : (p.restore ? restoreUpstreams : upstreams)[p.odoo ? 0 : 1]
     const upstream = http.request({ hostname: target.hostname, port: target.port, path: p.path, method: req.method, headers: p.headers }, reply => {
+      if (p.supportEntry) {
+        const chunks = []; let bytes = 0
+        const reject = () => { reply.destroy(); upstream.destroy(); if (!res.headersSent) refuse(req, res, Error('invalid_support_response')) }
+        reply.on('data', chunk => { bytes += chunk.length; if (bytes > 4096) reject(); else chunks.push(chunk) })
+        reply.on('error', reject)
+        reply.on('end', () => {
+          try {
+            const cookies = reply.headers['set-cookie'] ?? []
+            const validStatus = p.internal ? reply.statusCode === 200 : reply.statusCode === 303 && reply.headers.location === '/'
+            const answer = Buffer.concat(chunks)
+            if (!validStatus || cookies.length !== 1 || !cookies[0].startsWith(sessionCookieName) || /;\s*max-age=0(?:;|$)/i.test(cookies[0])) throw Error('invalid_support_response')
+            if (p.internal && !/^\s*\{\s*"ok"\s*:\s*true\s*\}\s*$/.test(answer.toString('utf8'))) throw Error('invalid_support_response')
+            const value = cookies[0].split(';')[0].slice(sessionCookieName.length)
+            if (p.internal) {
+              if (!/^[A-Za-z0-9_-]{1,256}$/.test(value)) throw Error('invalid_support_response')
+            } else codec.open(value, p.tenant)
+            const headers = browserReplyHeaders(reply.headers, p)
+            if (headers['set-cookie']?.length !== 1) throw Error('invalid_support_response')
+            headers['cache-control'] = 'no-store'; headers['referrer-policy'] = 'no-referrer'
+            delete headers.etag; delete headers['last-modified']
+            if (!p.odoo) applyDocumentHeaders(headers, p.path)
+            res.writeHead(reply.statusCode, headers); res.end(answer)
+          } catch { reject() }
+        })
+        return
+      }
       const headers = browserReplyHeaders(reply.headers, p)
       // A browser document from Nuxt gets the shared edge's security headers; Odoo's JSON,
       // reports and downloads do not, exactly as on the dedicated edge (issue #480).

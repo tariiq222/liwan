@@ -312,3 +312,12 @@ test('the boot message names the lock release step', () => {
     assert.match(start.stderr, /POST \/v1\/registry\/recover/)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+test('refuses offline unfreezing of a source-confirmed publication even at the recorded revision', () => {
+  const { root, path } = fixture()
+  try {
+    writeFileSync(`${path}.pending`, JSON.stringify({ snapshotRevision: 1, sourceConfirmationRequired: true }))
+    assert.throws(() => recoverRegistry({ registry: path, confirm: true }), error => error.code === 'source_confirmation_required')
+    assert.ok(readFileSync(`${path}.pending`))
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})

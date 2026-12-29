@@ -233,9 +233,12 @@ suite('billing source: founding a workspace', () => {
       const releases = () => count('SELECT count(*)::int AS n FROM entitlement_releases WHERE control_tenant_id=$1')
       const outbox = () => count("SELECT count(*)::int AS n FROM commercial_outbox WHERE kind='invitation.issue' AND aggregate_id=$1::text")
       // T4: the reconcile stops before each of its statements, until it has none left.
+      let previousStop = ''
       for (let stops = 0; (await h.onboarding(tenantId)).stage !== 'active'; stops++) {
         await h.pool.query('UPDATE shared_onboardings SET recheck_after=NULL,recheck_failures=0 WHERE control_tenant_id=$1', [tenantId])
-        await h.activate(stoppingPool(h.pool, stops).on).catch(() => {})
+        const stopped = stoppingPool(h.pool, stops)
+        await h.activate(stopped.on).catch(error => { if (!stopped.state.stopped) throw Error(`Recovery after injected stop ${stops - 1}: ${previousStop}`, { cause: error }) })
+        previousStop = stopped.state.statement
         const { stage, founding } = await h.onboarding(tenantId)
         expect(founding === null, `stop ${stops}`).toBe(stage === 'active')
       }

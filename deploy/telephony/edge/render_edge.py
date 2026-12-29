@@ -63,7 +63,7 @@ REFUSED_HEADERS = (
     'X-Liwan-Fs-Secret', 'X-Liwan-Issuer', 'X-Liwan-Nonce', 'X-Liwan-Pbx-Admin-Token', 'X-Liwan-Principal', 'X-Liwan-Proxy-Token',
     'X-Liwan-Release-Admission',
     'X-Liwan-Release-Fence', 'X-Liwan-Release-Pool', 'X-Liwan-Release-Probe', 'X-Liwan-Release-Proof',
-    'X-Liwan-Release-Revision', 'X-Liwan-Service-Token', 'X-Liwan-Session', 'X-Liwan-Signature',
+    'X-Liwan-Release-Revision', 'X-Liwan-Service-Token', 'X-Liwan-Session', 'X-Liwan-Signature', 'X-Liwan-Support-Entry',
     'X-Liwan-Telephony-Database', 'X-Liwan-Telephony-Signature',
     'X-Liwan-Telephony-Timestamp', 'X-Liwan-Tenant', 'X-Liwan-Tenant-Revision', 'X-Liwan-Timestamp',
     'X-Liwan-Ui-Locale', 'X-Liwan-User',

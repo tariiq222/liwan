@@ -36,7 +36,7 @@ def _dump_terms(order):
         'lines': [{
             'product_id': line.product_id.product_tmpl_id.id, 'name': line.product_id.product_tmpl_id.name,
             'quantity': line.product_uom_qty, 'unit_price': line.liwan_subscription_price,
-        } for line in order._liwan_subscription_lines()],
+        } for line in order._liwan_quantity_lines()],
     }
 
 

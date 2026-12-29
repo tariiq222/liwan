@@ -5,9 +5,9 @@ import { enqueueOutbox } from '../commercial/outbox.js'
 import { transaction } from '../db.js'
 import { enterTokenHash, exactEmailKey, proofKey, openCredentials, openEnterToken, statusDigest, type DemoKeys, type EntryCredentials } from './crypto.js'
 import { INTAKE_WINDOW_HOURS, MAX_QUOTES_PER_DEMO, SESSION_HOURS, STATUS_TTL_MINUTES, type DemoSettings } from './settings.js'
-import { DEMO_QUOTE_KIND, DEMO_REFERENCE_KIND, endSession, lockAllocation, setReference } from './transitions.js'
+import { DEMO_QUOTE_KIND, endSession, lockAllocation, setReference } from './transitions.js'
 
-// What the API asks the engine for: a demo, its state, its credentials once, and a quote. The API only writes intents; the worker runs them.
+// What the API asks the engine for: a demo, its state, its credentials once, and a callback. The API only writes intents; the worker runs them.
 
 const SLUG_ID_BYTES = 6
 
@@ -120,20 +120,26 @@ export async function redeem(pool: Pool, keys: DemoKeys, input: { token: string;
   })
 }
 
-/** Queues a quote request made inside a running demo: its note for the quote intake, and the detail on the lead's reference. */
-export async function requestQuote(pool: Pool, input: { tenantId: string; message: string | null }): Promise<'received' | 'rate_limited' | 'not_found'> {
+/** Queues a contact-only callback inside a live demo. Repeated clicks share the pending or delivered request. */
+export async function requestQuote(pool: Pool, input: { tenantId: string }): Promise<'received' | 'rate_limited' | 'not_found'> {
   return transaction(pool, async client => {
     const session = (await client.query<{ request_id: string }>(
-      "SELECT request_id FROM demo_sessions WHERE tenant_id=$1 AND state='active' AND expires_at > now() FOR UPDATE", [input.tenantId])).rows[0]
+      `SELECT s.request_id FROM demo_sessions s JOIN demo_requests r ON r.id=s.request_id
+        WHERE s.tenant_id=$1 AND s.state='active' AND s.expires_at > now() AND s.registry_published
+          AND s.database_verified_at IS NOT NULL AND s.dropped_at IS NULL
+          AND r.intake_state='received' AND r.purged_at IS NULL AND r.email IS NOT NULL AND r.mobile IS NOT NULL FOR UPDATE OF s`, [input.tenantId])).rows[0]
     if (!session) return 'not_found'
     const requestId = session.request_id
-    const asked = (await client.query<{ quotes: number }>('SELECT count(*)::int AS quotes FROM demo_quotes WHERE request_id=$1', [requestId])).rows[0]!.quotes
-    if (asked >= MAX_QUOTES_PER_DEMO) return 'rate_limited'
+    const existing = (await client.query<{ requested: boolean; quotes: number }>(
+      `SELECT count(*)::int AS quotes, COALESCE(bool_or(q.sent_at IS NOT NULL OR EXISTS (
+         SELECT 1 FROM commercial_outbox o WHERE o.kind=$2 AND o.aggregate_id=q.request_id::text
+           AND o.dedupe_key=q.id::text AND o.status='pending')), false) AS requested
+       FROM demo_quotes q WHERE q.request_id=$1`, [requestId, DEMO_QUOTE_KIND])).rows[0]!
+    if (existing.requested) return 'received'
+    if (existing.quotes >= MAX_QUOTES_PER_DEMO) return 'rate_limited'
     const quoteId = randomUUID()
-    await client.query('INSERT INTO demo_quotes(id, request_id, message) VALUES($1, $2, $3)', [quoteId, requestId, input.message])
-    const payload = { request_id: requestId }
-    await enqueueOutbox(client, { kind: DEMO_QUOTE_KIND, aggregate_id: requestId, dedupe_key: quoteId, payload })
-    await enqueueOutbox(client, { kind: DEMO_REFERENCE_KIND, aggregate_id: requestId, dedupe_key: `quote:${quoteId}`, payload })
+    await client.query('INSERT INTO demo_quotes(id, request_id) VALUES($1, $2)', [quoteId, requestId])
+    await enqueueOutbox(client, { kind: DEMO_QUOTE_KIND, aggregate_id: requestId, dedupe_key: quoteId, payload: { request_id: requestId } })
     return 'received'
   })
 }

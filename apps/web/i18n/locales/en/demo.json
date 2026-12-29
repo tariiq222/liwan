@@ -8,7 +8,7 @@
       "endingSoon": "Your demo ends soon",
       "active": "Do not enter real or sensitive data. Workspace data is deleted when the demo ends.",
       "activeReadOnly": "This application is read-only; its external channel is not connected in the demo.",
-      "requestQuote": "Request a quote"
+      "requestCall": "Request a call"
     },
     "enter": {
       "title": "Entering the demo",
@@ -17,16 +17,15 @@
       "unavailable": "The demo could not be opened right now. Ask to enter again from the demo page in a moment."
     },
     "quote": {
-      "title": "Request a quote",
-      "description": "The Liwan team will contact you about the offer.",
-      "message": "Your message (optional)",
-      "submit": "Send request",
+      "title": "Request a call",
+      "description": "The Liwan team will contact you using the contact details you registered when requesting the demo.",
+      "submit": "Request a call",
       "received": "We received your request. The Liwan team will contact you.",
       "refused": "The request was not accepted from this page. Refresh the page and try again.",
-      "invalid": "The message was not accepted. Check it and try again.",
+      "invalid": "The request was not accepted. Try again.",
       "support": {
-        "title": "The support account does not request a quote",
-        "description": "The quote request is sent by the person who owns the demo. The LiwanOS support account only views this page."
+        "title": "The support account cannot request a call",
+        "description": "Only the person who owns the demo can request a call. The Liwan support account only views this page."
       }
     }
   }

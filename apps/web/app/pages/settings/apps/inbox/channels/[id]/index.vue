@@ -131,8 +131,8 @@ const welcomeAudit = computed(() => channel.value?.tiktok_welcome_audit ?? null)
 const connectionNeedsAttention = computed(() => !!channel.value && (channel.value.connection.state === 'error' || channel.value.needs_reconnect))
 const connectionLabel = computed(() => (channel.value ? connectionOptionLabel(channel.value.connection) : ''))
 const connectionPath = computed(() => (channel.value ? connectionPagePath(channel.value.connection.id) : ''))
-// The channel's last failure is Meta's English for a WhatsApp number: it is translated when known and tagged otherwise.
-const channelError = computed(() => (channel.value?.last_error ? (isTikTok.value ? channel.value.last_error : providerText(channel.value.last_error)) : ''))
+// Meta failures are translated when known; other providers already return a safe channel error.
+const channelError = computed(() => (channel.value?.last_error ? (isTikTok.value || isTwilio.value ? channel.value.last_error : providerText(channel.value.last_error)) : ''))
 
 function fail(e: unknown) {
   const key = inboxTikTokErrorKey(e)

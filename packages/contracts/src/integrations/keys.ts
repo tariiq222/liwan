@@ -12,6 +12,7 @@ export const IntegrationKeyScopeSchema = z.enum([
   'subscriptions.read',
   'subscriptions.delivery.write',
   'subscriptions.usage.write',
+  'subscriptions.founding.execute',
   'crm.leads.reference.write',
   'finance.paid_invoices.read',
 ])

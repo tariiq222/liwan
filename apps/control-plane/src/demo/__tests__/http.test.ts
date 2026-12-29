@@ -9,7 +9,7 @@ import { domainSuffix, fakeCrm, fakeMail, service, settings, signed } from './su
 // Everything a route decides before it reads a demo: the signature, the nonce, the order of its checks and its fixed answers. The fake
 // database knows the nonce table and records every other statement.
 
-function fakePool() {
+function fakePool(activeDemo = false) {
   const nonces = new Set<string>()
   const statements: string[] = []
   const query = async (text: string, values: unknown[] = []) => {
@@ -20,6 +20,8 @@ function fakePool() {
       return { rows: [], rowCount: fresh ? 1 : 0 }
     }
     statements.push(text)
+    if (activeDemo && text.includes('SELECT s.request_id FROM demo_sessions s JOIN demo_requests r')) return { rows: [{ request_id: '00000000-0000-4000-8000-000000000002' }], rowCount: 1 }
+    if (activeDemo && text.includes('count(*)::int AS quotes')) return { rows: [{ quotes: 0, requested: false }], rowCount: 1 }
     return { rows: [], rowCount: 0 }
   }
   return { statements, pool: { query, connect: async () => ({ query, release: () => {} }) } as unknown as Pool }
@@ -89,6 +91,22 @@ describe('demo routes', () => {
     expect(checked).toBe(0)
     expect(await start(bodies.start)).toMatchObject({ status: 422, data: { code: 'turnstile_failed' } })
     expect(db.statements).toEqual([])
+  })
+
+  it('receives an empty callback request for the signed demo', async () => {
+    db = fakePool(true)
+    expect(await call(handler(), 'quote')).toEqual({ status: 202, data: { status: 'received' } })
+  })
+
+  it.each([
+    { message: '' }, { message: 'private callback note' }, { message: null },
+    { mobile: '+966500000099' }, { phone: '+966500000099' }, { email: 'private@example.test' },
+    { name: 'Private visitor' }, { metadata: { email: 'private@example.test' } }, { status: 'received' }, { tenant_id: 'other' }, { extra: true },
+  ])('refuses a nonempty callback body %j before reading demo data', async (body) => {
+    const result = await call(handler(), 'quote', signed('quote', body, { tenant }))
+    expect(result).toEqual({ status: 422, data: { code: 'validation_failed', message: 'Request could not be accepted' } })
+    expect(db.statements).toEqual([])
+    for (const value of ['private callback note', '+966500000099', 'private@example.test', 'Private visitor']) expect(JSON.stringify(result)).not.toContain(value)
   })
 
   it('refuses a text the lead intake would refuse, before it reaches the database', async () => {

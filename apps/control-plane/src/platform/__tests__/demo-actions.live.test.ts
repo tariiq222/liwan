@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { migrate } from '../../db.js'
 import { activeSession, receivedRequest, resetDemo, url } from '../../demo/__tests__/support-surface.js'
-import { call, signed } from './helpers.js'
+import { actorLabelFor, call, identityOf, signed } from './helpers.js'
+import { grantPlatformActor, revokePlatformActor } from '../actors.js'
 import { askAs, auditRows, grantedActor } from '../read/__tests__/workspace-fixtures.js'
 
 const reason = 'Operator verified the request'
@@ -46,7 +48,7 @@ describe.skipIf(!url)('platform demo actions on scratch PostgreSQL', () => {
     expect(after.extended_count).toBe(before.extended_count + 1)
     expect(after.expires_at.getTime() - before.expires_at.getTime()).toBe(2 * 3_600_000)
     expect(answers.find(answer => answer.status === 200)!.data).toEqual({ slug: one.slug, outcome: 'extended', expires_at: after.expires_at.toISOString() })
-    expect(await audit(one.slug)).toEqual([{ actor: `platform:${actor}`, action: 'demo.extended', subject: one.slug, reason, metadata: { hours: 2 } }])
+    expect(await audit(one.slug)).toEqual([{ actor: await actorLabelFor(pool, actor, 'operations.manage'), action: 'demo.extended', subject: one.slug, reason, metadata: { hours: 2 } }])
   })
 
   it('refuses a signed replay without a second extension', async () => {
@@ -94,19 +96,29 @@ describe.skipIf(!url)('platform demo actions on scratch PostgreSQL', () => {
     expect(await audit(one.slug)).toHaveLength(2)
   })
 
-  it('rechecks and pins the write grant inside the mutation transaction', async () => {
+  it.each((['extend', 'drop'] as const).flatMap(action => (['revoked', 'regranted', 'replacement_issuer', 'reused_user_id'] as const).map(fault => ({ action, fault }))))('refuses $action after $fault between admission and mutation', async ({ action, fault }) => {
     const one = await demo(), actor = await grantedActor(pool, 'operations.manage')
+    const identity = identityOf(actor), change = { capability: 'operations.manage' as const, by: 'test', reason: 'Revoked in flight' }
+    let changed = false
     const late = new Proxy(pool, { get(target, property) {
       if (property === 'query') return async (text: string, values?: unknown[]) => {
         const result = await target.query(text, values)
-        if (text.includes('INSERT INTO platform_audit_events')) await target.query("UPDATE platform_actors SET revoked_at=now(),revoked_by='test',revoke_reason='Revoked in flight' WHERE user_id=$1 AND revoked_at IS NULL", [actor])
+        if (!changed && text.includes('INSERT INTO platform_audit_events')) {
+          changed = true
+          await revokePlatformActor(target, { ...identity, ...change })
+          if (fault !== 'revoked') await grantPlatformActor(target, { ...identity, ...change,
+            ...(fault === 'replacement_issuer' ? { issuer: 'replacement-instance-test' } : {}),
+            ...(fault === 'reused_user_id' ? { subject: randomUUID() } : {}) })
+        }
         return result
       }
       const value = Reflect.get(target, property)
       return typeof value === 'function' ? value.bind(target) : value
     } })
-    expect(await askAs(late, actor, path(one.slug, 'extend'), await extend(one.slug))).toMatchObject({ status: 403 })
+    const input = action === 'extend' ? await extend(one.slug) : drop(one.slug)
+    expect(await askAs(late, actor, path(one.slug, action), input)).toMatchObject({ status: 403 })
     expect(await session(one.slug)).toMatchObject({ state: 'active', extended_count: 0 })
     expect(await audit(one.slug)).toEqual([])
+    expect((await auditRows(pool, actor)).map(row => row.result)).toEqual(['authorized', 'refused'])
   })
 })

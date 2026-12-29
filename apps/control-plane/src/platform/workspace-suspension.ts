@@ -1,3 +1,4 @@
+import { platformActorLabel } from './actors.js'
 import type { Pool } from 'pg'
 import {
   platformSuspensionChangeInputSchema, platformSuspensionChangeSchema, platformSuspensionInputSchema, platformSuspensionSchema, type PlatformSuspension, type PlatformSuspensionChangeInput,
@@ -14,10 +15,10 @@ async function suspensionOf(pool: Pool, workspaceId: string): Promise<PlatformSu
   return row
 }
 
-async function change({ pool, actor_user_id, match, input }: PlatformRouteContext<PlatformSuspensionChangeInput>, move: 'suspend' | 'resume') {
+async function change({ pool, actor, match, input }: PlatformRouteContext<PlatformSuspensionChangeInput>, move: 'suspend' | 'resume') {
   const workspaceId = match[1]!
   try {
-    const { result } = await moveVendorSuspension(pool, { tenant_id: workspaceId, move, reason: input.reason, actor: `platform:${actor_user_id}` })
+    const { result } = await moveVendorSuspension(pool, { tenant_id: workspaceId, move, reason: input.reason, actor: platformActorLabel(actor) })
     const suspension = await suspensionOf(pool, workspaceId)
     // Nothing the vendor may lift, and still stopped: a suspension its source holds, or an ended workspace.
     if (move === 'resume' && result === 'unchanged' && (suspension.status === 'suspended' || suspension.status === 'ended')) throw new CommercialHttpError('workspace_not_suspended', 409)

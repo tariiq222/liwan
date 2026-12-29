@@ -121016,6 +121016,7 @@
                 "subscriptions.read",
                 "subscriptions.delivery.write",
                 "subscriptions.usage.write",
+                "subscriptions.founding.execute",
                 "crm.leads.reference.write",
                 "finance.paid_invoices.read"
               ],
@@ -121224,6 +121225,7 @@
                       "subscriptions.read",
                       "subscriptions.delivery.write",
                       "subscriptions.usage.write",
+                      "subscriptions.founding.execute",
                       "crm.leads.reference.write",
                       "finance.paid_invoices.read"
                     ],
@@ -121419,6 +121421,7 @@
                 "subscriptions.read",
                 "subscriptions.delivery.write",
                 "subscriptions.usage.write",
+                "subscriptions.founding.execute",
                 "crm.leads.reference.write",
                 "finance.paid_invoices.read"
               ],
@@ -121475,6 +121478,7 @@
                     "subscriptions.read",
                     "subscriptions.delivery.write",
                     "subscriptions.usage.write",
+                    "subscriptions.founding.execute",
                     "crm.leads.reference.write",
                     "finance.paid_invoices.read"
                   ],
@@ -121531,6 +121535,7 @@
               "subscriptions.read",
               "subscriptions.delivery.write",
               "subscriptions.usage.write",
+              "subscriptions.founding.execute",
               "crm.leads.reference.write",
               "finance.paid_invoices.read"
             ],
@@ -121556,6 +121561,7 @@
           "subscriptions.read",
           "subscriptions.delivery.write",
           "subscriptions.usage.write",
+          "subscriptions.founding.execute",
           "crm.leads.reference.write",
           "finance.paid_invoices.read"
         ],
@@ -121746,6 +121752,7 @@
                     "subscriptions.read",
                     "subscriptions.delivery.write",
                     "subscriptions.usage.write",
+                    "subscriptions.founding.execute",
                     "crm.leads.reference.write",
                     "finance.paid_invoices.read"
                   ],
@@ -169378,7 +169385,8 @@
               "payment_on_ended",
               "within_founding",
               "delivery_failed",
-              "after_founding"
+              "after_founding",
+              "founding_execution_held"
             ],
             "type": "string"
           }
@@ -169386,6 +169394,67 @@
         "required": [
           "allowed",
           "reason"
+        ],
+        "type": "object"
+      },
+      "SubscriptionReviewedLineSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "free_until": {
+            "anyOf": [
+              {
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "product_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "quantity": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "unit_price": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "product_id",
+          "quantity",
+          "unit_price",
+          "free_until",
+          "options"
         ],
         "type": "object"
       },
@@ -169793,7 +169862,8 @@
                   "payment_on_ended",
                   "within_founding",
                   "delivery_failed",
-                  "after_founding"
+                  "after_founding",
+                  "founding_execution_held"
                 ],
                 "type": "string"
               }
@@ -169987,6 +170057,75 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "expected_lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "free_until": {
+                  "anyOf": [
+                    {
+                      "format": "date",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "options": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "maxItems": 50,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "product_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "quantity": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "unit_price": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "product_id",
+                "quantity",
+                "unit_price",
+                "free_until",
+                "options"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "expected_revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
           "lines": {
             "items": {
               "additionalProperties": false,
@@ -170055,6 +170194,8 @@
           }
         },
         "required": [
+          "expected_revision",
+          "expected_lines",
           "reason",
           "lines"
         ],
@@ -188286,6 +188427,34 @@
           "feature_keys": [],
           "feature_operation": null,
           "handler": "remember_device",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/auth/support/enter": {
+      "post": {
+        "operationId": "liwan_api.SupportEntryController.enter_support.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "enter_support",
+        "tags": [
+          "liwan_api"
+        ],
+        "x-liwan": {
+          "addon": "liwan_api",
+          "api_handler": true,
+          "auth": "public",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "SupportEntryController",
+          "feature_keys": [],
+          "feature_operation": null,
+          "handler": "enter_support",
           "readonly": false,
           "route_type": "json2"
         }
@@ -228574,6 +228743,114 @@
           ],
           "feature_operation": "write",
           "handler": "write_delivery",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/subscriptions/{subscription_id}/founding-execution": {
+      "post": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_subscriptions.SubscriptionsIntegrationController.write_founding_execution.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subscription_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "write_founding_execution",
+        "tags": [
+          "liwan_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_subscriptions",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "SubscriptionsIntegrationController",
+          "feature_keys": [
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "write_founding_execution",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/subscriptions/{subscription_id}/founding-retry-eligibility": {
+      "get": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_subscriptions.SubscriptionsIntegrationController.read_founding_retry_eligibility.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subscription_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "read_founding_retry_eligibility",
+        "tags": [
+          "liwan_subscriptions"
+        ],
+        "x-liwan": {
+          "addon": "liwan_subscriptions",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "SubscriptionsIntegrationController",
+          "feature_keys": [
+            "subscriptions.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "read_founding_retry_eligibility",
           "readonly": false,
           "route_type": "json2"
         }

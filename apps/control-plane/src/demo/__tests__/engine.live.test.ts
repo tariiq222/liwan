@@ -1,16 +1,17 @@
 import { writeFile } from 'node:fs/promises'
 import * as fs from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { transaction } from '../../db.js'
+import { enqueueOutbox } from '../../commercial/outbox.js'
 import { emailKey } from '../crypto.js'
 import { createRequest, submitIntake } from '../intake.js'
 import { DemoEffectFailure } from '../scheduler.js'
 import { demoStatus } from '../service.js'
 import { setReference, type ReferenceState } from '../transitions.js'
 import {
-  acceptedRequest, ageSession, claimOf, demoFrom, endDemo, engineOf, handoffRows, holdAllocation, KEYS, lockWaiters, openDemoDatabase, pretendHost, queuedReferences, resetDemo, retryNow, runUntilIdle, sessionRow,
+  acceptedRequest, ageSession, claimOf, demoFrom, endDemo, engineOf, handoffRows, holdAllocation, KEYS, lockWaiters, openDemoDatabase, pretendHost, localReference, resetDemo, retryNow, runUntilIdle, sessionRow,
   SETTINGS, startDemo, storeCode, url, verifyCode, VISITOR, type PretendHost,
 } from './support-engine.js'
 
@@ -25,6 +26,9 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
   beforeAll(async () => { pool = await openDemoDatabase() })
   beforeEach(async () => { await resetDemo(pool); host = await pretendHost() })
   afterAll(async () => { await resetDemo(pool); await pool.end() })
+  afterEach(async () => {
+    expect((await pool.query("SELECT 1 FROM commercial_outbox WHERE kind='demo.reference' AND status='pending'")).rows).toEqual([])
+  })
 
   async function runningDemo() {
     const demo = await startDemo(pool)
@@ -37,17 +41,17 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
   const form = (email?: string) => acceptedRequest(pool, email, LEAD)
   const report = (requestId: string, state: ReferenceState) => transaction(pool, client => setReference(client, requestId, state))
   const end = async (sessionId: string) => { await endDemo(pool, sessionId, 'operator', true); await runUntilIdle(pool, host) }
-  /** What the lead was last told: the delivery sends the newest state of its requests and closes the others. */
+  /** The latest local lifecycle state of this lead, without exporting it to the CRM. */
   const lastReported = async () => (await pool.query<{ id: string; state: string }>(
     'SELECT id, reference_state AS state FROM demo_requests WHERE lead_id=$1 AND reference_state IS NOT NULL ORDER BY reference_at DESC LIMIT 1', [LEAD])).rows[0]
 
-  it('clones, publishes, and only then opens the link and tells the lead', async () => {
+  it('clones, publishes, and only then opens the link and records the local active state', async () => {
     const demo = await startDemo(pool)
     const engine = engineOf(pool, host)
     host.after = async () => {
       expect(await host.publishedHosts()).toEqual([])
       expect(await demoStatus(pool, KEYS, demo)).toEqual({ status: 'preparing' })
-      expect(await queuedReferences(pool, demo.requestId)).toEqual([])
+      expect(await localReference(pool, demo.requestId)).toEqual(null)
     }
     await engine.tick()
     const session = await sessionRow(pool, demo.sessionId)
@@ -56,10 +60,24 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
     expect(host.cloned).toEqual([{ database: session.database_name, host: session.host, expiresAt: session.expires_at.toISOString().replace('.000Z', '.000000Z'), login: demo.email, adminName: VISITOR.name, companyName: VISITOR.company }])
     expect(await host.publishedHosts()).toEqual([session.host])
     expect(await demoStatus(pool, KEYS, demo)).toMatchObject({ status: 'ready' })
-    expect(await queuedReferences(pool, demo.requestId)).toEqual(['active'])
+    expect(await localReference(pool, demo.requestId)).toEqual('active')
     expect(await lease()).toEqual({ lease_holder: null, lease_until: null })
     await engine.tick()
     expect(host.calls).toEqual(['clone'])
+  })
+
+  it('settles obsolete CRM references locally even while new demos and lead delivery are switched off', async () => {
+    const request = await acceptedRequest(pool)
+    await report(request.requestId, 'pending')
+    await enqueueOutbox(pool, { kind: 'demo.reference', aggregate_id: request.requestId, dedupe_key: 'old-pending', payload: { request_id: request.requestId } })
+    await engineOf(pool, host, { settings: null }).tick()
+    expect((await pool.query("SELECT status,payload FROM commercial_outbox WHERE kind='demo.reference'")).rows).toEqual([
+      { status: 'failed', payload: { request_id: request.requestId, error: 'delivery_disabled' } },
+    ])
+    expect((await pool.query('SELECT lead_id,email,reference_state FROM demo_requests')).rows).toEqual([
+      { lead_id: expect.any(Number), email: request.email, reference_state: 'pending' },
+    ])
+    // This historical receipt is deliberate; the per-test guard below checks that no pending lifecycle job remains.
   })
 
   it('runs one effect in a pass', async () => {
@@ -83,7 +101,7 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
     expect(seen).toEqual([['quotes', demo.requestId], ['drop', [sibling.session.host], false]])
     expect(await sessionRow(pool, demo.sessionId)).toMatchObject({ state: 'dropped', end_reason: 'expired', dropped_at: expect.any(Date) })
     expect(await claimOf(pool, demo.sessionId)).toBe('open')
-    expect(await queuedReferences(pool, demo.requestId)).toEqual(['active', 'ended'])
+    expect(await localReference(pool, demo.requestId)).toEqual('ended')
     expect(await sessionRow(pool, sibling.sessionId)).toMatchObject({ state: 'active', registry_published: true })
   })
 
@@ -96,7 +114,7 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
       await runUntilIdle(pool, host)
       expect(host.calls).toEqual(['clone', 'clone', 'drop'])
       expect(await sessionRow(pool, older.sessionId)).toMatchObject({ state: 'dropped' })
-      expect(await queuedReferences(pool, older.requestId)).toEqual(['active'])
+      expect(await localReference(pool, older.requestId)).toEqual('active')
       expect(await lastReported()).toEqual({ id: newer.requestId, state: 'active' })
       await end(newer.sessionId)
       expect(await lastReported()).toEqual({ id: newer.requestId, state: 'ended' })
@@ -192,12 +210,12 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
       const { requestId } = await pendingForm()
       await age(requestId, '23 hours 59 minutes')
       await sweep()
-      expect(await queuedReferences(pool, requestId)).toEqual(['pending'])
+      expect(await localReference(pool, requestId)).toEqual('pending')
       await age(requestId, '2 minutes')
       await sweep()
       expect(await lastReported()).toEqual({ id: requestId, state: 'ended' })
       await sweep()
-      expect(await queuedReferences(pool, requestId)).toEqual(['pending', 'ended'])
+      expect(await localReference(pool, requestId)).toEqual('ended')
     })
 
     it('says nothing about a form that was confirmed without getting a demo', async () => {
@@ -206,7 +224,7 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
       await confirmInCooldown(confirmed)
       await age(confirmed.requestId, '25 hours')
       await sweep()
-      expect(await queuedReferences(pool, confirmed.requestId)).toEqual(['pending'])
+      expect(await localReference(pool, confirmed.requestId)).toEqual('pending')
     })
 
     it('leaves a refused form refused', async () => {
@@ -215,7 +233,7 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
       expect(await verifyCode(pool, refused, { settings: { maxConcurrent: 0 } })).toEqual({ outcome: 'busy' })
       await age(refused.requestId, '25 hours')
       await sweep()
-      expect(await queuedReferences(pool, refused.requestId)).toEqual(['pending', 'refused'])
+      expect(await localReference(pool, refused.requestId)).toEqual('refused')
     })
 
     it('leaves the lead to a newer form, whose own end is then told', async () => {
@@ -226,11 +244,11 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
       await age(newer.requestId, '25 hours')
       await sweep()
       expect(await lastReported()).toEqual({ id: newer.requestId, state: 'ended' })
-      expect(await queuedReferences(pool, older.requestId)).toEqual(['pending'])
+      expect(await localReference(pool, older.requestId)).toEqual('pending')
     })
 
     it('waits for a newer form that the CRM received before the older one', async () => {
-      const crm = { submitLead: async () => LEAD, putReference: async () => true }
+      const crm = { submitLead: async () => LEAD }
       const submitted = (email: string) => createRequest(pool, emailKey(KEYS, email), { name: VISITOR.name, company: VISITOR.company, email, mobile: VISITOR.mobile, lang: 'ar', turnstile_token: 't' })
       const older = await submitted('older@visitor.example.test'), newer = await submitted('newer@visitor.example.test')
       await age(older.requestId, '23 hours')
@@ -242,10 +260,10 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
         await sweep()
       }
       await pass('90 minutes')
-      expect(await queuedReferences(pool, older.requestId)).toEqual(['pending'])
+      expect(await localReference(pool, older.requestId)).toEqual('pending')
       await pass('1 hour')
       expect(await lastReported()).toEqual({ id: older.requestId, state: 'ended' })
-      expect(await queuedReferences(pool, newer.requestId)).toEqual(['pending'])
+      expect(await localReference(pool, newer.requestId)).toEqual('pending')
     })
 
     it('ends also when another form of the lead was confirmed after it was made but reported nothing', async () => {
@@ -255,7 +273,7 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
       await age(unconfirmed.requestId, '25 hours')
       await sweep()
       expect(await lastReported()).toEqual({ id: unconfirmed.requestId, state: 'ended' })
-      expect(await queuedReferences(pool, unconfirmed.requestId)).toEqual(['pending', 'ended'])
+      expect(await localReference(pool, unconfirmed.requestId)).toEqual('ended')
     })
 
     it.each(['provisioning', 'active', 'dropping'] as const)('says nothing over an older demo of the lead that is %s', async state => {
@@ -268,7 +286,7 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
       host.before = () => { throw new DemoEffectFailure('runtime_busy', true) }
       await sweep()
       expect(await sessionRow(pool, demo.sessionId)).toMatchObject({ state })
-      expect(await queuedReferences(pool, unconfirmed.requestId)).toEqual(['pending'])
+      expect(await localReference(pool, unconfirmed.requestId)).toEqual('pending')
     })
 
     it('leaves a day-old form to the code that is confirming it', async () => {
@@ -285,7 +303,7 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
       await releaseAllocation()
       const [answer] = await Promise.all([verifying, sweeping])
       expect(answer.outcome).toBe('preparing')
-      expect(await queuedReferences(pool, request.requestId)).toEqual(['pending'])
+      expect(await localReference(pool, request.requestId)).toEqual('pending')
     })
 
     it('lets a later demo of the lead report its own end', async () => {
@@ -308,7 +326,7 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
       await sweep()
       expect((await pool.query('SELECT id FROM demo_requests')).rows).toEqual([{ id: unconfirmed.requestId }])
       await sweep()
-      expect(await queuedReferences(pool, unconfirmed.requestId)).toEqual(['pending'])
+      expect(await localReference(pool, unconfirmed.requestId)).toEqual('pending')
     })
   })
 
@@ -339,7 +357,7 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
       await engine.tick()
       expect(await sessionRow(pool, demo.sessionId)).toMatchObject({ state: 'failed', end_reason: 'clone_failed', last_error: 'demo_template_failed', dropped_at: null })
       expect(await claimOf(pool, demo.sessionId)).toBe('revoked')
-      expect(await queuedReferences(pool, demo.requestId)).toEqual(['failed'])
+      expect(await localReference(pool, demo.requestId)).toEqual('failed')
       expect(await demoStatus(pool, KEYS, demo)).toEqual({ status: 'failed' })
 
       const request = await acceptedRequest(pool, demo.email)
@@ -348,7 +366,7 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
       await engine.tick()
       expect(host.calls).toEqual(['clone', 'clone', 'drop'])
       expect(await sessionRow(pool, demo.sessionId)).toMatchObject({ state: 'failed', dropped_at: expect.any(Date) })
-      expect(await queuedReferences(pool, demo.requestId)).toEqual(['failed'])
+      expect(await localReference(pool, demo.requestId)).toEqual('failed')
       await storeCode(pool, demo.email)
       expect(await verifyCode(pool, request, { settings: { maxConcurrent: 1 } })).toMatchObject({ outcome: 'preparing' })
     })
@@ -396,7 +414,7 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
     expect(host.calls).toEqual(['clone', 'extend'])
     expect(session.applied_expires_at).toEqual(session.expires_at)
     expect(new Date(host.databases.get(session.database_name)!.expiresAt)).toEqual(session.expires_at)
-    expect(await queuedReferences(pool, demo.requestId)).toEqual(['active', 'active'])
+    expect(await localReference(pool, demo.requestId)).toEqual('active')
   })
 
   it('sees an extension that came before the sweep, and does not end that demo', async () => {

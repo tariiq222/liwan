@@ -3,8 +3,7 @@ import { createCrmClient, CrmError, submitRegistrationLead } from '../crm-client
 
 const url = 'https://liwan.example.com'
 const key = `liwan_sk_${'k'.repeat(43)}`
-const form = { name: 'Sara', email: 'sara@company.example.com', phone: '+966500000001', company: 'Example Co' }
-const reference = { kind: 'demo' as const, id: '00000000-0000-4000-8000-000000000001', title: 'تجربة النظام', state: 'pending' as const, reported_at: '2026-12-23T10:00:00.000Z' }
+const form = { name: 'طلب تجربة ليوان' as const, email: 'sara@company.example.com', phone: '+966500000001' }
 
 const answering = (status: number, body: unknown = {}) => vi.fn<typeof fetch>(async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status }))
 const failureOf = async (send: typeof fetch) => submitRegistrationLead(createCrmClient({ url, fetch: send }), key, form).then(() => { throw new Error('expected a failure') }, error => error as CrmError)
@@ -30,11 +29,35 @@ describe('demo CRM client', () => {
     expect(init!.signal).toBeInstanceOf(AbortSignal)
   })
 
-  it('puts the reference on the lead and says whether it was applied', async () => {
-    const send = answering(200, { applied: false })
-    expect(await createCrmClient({ url, fetch: send }).putReference(key, 41, reference)).toBe(false)
-    expect(send.mock.calls[0]![0]).toBe(`${url}/api/v1/integration/crm/leads/41/reference`)
-    expect(send.mock.calls[0]![1]).toMatchObject({ method: 'PUT', body: JSON.stringify(reference) })
+  it('exports only allowed contact fields for a callback, even with historical visitor content on the object', async () => {
+    const send = answering(202, { status: 'received', lead_id: 41 })
+    const callback = { name: 'طلب اتصال من تجربة ليوان' as const, email: form.email, phone: form.phone,
+      company: 'private company', page_url: 'https://demo.example.test/private', message: 'old private quote', state: 'active' }
+    expect(await createCrmClient({ url, fetch: send }).submitLead(key, callback)).toBe(41)
+    expect(JSON.parse(send.mock.calls[0]![1]!.body as string)).toEqual({
+      name: 'طلب اتصال من تجربة ليوان', email: 'sara@company.example.com', phone: '+966500000001',
+    })
+  })
+
+  it('never reads unapproved fields from the contact form', async () => {
+    const send = answering(202, { lead_id: 41 })
+    const guarded = Object.defineProperties({ ...form }, {
+      company: { get() { throw new Error('visitor company read') } },
+      message: { get() { throw new Error('old quote read') } },
+      page_url: { get() { throw new Error('visitor page read') } },
+    })
+    expect(await createCrmClient({ url, fetch: send }).submitLead(key, guarded)).toBe(41)
+    expect(JSON.parse(send.mock.calls[0]![1]!.body as string)).toEqual({
+      name: 'طلب تجربة ليوان', email: 'sara@company.example.com', phone: '+966500000001',
+    })
+  })
+
+  it('cannot send a visitor name or lifecycle reference through the demo CRM client', async () => {
+    const send = answering(202, { lead_id: 41 })
+    const client = createCrmClient({ url, fetch: send })
+    expect(client).not.toHaveProperty('putReference')
+    await expect(client.submitLead(key, { ...form, name: 'Visitor name' } as unknown as typeof form)).rejects.toMatchObject({ code: 'invalid_form' })
+    expect(send).not.toHaveBeenCalled()
   })
 
   it('names the field a 422 refused', async () => {

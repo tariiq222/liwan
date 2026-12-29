@@ -105,11 +105,15 @@ const PAUSE_ISSUE = { kind: 'founding_failed', subject: 'founding:paused' } as c
  * True while the newest foundings of this switch-on are all quarantined: a quarantined one cannot be built again, so the next customer is not
  * spent on the same fault. The issue is open meanwhile. A recovered one, or founding switched off and on, ends it.
  */
-export async function foundingPaused(client: Queryable): Promise<boolean> {
+export async function isFoundingPaused(client: Queryable): Promise<boolean> {
   const newest = (await client.query(`SELECT COALESCE(${quarantinedOnboardingSql('o', 'j')},false) AND o.created_at > s.founding_enabled_since AS quarantined
     FROM shared_onboardings o CROSS JOIN control_plane_state s LEFT JOIN shared_jobs j ON j.id=o.job_id
     WHERE o.founding_sha256 IS NOT NULL ORDER BY o.created_at DESC,o.request_id LIMIT $1`, [PAUSE_AFTER])).rows
-  const paused = newest.length === PAUSE_AFTER && newest.every(row => row.quarantined === true)
+  return newest.length === PAUSE_AFTER && newest.every(row => row.quarantined === true)
+}
+
+export async function foundingPaused(client: Queryable): Promise<boolean> {
+  const paused = await isFoundingPaused(client)
   if (paused) await openIssue(client, { ...PAUSE_ISSUE, detail: { count: PAUSE_AFTER } })
   else await resolveIssue(client, PAUSE_ISSUE.kind, PAUSE_ISSUE.subject)
   return paused

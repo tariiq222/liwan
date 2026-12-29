@@ -1,3 +1,4 @@
+import { actorLabelFor, identityOf, call, freshUser, signed, spyOn, withdrawPath } from './helpers.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
@@ -5,7 +6,6 @@ import { migrate } from '../../db.js'
 import { url } from '../../__tests__/commercial-helpers.js'
 import { requestDeletion } from '../../commercial/tenant-deletion.js'
 import { grantPlatformActor, revokePlatformActor } from '../actors.js'
-import { call, freshUser, signed, spyOn, withdrawPath } from './helpers.js'
 
 describe.skipIf(!url)('platform API against the control database (live PostgreSQL)', () => {
   const pool = new Pool({ connectionString: url, max: 6 })
@@ -26,7 +26,7 @@ describe.skipIf(!url)('platform API against the control database (live PostgreSQ
   }
   const granted = async (capability: 'workspaces.deletion.withdraw' | 'audit.read' = 'workspaces.deletion.withdraw') => {
     const user = freshUser()
-    await grantPlatformActor(pool, { user_id: user, capability, by: 'test:operator', reason: 'Live test grant' })
+    await grantPlatformActor(pool, { ...identityOf(user), capability, by: 'test:operator', reason: 'Live test grant' })
     return user
   }
   const platformRows = async (actor: number) => (await pool.query('SELECT capability,method,route,target,result,status,code FROM platform_audit_events WHERE actor_user_id=$1 ORDER BY created_at', [actor])).rows
@@ -38,9 +38,9 @@ describe.skipIf(!url)('platform API against the control database (live PostgreSQ
     const actor = await granted()
     const answer = await call(pool, signed({ path: withdrawPath(customer), actor, input: { reason } }))
     expect(answer).toMatchObject({ status: 200, data: { deletion: { customer_id: customer, state: 'withdrawn', withdrawn_by: 'vendor', withdraw_reason: reason } } })
-    expect(await requestOf(customer)).toEqual({ state: 'withdrawn', withdrawn_by: 'vendor', withdrawn_actor: `platform:${actor}`, withdraw_reason: reason })
+    expect(await requestOf(customer)).toEqual({ state: 'withdrawn', withdrawn_by: 'vendor', withdrawn_actor: (await actorLabelFor(pool, actor, 'workspaces.deletion.withdraw', false)), withdraw_reason: reason })
     const audits = (await pool.query("SELECT actor,reason FROM audit_events WHERE subject=$1 AND action='tenant_deletion.withdrawn'", [customer])).rows
-    expect(audits).toEqual([{ actor: `platform:${actor}`, reason }])
+    expect(audits).toEqual([{ actor: (await actorLabelFor(pool, actor, 'workspaces.deletion.withdraw', false)), reason }])
     expect(await platformRows(actor)).toEqual([row(customer, 'authorized', null, null), row(customer, 'succeeded', 200, null)])
   })
 
@@ -48,7 +48,7 @@ describe.skipIf(!url)('platform API against the control database (live PostgreSQ
     const customer = await customerAsking()
     const never = freshUser()
     const revoked = await granted()
-    await revokePlatformActor(pool, { user_id: revoked, capability: 'workspaces.deletion.withdraw', by: 'test:operator', reason: 'Live test revoke' })
+    await revokePlatformActor(pool, { ...identityOf(revoked), capability: 'workspaces.deletion.withdraw', by: 'test:operator', reason: 'Live test revoke' })
     const other = await granted('audit.read')
     const answers = []
     for (const actor of [never, revoked, other]) {

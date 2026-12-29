@@ -43,8 +43,11 @@ export async function requestSharedJobRecovery(pool: Pool, controlTenantId: stri
     const job = await client.query("SELECT state,payload->>'operation' AS operation FROM shared_jobs WHERE id=$1 AND control_tenant_id=$2 FOR UPDATE", [jobId, controlTenantId])
     if (job.rows[0]?.state !== 'needs_intervention') throw new Error('shared_job_not_recoverable')
     if (!isRecoverableOperation(job.rows[0].operation)) throw new UnsupportedRecoveryOperation(job.rows[0].operation)
-    const pending = await client.query("SELECT 1 FROM shared_job_recoveries WHERE job_id=$1 AND state='pending'", [jobId])
-    if (pending.rowCount) return { job_id: jobId, state: 'pending' as const, replay: true }
+    const pending = (await client.query("SELECT issuer,actor_uid FROM shared_job_recoveries WHERE job_id=$1 AND state='pending'", [jobId])).rows[0]
+    if (pending) {
+      if (pending.issuer !== actor.issuer || Number(pending.actor_uid) !== actor.actorUid) throw new Error('shared_job_forbidden')
+      return { job_id: jobId, state: 'pending' as const, replay: true }
+    }
     await client.query(`INSERT INTO shared_job_recoveries(job_id,issuer,actor_uid,reason) VALUES($1,$2,$3,$4)
       ON CONFLICT (job_id) DO UPDATE SET issuer=$2,actor_uid=$3,reason=$4,state='pending',error=NULL,requested_at=clock_timestamp(),completed_at=NULL`,
     [jobId, actor.issuer, actor.actorUid, reason.trim()])
@@ -53,16 +56,17 @@ export async function requestSharedJobRecovery(pool: Pool, controlTenantId: stri
   })
 }
 
-type Request = { job_id: string; issuer: string; actor_uid: string | number; reason: string; requested_at: Date }
+type Request = { job_id: string; issuer: string; actor_uid: string | number; reason: string; requested_stamp: string }
 
 /**
  * Stores a request's outcome and its audit event together. Only the transaction that moves the request out of
  * `pending` writes the audit event, so a replayed pass can never add a second one.
  */
-async function recordOutcome(client: PoolClient, jobId: string, state: 'verified' | 'still_needs_intervention' | 'failed', error: string | null) {
-  const done = await client.query("UPDATE shared_job_recoveries SET state=$2,error=$3,completed_at=clock_timestamp() WHERE job_id=$1 AND state='pending' RETURNING job_id", [jobId, state, error])
-  if (!done.rowCount) return
-  await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)', [randomUUID(), 'shared-worker', 'shared_job.recovery_completed', jobId, error ? `${state}: ${error}` : state])
+async function recordOutcome(client: PoolClient, request: Request, state: 'verified' | 'still_needs_intervention' | 'failed', error: string | null) {
+  const done = await client.query("UPDATE shared_job_recoveries SET state=$2,error=$3,completed_at=clock_timestamp() WHERE job_id=$1 AND state='pending' AND issuer=$4 AND actor_uid=$5 AND requested_at=$6::timestamptz RETURNING job_id", [request.job_id, state, error, request.issuer, request.actor_uid, request.requested_stamp])
+  if (!done.rowCount) return false
+  await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)', [randomUUID(), 'shared-worker', 'shared_job.recovery_completed', request.job_id, error ? `${state}: ${error}` : state])
+  return true
 }
 
 /**
@@ -74,7 +78,7 @@ async function recordOutcome(client: PoolClient, jobId: string, state: 'verified
 async function recoveredByThisRequest(pool: Pool, request: Request) {
   const found = await pool.query(`SELECT 1 FROM shared_jobs j JOIN shared_job_events e ON e.job_id=j.id AND e.stage='verified'
     WHERE j.id=$1 AND j.state='verified' AND e.evidence->'recoveredBy'->>'issuer'=$2 AND e.evidence->'recoveredBy'->>'actorUid'=$3::text
-    AND e.created_at>=$4 LIMIT 1`, [request.job_id, request.issuer, String(Number(request.actor_uid)), request.requested_at])
+    AND e.created_at>=$4::timestamptz LIMIT 1`, [request.job_id, request.issuer, String(Number(request.actor_uid)), request.requested_stamp])
   return Boolean(found.rowCount)
 }
 
@@ -86,7 +90,7 @@ async function recoveredByThisRequest(pool: Pool, request: Request) {
  * transaction. A transient database error or a stopping worker leaves the request pending for the next pass.
  */
 export async function processJobRecoveries(pool: Pool, adapter: SharedFencedAdapter, input: { log?: (message: string, error?: unknown) => void } = {}): Promise<number> {
-  const due = (await pool.query(`SELECT r.job_id,r.issuer,r.actor_uid,r.reason,r.requested_at,j.payload->>'operation' AS operation FROM shared_job_recoveries r
+  const due = (await pool.query(`SELECT r.job_id,r.issuer,r.actor_uid,r.reason,r.requested_at::text AS requested_stamp,j.payload->>'operation' AS operation FROM shared_job_recoveries r
     JOIN shared_jobs j ON j.id=r.job_id WHERE r.state='pending' ORDER BY r.requested_at,r.job_id LIMIT $1`, [RECOVERY_BATCH])).rows
   for (const row of due) {
     const actor = { issuer: row.issuer as string, actorUid: Number(row.actor_uid) }
@@ -95,7 +99,7 @@ export async function processJobRecoveries(pool: Pool, adapter: SharedFencedAdap
       if (!isRecoverableOperation(row.operation)) throw new Error(`operation_unsupported:${row.operation ?? 'unknown'}`)
       if (await recoveredByThisRequest(pool, row)) state = 'verified'
       else {
-        const result = await recoverSharedJob(pool, row.job_id, actor, row.reason, adapter, client => recordOutcome(client, row.job_id, 'verified', null))
+        const result = await recoverSharedJob(pool, row.job_id, actor, row.reason, adapter, async client => { if (!await recordOutcome(client, row, 'verified', null)) throw new Error('shared_job_request_changed') })
         state = result.state === 'verified' ? 'verified' : 'still_needs_intervention'
       }
     } catch (e) {
@@ -104,7 +108,7 @@ export async function processJobRecoveries(pool: Pool, adapter: SharedFencedAdap
       error = (e instanceof Error ? e.message : 'recovery_failed').slice(0, 200)
       input.log?.(`shared job recovery ${row.job_id} failed`, e)
     }
-    await transaction(pool, client => recordOutcome(client, row.job_id, state, error))
+    await transaction(pool, client => recordOutcome(client, row, state, error))
   }
   return due.length
 }

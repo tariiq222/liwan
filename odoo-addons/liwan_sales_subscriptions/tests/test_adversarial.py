@@ -565,14 +565,15 @@ class TestAdversarialRefundClock(FailedDeliveryMoves, DealMoves, DealCase):
         self.env['liwan.subscription'].with_user(cron.user_id)._liwan_run_timers()
         self.env.invalidate_all()
 
-    def report(self, subscription, state, after_hours):
+    def report(self, subscription, state, after_hours, applied=True):
         """The delivery report of the machine identity, ``after_hours`` after ``MOMENT``."""
         self.moment = self.MOMENT + timedelta(hours=after_hours)
         context = {**self.env.context, 'allowed_company_ids': self.company.ids}
         machine = self.env(user=self.env.ref(INTEGRATION_USER), context=context)
         answer = subscription.with_env(machine)._liwan_apply_delivery(state, self.moment.replace(tzinfo=timezone.utc))
-        self.assertTrue(answer['applied'])
+        self.assertEqual(answer['applied'], applied)
         self.env.invalidate_all()
+        return answer
 
     def failures_told(self, subscription):
         return self.env['liwan.subscription.notice'].search_count([
@@ -648,31 +649,54 @@ class TestAdversarialRefundClock(FailedDeliveryMoves, DealMoves, DealCase):
         self.today = subscription.founding_ends_on + timedelta(days=1)
         self.assertEqual((subscription.refund_due, subscription._liwan_refund_allowed()), (True, ALLOWED))
 
-    def test_delivery_after_the_mark_drops_it_and_a_later_failure_is_a_new_episode(self):
-        order, subscription = self.paid_halves()
+    def test_delivery_after_the_mark_is_refused_and_keeps_the_original_refund_due(self):
+        _order, subscription = self.paid_halves()
         self.report(subscription, 'failed', 0)
         self.hourly_run(HOURS)
         self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((self.MARKED, self.MOMENT), (1, 0)))
+        before = subscription.delivery_reported_at, subscription.workspace_url, subscription.revision
+        for hours in (HOURS + 2, HOURS + 3):
+            self.assertEqual(self.report(subscription, 'delivered', hours, applied=False), {
+                'applied': False, 'reason': 'delivery_deadline_reached',
+            })
+            self.assertEqual((subscription.delivery_reported_at, subscription.workspace_url, subscription.revision), before)
+            self.assertEqual((subscription.delivery_state, self.money_left(subscription), subscription.refund_due), ('failed', 300.0, True))
+            self.assertEqual(self.clock_of(subscription), (self.MARKED, self.MOMENT))
+        self.hourly_run(HOURS + 28)
+        self.hourly_run(HOURS + 29)
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((self.MARKED, self.MOMENT), (1, 0)))
+        self.assertEqual((self.failures_told(subscription), subscription.log_ids.mapped('kind').count('refund_due')), (1, 1))
+        self.today = subscription.founding_ends_on + timedelta(days=1)
+        self.assertEqual((self.money_left(subscription), subscription._liwan_refund_allowed()), (300.0, ALLOWED))
+
+    def test_delivery_before_the_cutoff_allows_a_later_failure_to_start_a_new_episode(self):
+        order, subscription = self.paid_halves()
+        self.report(subscription, 'failed', 0)
+        self.hourly_run(HOURS - 1)
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((False, self.MOMENT), (0, 0)))
+        self.assertEqual(self.failures_told(subscription), 1)
+        self.report(subscription, 'delivered', HOURS - 1)
         self.report(subscription, 'delivered', HOURS + 2)
         self.hourly_run(HOURS + 28)
-        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((False, False), (1, 0)))
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((False, False), (0, 0)))
+        self.assertEqual((subscription.delivery_state, self.money_left(subscription)), ('delivered', 300.0))
         self.assertFalse(subscription.refund_due)
 
         move = self.report_created(subscription, self.subscription_invoice(order))
         self.assertEqual((move.amount_residual, self.money_left(subscription)), (0.0, 0.0))
 
-        # It fails again while all the money is on an invoice that nobody reported paid yet.
+        # The first episode succeeded before its cutoff; the second starts with money on an invoice not yet reported paid.
         again = self.MOMENT + timedelta(hours=200)
         self.report(subscription, 'failed', 200)
         self.hourly_run(200 + HOURS - 1)
-        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((False, again), (1, 0)))
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((False, again), (0, 0)))
         self.hourly_run(200 + HOURS)
         marked = again + timedelta(hours=HOURS)
-        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((marked, again), (2, 0)))
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((marked, again), (1, 0)))
         self.assertEqual(self.failures_told(subscription), 2)
         self.assertEqual(subscription._liwan_report_invoice_paid(move.id), 'applied')
         self.hourly_run(200 + HOURS + 1)
-        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((marked, again), (2, 0)))
+        self.assertEqual((self.clock_of(subscription), self.announced(subscription)), ((marked, again), (1, 0)))
 
     def test_due_money_is_what_was_received_less_what_was_given_back_and_what_a_paid_charge_holds(self):
         order, subscription = self.paid_halves()

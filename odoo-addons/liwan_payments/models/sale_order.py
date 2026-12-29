@@ -24,6 +24,31 @@ FOLLOW_UP = 'follow_up'
 class SaleOrder(models.Model):
     _inherit = 'sale.order'
 
+    def _liwan_quantity_lines(self):
+        """Business lines with a nonzero quantity: no display lines or down-payment bookkeeping."""
+        self.ensure_one()
+        return self.order_line.filtered(lambda line: not line.is_downpayment and not line.display_type and line.product_uom_qty)
+
+    def _liwan_refund_open_amount(self, payments):
+        """Cap a recorded return at this order's net receipts and the supplied payments' open credit."""
+        left = -sum(payments._liwan_open_receivables().mapped('amount_residual'))
+        return max(0.0, min(self._liwan_net_received(), left))
+
+    def _liwan_refund_recordable_amount(self):
+        """An external return staff may record; this is not permission to initiate a payout."""
+        return self.liwan_refund_due_amount
+
+    def _liwan_total_at_prices(self, prices):
+        """The tax-inclusive line total at explicit tax-exclusive unit prices, with no additional discount."""
+        AccountTax = self.env['account.tax']
+        base_lines = [
+            line._prepare_base_line_for_taxes_computation(price_unit=price, discount=0.0, special_mode='total_excluded')
+            for line, price in prices.items()
+        ]
+        AccountTax._add_tax_details_in_base_lines(base_lines, self.company_id)
+        AccountTax._round_base_lines_tax_details(base_lines, self.company_id)
+        return AccountTax._get_tax_totals_summary(base_lines, self.currency_id, self.company_id)['total_amount_currency']
+
     # Set by liwan.payments.service on the online orders it creates. An order still unpaid after it is
     # cancelled by the expiry cron, which releases what the order holds.
     liwan_payment_deadline = fields.Datetime(copy=False, readonly=True, index='btree_not_null')

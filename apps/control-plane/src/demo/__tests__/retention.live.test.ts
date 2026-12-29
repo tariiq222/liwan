@@ -35,7 +35,9 @@ describe.skipIf(!url)('what the demo keeps of a visitor', { timeout: 60_000 }, (
     const again = await acceptedRequest(pool, demo.email)
     await storeCode(pool, demo.email)
     await verifyCode(pool, again)
-    await requestQuote(pool, { tenantId: (await sessionRow(pool, demo.sessionId)).tenant_id, message: QUOTE })
+    await requestQuote(pool, { tenantId: (await sessionRow(pool, demo.sessionId)).tenant_id })
+    // A historical quote's content is purged too, although new callbacks never accept or store a message.
+    await pool.query('UPDATE demo_quotes SET message=$1', [QUOTE])
     expect(await tablesNaming(...visitorTexts(demo.email))).toEqual(['demo_quotes', 'demo_requests'])
     await ageSession(pool, demo.sessionId, '25 hours')
     await runUntilIdle(pool, host)
@@ -122,6 +124,8 @@ describe.skipIf(!url)('what the demo keeps of a visitor', { timeout: 60_000 }, (
     await pool.query("INSERT INTO demo_deliveries(id, recipient_key, address_key, created_at) VALUES($1, $3, $3, now() - interval '49 hours'), ($2, $3, $3, now() - interval '47 hours')", [randomUUID(), randomUUID(), digest])
     const demo = await startDemo(pool)
     await runUntilIdle(pool, host)
+    // A pending contact callback, rather than a forbidden lifecycle job, protects its receipt until settlement.
+    await requestQuote(pool, { tenantId: (await sessionRow(pool, demo.sessionId)).tenant_id })
     await endDemo(pool, demo.sessionId, 'operator')
     await runUntilIdle(pool, host)
     await ageSession(pool, demo.sessionId, '31 days')
@@ -132,7 +136,7 @@ describe.skipIf(!url)('what the demo keeps of a visitor', { timeout: 60_000 }, (
     await pool.query('UPDATE demo_claims SET revoked_at=now()')
     await engineOf(pool, host).tick()
     expect([await left('demo_sessions'), await left('demo_handoffs'), await left('demo_claims'), await left('demo_requests')]).toEqual([0, 0, 0, 1])
-    await pool.query("UPDATE commercial_outbox SET status='done', processed_at=now() WHERE kind LIKE 'demo.%'")
+    await pool.query(`UPDATE commercial_outbox SET status='failed', processed_at=now(), payload=payload || '{"error":"window_closed"}'::jsonb WHERE kind='demo.quote' AND status='pending'`)
     await engineOf(pool, host).tick()
     expect(await left('demo_requests')).toBe(0)
   })

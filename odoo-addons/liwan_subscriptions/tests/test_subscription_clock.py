@@ -169,12 +169,121 @@ class TestRefundClock(SubscriptionEventsCase):
         self.today = subscription.founding_ends_on
         self.assertEqual(self.pay(subscription), 'applied')
         self.assertTrue(self.run_clock(subscription, HOURS + 2))
+        self.assertEqual(subscription.refund_due_at, self.MOMENT + timedelta(hours=HOURS + 2))
 
-    def test_delivery_after_the_mark_clears_it(self):
+    def test_money_received_before_the_cutoff_is_due_at_that_cutoff_even_when_cron_is_late(self):
+        subscription = self.failed(paid=False)
+        self.moment = self.MOMENT + timedelta(hours=HOURS - 1)
+        self.today = subscription.founding_ends_on
+        self.assertEqual(self.pay(subscription), 'applied')
+        self.assertTrue(self.run_clock(subscription, HOURS + 20))
+        self.assertEqual(subscription.refund_due_at, self.MOMENT + timedelta(hours=HOURS))
+        self.assertEqual(subscription.delivery_failed_at, self.MOMENT)
+
+    def test_unproved_prepaid_receipt_time_is_not_backdated_to_the_failure_deadline(self):
+        subscription = self.failed(paid=False)
+        self.holds_open_money()
+        self.assertTrue(self.run_clock(subscription, HOURS + 20))
+        self.assertEqual(subscription.refund_due_at, self.MOMENT + timedelta(hours=HOURS + 20))
+
+    def test_prepaid_proved_held_by_the_cutoff_uses_the_original_deadline(self):
+        subscription = self.failed(paid=False)
+        self.holds_open_money()
+        self.patch(type(subscription), '_liwan_prepaid_held_by', lambda record, deadline: deadline == self.MOMENT + timedelta(hours=HOURS))
+        self.assertTrue(self.run_clock(subscription, HOURS + 20))
+        self.assertEqual(subscription.refund_due_at, self.MOMENT + timedelta(hours=HOURS))
+
+    def test_a_refunded_early_charge_does_not_backdate_a_different_late_payment(self):
+        subscription = self.failed()
+        early = subscription.charge_ids.filtered(lambda charge: charge.settlement == 'paid')
+        self.today = subscription.paid_until + timedelta(days=1)
+        self.moment = self.MOMENT + timedelta(hours=HOURS + 1)
+        subscription._liwan_manual_settle('cheque', 'cover', *billing_period(subscription.founding_ends_on, 1))
+        self.assertEqual(subscription._liwan_report_invoice_refunded(early.invoice_id), 'applied')
+        self.assertEqual(subscription.status, 'active')
+        self.assertEqual(self.pay(subscription), 'applied')
+        self.assertTrue(self.run_clock(subscription, HOURS + 2))
+        self.assertEqual(subscription.refund_due_at, self.MOMENT + timedelta(hours=HOURS + 2))
+
+    def test_delivery_after_the_mark_cannot_clear_it(self):
         subscription = self.failed()
         self.assertTrue(self.run_clock(subscription, HOURS))
-        self.report(subscription, 'delivered')
-        self.assertEqual((subscription.refund_due_at, subscription.refund_due, subscription.delivery_failed_at), (False, False, False))
+        self.assertEqual(self.report(subscription, 'delivered'), {
+            'applied': False, 'reason': 'delivery_deadline_reached',
+        })
+        self.assertEqual(
+            (subscription.refund_due_at, subscription.refund_due, subscription.delivery_failed_at),
+            (self.MOMENT + timedelta(hours=HOURS), True, self.MOMENT),
+        )
+
+    def test_delivery_at_the_deadline_cannot_beat_the_clock_before_cron(self):
+        subscription = self.failed()
+        self.report(subscription, 'pending', reason='same attempt')
+        before = subscription.read()[0], self.events(subscription), subscription.log_ids.ids
+        self.moment = self.MOMENT + timedelta(hours=HOURS)
+        self.assertEqual(self.report(subscription, 'delivered', workspace_url='https://late.example.sa'), {
+            'applied': False, 'reason': 'delivery_deadline_reached',
+        })
+        self.assertEqual((subscription.read()[0], self.events(subscription), subscription.log_ids.ids), before)
+        self.assertFalse(subscription.refund_due_at, 'the machine request does not decide whether money is held')
+        self.cron(HOURS)
+        self.assertEqual(subscription.refund_due_at, self.MOMENT + timedelta(hours=HOURS))
+        for hours in (HOURS + 1, HOURS + 2):
+            self.moment = self.MOMENT + timedelta(hours=hours)
+            self.assertEqual(self.report(subscription, 'delivered'), {
+                'applied': False, 'reason': 'delivery_deadline_reached',
+            })
+            self.cron(hours)
+        self.assertEqual((subscription.delivery_state, subscription.delivery_failed_at), ('pending', self.MOMENT))
+        self.assertEqual((len(self.notices(subscription, 'refund_due')), self.log_kinds(subscription).count('refund_due')), (1, 1))
+
+    def test_backdated_delivery_received_after_the_deadline_is_refused(self):
+        subscription = self.failed()
+        self.moment = self.MOMENT + timedelta(hours=HOURS, seconds=1)
+        # Newer than the previous caller report but before the deadline: source time alone decides.
+        before = subscription.read()[0], self.events(subscription), subscription.log_ids.ids
+        self.assertEqual(subscription._liwan_apply_delivery(
+            'delivered', REPORTED + timedelta(seconds=2), workspace_url='https://backdated.example.sa',
+        ), {'applied': False, 'reason': 'delivery_deadline_reached'})
+        self.assertEqual((subscription.read()[0], self.events(subscription), subscription.log_ids.ids), before)
+
+    def test_a_refund_mark_survives_source_time_moving_backwards(self):
+        subscription = self.failed()
+        self.assertTrue(self.run_clock(subscription, HOURS))
+        marked = subscription.refund_due_at
+        self.moment = self.MOMENT + timedelta(hours=1)
+        self.assertEqual(self.report(subscription, 'delivered'), {
+            'applied': False, 'reason': 'delivery_deadline_reached',
+        })
+        self.assertEqual((subscription.delivery_state, subscription.delivery_failed_at, subscription.refund_due_at), ('failed', self.MOMENT, marked))
+
+    def test_delivery_checks_source_time_after_taking_the_subscription_lock(self):
+        subscription = self.failed()
+        self.moment = self.MOMENT + timedelta(hours=HOURS) - timedelta(seconds=1)
+        model = type(subscription)
+        original = model._liwan_lock
+
+        def lock(record):
+            result = original(record)
+            self.moment = self.MOMENT + timedelta(hours=HOURS)
+            return result
+
+        self.patch(model, '_liwan_lock', lock)
+        self.assertEqual(self.report(subscription, 'delivered'), {
+            'applied': False, 'reason': 'delivery_deadline_reached',
+        })
+        self.assertEqual((subscription.delivery_state, subscription.delivery_failed_at, subscription.refund_due_at), ('failed', self.MOMENT, False))
+
+    def test_unpaid_late_delivery_waits_for_verification_without_awarding_a_refund(self):
+        subscription = self.failed(paid=False)
+        self.moment = self.MOMENT + timedelta(hours=HOURS)
+        self.assertEqual(self.report(subscription, 'delivered'), {
+            'applied': False, 'reason': 'delivery_deadline_reached',
+        })
+        self.cron(HOURS)
+        self.cron(HOURS + 1)
+        self.assertEqual((subscription.delivery_state, subscription.delivery_failed_at, subscription.refund_due_at), ('failed', self.MOMENT, False))
+        self.assertEqual(len(self.notices(subscription, 'delivery_unpaid')), 1)
 
     # ---- ending and refunding ----
 
@@ -612,7 +721,7 @@ class TestRefundClock(SubscriptionEventsCase):
 
     # ---- the closed feature ----
 
-    def test_time_while_the_feature_is_closed_never_marks_as_it_opens(self):
+    def test_a_closed_feature_keeps_the_original_paid_deadline_and_alerts_once_when_it_opens(self):
         self.patch(type(self.env['ir.cron']), '_commit_progress', lambda cron, *args, **kwargs: float('inf'))
         subscription = self.failed()
         self.run_clock(subscription, 1)
@@ -621,50 +730,57 @@ class TestRefundClock(SubscriptionEventsCase):
         original = service._liwan_feature_write
         self.patch(service, '_liwan_feature_write', lambda model, key: False if closed[0] else original(model, key))
         self.cron(500)
-        self.assertEqual(subscription.delivery_failed_at, self.MOMENT + timedelta(hours=500 - 68))
+        self.cron(501)
+        self.assertEqual(subscription.delivery_failed_at, self.MOMENT)
         self.assertFalse(subscription.refund_due)
         closed[0] = False
-        self.cron(503)
-        self.assertFalse(subscription.refund_due)
-        self.assertEqual(len(self.notices(subscription, 'delivery_failed')), 1)
-        self.cron(504)
-        self.assertTrue(subscription.refund_due)
-
-    def test_a_clock_that_cannot_be_held_is_logged_and_the_others_still_move(self):
-        broken, other = self.failed(), self.failed()
-        model = type(self.env['liwan.subscription'])
-        original = model._liwan_move_delivery_clock
-
-        def move(record, started):
-            original(record, started)
-            if record.id == broken.id:
-                raise ZeroDivisionError
-
-        self.patch(model, '_liwan_move_delivery_clock', move)
-        self.moment = self.MOMENT + timedelta(hours=100)
-        with self.assertLogs('odoo.addons.liwan_subscriptions.models.subscription_integration', 'ERROR'):
-            self.env['liwan.subscription']._liwan_hold_delivery_clocks()
-        self.env.invalidate_all()
-        self.assertEqual(broken.delivery_failed_at, self.MOMENT)
-        self.assertEqual(other.delivery_failed_at, self.MOMENT + timedelta(hours=100 - 68))
-
-    def test_a_clock_with_time_left_is_not_moved_by_a_closed_feature(self):
-        subscription = self.failed()
-        self.moment = self.MOMENT + timedelta(hours=10)
-        self.env['liwan.subscription']._liwan_hold_delivery_clocks()
+        self.cron(502)
+        self.assertEqual(subscription.refund_due_at, self.MOMENT + timedelta(hours=HOURS))
         self.assertEqual(subscription.delivery_failed_at, self.MOMENT)
+        self.cron(503)
+        self.assertEqual(subscription.refund_due_at, self.MOMENT + timedelta(hours=HOURS))
+        self.assertEqual(len(self.notices(subscription, 'delivery_failed')), 1)
+        self.assertEqual((len(self.notices(subscription, 'refund_due')), self.log_kinds(subscription).count('refund_due')), (1, 1))
+
+    def test_a_closed_feature_keeps_an_unpaid_failure_for_one_team_referral_without_a_refund(self):
+        subscription = self.failed(paid=False)
+        closed = [True]
+        service = type(self.env['liwan.entitlement.service'])
+        original = service._liwan_feature_write
+        self.patch(service, '_liwan_feature_write', lambda model, key: False if closed[0] else original(model, key))
+        self.cron(500)
+        self.assertEqual(subscription.delivery_failed_at, self.MOMENT)
+        self.assertFalse(self.notices(subscription, 'delivery_unpaid'))
+        closed[0] = False
+        self.cron(501)
+        self.cron(502)
+        self.assertEqual((subscription.refund_due_at, subscription.delivery_failed_at), (False, self.MOMENT))
+        self.assertEqual(len(self.notices(subscription, 'delivery_unpaid')), 1)
+        self.assertTrue(self.bell_partners(subscription, 'delivery_unpaid'))
+        self.assertEqual(self.report(subscription, 'delivered'), {
+            'applied': False, 'reason': 'delivery_deadline_reached',
+        })
+        self.assertEqual(self.log_kinds(subscription).count('refund_due'), 0)
+
+    def test_a_closed_feature_does_not_invent_a_clock_for_a_pending_subscription(self):
+        subscription = self.make()
+        self.patch(type(self.env['liwan.entitlement.service']), '_liwan_feature_write', lambda model, key: False)
+        self.cron(500)
+        self.assertEqual((subscription.delivery_failed_at, subscription.refund_due_at), (False, False))
 
     # ---- the refund policy ----
 
-    def test_a_marked_refund_is_allowed_after_the_founding_period_until_delivery_clears_it(self):
+    def test_a_marked_refund_stays_allowed_after_the_founding_period_despite_late_delivery(self):
         subscription = self.failed()
         self.today = subscription.founding_ends_on + timedelta(days=4)
         refused = {'allowed': False, 'reason': 'after_founding'}
         self.assertEqual(subscription._liwan_refund_allowed(), refused)
         self.assertTrue(self.run_clock(subscription, HOURS))
         self.assertEqual(subscription._liwan_refund_allowed(), {'allowed': True, 'reason': 'delivery_failed'})
-        self.report(subscription, 'delivered')
-        self.assertEqual(subscription._liwan_refund_allowed(), refused)
+        self.assertEqual(self.report(subscription, 'delivered'), {
+            'applied': False, 'reason': 'delivery_deadline_reached',
+        })
+        self.assertEqual(subscription._liwan_refund_allowed(), {'allowed': True, 'reason': 'delivery_failed'})
 
     def test_nothing_paid_is_never_marked_and_the_answer_is_unchanged(self):
         subscription = self.failed(paid=False)

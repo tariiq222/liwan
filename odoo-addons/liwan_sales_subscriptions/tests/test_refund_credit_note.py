@@ -1,9 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A refund of a cancelled order that opened a subscription and has an invoice of its own: the credit note comes first, and only
 the rest is matched with the money that prepays the subscription. While the note is refused, what it needs stays open."""
+from datetime import timedelta
+
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
+from . import test_founding_financial_reports as founding
 from . import test_refund_clock as clock
 from .common import DealCase
 from odoo.addons.liwan_payments.tests.receipt_common import (
@@ -183,3 +186,91 @@ class TestRefundOfAnInvoicedDeal(ReceiptMoves, clock.FailedDeliveryMoves, DealCa
         refusal['on'] = False
         self.finish_due()
         self.assert_books(order, left=0.0, due=0.0, notes=(150.0,), marked=False)
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_refused_founding_follow_up_preserves_refund_and_seals_confirmation_until_retry(self):
+        order = self.deal('percent', 50)
+        self.pay(order, 300.0)
+        subscription = self.opened(order)
+        machine, bound, grant = founding.TestFoundingFinancialReports.issue(self, subscription)
+        refusal = self.refuse('liwan.subscription', '_liwan_payment_given_back')
+        self.refund_in_sales(order, 150.0, 'EXTERNAL-HELD')
+        refund = order.transaction_ids.child_transaction_ids
+        self.assertEqual(len(refund), 1)
+        self.assert_recorded(refund, 150.0)
+        payment = refund.payment_id
+        self.assertEqual(refund.liwan_invoice_cause, 'other')
+        self.assertEqual(subscription._liwan_founding_execution_record().state, 'closing')
+        self.assertEqual(machine._liwan_founding_execution({
+            'action': 'confirm', 'binding': bound, 'grant': grant,
+        }), {'ok': False, 'reason': 'terminal'})
+        self.assertFalse(subscription._liwan_founding_financial_permission()['allowed'])
+        self.assertFalse(subscription.refund_due_at or subscription.paid_until or subscription.workspace_url)
+        self.assertEqual((subscription.delivery_state, subscription.delivery_failed_at), ('failed', self.MOMENT))
+        refusal['on'] = False
+        self.moment += timedelta(hours=2)
+        for _run in range(2):
+            self.finish_due()
+        self.assertEqual((order.transaction_ids.child_transaction_ids, refund.payment_id), (refund, payment))
+        self.assert_recorded(refund, 150.0)
+        self.assertFalse(refund.liwan_invoice_cause)
+        self.assertEqual(self.money_left(subscription), 150.0)
+        self.assertEqual((subscription.status, subscription.delivery_state), ('founding', 'failed'))
+        self.assertEqual(subscription.delivery_failed_at, self.MOMENT)
+        self.assertEqual(subscription._liwan_founding_execution_record().state, 'closing')
+
+    def test_external_full_refund_seals_pending_delivery_and_preserves_failure_clock(self):
+        order = self.deal('full')
+        self.pay(order, 300.0)
+        subscription = self.opened(order)
+        founding.TestFoundingFinancialReports.issue(self, subscription)
+        self.refund_in_sales(order, 300.0, 'EXTERNAL-WHOLE')
+        refund = order.transaction_ids.child_transaction_ids
+        self.assert_recorded(refund, 300.0)
+        self.assertEqual((subscription.delivery_state, subscription.delivery_failed_at), ('failed', self.MOMENT))
+        self.assertEqual(subscription._liwan_founding_execution_record().state, 'closing')
+        self.assertEqual(self.money_left(subscription), 0.0)
+        self.assertFalse(refund.liwan_invoice_cause or subscription.paid_until or subscription.workspace_url)
+        self.moment += timedelta(hours=2)
+        self.env['liwan.payments.service']._liwan_finish_refund(refund)
+        self.assertEqual(subscription.delivery_failed_at, self.MOMENT)
+        self.assertEqual(order.transaction_ids.child_transaction_ids, refund)
+
+    @mute_logger(LOGGER, RECEIPT_LOGGER)
+    def test_shared_refund_seals_all_subscriptions_before_first_listener_can_fail(self):
+        self.env['liwan.subscriptions.settings']._liwan_current().one_live_per_customer = False
+        first = self.accepted(self.deal())
+        second = self.accepted(self.deal(partner_id=first.partner_id.id))
+        orders = first | second
+        subscriptions = orders.liwan_subscription_id
+        self.assertEqual(len(subscriptions), 2)
+        original = first.liwan_subscription_id
+        self.delivery_fails(original)
+        executions = [founding.TestFoundingFinancialReports.issue(self, row) for row in subscriptions]
+        self.moment += timedelta(minutes=30)
+        started = {row.id: self.MOMENT if row == original else self.moment for row in subscriptions}
+        tx = self.pay(orders, 600.0)
+        refund = self.gateway_refund(tx, 150.0)
+        payment = refund.payment_id
+        refusal = self.refuse('liwan.subscription', '_liwan_payment_given_back', lambda rows: original in rows)
+        self.env['liwan.payments.service']._liwan_finish_refund(refund)
+        self.assert_recorded(refund, 150.0)
+        self.assertEqual(refund.liwan_invoice_cause, 'other')
+        for row, (machine, bound, grant) in zip(subscriptions, executions):
+            self.assertEqual(row._liwan_founding_execution_record().state, 'closing')
+            self.assertEqual((row.delivery_state, row.delivery_failed_at), ('failed', started[row.id]))
+            self.assertFalse(row._liwan_founding_financial_permission()['allowed'])
+            self.assertEqual(machine._liwan_founding_execution({
+                'action': 'confirm', 'binding': bound, 'grant': grant,
+            }), {'ok': False, 'reason': 'terminal'})
+        refusal['on'] = False
+        self.moment += timedelta(hours=2)
+        for _run in range(2):
+            self.finish_due()
+        self.assertEqual((tx.child_transaction_ids, refund.payment_id), (refund, payment))
+        self.assert_recorded(refund, 150.0)
+        self.assertFalse(refund.liwan_invoice_cause)
+        for row in subscriptions:
+            self.assertEqual(row.delivery_failed_at, started[row.id])
+            self.assertEqual(row._liwan_founding_execution_record().state, 'closing')
+            self.assertFalse(row.paid_until or row.workspace_url)

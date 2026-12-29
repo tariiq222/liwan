@@ -20,10 +20,21 @@ class LiwanSubscription(models.Model):
             subscription.open_payment = bool(subscription.liwan_prepayment_line_ids)
             subscription.prepaid_charge_ids = subscription.charge_ids.filtered(lambda charge: charge.invoice_id in keeping)
 
-    def _liwan_with_fresh_prepayment(self):
-        """This subscription with its prepayment read again: neither a payment nor a reconciliation invalidates it."""
-        self.invalidate_recordset(['liwan_prepayment_line_ids'])
-        return self
+    def _liwan_prepaid_held_by(self, deadline):
+        """Prove the receipt time only for this subscription's own contract and currently retained money."""
+        inherited = super()._liwan_prepaid_held_by(deadline)
+        if inherited or not all(self.env[name].has_access('read') for name in ('account.payment', 'payment.transaction', 'sale.order')):
+            return inherited
+        payments = self.env['account.payment'].search([
+            ('liwan_subscription_id', '=', self.id), ('company_id', '=', self.company_id.id),
+        ]).filtered(
+            lambda payment: len(payment.payment_transaction_id.sale_order_ids) == 1
+            and payment.payment_transaction_id.sale_order_ids.liwan_subscription_id == self
+            and payment.payment_transaction_id.sale_order_ids.company_id == self.company_id
+            and payment.payment_transaction_id.sale_order_ids.partner_id.commercial_partner_id == self.partner_id,
+        )
+        invoice_ids = self.charge_ids.filtered(lambda charge: not charge.refunded_on).mapped('invoice_id')
+        return payments._liwan_receipt_held_by(deadline, self.company_id, self.partner_id, invoice_ids)
 
     def _liwan_report_invoice_created(self, due, invoice_id):
         """The invoice of the charge takes the prepayment as it is posted. An error is not caught: a prepaid invoice
@@ -36,7 +47,8 @@ class LiwanSubscription(models.Model):
         """Settle the invoice of the unsettled charge with what is left of the prepayment, as stock settles an invoice with
         the payment of its transaction. What the invoice does not need stays for the next one."""
         self.ensure_one()
-        prepaid = self._liwan_with_fresh_prepayment().liwan_prepayment_line_ids
+        self.invalidate_recordset(['liwan_prepayment_line_ids'])
+        prepaid = self.liwan_prepayment_line_ids
         if not prepaid:
             return
         invoice = self.env['account.move'].browse(self._liwan_unsettled_charge().invoice_id or []).exists().filtered(

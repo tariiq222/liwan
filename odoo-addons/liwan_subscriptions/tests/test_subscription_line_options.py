@@ -145,7 +145,7 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
         return [{**first, **(crm or {})}, {**second, **(desk or {})}]
 
     def set_lines(self, specs, reason='more modules', subscription=None):
-        return (subscription or self.subscription).with_user(self.manager)._liwan_set_lines(specs, reason)
+        return (subscription or self.subscription).with_user(self.manager)._liwan_set_lines(specs, reason, expected_revision=(subscription or self.subscription).with_user(self.manager).revision, expected_lines=(subscription or self.subscription).with_user(self.manager)._liwan_reviewed_lines())
 
     def chosen(self, subscription=None):
         lines = (subscription or self.subscription).line_ids
@@ -349,7 +349,7 @@ class TestSubscriptionLineOptions(SubscriptionEventsCase):
 
         def put(expect=200, **crm):
             lines = [{'product_id': self.crm.id, 'quantity': 5, **crm}, {'product_id': self.desk.id, 'quantity': 5}]
-            body = self.call(self.manager, 'PUT', url, {'reason': 'modules', 'lines': lines}, expect=expect)
+            body = self.call(self.manager, 'PUT', url, {**self.lines_review(self.subscription), 'reason': 'modules', 'lines': lines}, expect=expect)
             return line_options(body) if expect == 200 else body
 
         before = self.state()

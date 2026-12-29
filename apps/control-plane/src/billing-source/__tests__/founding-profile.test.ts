@@ -53,7 +53,7 @@ function provisionRequest(input: FoundingInput['input'], payload: FoundingPayloa
   const requestId = randomUUID()
   const request = sharedOnboardingRequestSchema.parse({ ...input, slug: input.slug ?? 'generated-address', request_id: requestId, catalog_version: '1.0', catalog_tier: 'core' })
   const identity = onboardingIdentity(request, 'example.test')
-  return {
+  const effect = {
     action: 'apply', businessKey: JSON.stringify(['shared-v1', identity.slug, 'provision', 'initial']), payloadDigest: sha256('job'), controlTenantId: requestId, attemptId: randomUUID(), fence: 1,
     admin: provisionAdmin(request), companyName: request.name, host: identity.host, founding: payload,
     job: {
@@ -61,6 +61,12 @@ function provisionRequest(input: FoundingInput['input'], payload: FoundingPayloa
       catalog: { version: '1.0', tier: 'core', sourceSha256: sha256('catalog') }, policy: { schema_version: 1, channel: 'control_plane', modules: ['liwan_core'], features: {} },
     },
   }
+  return { ...effect, foundingExecution: {
+    binding: { subscription_id: BASE.id, source_revision: BASE.revision, job_id: randomUUID(), request_id: requestId, control_tenant_id: effect.controlTenantId,
+      attempt_id: effect.attemptId, fence: effect.fence, payload_digest: effect.payloadDigest, founding_digest: effect.job.foundingSha256,
+      database: identity.database, filestore: identity.database, host: identity.host },
+    grant: { execution_id: randomUUID(), generation: 1, deadline_at: null },
+  } }
 }
 
 describe('foundingInput', () => {
@@ -131,6 +137,13 @@ const BAD = [
 ]
 
 describe('foundingInput against the effect gate', () => {
+  it('requires the source execution proof to name the same physical request', () => {
+    const { input, payload } = built({}), request = provisionRequest(input, payload)
+    const { foundingExecution, ...unproven } = request
+    const mismatched = { ...request, foundingExecution: { ...foundingExecution, binding: { ...foundingExecution.binding, attempt_id: randomUUID() } } }
+    expect(gateVerdicts([request, unproven, mismatched])).toEqual(['passed', 'refused', 'refused'])
+  })
+
   it.each(BAD)('drops $field ($label) and names it', ({ field, change }) => {
     const { payload, dropped } = built(change)
     expect(dropped).toEqual([field])

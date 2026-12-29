@@ -1,10 +1,10 @@
+import { identityOf, call, freshUser, signed } from '../../__tests__/helpers.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { PLATFORM_CAPABILITIES, type PlatformCapability } from '@liwan/commercial-contracts/platform'
 import { migrate } from '../../../db.js'
 import { url } from '../../../__tests__/commercial-helpers.js'
 import { grantPlatformActor } from '../../actors.js'
-import { call, freshUser, signed } from '../../__tests__/helpers.js'
 import { PLATFORM_ROUTES, type PlatformRoute } from '../../routes.js'
 import { READ_ROUTES } from '../index.js'
 import { inputOf, pathOf } from './route-samples.js'
@@ -13,7 +13,7 @@ const capabilities = [...new Set(READ_ROUTES.map(route => route.capability))]
 
 async function actorHolding(pool: Pool, held: readonly PlatformCapability[]) {
   const actor = freshUser()
-  for (const capability of held) await grantPlatformActor(pool, { user_id: actor, capability, by: 'test:operator', reason: 'Mounted live test grant' })
+  for (const capability of held) await grantPlatformActor(pool, { ...identityOf(actor), capability, by: 'test:operator', reason: 'Mounted live test grant' })
   return actor
 }
 

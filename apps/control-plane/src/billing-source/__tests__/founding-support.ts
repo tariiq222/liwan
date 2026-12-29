@@ -14,6 +14,7 @@ import type { SharedFencedAdapter } from '../../shared/job-worker.js'
 import { reconcileOdooOnboardings } from '../../shared/odoo-adapter.js'
 import { businessKey, payloadDigest } from '../../shared/provisioning.js'
 import { evaluateSubscription } from '../evaluate.js'
+import { foundingExecutionRequestSchema, sameExecutionBinding, sameExecutionGrant, type FoundingExecutionBinding, type FoundingExecutionGrant, type FoundingExecutionState } from '../founding-execution-wire.js'
 import { runFoundingPass } from '../founding.js'
 import type { FoundingContext } from '../founding-state.js'
 import { applySnapshot } from '../snapshot-store.js'
@@ -28,12 +29,12 @@ export const nextId = () => Date.now() * 100 + ++counter
 /** A process that stops before its statement number `statements`: from then on nothing it sends reaches the database, no rollback either. */
 export function stoppingPool(pool: Pool, statements: number) {
   let left = statements
-  const state = { stopped: false }
-  const alive = () => { if (state.stopped || left-- === 0) { state.stopped = true; throw Error('process_stopped') } }
-  const on = { query: async (...args: Parameters<Pool['query']>) => { alive(); return pool.query(...args) }, connect: async () => {
-    alive()
+  const state = { stopped: false, statement: '' }
+  const alive = (sql: unknown) => { if (state.stopped || left-- === 0) { if (!state.stopped) state.statement = typeof sql === 'string' ? sql : 'query'; state.stopped = true; throw Error('process_stopped') } }
+  const on = { query: async (...args: Parameters<Pool['query']>) => { alive(args[0]); return pool.query(...args) }, connect: async () => {
+    alive('CONNECT')
     const client = await pool.connect()
-    return { query: async (...args: Parameters<PoolClient['query']>) => { alive(); return client.query(...args) }, release: (broken?: boolean) => client.release(state.stopped || broken) }
+    return { query: async (...args: Parameters<PoolClient['query']>) => { alive(args[0]); return client.query(...args) }, release: (broken?: boolean) => client.release(state.stopped || broken) }
   } }
   return { on: on as unknown as Pool, state }
 }
@@ -61,8 +62,30 @@ export async function foundingHarness(name: string) {
   const apiCtx: FoundingContext = { mapping: MAPPING, now: () => new Date() }
   const logged: string[] = []
   const source = stubClient()
+  // A synthetic source, independent of the real local execution records: a job keeps its original identity and generation.
+  const executions = new Map<string, { binding: FoundingExecutionBinding; grant: FoundingExecutionGrant; state: FoundingExecutionState }>()
+  source.foundingExecution.mockImplementation(async raw => {
+    const request = foundingExecutionRequestSchema.parse(raw)
+    let execution = executions.get(request.binding.job_id)
+    if (!execution) {
+      if (request.action !== 'issue') return { ok: false, reason: 'refused' }
+      execution = { binding: structuredClone(request.binding), grant: { execution_id: randomUUID(), generation: 1, deadline_at: null }, state: 'issued' }
+      executions.set(request.binding.job_id, execution)
+    }
+    if (!sameExecutionBinding(request.binding, execution.binding) || ('grant' in request && !sameExecutionGrant(request.grant, execution.grant))) return { ok: false, reason: 'conflict' }
+    const allowed: Record<typeof request.action, FoundingExecutionState[]> = {
+      issue: ['issued', 'consumed', 'publishing', 'delivered', 'confirmed', 'closing', 'closed'], status: ['issued', 'consumed', 'publishing', 'delivered', 'confirmed', 'closing', 'closed'],
+      consume: ['issued', 'consumed'], publish: ['consumed', 'publishing'], deliver: ['publishing', 'delivered'], confirm: ['delivered', 'confirmed'],
+      abort: ['issued', 'consumed', 'publishing', 'delivered', 'closing', 'closed'], close: ['closing', 'closed'],
+    }
+    if (!allowed[request.action].includes(execution.state)) return { ok: false, reason: 'terminal' }
+    const transitions: Partial<Record<typeof request.action, FoundingExecutionState>> = { consume: 'consumed', publish: 'publishing', deliver: 'delivered', confirm: 'confirmed', abort: execution.state === 'closed' ? 'closed' : 'closing', close: 'closed' }
+    execution.state = transitions[request.action] ?? execution.state
+    return { ok: true, ...execution }
+  })
   const built = new Set<string>()
   const adapter: SharedFencedAdapter = {
+    foundingExecution: request => source.foundingExecution(request),
     observe: async job => built.has(job.binding.database)
       ? { state: 'present', binding: job.binding, businessKey: businessKey(job), payloadDigest: payloadDigest(job), verified: true, foundingSkipped: ['taxNumber'] } : { state: 'absent' },
     applyFenced: async ({ job }) => { built.add(job.binding.database) },

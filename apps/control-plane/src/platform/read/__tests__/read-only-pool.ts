@@ -1,3 +1,4 @@
+import { fixtureAuthority } from '../../__tests__/helpers.js'
 import { expect } from 'vitest'
 import type { Pool } from 'pg'
 import type { PlatformRoute } from '../../routes.js'
@@ -38,7 +39,7 @@ export async function runReadOnly(route: PlatformRoute, pool: Pool, path: string
   const match = route.pattern.exec(path)
   expect(match, `${route.name}: ${path} must match the route pattern`).not.toBeNull()
   const guarded = readOnlyPool(pool)
-  const answer = await route.handler({ pool: guarded.pool, actor_user_id: 1, match: match!, input: route.input.parse(input) })
+  const answer = await route.handler({ pool: guarded.pool, actor: fixtureAuthority(1), match: match!, input: route.input.parse(input) })
   expect(guarded.sql.length, `${route.name} must read something`).toBeGreaterThan(0)
   return { answer, sql: guarded.sql }
 }
@@ -52,6 +53,6 @@ export async function probeReadOnly(route: PlatformRoute, pool: Pool, path: stri
   const match = route.pattern.exec(path)
   expect(match, `${route.name}: ${path} must match the route pattern`).not.toBeNull()
   const guarded = readOnlyPool(pool)
-  const outcome = await route.handler({ pool: guarded.pool, actor_user_id: 1, match: match!, input: route.input.parse(input) }).then(answer => ({ answer }), (error: unknown) => ({ error }))
+  const outcome = await route.handler({ pool: guarded.pool, actor: fixtureAuthority(1), match: match!, input: route.input.parse(input) }).then(answer => ({ answer }), (error: unknown) => ({ error }))
   return { ...outcome, sql: guarded.sql, violations: guarded.violations }
 }

@@ -1,3 +1,4 @@
+import { actorLabelFor } from './helpers.js'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
@@ -42,9 +43,9 @@ describe.skipIf(!url)('platform operation actions (live PostgreSQL)', () => {
       const actor = await grantedActor(pool, 'operations.manage')
       expect(await ask(actor, id, action)).toEqual({ status: 202, data: { operation_id: id, state: 'pending', replay: false } })
       expect(await ask(actor, id, action)).toEqual({ status: 200, data: { operation_id: id, state: 'pending', replay: true } })
-      expect(await requests(id, action)).toEqual([{ issuer: 'platform', uid: actor, reason, state: 'pending' }])
+      expect(await requests(id, action)).toEqual([{ issuer: (await actorLabelFor(pool, actor, 'operations.manage')), uid: actor, reason, state: 'pending' }])
       const verb = action === 'recover' ? 'recovery' : 'abandon'
-      expect((await pool.query('SELECT actor,reason FROM audit_events WHERE subject=$1 AND action=$2', [id, `shared_job.${verb}_requested`])).rows).toEqual([{ actor: `platform:${actor}`, reason }])
+      expect((await pool.query('SELECT actor,reason FROM audit_events WHERE subject=$1 AND action=$2', [id, `shared_job.${verb}_requested`])).rows).toEqual([{ actor: (await actorLabelFor(pool, actor, 'operations.manage', true)), reason }])
       const row = { capability: 'operations.manage', method: 'POST', route: `operations.${action}`, target: id, code: null }
       expect(await auditRows(pool, actor)).toEqual([
         { ...row, result: 'authorized', status: null }, { ...row, result: 'succeeded', status: 202 }, { ...row, result: 'authorized', status: null }, { ...row, result: 'succeeded', status: 200 },

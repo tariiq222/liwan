@@ -12,6 +12,7 @@ HOLDER_PASSWORD = 'platform_center_holder_pass_123'
 # packages/commercial-contracts/src/platform/index.ts (branch control-platform-api). A change there is a change here.
 PLATFORM_API_CAPABILITIES = (
     'workspaces.read', 'workspaces.suspend', 'workspaces.deletion.withdraw', 'workspaces.admin_contact.manage',
+    'workspaces.support.enter',
     'operations.manage', 'releases.read', 'backups.read', 'backups.start',
     'health.read', 'ai_provider.manage', 'audit.read',
 )

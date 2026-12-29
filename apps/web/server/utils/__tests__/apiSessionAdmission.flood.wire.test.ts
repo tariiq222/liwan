@@ -172,12 +172,26 @@ async function fixture({ lanes, meMs, ttlMs }: { lanes: number, meMs: number, tt
         if (process.hrtime.bigint() > deadline) throw Error(`the chain did not settle at ${clock()} ms: ${outstanding.size} outstanding, ${held.length} probes held`)
       }
     }
+    // A lane deadline can fall between arrivals and held replies. Drain its real HTTP work at that
+    // instant, before moving the fake clock again, so every consumer dates the shared refusal alike.
+    const advanceTo = async (at: number) => {
+      let reached = false
+      // The marker prevents next-timer advancement from passing the next planned arrival or reply.
+      const marker = setTimeout(() => { reached = true }, Math.max(0, at - clock()))
+      try {
+        do {
+          // Vitest also runs every timer due at this instant, including ties with the marker.
+          await vi.advanceTimersToNextTimerAsync()
+          await settle()
+        } while (!reached)
+      } finally { clearTimeout(marker) }
+    }
     let next = 0
     while (next < arrivals.length || held.length) {
       held.sort((a, b) => a.due - b.due)
       const completion = held[0] && (next >= arrivals.length || held[0].due <= arrivals[next]!.at)
       const at = completion ? held[0]!.due : arrivals[next]!.at
-      await vi.advanceTimersByTimeAsync(Math.max(0, at - clock()))
+      await advanceTo(at)
       if (completion) {
         const probe = held.shift()!
         answered = probe.sid

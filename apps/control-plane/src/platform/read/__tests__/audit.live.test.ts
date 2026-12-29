@@ -1,3 +1,4 @@
+import { identityOf, freshUser } from '../../__tests__/helpers.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
@@ -8,7 +9,6 @@ import {
 import { migrate } from '../../../db.js'
 import { url } from '../../../__tests__/commercial-helpers.js'
 import { grantPlatformActor } from '../../actors.js'
-import { freshUser } from '../../__tests__/helpers.js'
 import { AUDIT_ROUTES } from '../audit.js'
 import { runReadOnly } from './read-only-pool.js'
 import { expectRefusedWithout } from './refusal.js'
@@ -282,7 +282,7 @@ describe.skipIf(!url)('platform read: audit (live PostgreSQL)', () => {
     it('returns only the call columns, whatever the grants and the audit rows of the same user hold', async () => {
       const user = freshUser()
       const secrets = [marker('granted-by'), marker('grant-reason'), marker('audit-reason'), marker('audit-metadata')]
-      await grantPlatformActor(pool, { user_id: user, capability: 'workspaces.read', by: secrets[0]!, reason: secrets[1]! })
+      await grantPlatformActor(pool, { ...identityOf(user), capability: 'workspaces.read', by: secrets[0]!, reason: secrets[1]! })
       await insertAudit({ subject: `user:${user}`, reason: secrets[2]!, createdAt: iso(5), actor: `platform:${user}`, metadata: { note: secrets[3] } })
       await insertCall({ actor: user, createdAt: iso(5), target: randomUUID() })
       const actor = await grantedActor(pool, 'audit.read')

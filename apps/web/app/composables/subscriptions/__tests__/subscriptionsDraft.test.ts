@@ -13,6 +13,7 @@ import {
   subscriptionLineErrors,
   subscriptionLinesBody,
   subscriptionLinesDraft,
+  subscriptionLinesReview,
   validateSubscriptionDraft,
   withPickedSubscriptionProduct,
   type SubscriptionDraft,
@@ -92,7 +93,7 @@ describe('subscription write bodies', () => {
     expect(lines.map(line => line.priceUnit)).toEqual(['90', '400'])
     const body = subscriptionLinesBody(lines)
     expect(body).toEqual([{ product_id: 21, quantity: 10, unit_price: 90 }, { product_id: 22, quantity: 1, unit_price: 400, free_until: '2026-12-31' }])
-    expect(() => SubscriptionSetLinesSchema.parse({ reason: 'x', lines: body })).not.toThrow()
+    expect(() => SubscriptionSetLinesSchema.parse({ ...subscriptionLinesReview(activeSubscription), reason: 'x', lines: body })).not.toThrow()
   })
 
   it('a product picked on a saved line takes its own price from the product', () => {
@@ -121,4 +122,11 @@ describe('cycle change prices', () => {
     expect(cyclePriceErrors(prices)).toEqual([])
     expect(cyclePriceErrors([{ ...prices[0]!, price: '' }, { ...prices[1]!, price: '-5' }])).toEqual([0, 1])
   })
+})
+
+it('keeps the full original editable line review, including prices and row ids, apart from a draft', () => {
+  const review = subscriptionLinesReview(activeSubscription)
+  expect(review.expected_revision).toBe(activeSubscription.revision)
+  expect(review.expected_lines[0]).toEqual({ id: activeSubscription.lines[0]!.id, product_id: 21, quantity: 10, unit_price: 90, free_until: null, options: null })
+  expect(SubscriptionSetLinesSchema.safeParse({ reason: 'edit', lines: [{ product_id: 21, quantity: 1 }] }).success).toBe(false)
 })

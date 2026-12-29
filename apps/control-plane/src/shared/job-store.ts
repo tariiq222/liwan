@@ -11,7 +11,7 @@ import { bindJob, businessKey, payloadDigest, assertSameBinding } from './provis
 import type { TenantStorage } from './fenced-adapter.js'
 import { assertRestoreTargetInspectable, assertRestoreTargetUnreserved } from './shared-backup.js'
 import { actorHolds, actorLabel } from '../admin-auth/grants.js'
-import { actorHasCapability, isPlatformJobActor } from '../platform/actors.js'
+import { platformJobHasCapability, isPlatformJobActor } from '../platform/actors.js'
 import { isTenantRetiring } from '../commercial/tenant-deletion-read.js'
 
 /** Restore enqueues may carry the caller's tenant-database connector so the
@@ -54,7 +54,7 @@ export async function requireJobAuthority(client: PoolClient, controlTenantId: s
  */
 export async function requireJobRequestAuthority(client: PoolClient, controlTenantId: string, actor: RegistryActor) {
   if (isPlatformJobActor(actor)) {
-    if (!Number.isSafeInteger(actor.actorUid) || actor.actorUid <= 0 || !await actorHasCapability(client, actor.actorUid, 'operations.manage', true)) throw new Error('shared_job_forbidden')
+    if (!await platformJobHasCapability(client, actor, 'operations.manage', true)) throw new Error('shared_job_forbidden')
   } else if (!isHostOperatorIdentity(actor)) return requireJobAuthority(client, controlTenantId, actor)
   await requireOperableTenant(client, controlTenantId)
 }
@@ -63,7 +63,7 @@ export async function requireJobRequestAuthority(client: PoolClient, controlTena
  * read again and pinned in this transaction. No vendor account, enrollment or host operator passes.
  */
 export async function requireCaptureGrant(client: PoolClient, actor: RegistryActor) {
-  if (!isPlatformJobActor(actor) || !Number.isSafeInteger(actor.actorUid) || actor.actorUid <= 0 || !await actorHasCapability(client, actor.actorUid, 'backups.start', true)) throw new Error('shared_job_forbidden')
+  if (!isPlatformJobActor(actor) || !await platformJobHasCapability(client, actor, 'backups.start', true)) throw new Error('shared_job_forbidden')
 }
 /** What the worker checks before and all through a `capture` job: the grant, the tenant's operations, and that no deletion has reached it. */
 export async function requireCaptureAuthority(client: PoolClient, controlTenantId: string, actor: RegistryActor) {
