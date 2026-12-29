@@ -1,5 +1,5 @@
 import type { Pool } from 'pg'
-import { isModuleFeature } from '@liwan/commercial-contracts/server'
+import { DERIVED_LIMIT_KEYS, isModuleFeature } from '@liwan/commercial-contracts/server'
 import { PLATFORM_SUBSCRIPTION_MAX_RELEASES, platformSubscriptionStateInputSchema, platformSubscriptionStateSchema, platformUsageMetricKeySchema } from '@liwan/commercial-contracts/platform/read'
 import { loadMapping } from '../../billing-source/mapping.js'
 import type { BillingSourceMapping } from '../../billing-source/mapping.js'
@@ -53,6 +53,7 @@ async function moduleCatalog(pool: Pool, applicationIds: ReadonlySet<string>) {
     applications: release.applications.filter(app => applicationIds.has(app.id)).map(app => ({
       id: app.id, name_ar: app.name_ar, name_en: app.name_en,
       modules: app.features.filter(isModuleFeature).map(feature => ({ key: feature.key, parent: feature.parent!, requires: feature.requires })),
+      limits: app.features.filter(feature => feature.kind === 'limit' && !DERIVED_LIMIT_KEYS.has(feature.key)).map(feature => feature.key),
     })),
   }
 }

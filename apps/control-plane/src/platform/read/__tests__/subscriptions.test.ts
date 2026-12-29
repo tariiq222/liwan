@@ -39,7 +39,7 @@ const subscription = {
 const release = (n: number, createdDay: number, appliedDay: number | null, total: number, firstDay: number | null) =>
   ({ id: releaseId(n), source: 'billing_source', created_at: at(createdDay), applied_at: appliedDay ? at(appliedDay) : null, total, first_applied_at: firstDay ? at(firstDay) : null })
 
-function stubPool(rows: { subscription?: object; releases?: object[] }): Pool {
+function stubPool(rows: { subscription?: object; releases?: object[]; applications?: object[] }): Pool {
   const answers: [RegExp, object[]][] = [
     [/FROM billing_source_subscriptions/, rows.subscription ? [rows.subscription] : []],
     [/FROM tenants t/, [workspace]],
@@ -47,7 +47,7 @@ function stubPool(rows: { subscription?: object; releases?: object[] }): Pool {
     [/FROM entitlement_state/, [{ source: 'billing_source', status: 'active', suspension_reason: null, release_id: releaseId(2), applied_at: at(5), features: { 'crm.enabled': true, note: 'x' } }]],
     [/FROM entitlement_releases/, rows.releases ?? []],
     [/FROM usage_snapshots/, [{ observed_at: at(6), metrics: { 'users.limit': 2, 'storage.limit_mb': null } }]],
-    [/FROM catalog_releases/, [catalog]],
+    [/FROM catalog_releases/, [{ ...catalog, applications: rows.applications ?? catalog.applications }]],
   ]
   return { query: async (text: string) => { const found = answers.find(([pattern]) => pattern.test(text))![1]; return { rows: found, rowCount: found.length } } } as unknown as Pool
 }
@@ -68,7 +68,16 @@ describe('platform read: subscriptions.state', () => {
       product_lines: [{ product_code: 'APP-CRM', quantity: 1, kind: 'app', application: 'crm' }, { product_code: 'NOT-MAPPED', quantity: 3, kind: null, application: null }],
     })
     expect(data.releases.map(item => item.release_id)).toEqual([releaseId(3), releaseId(2)])
-    expect(data.module_catalog!.applications).toEqual([{ id: 'crm', name_ar: 'crm', name_en: 'crm', modules: [{ key: 'crm.extra.enabled', parent: 'crm.enabled', requires: [] }] }])
+    expect(data.module_catalog!.applications).toEqual([{ id: 'crm', name_ar: 'crm', name_en: 'crm', modules: [{ key: 'crm.extra.enabled', parent: 'crm.enabled', requires: [] }], limits: ['crm.extra.limit'] }])
+  })
+
+  it('lists the limit keys of each application in catalog order, without the derived ones', async () => {
+    const limit = (key: string) => ({ ...feature(key, 'crm.enabled'), kind: 'limit' })
+    const crm = { ...application('crm'), features: [feature('crm.enabled'), limit('crm.zulu.limit'), limit('users.limit'), limit('crm.alpha.limit')] }
+    const people = { ...application('people'), features: [feature('people.enabled')] }
+    const lines = [{ product_code: 'APP-CRM', quantity: 1 }, { product_code: 'APP-PEOPLE', quantity: 1 }]
+    const data = await ask(stubPool({ subscription: { ...subscription, lines }, applications: [crm, people] }))
+    expect(data.module_catalog!.applications.map(app => [app.id, app.limits])).toEqual([['crm', ['crm.zulu.limit', 'crm.alpha.limit']], ['people', []]])
   })
 
   it('has a null first_applied_at when nothing was applied', async () => {
