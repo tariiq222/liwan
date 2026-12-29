@@ -473,7 +473,8 @@
       "leaveAwaitsFinalApproval": "طلب إجازة بانتظار اعتمادك النهائي ({dates})",
       "onboardingStep": "تم إسناد خطوة تهيئة إليك: {step}",
       "warningIssued": "صدر بحقك إنذار إداري: {type}",
-      "insurancePlanExpiring": "خطة التأمين «{plan}» توشك على الانتهاء"
+      "insurancePlanExpiring": "خطة التأمين «{plan}» توشك على الانتهاء",
+      "shiftChangeRequested": "طلب تغيير دوام {employee}"
     },
     "lifecycleErrors": {
       "manager_missing": "عيّن مدير الموظف أولًا من صفحة الموظف ثم أعد المحاولة.",

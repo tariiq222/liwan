@@ -48,8 +48,21 @@ export const HrInsuranceBellRowSchema = z.looseObject({
   is_read: z.boolean(),
 })
 
+export const HrShiftRequestBellKindSchema = z.literal('hr.shift_change_requested')
+
+/** A shift-change bell row for the shift managers: it points at the request and its `title` is the employee's name. */
+export const HrShiftRequestBellRowSchema = z.looseObject({
+  id: z.number().int().positive(),
+  kind: HrShiftRequestBellKindSchema,
+  request_id: z.number().int().positive(),
+  title: z.string(),
+  created_at: z.string(),
+  is_read: z.boolean(),
+})
+
 export type HrLeaveBellKind = z.infer<typeof HrLeaveBellKindSchema>
 export type HrLeaveBellRow = z.infer<typeof HrLeaveBellRowSchema>
 export type HrOnboardingStepBellRow = z.infer<typeof HrOnboardingStepBellRowSchema>
 export type HrWarningBellRow = z.infer<typeof HrWarningBellRowSchema>
 export type HrInsuranceBellRow = z.infer<typeof HrInsuranceBellRowSchema>
+export type HrShiftRequestBellRow = z.infer<typeof HrShiftRequestBellRowSchema>

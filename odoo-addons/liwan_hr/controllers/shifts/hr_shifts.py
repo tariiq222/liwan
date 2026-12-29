@@ -10,8 +10,6 @@ company and serializes the whitelisted shape. Writes run as the caller: the
 hr.shifts.manage capability depends on hr.employees.manage, whose group supplies the
 engine ACLs.
 """
-from datetime import timedelta
-
 from odoo import fields, http
 from odoo.exceptions import MissingError
 from odoo.http import request
@@ -25,9 +23,8 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
     serves_own_data,
 )
-from odoo.addons.liwan_hr.controllers.common import own_employee
+from odoo.addons.liwan_hr.controllers.common import hr_rule_handler, own_employee
 from odoo.addons.liwan_hr.controllers.hr_work_schedule import (
-    attendance_lines,
     lock_work_schedule_company,
     timezones,
 )
@@ -56,7 +53,7 @@ def _parse_active(value):
 
 
 def schedule_body(schedule):
-    return dump_schedule(schedule, attendance_lines(schedule).get(schedule.id, ()), request.env.company.resource_calendar_id)
+    return dump_schedule(schedule, schedule._liwan_attendance_lines().get(schedule.id, ()), request.env.company.resource_calendar_id)
 
 
 def _missing(model, record_id):
@@ -131,48 +128,6 @@ def reject_self_assignment(employee):
         raise ApiError(403, 'forbidden', 'an assignment of the caller cannot be planned by the caller')
 
 
-def _make_room_for(employee, date_start, date_end):
-    """Cut the employee's open-ended planning row so a new period fits.
-
-    The engine keeps one non-overlapping planning per employee and gives every employee an
-    open-ended default row, so a plain create would always be refused. That row ends the day
-    before the new period starts; when the new period has an end, the remainder continues as
-    a row of the same calendar. A row with an end date is a planned period and is never cut:
-    ``_reject_overlap`` refuses a period that meets it.
-    """
-    Planning = request.env['hr.employee.calendar']
-    open_ended = Planning.search([
-        ('employee_id', '=', employee.id),
-        ('date_end', '=', False),
-        '|', ('date_start', '=', False), ('date_start', '<', date_start),
-    ])
-    for row in open_ended:
-        row.date_end = date_start - timedelta(days=1)
-        if date_end:
-            Planning.create({
-                'employee_id': employee.id,
-                'calendar_id': row.calendar_id.id,
-                'date_start': date_end + timedelta(days=1),
-            })
-
-
-def _reject_overlap(employee, date_start, date_end, exclude=None):
-    """422 ``assignment_overlap`` when the period meets another planning row of the employee."""
-    domain = [('employee_id', '=', employee.id)]
-    if exclude:
-        domain.append(('id', '!=', exclude.id))
-    if date_end:
-        domain += ['|', ('date_start', '=', False), ('date_start', '<=', date_end)]
-    if date_start:
-        domain += ['|', ('date_end', '=', False), ('date_end', '>=', date_start)]
-    if request.env['hr.employee.calendar'].search_count(domain):
-        raise ApiError(
-            422, 'assignment_overlap',
-            'the employee already has a work schedule assigned in this period',
-            field='date_start',
-        )
-
-
 class HrShiftController(http.Controller):
 
     @http.route('/api/v1/hr/shifts/schedules', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -191,7 +146,7 @@ class HrShiftController(http.Controller):
             domain.append(('active', '=', active))
         total = schedules.search_count(domain)
         records = schedules.search(domain, limit=limit, offset=offset, order='name, id')
-        lines = attendance_lines(records)
+        lines = records._liwan_attendance_lines()
         return {
             'items': [dump_schedule(record, lines.get(record.id, ()), request.env.company.resource_calendar_id) for record in records],
             'total': total,
@@ -262,6 +217,7 @@ class HrShiftController(http.Controller):
 
     @http.route('/api/v1/hr/shifts/assignments', type='json2', auth='user', methods=['POST'])
     @api_handler
+    @hr_rule_handler
     @requires_feature('hr.enabled', 'hr.shifts', operation='write')
     @requires_capability('hr.shifts.manage')
     def create_assignment(self, **payload):
@@ -269,16 +225,7 @@ class HrShiftController(http.Controller):
         employee = current_employee(vals['employee_id'])
         schedule = assignable_schedule(vals['schedule_id'])
         reject_self_assignment(employee)
-        # A refused period leaves the cut rows as they were.
-        with request.env.cr.savepoint():
-            _make_room_for(employee, vals['date_start'], vals['date_end'])
-            _reject_overlap(employee, vals['date_start'], vals['date_end'])
-            row = request.env['hr.employee.calendar'].create({
-                'employee_id': employee.id,
-                'calendar_id': schedule.id,
-                'date_start': vals['date_start'],
-                'date_end': vals['date_end'] or False,
-            })
+        row = request.env['hr.employee.calendar']._liwan_plan(employee, schedule, vals['date_start'], vals['date_end'])
         return dump_assignment(row)
 
     @http.route('/api/v1/hr/shifts/assignments/<int:assignment_id>', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -290,6 +237,7 @@ class HrShiftController(http.Controller):
 
     @http.route('/api/v1/hr/shifts/assignments/<int:assignment_id>', type='json2', auth='user', methods=['PATCH'])
     @api_handler
+    @hr_rule_handler
     @requires_feature('hr.enabled', 'hr.shifts', operation='write')
     @requires_capability('hr.shifts.manage')
     def update_assignment(self, assignment_id, **payload):
@@ -298,7 +246,7 @@ class HrShiftController(http.Controller):
         vals = parse_assignment_patch(payload, row)
         if 'calendar_id' in vals:
             vals['calendar_id'] = assignable_schedule(vals['calendar_id']).id
-        _reject_overlap(
+        request.env['hr.employee.calendar']._liwan_reject_overlap(
             row.employee_id, vals.get('date_start', row.date_start), vals.get('date_end', row.date_end), exclude=row,
         )
         row.write(vals)

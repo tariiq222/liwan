@@ -123,6 +123,27 @@
     "weekSaved": "Week updated",
     "myWeek": "My week",
     "myAssignments": "Shift assignments",
-    "weekEmpty": "No employees to plan yet"
+    "weekEmpty": "No employees to plan yet",
+    "requests": {
+      "title": "Schedule change requests",
+      "empty": "No requests",
+      "emptyHint": "Requests come from applications that hand working time to HR",
+      "employee": "Employee",
+      "requestedBy": "Requested by",
+      "period": "Period",
+      "note": "Wanted hours",
+      "state": {
+        "pending": "Waiting",
+        "applied": "Applied",
+        "rejected": "Rejected"
+      },
+      "apply": "Apply",
+      "reject": "Reject",
+      "schedule": "Work schedule",
+      "reason": "Reason",
+      "ownRequest": "You cannot decide a request you raised or one about your own schedule",
+      "decided": "This request was already decided",
+      "overlap": "The employee already has a schedule in this period"
+    }
   }
 }

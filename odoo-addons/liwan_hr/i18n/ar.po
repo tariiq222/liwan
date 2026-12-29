@@ -893,3 +893,23 @@ msgstr "يلزم امتلاك صلاحية إدارة الموظفين لتسج�
 #: code:addons/liwan_hr/models/hr_departure_wizard.py:0
 msgid "Departure requires HR staff with access to all affected leave records."
 msgstr "يتطلب تسجيل المغادرة موظف موارد بشرية لديه صلاحية الاطلاع على جميع سجلات الإجازات المتأثرة."
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/shift_request.py:0
+msgid "A shift change was requested"
+msgstr "طُلب تغيير دوام"
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/shift_request.py:0
+msgid "The employee of a shift request belongs to another company."
+msgstr "موظف طلب تغيير الدوام يتبع شركة أخرى."
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/hr_employee.py:0
+msgid ""
+"An employee with administrative warnings, insurance records or shift change "
+"requests cannot move to another company."
+msgstr "لا يمكن نقل موظف له إنذارات إدارية أو سجلات تأمين أو طلبات تغيير دوام إلى شركة أخرى."

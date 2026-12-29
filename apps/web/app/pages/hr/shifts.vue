@@ -173,6 +173,15 @@ async function confirmRemove() {
         :label="t('hrShifts.week')"
         data-testid="hr-shifts-roster-link"
       />
+      <UButton
+        color="neutral"
+        variant="outline"
+        icon="i-lucide-inbox"
+        :to="{ path: '/hr/shifts/requests' }"
+        :disabled="!hydrated"
+        :label="t('hrShifts.requests.title')"
+        data-testid="hr-shifts-requests-link"
+      />
     </template>
 
     <template v-if="hydrated && canRead" #kpis>

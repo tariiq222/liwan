@@ -17,7 +17,6 @@ from odoo.addons.liwan_api.controllers.common import (
     serves_own_data,
 )
 from odoo.addons.liwan_hr.controllers.common import own_employee
-from odoo.addons.liwan_hr.controllers.hr_work_schedule import attendance_lines
 from odoo.addons.liwan_hr.controllers.shifts.hr_shifts import (
     assignable_schedule,
     current_employee,
@@ -38,30 +37,10 @@ def _week_start_arg():
     )
 
 
-def _week_rows(employees, week_start):
-    """Planning rows of these employees that meet the week, grouped by employee id."""
-    week_end = week_start + timedelta(days=WEEK_DAYS - 1)
-    rows = request.env['hr.employee.calendar'].search([
-        ('employee_id', 'in', employees.ids),
-        ('company_id', '=', request.env.company.id),
-        '|', ('date_start', '=', False), ('date_start', '<=', week_end),
-        '|', ('date_end', '=', False), ('date_end', '>=', week_start),
-    ], order='date_start desc, id desc')
-    grouped = {}
-    for row in rows:
-        grouped.setdefault(row.employee_id.id, request.env['hr.employee.calendar'])
-        grouped[row.employee_id.id] |= row
-    return rows, grouped
-
-
 def _dump_week(employees, week_start):
-    rows, grouped = _week_rows(employees, week_start)
-    lines = attendance_lines(rows.calendar_id)
-    empty = request.env['hr.employee.calendar']
-    return [
-        dump_roster_employee(employee, grouped.get(employee.id, empty), week_start, lines)
-        for employee in employees
-    ]
+    days = [week_start + timedelta(days=offset) for offset in range(WEEK_DAYS)]
+    roster = request.env['hr.employee.calendar']._liwan_day_shifts(employees, request.env.company, days)
+    return [dump_roster_employee(employee, roster[employee.id]) for employee in employees]
 
 
 def _plan_week(employee, schedule, week_start, week_end):

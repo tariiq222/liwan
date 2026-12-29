@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.tests import TransactionCase, tagged
 
-from .tenant_export_columns import ADDED
+from .tenant_export_columns import ADDED, COLUMNS
 from odoo.addons.liwan_api.models.tenant_export_archive import uncovered_models
 from odoo.addons.liwan_api.tests.tenant_export_support import (
     assert_columns_pinned,
@@ -26,6 +26,7 @@ KEYS = (
     'hr_warning_types',
     'hr_plan_runs',
     'hr_leave_settings',
+    'hr_shift_requests',
     'hr_shift_settings',
     'hr_warning_settings',
     'hr_expense_categories',
@@ -73,6 +74,9 @@ class TestHrTenantExport(TransactionCase):
 
     def test_the_columns_this_addon_adds_to_the_export_are_pinned(self):
         assert_columns_pinned(self, ADDED, added=True)
+
+    def test_the_shift_request_columns_are_pinned(self):
+        assert_columns_pinned(self, COLUMNS)
 
     def test_non_payroll_hr_datasets_are_exported_across_companies(self):
         branch = self.env['res.company'].create({'name': 'Export HR branch'})

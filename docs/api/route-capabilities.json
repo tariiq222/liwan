@@ -5438,6 +5438,36 @@
       "handler": "my_week",
       "no_capability_reason": null
     },
+    "GET /api/v1/hr/shifts/requests": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.shifts.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.shifts"
+      ],
+      "handler": "list_requests",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/shifts/requests/{request_id}": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.shifts.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.shifts"
+      ],
+      "handler": "get_request",
+      "no_capability_reason": null
+    },
     "GET /api/v1/hr/shifts/roster": {
       "addon": "liwan_hr",
       "auth": "user",
@@ -16542,6 +16572,36 @@
         "hr.shifts"
       ],
       "handler": "create_assignment",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/shifts/requests/{request_id}/apply": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.shifts.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.shifts"
+      ],
+      "handler": "apply_request",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/shifts/requests/{request_id}/reject": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.shifts.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.shifts"
+      ],
+      "handler": "reject_request",
       "no_capability_reason": null
     },
     "POST /api/v1/hr/shifts/roster/week": {

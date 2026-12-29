@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Non-payroll HR datasets of the tenant export: departments, jobs, directory profiles, leaves, warning types and settings.
+"""Non-payroll HR datasets of the tenant export: departments, jobs, directory profiles, leaves, shift requests, warning types and settings.
 
 Payroll, compensation, payslips, employee bank accounts/IBANs, GOSI rates and end-of-service settlements sit behind
 dedicated payroll capabilities and are strictly excluded from this export. Disciplinary warnings and medical insurance
@@ -177,6 +177,22 @@ LEAVE_SETTINGS_FIELDS = (
     'create_date',
     'write_date',
 )
+SHIFT_REQUEST_FIELDS = (
+    'id',
+    'company_id',
+    'employee_id',
+    'requested_by_id',
+    'date_start',
+    'date_end',
+    'note',
+    'state',
+    'decided_by_id',
+    'decided_at',
+    'rejection_reason',
+    'assignment_id',
+    'create_date',
+    'write_date',
+)
 SHIFT_SETTINGS_FIELDS = (
     'id',
     'company_id',
@@ -348,6 +364,10 @@ class LiwanHrTenantExport(models.AbstractModel):
             model_dataset(
                 self.env, APP, 'hr_leave_settings', 'Leave settings', 'liwan.hr.leave.settings',
                 fields=LEAVE_SETTINGS_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'hr_shift_requests', 'Shift change requests', 'liwan.hr.shift.request',
+                fields=SHIFT_REQUEST_FIELDS,
             ),
             model_dataset(
                 self.env, APP, 'hr_shift_settings', 'Shift settings', 'liwan.hr.shift.settings',
