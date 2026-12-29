@@ -18,6 +18,8 @@ const save = async (screen: Screen) => { (screen.byId('inbox-board-panel')!.prop
 const savable = (screen: Screen) => screen.byId('inbox-board-panel-save')!.props.disabled === false
 const shown = (screen: Screen, part: string) => (screen.byId(`inbox-rule-${part}`) as HostNode & { style: { display?: string } }).style.display !== 'none'
 const text = (screen: Screen, id: string) => texts(screen.byId(id)!)
+/** What the draft still needs, as words or as the link to its part. */
+const missing = (screen: Screen) => (screen.byId('inbox-rule-problem-open')?.props.label ?? (screen.byId('inbox-rule-problem') ? text(screen, 'inbox-rule-problem') : null))
 
 describe('a rule group on the board', () => {
   it('the group shows when, then, after and a team card; an empty card opens the then tab', async () => {
@@ -112,7 +114,7 @@ describe('the panel of a rule', () => {
 
   it('Save is off until the draft has a condition and one action', async () => {
     const screen = await draftNew()
-    const problem = () => (screen.byId('inbox-rule-problem') ? text(screen, 'inbox-rule-problem') : null)
+    const problem = () => missing(screen)
     expect([savable(screen), problem()]).toEqual([false, 'inboxBoard.rule.nameRequired'])
     await screen.set('inbox-rule-name', 'Prices')
     expect([savable(screen), problem()]).toEqual([false, 'inbox.automation.rules.keywordsRequired'])
@@ -124,6 +126,29 @@ describe('the panel of a rule', () => {
     expect(screen.writes()).toEqual([])
     await screen.set('inbox-rule-priority', 'high')
     expect([savable(screen), problem()]).toEqual([true, null])
+  })
+
+  it('the line that says what is missing opens the part that has it', async () => {
+    const screen = await draftNew()
+    const link = () => screen.byId('inbox-rule-problem-open')
+    // The name is above the parts, in sight whichever is open.
+    expect(link()).toBeFalsy()
+    await screen.set('inbox-rule-name', 'Prices')
+    // The words are asked for on the open part.
+    expect(link()).toBeFalsy()
+    await screen.set('inbox-rule-keywords', ['price'])
+    expect(link()!.props.label).toBe('inbox.automation.contentRequired')
+    await screen.click('inbox-rule-problem-open')
+    expect(shown(screen, 'then')).toBe(true)
+    expect(link()).toBeFalsy()
+    expect(missing(screen)).toBe('inbox.automation.contentRequired')
+
+    const stored = await open()
+    await stored.set('inbox-rule-parts', 'after')
+    await stored.set('inbox-rule-keywords', [])
+    await stored.click('inbox-rule-problem-open')
+    expect(stored.query()).toEqual({ node: 'rule-1.when' })
+    expect(stored.byId('question')).toBeFalsy()
   })
 
   it('a new rule posts once, then reorders with its id right after "after"', async () => {
@@ -180,6 +205,21 @@ describe('the panel of a rule', () => {
     await save(screen)
     expect(screen.byId('inbox-rule-error')).toBeTruthy()
     expect(screen.valueOf('inbox-rule-name')).toBe('Renamed')
+  })
+
+  it('forgets a refusal with the draft it was about', async () => {
+    const refusal = Object.assign(new Error('Taken'), { field: 'name' })
+    const screen = await open({ refuse: (_path, { method }) => method === 'PATCH' && refusal })
+    const refused = () => findNodes(screen.root, node => node.props.error === 'Taken').length
+    await screen.set('inbox-rule-name', 'Renamed')
+    await save(screen)
+    expect(refused()).toBe(1)
+    await screen.set('inbox-rule-name', 'rule 1')
+    screen.server.rules = screen.server.rules.map(item => (item.id === 1 ? { ...item, name: 'Theirs' } : item))
+    await screen.queries.invalidateQueries({ queryKey: ['inbox', 'rules'] })
+    await settle()
+    expect(screen.valueOf('inbox-rule-name')).toBe('Theirs')
+    expect(refused()).toBe(0)
   })
 
   it('a rule moved to another channel leaves this board without a warning', async () => {
@@ -310,13 +350,27 @@ describe('the team of a rule while the team module is off', () => {
 })
 
 describe('what a channel carries', () => {
+  it('offers the channels the board can show, and keeps naming a stored one it cannot', async () => {
+    const offered = (screen: Screen) => (screen.byId('inbox-rule-channel')!.props.items as { value: string }[]).map(({ value }) => value)
+    const all = await open()
+    expect(offered(all)).toEqual(['any', '1', '2'])
+    const screen = await open({ off: ['inbox.tiktok'] })
+    expect(offered(screen)).toEqual(['any', '1'])
+    // A channel that is no longer listed at all stays the choice of its rule.
+    const gone = await open({ rules: [rule(1, 1, TEXT)] })
+    gone.server.channels = gone.server.channels.map(channel => ({ ...channel, id: 7 }))
+    await gone.queries.invalidateQueries({ queryKey: ['inbox', 'automation-channels'] })
+    await settle()
+    expect(gone.byId('inbox-rule-channel')!.props.items).toContainEqual({ value: '1', label: 'channel 1' })
+  })
+
   it('a form rule needs its channel, its form and the answer it asks for', async () => {
     const screen = await draftNew()
     await screen.set('inbox-rule-name', 'Visits')
     await screen.set('inbox-rule-match', 'flow')
     await screen.set('inbox-rule-reply-enabled', false)
     await screen.set('inbox-rule-resolve', true)
-    const problem = () => text(screen, 'inbox-rule-problem')
+    const problem = () => missing(screen)
     expect(problem()).toBe('inbox.automation.rules.flowNeedsChannel')
     await screen.set('inbox-rule-channel', '1')
     expect(problem()).toBe('inbox.automation.rules.flowRequired')
@@ -373,7 +427,7 @@ describe('what a channel carries', () => {
     await settle()
     expect(screen.byId('inbox-rule-problem')).toBeFalsy()
     await screen.set('inbox-rule-channel', '5')
-    expect(text(screen, 'inbox-rule-problem')).toBe('inbox.automation.contentRequired')
+    expect(missing(screen)).toBe('inbox.automation.contentRequired')
     expect(savable(screen)).toBe(false)
   })
 })

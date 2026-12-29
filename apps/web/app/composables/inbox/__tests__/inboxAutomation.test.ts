@@ -233,22 +233,22 @@ describe('rule draft', () => {
     expect(asks({ ...form, flow_field_key: 'service', flow_answer_value: 'o1' }, null)).toBe('flow: طلب موعد، service: o1')
   })
 
-  it('names the first thing a draft still needs, and nothing once the server would take it', () => {
+  it('names the first thing a draft still needs and the part that has it, and nothing once the server would take it', () => {
     const draft = emptyRuleDraft()
-    const asks = (key: string, change: Partial<typeof draft>) => {
-      expect(ruleProblem(draft)).toBe(key)
+    const asks = (message: string, part: 'when' | 'then' | null, change: Partial<typeof draft>) => {
+      expect(ruleProblem(draft)).toEqual({ message, part })
       expect(ruleWrite(draft)).toBeNull()
       Object.assign(draft, change)
     }
-    asks('inboxBoard.rule.nameRequired', { name: 'أسعار' })
-    asks('inbox.automation.rules.keywordsRequired', { matchKind: 'option' })
-    asks('inbox.automation.rules.optionRequired', { matchKind: 'flow' })
-    asks('inbox.automation.rules.flowNeedsChannel', { channelId: 3 })
-    asks('inbox.automation.rules.flowRequired', { flowId: 6, flowFieldKey: 'service' })
-    asks('inbox.automation.rules.flowAnswerRequired', { flowAnswerValue: 'o1' })
-    asks('inbox.automation.contentRequired', { replyEnabled: false })
-    asks('inbox.automation.rules.actionRequired', { tagIds: Array.from({ length: 21 }, (_, id) => id + 1) })
-    asks('inboxBoard.rule.invalid', { tagIds: [1] })
+    asks('inboxBoard.rule.nameRequired', null, { name: 'أسعار' })
+    asks('inbox.automation.rules.keywordsRequired', 'when', { matchKind: 'option' })
+    asks('inbox.automation.rules.optionRequired', 'when', { matchKind: 'flow' })
+    asks('inbox.automation.rules.flowNeedsChannel', 'when', { channelId: 3 })
+    asks('inbox.automation.rules.flowRequired', 'when', { flowId: 6, flowFieldKey: 'service' })
+    asks('inbox.automation.rules.flowAnswerRequired', 'when', { flowAnswerValue: 'o1' })
+    asks('inbox.automation.contentRequired', 'then', { replyEnabled: false })
+    asks('inbox.automation.rules.actionRequired', 'then', { tagIds: Array.from({ length: 21 }, (_, id) => id + 1) })
+    asks('inboxBoard.rule.invalid', null, { tagIds: [1] })
     expect(ruleProblem(draft)).toBeNull()
     expect(ruleWrite(draft)).not.toBeNull()
   })

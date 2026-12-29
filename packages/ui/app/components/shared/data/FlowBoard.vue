@@ -57,8 +57,11 @@ const emit = defineEmits<{
   arrange: []
 }>()
 defineSlots<{
-  /** Bind `stop(id)` on each element that opens a panel; a node that binds none is one stop itself, under its own id. */
-  node?: (scope: { node: N; selected: string | null; highlighted: boolean; stop: (id: string) => Record<string, unknown> }) => unknown
+  /**
+   * Bind `stop(id)` on each element that opens a panel; a node that binds none is one stop itself, under its own id.
+   * `open(id)` opens a panel from any other element: a pointer shortcut to a stop that is bound elsewhere, once.
+   */
+  node?: (scope: { node: N; selected: string | null; highlighted: boolean; stop: (id: string) => Record<string, unknown>; open: (id: string) => void }) => unknown
   panel?: (scope: { close: () => void }) => unknown
   toolbar?: () => unknown
   bar?: () => unknown
@@ -524,7 +527,7 @@ onBeforeUnmount(() => observer?.disconnect())
               @pointerdown="startPress($event, canDrag(node) ? 'node' : 'still', node)"
             >
               <SubCard :dir="direction" v-bind="ownStop(node.id)" class="liwan-flow-card">
-                <slot name="node" :node="node" :selected="selected" :highlighted="isHighlighted(node.id)" :stop="stopOf(node.id)">
+                <slot name="node" :node="node" :selected="selected" :highlighted="isHighlighted(node.id)" :stop="stopOf(node.id)" :open="open">
                   <p class="max-w-64 text-sm wrap-anywhere">{{ node.label }}</p>
                 </slot>
               </SubCard>

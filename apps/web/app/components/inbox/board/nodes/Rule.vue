@@ -9,7 +9,7 @@ import { useInboxFlow } from '@/composables/inbox/useInboxFlows'
 // A rule group: when it runs, what it does and what comes after, each one opening its tab in the panel, and the team it
 // moves the conversation to in its corner. A rule that is not saved yet is its title alone.
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ unit: InboxBoardUnit; stop: (id: string) => Record<string, unknown> }>()
+const props = defineProps<{ unit: InboxBoardUnit; stop: (id: string) => Record<string, unknown>; open: (id: string) => void }>()
 const { t } = useI18n()
 const rules = useInboxRules()
 const rule = computed(() => rules.data.value?.items.find(({ id }) => id === ruleIdOfUnit(props.unit.id)))
@@ -42,8 +42,7 @@ const partStop = (part: typeof RULE_PARTS[number]) => `${props.unit.id}.${part}`
 /** For the pointer: the keyboard reaches the same panels from the action part and from the general inbox. */
 function openTeam() {
   const team = rule.value?.department
-  const { onClick } = props.stop(team ? `department-${team.id}` : partStop('then'))
-  ;(onClick as () => void)()
+  props.open(team ? `department-${team.id}` : partStop('then'))
 }
 </script>
 

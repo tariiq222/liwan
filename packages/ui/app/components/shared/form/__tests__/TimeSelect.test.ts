@@ -27,6 +27,14 @@ describe('SharedTimeSelect', () => {
     expect(html).toContain(`value="${stored}"`)
   })
 
+  it('offers the end of the day for a closing time only', async () => {
+    const { times } = await render({ modelValue: '17:00', closing: true })
+    expect(times).toHaveLength(49)
+    expect(times.at(-1)).toBe('24:00')
+    expect((await render({ modelValue: '24:00', closing: true })).times).toEqual(times)
+    expect((await render({ modelValue: '08:15', closing: true })).times.slice(-1)).toEqual(['24:00'])
+  })
+
   it('reads left to right, and waits for hydration', async () => {
     expect((await render({ modelValue: '09:00' })).html).toContain('dir="ltr"')
     expect((await render({ modelValue: '09:00' }, false)).html).toMatch(/<select[^>]* disabled/)

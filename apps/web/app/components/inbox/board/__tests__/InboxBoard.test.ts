@@ -236,6 +236,25 @@ describe('the auto-reply board', () => {
     expect(screen.byId('question')).toBeTruthy()
   })
 
+  it('an address typed by hand for a part that does not exist asks before it drops the draft', async () => {
+    const screen = await mount({ path: '/inbox/rules?node=rule-1.when' })
+    await screen.makeDirty()
+    const typed = screen.router.push('/inbox/rules?node=rule-1.bogus')
+    await settle()
+    expect(screen.byId('question')).toBeTruthy()
+    await screen.answer(false)
+    await typed
+    expect(screen.query()).toEqual({ node: 'rule-1.when' })
+    expect(screen.panel.mounts).toBe(1)
+
+    void screen.router.push('/inbox/rules?node=rule-1.bogus')
+    await settle()
+    await screen.answer(true)
+    expect(screen.query()).toEqual({})
+    expect(screen.byId('question')).toBeFalsy()
+    expect(screen.toast).not.toHaveBeenCalled()
+  })
+
   it('a panel that saves and closes in one go is not asked about', async () => {
     const screen = await mount({ path: '/inbox/rules?node=hours' })
     await screen.makeDirty()

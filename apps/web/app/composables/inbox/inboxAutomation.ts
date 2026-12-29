@@ -240,18 +240,26 @@ export function ruleWrite(draft: RuleDraft, twilio?: TwilioAutoContentOptions, k
   return parsed.success ? parsed.data : null
 }
 
-/** The message key of the first thing a draft still needs before the server takes it; null when it can be saved. */
-export function ruleProblem(draft: RuleDraft, twilio?: TwilioAutoContentOptions, kind: InboxChannelKind = 'whatsapp'): string | null {
+export interface RuleProblem {
+  /** Its message key. */
+  message: string
+  /** The part of the rule that has it; null for the name, or when the contract refuses the rule without saying where. */
+  part: 'when' | 'then' | null
+}
+
+/** The first thing a draft still needs before the server takes it; null when it can be saved. */
+export function ruleProblem(draft: RuleDraft, twilio?: TwilioAutoContentOptions, kind: InboxChannelKind = 'whatsapp'): RuleProblem | null {
   const write = ruleWriteCandidate(draft, twilio, kind) as InboxRuleWrite
+  const when = (message: string): RuleProblem => ({ message: `inbox.automation.rules.${message}`, part: 'when' })
   const acts = draft.replyEnabled || write.department_id !== null || write.assignee_id !== null || write.tag_ids.length > 0 || write.priority !== null || write.resolve
-  if (!write.name) return 'inboxBoard.rule.nameRequired'
-  if (TEXT_MATCH_KINDS.includes(write.match_kind) && !write.keywords.length) return 'inbox.automation.rules.keywordsRequired'
-  if (write.match_kind === 'option' && !write.option_id) return 'inbox.automation.rules.optionRequired'
-  if (write.match_kind === 'flow' && write.flow_id === null) return write.channel_id === null ? 'inbox.automation.rules.flowNeedsChannel' : 'inbox.automation.rules.flowRequired'
-  if (write.flow_field_key && !write.flow_answer_value) return 'inbox.automation.rules.flowAnswerRequired'
-  if (!acts) return 'inbox.automation.rules.actionRequired'
-  if (draft.replyEnabled && !write.reply) return 'inbox.automation.contentRequired'
-  return ruleWrite(draft, twilio, kind) ? null : 'inboxBoard.rule.invalid'
+  if (!write.name) return { message: 'inboxBoard.rule.nameRequired', part: null }
+  if (TEXT_MATCH_KINDS.includes(write.match_kind) && !write.keywords.length) return when('keywordsRequired')
+  if (write.match_kind === 'option' && !write.option_id) return when('optionRequired')
+  if (write.match_kind === 'flow' && write.flow_id === null) return when(write.channel_id === null ? 'flowNeedsChannel' : 'flowRequired')
+  if (write.flow_field_key && !write.flow_answer_value) return when('flowAnswerRequired')
+  if (!acts) return { message: 'inbox.automation.rules.actionRequired', part: 'then' }
+  if (draft.replyEnabled && !write.reply) return { message: 'inbox.automation.contentRequired', part: 'then' }
+  return ruleWrite(draft, twilio, kind) ? null : { message: 'inboxBoard.rule.invalid', part: null }
 }
 
 /** What a rule replies with, short enough for its step on the board. */

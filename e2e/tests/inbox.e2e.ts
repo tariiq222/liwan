@@ -122,9 +122,9 @@ test('a manager creates a keyword rule and tries it in the dry run', { tags: ['j
   await app.open('/inbox/rules');
   await expect(screen.getByText('حجز موعد').first()).toBeVisible(slow);
 
-  // The plus under the working hours opens a draft; one draft runs through the tabs, and Save waits for all of it.
-  await screen.getByRole('button', 'إضافة قاعدة هنا، بعد «ساعات العمل»').tap();
-  await expect(browser).toHaveURL(/\/inbox\/rules\?node=new$/, slow);
+  // The link of the plus under the working hours, which may stand below the first view of the board. One draft runs through
+  // the tabs, and Save waits for all of it.
+  await app.open('/inbox/rules?node=new');
   await screen.getByTestId('inbox-rule-name').fill(name);
   await screen.getByLabel('الكلمات').fill('أسعار');
   await screen.getByLabel('الكلمات').press('Enter');

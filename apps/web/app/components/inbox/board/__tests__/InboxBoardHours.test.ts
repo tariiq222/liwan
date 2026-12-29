@@ -35,6 +35,15 @@ describe('working hours and the automatic messages on the board', () => {
     expect(text(screen, 'inbox-board-welcome')).toContain('inboxBoard.hours.welcome.returning 30')
   })
 
+  it('offers the end of the day as a closing time, not as an opening one', async () => {
+    const screen = await at('hours')
+    const closing = (label: string) => findNodes(screen.root, node => node.type === 'SharedTimeSelect' && String(node.props['aria-label']).startsWith(`inbox.automation.hours.${label}`)).map(node => node.props.closing)
+    expect(closing('from').length).toBeGreaterThan(0)
+    expect(closing('from').every(value => value === undefined)).toBe(true)
+    expect(closing('to').every(value => value === '' || value === true)).toBe(true)
+    expect(closing('to')).toHaveLength(closing('from').length)
+  })
+
   it('welcome and away each save only their own block of the channel\'s automation', async () => {
     const screen = await at('welcome')
     await type(screen, 'Hello')

@@ -170,8 +170,8 @@ async function mount(props: Record<string, unknown> = {}, options: MountOptions 
       onArrange: () => emitted.push(['arrange']),
     }, {
       // The rule has two stops of its own; the other nodes are one stop each.
-      node: ({ node, stop }: { node: { id: string, label: string }, stop: (id: string) => Record<string, unknown> }) => node.id === 'rule'
-        ? [h('div', stop('rule.when'), 'When'), h('div', stop('rule.then'), 'Then')]
+      node: ({ node, stop, open }: { node: { id: string, label: string }, stop: (id: string) => Record<string, unknown>, open: (id: string) => void }) => node.id === 'rule'
+        ? [h('div', stop('rule.when'), 'When'), h('div', stop('rule.then'), 'Then'), h('span', { 'data-shortcut': '', 'onClick': () => open('rule.then') }, 'Team')]
         : h('p', node.label),
       panel: ({ close }: { close: () => void }) => [h('input', { 'data-field': '' }), h('button', { 'data-close': '', onClick: close }, 'Done')],
       empty: () => h('p', 'Nothing yet'),
@@ -348,6 +348,21 @@ describe('SharedFlowBoard', () => {
     board.state.selected = 'end'
     await flush()
     expect(slotOf(focused!)).toBe('flow-panel')
+  })
+
+  it('content may open a stop from another place without being one itself', async () => {
+    const board = await mount()
+    const shortcut = () => board.all(node => 'data-shortcut' in node.props)[0]!
+    expect(board.stops().map(node => node.props['data-flow-stop'])).toEqual(['start', 'rule.when', 'rule.then', 'end'])
+    await board.click(shortcut())
+    expect(board.state.selected).toBe('rule.then')
+    expect(slotOf(focused!)).toBe('flow-panel')
+    await board.press('Escape')
+    expect(board.focusedStop()).toBe('rule.then')
+
+    const early = await mount({}, { hydrated: false })
+    await early.click(early.all(node => 'data-shortcut' in node.props)[0]!)
+    expect(early.emitted).toEqual([])
   })
 
   it('a press on the board leaves the focus in an open panel until the caller answers', async () => {

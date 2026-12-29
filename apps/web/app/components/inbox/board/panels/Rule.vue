@@ -6,8 +6,10 @@ import InboxBoardRuleWhen from '@/components/inbox/board/InboxBoardRuleWhen.vue'
 import { emptyRuleDraft, fitRuleDraft, ruleProblem, ruleToDraft, ruleWrite, ruleWriteCandidate } from '@/composables/inbox/inboxAutomation'
 import { RULE_PARTS, draftAfterOf, ruleIdOfUnit, ruleUnitId, rulesOfChannel, unitOfStop } from '@/composables/inbox/inboxBoardNodes'
 import { stepOrder } from '@/composables/inbox/inboxBoardOrder'
+import { openChannels } from '@/composables/inbox/useInboxBoardChannels'
 import { useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
 import { useAddInboxRule, useDeleteInboxRule, useInboxAutomationChannels, useInboxRules, useReorderInboxRules, useSaveInboxRule } from '@/composables/inbox/useInboxAutomation'
+import { hasFeature } from '@/modules/registry'
 
 /*
  * A rule as one draft and one Save, whichever of its three parts is open: when it runs, what it does and what comes
@@ -28,6 +30,7 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
 const route = useRoute()
+const { me } = useMe()
 
 const rules = useInboxRules()
 const listed = computed(() => rules.data.value?.items ?? [])
@@ -57,12 +60,15 @@ const state = computed(() => JSON.stringify([ruleWriteCandidate(draft.value), dr
 const initial = ref('')
 const dirty = computed(() => !props.readonly && state.value !== initial.value)
 const settle = () => { initial.value = state.value }
+/** What the server said of the last Save of this draft. */
+const refusal = ref<{ field?: string; message: string } | null>(null)
 /** Counts the drafts, so that the fields of an earlier one never write into the next. */
 const revision = ref(0)
 function reset() {
   draft.value = rule.value ? ruleToDraft(rule.value) : emptyRuleDraft()
   fitRuleDraft(draft.value, kind.value)
   settle()
+  refusal.value = null
   revision.value += 1
 }
 reset()
@@ -78,9 +84,10 @@ watch(() => rule.value && JSON.stringify(ruleToDraft(rule.value)), (stored) => {
 
 const ANY = 'any'
 const channelItems = computed(() => {
-  const offered = channels.data.value?.items ?? []
+  // A rule on any other channel would be saved out of the board's reach.
+  const offered = openChannels((key, write = false) => hasFeature(me.value, key, write), channels.data.value?.items ?? [])
   const stored = rule.value?.channel
-  // The stored channel stays named when the list does not have it.
+  // The stored channel stays the choice of its rule when it is not offered.
   const unlisted = stored && !offered.some(({ id }) => id === stored.id) ? [stored] : []
   return [{ value: ANY, label: t('inbox.automation.rules.anyChannel') }, ...[...offered, ...unlisted].map(({ id, name }) => ({ value: String(id), label: name }))]
 })
@@ -91,7 +98,6 @@ function pickChannel(value: string) {
 }
 
 /* Saving. */
-const refusal = ref<{ field?: string; message: string } | null>(null)
 const errors = computed<Record<string, string>>(() => (refusal.value?.field ? { [refusal.value.field]: refusal.value.message } : {}))
 const PART_FIELDS: Record<RulePart, readonly string[]> = {
   when: ['hours', 'match_kind', 'keywords', 'option_id', 'flow_id', 'flow_field_key', 'flow_answer_value'],
@@ -203,7 +209,10 @@ async function confirmDelete() {
       <InboxBoardRuleThen v-show="part === 'then'" v-model="draft" :rule="rule" :kind="kind" :twilio="twilio" :disabled="off" :errors="errors" data-testid="inbox-rule-then" />
       <InboxBoardRuleAfter v-show="part === 'after'" v-model="draft" :disabled="off" :errors="errors" data-testid="inbox-rule-after" />
     </div>
-    <p v-if="problem && !props.readonly" class="text-xs text-muted" role="status" data-testid="inbox-rule-problem">{{ t(problem) }}</p>
+    <div v-if="problem && !props.readonly" class="text-xs text-muted" role="status" data-testid="inbox-rule-problem">
+      <UButton v-if="problem.part && problem.part !== part" type="button" color="neutral" variant="link" size="xs" class="p-0 text-start underline" :label="t(problem.message)" data-testid="inbox-rule-problem-open" @click="openPart(problem.part)" />
+      <template v-else>{{ t(problem.message) }}</template>
+    </div>
     <SharedInlineConfirm
       v-if="deleting && rule"
       :title="t('inbox.automation.rules.deleteTitle', { name: rule.name })"

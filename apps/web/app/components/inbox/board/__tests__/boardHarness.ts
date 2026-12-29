@@ -193,12 +193,13 @@ export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE,
     setup(props, { emit, slots, expose }) {
       expose({ start })
       board.emit = emit as never
-      const stop = (id: string) => ({ 'data-stop': id, 'onClick': () => emit('update:selected', id) })
+      const open = (id: string) => emit('update:selected', id)
+      const stop = (id: string) => ({ 'data-stop': id, 'onClick': () => open(id) })
       return () => {
         board.props = { ...props }
         return Vue.h('div', { 'data-testid': 'flow' }, [
           slots.toolbar?.(),
-          props.nodes.map((node: { id: string }) => slots.node?.({ node, highlighted: false, stop })),
+          props.nodes.map((node: { id: string }) => slots.node?.({ node, highlighted: false, stop, open })),
           props.selected ? Vue.h('aside', { 'data-testid': 'panel' }, slots.panel?.({ close: () => emit('update:selected', null) })) : null,
           slots.bar?.(),
         ])

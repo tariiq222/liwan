@@ -108,9 +108,11 @@ const draft = computed(() => (stop.value === null ? null : draftOfStop(stop.valu
 const panelKey = computed(() => [draft.value, channel.value?.id, dropped.value].join(':'))
 const panel = computed(() => (selectedUnit.value ? boardPanel(panelOfStop(stop.value!, selectedUnit.value)) : undefined))
 
+/** Whether a change of the address keeps the open draft. A part that is not on the board opens nothing, so it keeps none. */
 const sameDraft = (to: RouteLocationNormalized, from: RouteLocationNormalized) => {
-  const draftIn = ({ query }: RouteLocationNormalized) => draftOfStop(firstQuery(query.node) ?? '')
-  return draftIn(to) === draftIn(from) && firstQuery(to.query.channel) === firstQuery(from.query.channel)
+  const [next, current] = [firstQuery(to.query.node), firstQuery(from.query.node)]
+  if (next !== undefined && !units.value.some(unit => unit.stops.includes(next))) return false
+  return draftOfStop(next ?? '') === draftOfStop(current ?? '') && firstQuery(to.query.channel) === firstQuery(from.query.channel)
 }
 
 /** Asks before a change that would drop the draft, and drops it when the reader agrees. */
@@ -219,7 +221,7 @@ async function pickChannel(id: number) {
         </UFormField>
         <p v-else class="text-sm text-muted">{{ t('inboxBoard.noChannel') }}</p>
       </template>
-      <template #node="{ node, highlighted: nodeLit, stop: bindStop }">
+      <template #node="{ node, highlighted: nodeLit, stop: bindStop, open }">
         <component
           :is="boardContent(node.component)"
           v-if="node.state !== 'locked' && boardContent(node.component)"
@@ -228,6 +230,7 @@ async function pickChannel(id: number) {
           :highlighted="nodeLit"
           :lit="highlighted ?? []"
           :stop="bindStop"
+          :open="open"
         />
         <InboxBoardNodeTitle v-else :unit="node" :stop="bindStop" />
       </template>

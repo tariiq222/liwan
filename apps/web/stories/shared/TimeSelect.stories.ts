@@ -9,7 +9,7 @@ const meta = {
   title: 'Shared/TimeSelect',
   component: TimeSelect,
   parameters: { layout: 'fullscreen', ...storyContext('apps/web/app/components/inbox/InboxWorkingHoursEditor.vue:53', 'بداية فترة دوام ونهايتها في محرر ساعات العمل.') },
-  args: { modelValue: '09:00', disabled: false },
+  args: { modelValue: '09:00', closing: false, disabled: false },
 } satisfies Meta<typeof TimeSelect>
 export default meta
 type Story = StoryObj<typeof meta>
@@ -17,7 +17,7 @@ type Story = StoryObj<typeof meta>
 const range: Story['render'] = args => ({
   components: { PageContainer, TimeSelect },
   setup: () => ({ args, t: useI18n().t, from: ref(args.modelValue), to: ref('17:00') }),
-  template: `<main class="liwan-shell-main"><PageContainer><div class="flex flex-wrap items-center gap-2"><TimeSelect v-model="from" class="w-32" :disabled="args.disabled" :aria-label="t('inbox.automation.hours.from', { day: t('inbox.automation.hours.weekdays.6') })" /><span class="text-muted" aria-hidden="true">–</span><TimeSelect v-model="to" class="w-32" :disabled="args.disabled" :aria-label="t('inbox.automation.hours.to', { day: t('inbox.automation.hours.weekdays.6') })" /></div></PageContainer></main>`,
+  template: `<main class="liwan-shell-main"><PageContainer><div class="flex flex-wrap items-center gap-2"><TimeSelect v-model="from" class="w-32" :disabled="args.disabled" :aria-label="t('inbox.automation.hours.from', { day: t('inbox.automation.hours.weekdays.6') })" /><span class="text-muted" aria-hidden="true">–</span><TimeSelect v-model="to" closing class="w-32" :disabled="args.disabled" :aria-label="t('inbox.automation.hours.to', { day: t('inbox.automation.hours.weekdays.6') })" /></div></PageContainer></main>`,
 })
 
 export const Range: Story = { name: 'فترة دوام', render: range }
