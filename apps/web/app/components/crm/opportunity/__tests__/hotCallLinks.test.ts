@@ -1,14 +1,14 @@
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
-import { renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import { opportunities } from '../../../../../stories/crm/opportunity/crmOpportunityFixtures'
 import * as opportunity from '../../../../utils/crmOpportunity'
 
 const empty = Vue.defineComponent({ setup: () => () => null })
 const pass = Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })
 const link = Vue.defineComponent({ props: ['to'], setup: (props, { slots }) => () => Vue.h('a', { href: typeof props.to === 'string' ? props.to : props.to?.path }, slots.default?.()) })
-const button = Vue.defineComponent({ props: ['phone'], setup: props => () => Vue.h('a', { href: `tel:${props.phone}` }, 'Call') })
+const callButton = loadShared(resolve(import.meta.dirname, '../CrmCallButton.vue'))
 const table = Vue.defineComponent({ props: ['rows'], setup: (props, { slots }) => () => Vue.h('div', (props.rows as object[]).flatMap(row => [slots['phone-cell']?.({ row: { original: row } }), slots['mobile-row']?.({ row })])) })
 const choice = () => ({ data: Vue.ref({ items: [] }), isLoading: Vue.ref(false) })
 
@@ -22,7 +22,7 @@ async function render(sales_hot: boolean, phone?: string) {
     },
     modules: {
       '@liwan/ui/app/utils/formatDate': { formatDateTime: () => '' },
-      './CrmCallButton.vue': { __esModule: true, default: button },
+      './CrmCallButton.vue': { __esModule: true, default: callButton },
       './CrmOpportunityBoard.vue': { __esModule: true, default: empty },
       './CrmOpportunityMoveSheet.vue': { __esModule: true, default: empty },
       './CrmSourceChip.vue': { __esModule: true, default: empty },
