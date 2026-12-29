@@ -58,6 +58,8 @@ describe('SharedSegmentedControl', () => {
     expect(html).toContain('pointer-coarse:h-[36px]')
     const iconHtml = await render({ size: 'sm', iconOnly: true, items: [{ value: 'table', label: 'Table view', icon: 'i-lucide-list' }] })
     expect(iconHtml).toContain('min-w-[26px]')
+    // The compact segment is wider than its icon and its button recipe does not centre by itself.
+    expect(iconHtml).toContain('justify-center')
   })
 
   it('emits the chosen value on click', async () => {

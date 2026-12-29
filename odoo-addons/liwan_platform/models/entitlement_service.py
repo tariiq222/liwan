@@ -130,6 +130,11 @@ class LiwanEntitlementService(models.AbstractModel):
             raise LiwanAccessRule(code, 'a demo workspace sends nothing outward', status=403)
 
     @api.model
+    def _liwan_restore_hold_active(self):
+        """Private gate for authenticated prior-outcome handlers; ordinary suspension is separate."""
+        return bool(self._liwan_profile().restore_hold)
+
+    @api.model
     def _liwan_may_act_outward(self):
         """False while the tenant is not paid up or is a demo: nothing may be sent to an end customer, and no job may spend the vendor's money.
 
@@ -137,7 +142,8 @@ class LiwanEntitlementService(models.AbstractModel):
         goes out after payment. It is true only for an active tenant that may send outward, so a vendor suspension,
         an expired tenant and a demo workspace stop too.
         """
-        return self._liwan_external_comms_allowed() and self._liwan_effective_state() == 'active'
+        return (not self._liwan_restore_hold_active()
+                and self._liwan_external_comms_allowed() and self._liwan_effective_state() == 'active')
 
     @api.model
     def _liwan_is_support_user(self, user=None):

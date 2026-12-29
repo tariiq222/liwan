@@ -110,6 +110,9 @@ class LiwanMailDomainOci(models.AbstractModel):
 
         A demo makes no call, whoever asks: ``demo_external_disabled`` with status 403.
         """
+        if self.env['liwan.entitlement.service']._liwan_restore_hold_active():
+            msg = 'restore_external_disabled'
+            raise MailProviderError(msg, 403)
         if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
             msg = 'demo_external_disabled'
             raise MailProviderError(msg, 403)

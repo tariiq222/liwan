@@ -19,6 +19,10 @@ from odoo.addons.liwan_core.models.mail_layout import (
     bold,
 )
 from odoo.addons.liwan_core.models.outbound_mail import OutboundMailNotConfigured
+from odoo.addons.liwan_core.models.sms_gateway import (
+    _SIGNIN_DELIVERY,
+    _signin_delivery_valid,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -181,7 +185,12 @@ class LiwanAccountMail(models.AbstractModel):
         outbound = self.env['liwan.outbound.mail']
         base_url = outbound._liwan_base_url()
         content = _login_code(code, outbound._liwan_workspace())
-        self._liwan_queue('login code mail', lambda env: self._liwan_compose(env, recipient, content, base_url))
+        scope = _SIGNIN_DELIVERY.get()
+        if not _signin_delivery_valid(self.env, scope, 'email', recipient, code):
+            scope = None
+        self._liwan_queue(
+            'login code mail', lambda env: self._liwan_compose(env, recipient, content, base_url), signin_scope=scope,
+        )
 
     @api.model
     def _liwan_send_notice(self, recipient, name, purpose, **facts):
@@ -201,8 +210,8 @@ class LiwanAccountMail(models.AbstractModel):
         )
 
     @api.model
-    def _liwan_queue(self, label, build):
-        self.env['liwan.outbound.mail']._liwan_send_after_commit(label, SUPERUSER_ID, build)
+    def _liwan_queue(self, label, build, signin_scope=None):
+        self.env['liwan.outbound.mail']._liwan_send_after_commit(label, SUPERUSER_ID, build, signin_scope=signin_scope)
 
     @api.model
     def _liwan_link(self, base_url, purpose, raw_token):

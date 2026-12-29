@@ -9,6 +9,11 @@ class LiwanPaymentsFeatureRegistry(models.AbstractModel):
     def _liwan_feature_definitions(self):
         return super()._liwan_feature_definitions() + (
             {'key': 'payments.enabled', 'type': 'boolean', 'owner': 'liwan_payments', 'module': 'liwan_payments'},
+            {
+                'key': 'payments.buy_links', 'type': 'boolean', 'owner': 'liwan_payments',
+                'module': 'liwan_payments', 'parent': 'payments.enabled',
+                'label_ar': 'روابط شراء المنتجات', 'label_en': 'Product buy links',
+            },
         )
 
     @api.model

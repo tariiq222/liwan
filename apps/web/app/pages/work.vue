@@ -190,7 +190,7 @@ async function submitQuickAdd() {
           />
         </ul>
         <div v-if="pending" class="flex items-center gap-2 border-t border-default px-(--liwan-card-pad-dense) py-2.5 text-xs text-muted" role="status" data-testid="work-loading-more">
-          <SharedSaduLoader variant="dots" />
+          <SharedSaduLoader decorative class="[&_svg]:size-4" />
           <span>{{ t('app.loading') }}</span>
         </div>
       </template>

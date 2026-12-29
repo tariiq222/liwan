@@ -41,6 +41,12 @@ describe('SharedKpiStrip', () => {
     expect(clean(await renderShared('KpiStrip', { loading: true, tiles }, {}, options(true)))).not.toContain('data-tile')
   })
 
+  it.each([undefined, 'figures', 'progress'])('shows one announced mark for the entire loading strip (%s)', async loadingLayout => {
+    const html = await renderShared('KpiStrip', { loading: true, loadingLayout, tiles }, {}, options(true))
+    expect(html.match(/data-slot="sadu-loader"/g)).toHaveLength(1)
+    expect(html.match(/role="status"/g)).toHaveLength(1)
+  })
+
   it('renders nothing when the user turned KPIs off', async () => {
     expect(clean(await renderShared('KpiStrip', { tiles }, {}, options(false)))).toBe('')
   })

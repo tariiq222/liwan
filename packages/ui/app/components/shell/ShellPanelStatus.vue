@@ -1,15 +1,16 @@
 <script setup lang="ts">
 // The loading, empty and error state of a slide-over list. Empty and error are one centred line (an error adds a retry
-// button); loading is a few placeholder rows shaped like ShellPanelRow, so the list does not jump when it arrives. The
+// button); loading shows one Sadu mark over quiet placeholder rows so the list does not jump when it arrives. The
 // message stays as the status text for assistive technology.
 const props = defineProps<{ kind: 'loading' | 'empty' | 'error'; message: string; retryLabel?: string }>()
 const emit = defineEmits<{ retry: [] }>()
 </script>
 
 <template>
-  <div v-if="props.kind === 'loading'" class="liwan-panel-loading" role="status" aria-busy="true" data-kind="loading">
+  <div v-if="props.kind === 'loading'" class="liwan-panel-loading relative" role="status" aria-busy="true" data-kind="loading">
     <span class="sr-only">{{ props.message }}</span>
-    <div v-for="n in 4" :key="n" class="liwan-panel-loading-row" aria-hidden="true">
+    <div class="pointer-events-none absolute inset-0 z-1 flex items-center justify-center"><SharedSaduLoader decorative /></div>
+    <div v-for="n in 4" :key="n" class="liwan-panel-loading-row opacity-30" aria-hidden="true">
       <USkeleton class="size-8 shrink-0 rounded-full" />
       <div class="grid min-w-0 flex-1 gap-1.5">
         <USkeleton class="h-3.5 w-3/4" />

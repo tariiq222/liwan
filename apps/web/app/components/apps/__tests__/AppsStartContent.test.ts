@@ -48,6 +48,8 @@ describe('AppsStartContent', () => {
   it('renders loading skeletons and error state for attention when pending or failed', async () => {
     const loading = await render({ attention: [], attentionPending: true, cards: [], creates: [] })
     expect(loading).toContain('data-testid="app-start-attention-loading"')
+    expect(loading.match(/data-slot="sadu-loader"/g)).toHaveLength(1)
+    expect(loading.match(/role="status"/g)).toHaveLength(1)
     const failed = await render({ attention: [], attentionFailed: true, cards: [], creates: [] })
     expect(failed).toContain('data-testid="app-start-attention-error"')
   })

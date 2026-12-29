@@ -2,7 +2,7 @@
 {
     'name': 'liwan Payments',
     'summary': 'liwan platform: online payments through the tenant\'s own gateway account — /api/v1/payments',
-    'version': '19.0.1.13.0',
+    'version': '19.0.1.14.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -23,6 +23,8 @@
         'security/payments_rules.xml',
         'data/payments_access_permissions.xml',
         'data/payments_cron.xml',
+        'data/buy_quote_cron.xml',
+        'data/buy_verification_cron.xml',
         'views/payment_moyasar_templates.xml',
         'data/payment_provider_data.xml',
     ],
