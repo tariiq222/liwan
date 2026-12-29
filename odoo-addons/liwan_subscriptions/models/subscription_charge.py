@@ -37,6 +37,8 @@ class LiwanSubscriptionCharge(GatedMixin, models.Model):
     # How the period was settled: paid by its invoice, covered by hand, or free (nothing to bill).
     settlement = fields.Selection([(how, how) for how in SETTLEMENTS], index=True)
     settled_on = fields.Date()
+    # Authentic settlement whose service coverage waits for source-confirmed founding delivery.
+    coverage_pending = fields.Boolean(default=False, readonly=True, copy=False)
     refunded_on = fields.Date()
     # The payment arrived after the subscription had ended, so it paid for nothing delivered and may be refunded.
     paid_on_ended = fields.Boolean()

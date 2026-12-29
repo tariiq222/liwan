@@ -6,6 +6,7 @@ needs and writes through the guards. The caller of a route has passed its capabi
 with ``details.reason``, a bad value 422 ``invalid``, and a refusal changes nothing (the request's savepoint).
 """
 from datetime import timedelta
+from decimal import Decimal
 
 from odoo import api, models
 
@@ -40,14 +41,35 @@ def clean_reason(reason):
 class LiwanSubscriptionActions(models.Model):
     _inherit = 'liwan.subscription'
 
-    def _liwan_begin(self, expected_revision=None):
+    def _liwan_begin(self, expected_revision=None, expected_lines=None):
         """Lock and check the reviewed revision before the due timer step writes its own changes."""
         self.ensure_one()
         self._liwan_lock()
         if expected_revision is not None and expected_revision != self.revision:
             conflict('revision_changed', 'the subscription changed since it was reviewed')
+        if expected_lines is not None:
+            self.line_ids.invalidate_recordset(['product_id', 'quantity', 'unit_price', 'free_until', 'options'])
+
+            def canonical(rows):
+                return sorted((
+                    row['id'], row['product_id'], row['quantity'], Decimal(str(row['unit_price'])),
+                    row['free_until'] or None,
+                    None if row['options'] is None else tuple(sorted(row['options'])),
+                ) for row in rows)
+
+            if canonical(expected_lines) != canonical(self._liwan_reviewed_lines()):
+                conflict('revision_changed', 'the subscription lines changed since they were reviewed')
         self._liwan_settle_timers()
         return self
+
+    def _liwan_reviewed_lines(self):
+        """Editable values and row identity, excluding usage observations and derived labels."""
+        self.ensure_one()
+        return [{
+            'id': line.id, 'product_id': line.product_id.product_tmpl_id.id,
+            'quantity': line.quantity, 'unit_price': line.unit_price,
+            'free_until': line.free_until or None, 'options': None if line.options is False else line.options,
+        } for line in self.line_ids]
 
     # ---- creating ----
 
@@ -340,14 +362,17 @@ class LiwanSubscriptionActions(models.Model):
             self._liwan_log('edit', 'seller', reason, detail=detail)
         return self
 
-    def _liwan_set_lines(self, specs, reason):
+    def _liwan_set_lines(self, specs, reason, *, expected_revision, expected_lines):
         """Make the lines exactly ``specs``. Allowed while founding (before any invoice) and while active (it bills from
         the next charge: an invoice's lines never change). A change of the options alone bills nothing, so an invoice does not
         stop it. A change of a product, a quantity, a free day or the options raises the revision, once for the whole call; a
         price alone does not. A line with a choice of modules, the base alone included, never goes back to no choice: a receiver holds
         a choice whose ``options`` disappear. Every change is logged with its old and new value."""
         reason = clean_reason(reason)
-        self._liwan_begin()
+        if (not isinstance(expected_lines, list) or not expected_lines or not isinstance(expected_revision, int)
+                or isinstance(expected_revision, bool) or expected_revision < 1):
+            invalid('expected_lines', 'the reviewed revision and lines are required')
+        self._liwan_begin(expected_revision=expected_revision, expected_lines=expected_lines)
         if self.status not in ('founding', 'active'):
             conflict('not_editable', 'only a founding or active subscription changes its lines')
         existing = {line.product_id.id: line for line in self.line_ids}

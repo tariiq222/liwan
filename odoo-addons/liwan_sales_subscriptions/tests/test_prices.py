@@ -16,7 +16,7 @@ class TestAgreedPrices(DealCase):
             for plan, (quantity, price, tax, discount) in zip(plans, lines, strict=False)
         ])
         prices = order.order_line.mapped('liwan_subscription_price')
-        total = order._liwan_cycle_total(dict(zip(order.order_line, prices, strict=True)))
+        total = order._liwan_total_at_prices(dict(zip(order.order_line, prices, strict=True)))
         self.assertLessEqual(order.currency_id.compare_amounts(total, order.amount_total), 0, (prices, total, order.amount_total))
         # Within a step per unit and its tax: the seller does not lose more than the rounding.
         self.assertLess(order.amount_total - total, 0.03 * (1 + sum(order.order_line.mapped('product_uom_qty'))))

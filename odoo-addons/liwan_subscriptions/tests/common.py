@@ -16,6 +16,7 @@ from odoo.addons.liwan_subscriptions.models.periods import period_end, period_st
 from odoo.addons.liwan_subscriptions.models.subscription_actions import (
     LiwanSubscriptionActions,
 )
+from odoo.addons.liwan_subscriptions.serializers.subscription import dump_subscription
 
 SUBSCRIPTIONS = '/api/v1/subscriptions'
 MANAGER_ROLE = 'liwan_subscriptions.role_subscriptions_manager'
@@ -208,6 +209,16 @@ class LiwanSubscriptionsCase(LiwanApiCase):
     def api_as(self, user, method, path, json=None):
         self.authenticate(user.login, f'{user.login}_pass_123')
         return self.api(method, path, json=json)
+
+    def lines_review(self, subscription):
+        detail = dump_subscription(subscription)
+        return {
+            'expected_revision': detail['revision'],
+            'expected_lines': [{
+                **{key: row[key] for key in ('id', 'product_id', 'quantity', 'unit_price', 'free_until')},
+                'options': row.get('options'),
+            } for row in detail['lines']],
+        }
 
     def call(self, user, method, path, json=None, expect=200):
         response = self.api_as(user, method, path, json)

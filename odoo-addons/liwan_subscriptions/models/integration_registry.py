@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""What Subscriptions registers with the integrations service: the three outbound event types and the three key scopes
+"""What Subscriptions registers with the integrations service: the three outbound event types and the four key scopes
 of the machine routes (the owner of a route registers its scope; the service knows none)."""
 from odoo import api, models
 
@@ -18,6 +18,7 @@ SNAPSHOT_PERSONAL = {
     'workspace_slug': None,
     'customer_portal_url': None,
 }
+SCOPE_FOUNDING_EXECUTE = 'subscriptions.founding.execute'
 SCOPE_READ, SCOPE_DELIVERY_WRITE, SCOPE_USAGE_WRITE = (
     'subscriptions.read', 'subscriptions.delivery.write', 'subscriptions.usage.write',
 )
@@ -57,6 +58,6 @@ class LiwanSubscriptionsIntegrationRegistry(models.AbstractModel):
                     'key': scope, 'owner': 'liwan_subscriptions', 'feature': FEATURE, 'browser_safe': False,
                     'binding_model': None, 'needs_customer': False,
                 }
-                for scope in (SCOPE_READ, SCOPE_DELIVERY_WRITE, SCOPE_USAGE_WRITE)
+                for scope in (SCOPE_READ, SCOPE_DELIVERY_WRITE, SCOPE_USAGE_WRITE, SCOPE_FOUNDING_EXECUTE)
             ),
         )

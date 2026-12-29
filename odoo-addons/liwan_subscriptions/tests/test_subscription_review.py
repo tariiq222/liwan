@@ -51,7 +51,7 @@ class TestManualSettlementAfterAVoid(LiwanSubscriptionsCase):
 
     def test_void_then_a_line_edit_then_a_manual_activation_bills_the_new_lines(self):
         subscription = self.voided()
-        subscription._liwan_set_lines([{'product_id': self.crm.id, 'quantity': 2, 'unit_price': 50.0}], 'smaller')
+        subscription._liwan_set_lines([{'product_id': self.crm.id, 'quantity': 2, 'unit_price': 50.0}], 'smaller', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         subscription._liwan_manual_settle('cash', 'activate', *billing_period(subscription.founding_ends_on))
         charge = subscription.charge_ids
         self.assertEqual([(line.product_id, line.quantity, line.unit_price) for line in charge.line_ids], [(self.crm.product_variant_id, 2, 50.0)])

@@ -162,9 +162,26 @@ def parse_settle(payload):
 
 
 def parse_set_lines(payload):
-    refuse_unknown(payload, ('reason', 'lines'))
-    require(payload, 'reason', 'lines')
-    return parse_lines(payload['lines']), parse_text(payload['reason'], 'reason')
+    refuse_unknown(payload, ('reason', 'lines', 'expected_revision', 'expected_lines'))
+    require(payload, 'reason', 'lines', 'expected_revision', 'expected_lines')
+    reviewed = payload['expected_lines']
+    if not isinstance(reviewed, list) or not reviewed:
+        raise ApiError(422, 'invalid', 'the reviewed lines are required', field='expected_lines')
+    rows, ids, products = [], set(), set()
+    for item in reviewed:
+        if not isinstance(item, dict):
+            raise ApiError(422, 'invalid', 'a reviewed line must be an object', field='expected_lines')
+        refuse_unknown(item, ('id', 'product_id', 'quantity', 'unit_price', 'free_until', 'options'))
+        require(item, 'id', 'product_id', 'quantity', 'unit_price', 'free_until', 'options')
+        line_id = parse_id(item['id'], 'expected_lines')
+        values = parse_line({key: value for key, value in item.items() if key != 'id'})
+        if item['unit_price'] is None or line_id in ids or values['product_id'] in products:
+            raise ApiError(422, 'invalid', 'reviewed lines must be complete and unique', field='expected_lines')
+        ids.add(line_id)
+        products.add(values['product_id'])
+        rows.append({'id': line_id, **values, 'free_until': values.get('free_until') or None})
+    return (parse_lines(payload['lines']), parse_text(payload['reason'], 'reason'),
+            parse_id(payload['expected_revision'], 'expected_revision'), rows)
 
 
 def parse_cycle(payload):

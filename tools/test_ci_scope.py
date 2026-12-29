@@ -87,6 +87,15 @@ class StagesForTest(unittest.TestCase):
                      'packages/commercial-contracts/src/a.ts'):
             self.assert_stages(path, SHARED)
 
+    def test_support_entry_fixture_preserves_shared_stages_and_selects_its_odoo_reader(self):
+        path = 'packages/commercial-contracts/fixtures/support-entry.json'
+        self.assert_stages(path, ('static', 'control-plane', 'vendor-admin', 'odoo',
+                                  'odoo-app-standalone', 'odoo-bridge', 'image',
+                                  'e2e-mock', 'e2e-odoo', 'rtl-stories'))
+        self.assertEqual(ci_scope.odoo_test_readers(path), ('liwan_platform',))
+        self.assertEqual(ci_scope.affected_modules([path], odoo_shards.tested_modules()), ['liwan_platform'])
+        self.assert_stages('packages/commercial-contracts/src/support-entry.ts', SHARED)
+
     def test_listed_static_only_tools_select_static(self):
         for pattern in ci_scope.STATIC_ONLY_TOOLS:
             self.assert_stages(pattern.replace('*', 'x'), ('static',))

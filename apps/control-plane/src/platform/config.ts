@@ -1,15 +1,18 @@
 import { BlockList, isIP } from 'node:net'
+import { createPrivateKey, createPublicKey } from 'node:crypto'
+import { createSupportEntrySigner, type SupportEntrySigner } from '@liwan/commercial-contracts/support-entry/server'
 import { EFFECT_ISSUER } from '../shared/internal-effect-protocol.js'
 import { parseKeyring } from '../shared/keyring.js'
 
 /** The platform API is the Liwan instance's channel into the control plane: its own issuer and key, and the addresses it may call from (required where the API is served in production). */
-export type PlatformConfig = { issuer: string; key: string; allowlist?: BlockList }
+export type PlatformConfig = { issuer: string; key: string; allowlist?: BlockList; supportEntrySigner?: SupportEntrySigner }
 
 const ISSUER = /^[a-zA-Z0-9._-]{1,128}$/
 const MIN_KEY_BYTES = 32
 
 /** Off (undefined) when both variables are unset; exactly one set, or any value that could weaken the separation of keys and issuers, is a refusal that names the variable and never its value. */
 export function platformConfig(env: Record<string, string | undefined>): PlatformConfig | undefined {
+  const supportEntrySigner = supportSignerConfig(env)
   const issuer = env.PLATFORM_SERVICE_ISSUER?.trim()
   const key = env.PLATFORM_SERVICE_KEY
   if (!issuer && !key) return undefined
@@ -19,7 +22,7 @@ export function platformConfig(env: Record<string, string | undefined>): Platfor
   if (Buffer.byteLength(key) < MIN_KEY_BYTES) throw new Error(`PLATFORM_SERVICE_KEY must contain at least ${MIN_KEY_BYTES} bytes`)
   if (reservedSecrets(env).some(other => other.equals(Buffer.from(key)))) throw new Error('PLATFORM_SERVICE_KEY must be distinct from every other key')
   const allowlist = allowlistOf(env.PLATFORM_API_ALLOWED_ADDRESSES)
-  return { issuer, key, ...(allowlist ? { allowlist } : {}) }
+  return { issuer, key, ...(allowlist ? { allowlist } : {}), ...(supportEntrySigner ? { supportEntrySigner } : {}) }
 }
 
 /** Every secret the platform key must not equal: the other service keys and the secrets of the admin and payment rings. */
@@ -79,4 +82,15 @@ export function platformAddressAllowed(config: PlatformConfig, remoteAddress: st
   const address = remoteAddress?.replace(/%.*$/, '').replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '')
   const family = isIP(address ?? '')
   return family !== 0 && config.allowlist.check(address!, family === 4 ? 'ipv4' : 'ipv6')
+}
+
+/** A deployment may omit support entry entirely, but may never configure the published fixture key or a test key id. */
+function supportSignerConfig(env: Record<string, string | undefined>): SupportEntrySigner | undefined {
+  const key = env.SUPPORT_ENTRY_SIGNING_KEY, keyId = env.SUPPORT_ENTRY_SIGNING_KEY_ID
+  if (key === undefined && keyId === undefined) return undefined
+  const signer = createSupportEntrySigner({ key, keyId })
+  if (keyId!.startsWith('test-')) throw new Error('SUPPORT_ENTRY_SIGNING_KEY_ID must not identify a test key')
+  const privateKey = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.from(key!, 'base64url')]), format: 'der', type: 'pkcs8' })
+  if (createPublicKey(privateKey).export({ format: 'jwk' }).x === 'KU1RwJo9y_Qkrx28M0uaV4bmXkNtMf8LWbGjgU4ncys') throw new Error('SUPPORT_ENTRY_SIGNING_KEY must not be the published test key')
+  return signer
 }

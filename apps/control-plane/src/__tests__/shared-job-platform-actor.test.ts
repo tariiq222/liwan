@@ -1,3 +1,4 @@
+import { identityOf } from '../platform/__tests__/helpers.js'
 // Real PostgreSQL: a Liwan user of the platform API (issuer 'platform') asks for a stuck shared job's recovery or abandonment, and the
 // worker reads the user's `operations.manage` grant again before it carries the request out. No other gate accepts that actor.
 // Gated on CONTROL_TEST_DATABASE_URL.
@@ -40,8 +41,10 @@ else describe('shared job platform actor', () => {
   // No vendor account exists for these users: a path that asked for a vendor grant would refuse them.
   let nextUser = 5_000
   const change = { by: 'test:operator', reason: 'Platform actor test' }
-  const grant = (user: number, capability: 'operations.manage' | 'workspaces.suspend' = 'operations.manage') => grantPlatformActor(pool, { user_id: user, capability, ...change })
-  const revoke = (user: number) => revokePlatformActor(pool, { user_id: user, capability: 'operations.manage', ...change })
+  const granted = new Map<number, { grant_id: string; user_id: number }>()
+  const grant = async (user: number, capability: 'operations.manage' | 'workspaces.suspend' = 'operations.manage') => { const row = await grantPlatformActor(pool, { ...identityOf(user), capability, ...change }); granted.set(user, row); return row }
+  const jobActor = (user: number) => platformJobActor(granted.get(user) ?? { grant_id: randomUUID(), user_id: user })
+  const revoke = (user: number) => revokePlatformActor(pool, { ...identityOf(user), capability: 'operations.manage', ...change })
   async function operator() { const user = nextUser++; await grant(user); return user }
   async function stuck() {
     const tenant = await sharedTenantWithBinding(pool, vendorOperator, 'platact')
@@ -71,11 +74,11 @@ else describe('shared job platform actor', () => {
     it('is asked for and carried out for a user who holds the platform grant and no vendor grant', async () => {
       const { tenant, id } = await stuck()
       const user = await operator()
-      expect(await ask(pool, tenant, id, platformJobActor(user), reason)).toEqual({ job_id: id, state: 'pending', replay: false })
-      expect(await ask(pool, tenant, id, platformJobActor(user), reason)).toEqual({ job_id: id, state: 'pending', replay: true })
-      expect(await requestRow(table, id)).toEqual({ issuer: 'platform', uid: user, state: 'pending', error: null })
+      expect(await ask(pool, tenant, id, jobActor(user), reason)).toEqual({ job_id: id, state: 'pending', replay: false })
+      expect(await ask(pool, tenant, id, jobActor(user), reason)).toEqual({ job_id: id, state: 'pending', replay: true })
+      expect(await requestRow(table, id)).toEqual({ issuer: jobActor(user).issuer, uid: user, state: 'pending', error: null })
       expect(await audits(id)).toHaveLength(1)
-      expect((await audits(id))[0]).toMatchObject({ actor: `platform:${user}` })
+      expect((await audits(id))[0]).toMatchObject({ actor: jobActor(user).issuer + `:${user}` })
       expect(await work(pool, adapter)).toBe(1)
       expect(await requestRow(table, id)).toMatchObject({ state: done, error: null })
       expect((await jobRow(id)).state).toBe(job)
@@ -84,7 +87,7 @@ else describe('shared job platform actor', () => {
     it('ends as failed with the job unchanged when the grant was revoked before the worker ran it', async () => {
       const { tenant, id } = await stuck()
       const user = await operator()
-      await ask(pool, tenant, id, platformJobActor(user), reason)
+      await ask(pool, tenant, id, jobActor(user), reason)
       const before = await jobRow(id)
       await revoke(user)
       let observed = 0
@@ -97,7 +100,7 @@ else describe('shared job platform actor', () => {
     it('ends as failed with the job unchanged when the grant is revoked while the effect is observed', async () => {
       const { tenant, id } = await stuck()
       const user = await operator()
-      await ask(pool, tenant, id, platformJobActor(user), reason)
+      await ask(pool, tenant, id, jobActor(user), reason)
       const before = await jobRow(id)
       await work(pool, { ...adapter, observe: async (...args) => { await revoke(user); return adapter.observe(...args) } })
       expect(await requestRow(table, id)).toMatchObject({ state: 'failed', error: 'shared_job_forbidden' })
@@ -109,7 +112,7 @@ else describe('shared job platform actor', () => {
       const never = nextUser++, other = nextUser++, revoked = await operator()
       await grant(other, 'workspaces.suspend')
       await revoke(revoked)
-      for (const user of [never, other, revoked, 7]) await expect(ask(pool, tenant, id, platformJobActor(user), reason)).rejects.toThrow('shared_job_forbidden')
+      for (const user of [never, other, revoked, 7]) await expect(ask(pool, tenant, id, jobActor(user), reason)).rejects.toThrow('shared_job_forbidden')
       expect(await requestRow(table, id)).toBeUndefined()
       expect(await audits(id)).toEqual([])
     })
@@ -131,7 +134,7 @@ else describe('shared job platform actor', () => {
     let revoked = false
     let revocation: Promise<unknown> = Promise.resolve()
     await transaction(pool, async client => {
-      await requireJobRequestAuthority(client, tenant, platformJobActor(user))
+      await requireJobRequestAuthority(client, tenant, jobActor(user))
       revocation = revoke(user).then(() => { revoked = true })
       await untilBlocked()
       expect(revoked).toBe(false)
@@ -146,7 +149,7 @@ else describe('shared job platform actor', () => {
     let authority: Promise<unknown> = Promise.resolve()
     await transaction(pool, async client => {
       await client.query("UPDATE platform_actors SET revoked_at=now(),revoked_by='test:operator',revoke_reason='Platform actor test' WHERE user_id=$1 AND revoked_at IS NULL", [user])
-      authority = transaction(pool, other => requireJobRequestAuthority(other, tenant, platformJobActor(user))).then(() => 'accepted', (error: Error) => error.message)
+      authority = transaction(pool, other => requireJobRequestAuthority(other, tenant, jobActor(user))).then(() => 'accepted', (error: Error) => error.message)
       await untilBlocked()
     })
     expect(await authority).toBe('shared_job_forbidden')
@@ -156,12 +159,12 @@ else describe('shared job platform actor', () => {
     const disabled = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES ($1,'Paused tenant','saas','shared_managed',$2,false)", [disabled, `paused-${disabled.slice(0, 8)}`])
     const user = await operator()
-    await expect(transaction(pool, client => requireJobRequestAuthority(client, disabled, platformJobActor(user)))).rejects.toThrow('tenant_operations_unavailable')
+    await expect(transaction(pool, client => requireJobRequestAuthority(client, disabled, jobActor(user)))).rejects.toThrow('tenant_operations_unavailable')
   })
 
   it('is refused at every other gate although it holds the grant: job authority, enqueueing, onboarding, a restore approval and a registry publication', async () => {
     const tenant = await sharedTenantWithBinding(pool, vendorOperator, 'platgate')
-    const actor = platformJobActor(await operator())
+    const actor = jobActor(await operator())
     const inside = (run: (client: PoolClient) => Promise<unknown>) => transaction(pool, run)
     const jobs = async () => (await pool.query('SELECT count(*)::int AS n FROM shared_jobs')).rows[0].n
     const before = await jobs()

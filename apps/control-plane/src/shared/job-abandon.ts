@@ -49,8 +49,11 @@ export async function requestSharedJobAbandon(pool: Pool, controlTenantId: strin
     const job = await client.query("SELECT state,payload->>'operation' AS operation FROM shared_jobs WHERE id=$1 AND control_tenant_id=$2 FOR UPDATE", [jobId, controlTenantId])
     if (job.rows[0]?.state !== 'needs_intervention') throw new Error('shared_job_not_abandonable')
     if (!isAbandonableOperation(job.rows[0].operation)) throw new UnsupportedAbandonOperation(job.rows[0].operation)
-    const pending = await client.query("SELECT 1 FROM shared_job_abandonments WHERE job_id=$1 AND state='pending'", [jobId])
-    if (pending.rowCount) return { job_id: jobId, state: 'pending' as const, replay: true }
+    const pending = (await client.query("SELECT issuer,actor_uid FROM shared_job_abandonments WHERE job_id=$1 AND state='pending'", [jobId])).rows[0]
+    if (pending) {
+      if (pending.issuer !== actor.issuer || Number(pending.actor_uid) !== actor.actorUid) throw new Error('shared_job_forbidden')
+      return { job_id: jobId, state: 'pending' as const, replay: true }
+    }
     await client.query(`INSERT INTO shared_job_abandonments(job_id,issuer,actor_uid,reason) VALUES($1,$2,$3,$4)
       ON CONFLICT (job_id) DO UPDATE SET issuer=$2,actor_uid=$3,reason=$4,state='pending',error=NULL,requested_at=clock_timestamp(),completed_at=NULL`,
     [jobId, actor.issuer, actor.actorUid, reason.trim()])
@@ -59,7 +62,7 @@ export async function requestSharedJobAbandon(pool: Pool, controlTenantId: strin
   })
 }
 
-type Request = { job_id: string; reason: string }
+type Request = { job_id: string; reason: string; issuer: string; actor_uid: string | number; requested_stamp: string }
 type Outcome = { state: 'abandoned' | 'effect_present'; recorded: boolean }
 
 /**
@@ -67,10 +70,11 @@ type Outcome = { state: 'abandoned' | 'effect_present'; recorded: boolean }
  * `pending` writes the audit event, so a replayed pass can never add a second one.
  */
 async function recordOutcome(client: PoolClient, request: Request, state: 'abandoned' | 'effect_present' | 'failed', error: string | null) {
-  const done = await client.query("UPDATE shared_job_abandonments SET state=$2,error=$3,completed_at=clock_timestamp() WHERE job_id=$1 AND state='pending' RETURNING job_id", [request.job_id, state, error])
-  if (!done.rowCount) return
+  const done = await client.query("UPDATE shared_job_abandonments SET state=$2,error=$3,completed_at=clock_timestamp() WHERE job_id=$1 AND state='pending' AND issuer=$4 AND actor_uid=$5 AND requested_at=$6::timestamptz RETURNING job_id", [request.job_id, state, error, request.issuer, request.actor_uid, request.requested_stamp])
+  if (!done.rowCount) return false
   const detail = error ? `${state}: ${error}` : state
   await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)', [randomUUID(), 'shared-worker', state === 'abandoned' ? 'shared_job.abandoned' : 'shared_job.abandon_refused', request.job_id, `${detail}; requested: ${request.reason}`.slice(0, 1000)])
+  return true
 }
 
 /**
@@ -88,7 +92,7 @@ async function abandonOne(pool: Pool, request: Request, actor: RegistryActor, ad
     const result = await client.query('SELECT * FROM shared_jobs WHERE id=$1 FOR UPDATE', [request.job_id])
     const row = result.rows[0]
     if (row?.state === 'failed') {
-      await recordOutcome(client, request, 'abandoned', null)
+      if (!await recordOutcome(client, request, 'abandoned', null)) throw new Error('shared_job_request_changed')
       return { row, closed: true as const }
     }
     if (row?.state !== 'needs_intervention') throw new Error('shared_job_not_abandonable')
@@ -108,7 +112,7 @@ async function abandonOne(pool: Pool, request: Request, actor: RegistryActor, ad
     if (row.attempt_id !== before.row.attempt_id || Number(row.fence) !== Number(before.row.fence)) throw new Error('shared_lease_lost')
     const closed = await client.query("UPDATE shared_jobs SET state='failed',lease_until=NULL WHERE id=$1 AND fence=$2 AND state='needs_intervention' RETURNING id", [request.job_id, row.fence])
     if (!closed.rowCount) throw new Error('shared_lease_lost')
-    await recordOutcome(client, request, 'abandoned', null)
+    if (!await recordOutcome(client, request, 'abandoned', null)) throw new Error('shared_job_request_changed')
     return { state: 'abandoned', recorded: true }
   })
 }
@@ -118,7 +122,7 @@ async function abandonOne(pool: Pool, request: Request, actor: RegistryActor, ad
  * trail, never swallowed. A transient database error or a stopping worker leaves the request pending for the next pass.
  */
 export async function processJobAbandonments(pool: Pool, adapter: SharedFencedAdapter, input: { log?: (message: string, error?: unknown) => void } = {}): Promise<number> {
-  const due = (await pool.query(`SELECT job_id,issuer,actor_uid,reason FROM shared_job_abandonments WHERE state='pending'
+  const due = (await pool.query(`SELECT job_id,issuer,actor_uid,reason,requested_at::text AS requested_stamp FROM shared_job_abandonments WHERE state='pending'
     ORDER BY requested_at,job_id LIMIT $1`, [ABANDON_BATCH])).rows
   for (const row of due) {
     const actor = { issuer: row.issuer as string, actorUid: Number(row.actor_uid) }

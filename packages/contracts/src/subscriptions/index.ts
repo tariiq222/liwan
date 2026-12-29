@@ -173,8 +173,10 @@ export const SubscriptionSummarySchema = z.object({
 
 export const SubscriptionRefundSchema = z.object({
   allowed: z.boolean(),
-  reason: z.enum(['payment_on_ended', 'within_founding', 'delivery_failed', 'after_founding']),
-}).strict()
+  reason: z.enum(['payment_on_ended', 'within_founding', 'delivery_failed', 'after_founding', 'founding_execution_held']),
+}).strict().refine(refund => refund.reason !== 'founding_execution_held' || !refund.allowed, {
+  path: ['allowed'], message: 'A founding execution hold cannot allow a refund',
+})
 
 /** The period the manual activation or cover the server would accept now covers (from today when the subscription is suspended or the due period is over); the request names both days. */
 export const SubscriptionSettlePeriodSchema = z.object({ period_start: IsoDay, period_end: IsoDay }).strict()
@@ -293,7 +295,17 @@ export const SubscriptionEditSchema = z.object({
   { message: 'the reviewed revision is required', path: ['expected_revision'] },
 )
 
+/** Full editable review, including row identities; observations and labels are excluded. */
+export const SubscriptionReviewedLineSchema = SubscriptionLineSchema.pick({
+  id: true, product_id: true, quantity: true, unit_price: true, free_until: true,
+}).extend({ options: SubscriptionLineOptionsSchema.nullable() }).strict()
+
 export const SubscriptionSetLinesSchema = z.object({
+  expected_revision: Id,
+  expected_lines: z.array(SubscriptionReviewedLineSchema).min(1).refine(
+    lines => new Set(lines.map(line => line.id)).size === lines.length && new Set(lines.map(line => line.product_id)).size === lines.length,
+    'reviewed lines must be unique',
+  ),
   reason: Reason,
   lines: z.array(SubscriptionLineWriteSchema),
 }).strict()

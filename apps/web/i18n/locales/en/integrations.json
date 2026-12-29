@@ -606,6 +606,9 @@
         },
         "subscriptions": {
           "read": "Read subscriptions",
+          "founding": {
+            "execute": "Execute workspace setup"
+          },
           "delivery": {
             "write": "Write delivery status"
           },

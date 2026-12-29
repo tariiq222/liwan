@@ -1,3 +1,4 @@
+import { platformActorLabel } from './actors.js'
 import { isAbsolute } from 'node:path'
 import { z, type ZodType } from 'zod'
 import { aiProviderModelsRequestSchema, aiProviderRedeliverRequestSchema, aiProviderSaveSchema, aiProviderTestRequestSchema } from '@liwan/commercial-contracts'
@@ -41,7 +42,7 @@ export function createAiProviderRoutes(sources: () => AiProviderSources): readon
       capability: 'ai_provider.manage',
       input,
       target: () => null,
-      handler: ({ pool, actor_user_id, input }) => answered(work({ ...sources(), pool, actor: `platform:${actor_user_id}` }, input)),
+      handler: ({ pool, actor, input }) => answered(work({ ...sources(), pool, actor: platformActorLabel(actor) }, input)),
     }
   }
   return [

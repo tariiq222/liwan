@@ -14,6 +14,7 @@ import {
   IntegrationKeyCreateSchema,
   IntegrationKeyScopeSchema,
   IntegrationKeySchema,
+  IntegrationKeyListSchema,
   IntegrationKeyWithValueSchema,
   SIGNATURE_HEADER,
   SIGNATURE_TOLERANCE_SECONDS,
@@ -194,9 +195,22 @@ describe('integration keys', () => {
   it('lists exactly the v1 scopes of the spec and one browser-safe scope', () => {
     expect(IntegrationKeyScopeSchema.options).toEqual([
       'crm.leads.create', 'helpdesk.tickets.create', 'subscriptions.read', 'subscriptions.delivery.write',
-      'subscriptions.usage.write', 'crm.leads.reference.write', 'finance.paid_invoices.read',
+      'subscriptions.usage.write', 'subscriptions.founding.execute', 'crm.leads.reference.write', 'finance.paid_invoices.read',
     ])
     expect(BROWSER_SAFE_SCOPES).toEqual(['crm.leads.create'])
+  })
+
+  it('supports founding execution on strict secret key create and list contracts only', () => {
+    const scopes = ['subscriptions.founding.execute']
+    const key = { ...SECRET, scopes }
+    const create = { name: 'Workspace setup', kind: 'secret', scopes }
+    expect(IntegrationKeyCreateSchema.parse(create).scopes).toEqual(scopes)
+    expect(IntegrationKeyListSchema.parse({ items: [key], total: 1 }).items[0]).toEqual(key)
+    expect(IntegrationKeyCreateSchema.safeParse({ ...create, extra: true }).success).toBe(false)
+    expect(IntegrationKeyListSchema.safeParse({ items: [{ ...key, extra: true }], total: 1 }).success).toBe(false)
+    expect(IntegrationKeyListSchema.safeParse({ items: [key], total: 1, extra: true }).success).toBe(false)
+    expect(IntegrationKeySchema.safeParse({ ...PUBLISHABLE, scopes }).success).toBe(false)
+    expect(IntegrationKeyCreateSchema.safeParse({ ...create, kind: 'publishable', bound_record: PUBLISHABLE.bound_record, allowed_origins: PUBLISHABLE.allowed_origins }).success).toBe(false)
   })
 
   it('parses both kinds and the shown-once value', () => {

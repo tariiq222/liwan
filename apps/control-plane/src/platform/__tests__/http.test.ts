@@ -1,9 +1,9 @@
+import { identityOf, call, config, freshUser, issuer, key, signed, withdrawPath, withForeignActorHeader } from './helpers.js'
 import { randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
 import { describe, expect, it, vi } from 'vitest'
 import { platformConfig } from '../config.js'
 import { platformHttp } from '../http.js'
-import { call, config, freshUser, key, signed, withdrawPath, withForeignActorHeader } from './helpers.js'
 
 const customer = randomUUID()
 const path = withdrawPath(customer)
@@ -17,7 +17,7 @@ function fakePool(grants: string[] = []) {
   const query = vi.fn(async (text: string, values: unknown[] = []) => {
     sql.push(text)
     if (text.includes('service_nonces')) return { rowCount: nonces.size === nonces.add(`${values[0]}:${values[1]}`).size ? 0 : 1, rows: [] }
-    if (text.includes('FROM platform_actors')) return { rowCount: grants.includes(`${values[0]}:${values[1]}`) ? 1 : 0, rows: [] }
+    if (text.includes('FROM platform_actors')) { const held = grants.includes(`${values[2]}:${values[3]}`); return { rowCount: held ? 1 : 0, rows: held ? [{ id: identityOf(Number(values[2])).subject, issuer: values[0], subject: values[1], user_id: values[2], capability: values[3] }] : [] } }
     if (text.includes('INSERT INTO platform_audit_events')) { audits.push(values); return { rowCount: 1, rows: [] } }
     throw new Error(`unexpected SQL: ${text}`)
   })
@@ -114,7 +114,7 @@ describe('platform authorization', () => {
     const actor = freshUser()
     const { pool, audits } = fakePool()
     expect(await call(pool, signed({ path, actor, input: reason }))).toEqual({ status: 403, data: { code: 'forbidden', message: 'Forbidden' } })
-    expect(audits).toEqual([[expect.any(String), actor, 'workspaces.deletion.withdraw', 'POST', 'workspaces.deletion.withdraw', customer, 'refused', 403, 'forbidden']])
+    expect(audits).toEqual([[expect.any(String), actor, 'workspaces.deletion.withdraw', 'POST', 'workspaces.deletion.withdraw', customer, 'refused', 403, 'forbidden', issuer, identityOf(actor).subject, null]])
   })
 
   it('refuses an actor granted only another capability', async () => {
@@ -130,7 +130,7 @@ describe('platform authorization', () => {
     for (const input of [{}, { reason: 'x' }, { reason: 'a valid reason', extra: 1 }]) {
       expect((await call(pool, signed({ path, actor, input })))?.status).toBe(422)
     }
-    expect(audits.map(row => row.slice(6))).toEqual(Array(3).fill(['refused', 422, 'invalid']))
+    expect(audits.map(row => row.slice(6, 9))).toEqual(Array(3).fill(['refused', 422, 'invalid']))
     expect(sql.some(text => text.includes('FROM customers'))).toBe(false)
   })
 
@@ -149,7 +149,7 @@ describe('platform authorization', () => {
       return pool.query(text, values)
     }) } as unknown as Pool
     expect(await call(failing, signed({ path, actor, input: reason }))).toEqual({ status: 503, data: { code: 'service_unavailable', message: 'Control service is unavailable' } })
-    expect(audits.map(row => row.slice(6))).toEqual([['authorized', null, null], ['failed', 503, 'service_unavailable']])
+    expect(audits.map(row => row.slice(6, 9))).toEqual([['authorized', null, null], ['failed', 503, 'service_unavailable']])
     expect(log.mock.calls.flat().join(' ')).not.toMatch(/database is down/)
     log.mockRestore()
   })

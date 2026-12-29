@@ -3,6 +3,7 @@ import { createApp } from '../http.js'
 import { signMock as signServiceRequest, mockSessionQuery } from '../__tests__/helpers/vendor-session.js'
 import type { Pool, PoolClient } from 'pg'
 import { enqueueSharedJob, bindQueuedRequest, deriveSharedPolicy, requireJobAuthority, requireJobRequestAuthority } from './job-store.js'
+import { fixtureAuthority } from '../platform/__tests__/helpers.js'
 import { platformJobActor } from '../platform/actors.js'
 import { businessKey, payloadDigest } from './provisioning.js'
 import { vendorActorIssuer } from '../admin-auth/grants.js'
@@ -270,7 +271,7 @@ function grantClient(held: string[]) {
   const asked: { sql: string; params: unknown[] }[] = []
   const client = { async query(sql: string, params: unknown[] = []) {
     asked.push({ sql, params })
-    if (sql.includes('FROM platform_actors')) return { rows: [], rowCount: held.includes(params.join(':')) ? 1 : 0 }
+    if (sql.includes('FROM platform_actors')) return { rows: [], rowCount: held.includes(`${params[1]}:${params[2]}`) ? 1 : 0 }
     if (sql.includes('FROM tenants')) return { rows: [{}], rowCount: 1 }
     throw Error('unexpected_sql:' + sql)
   } } as unknown as PoolClient
@@ -278,12 +279,12 @@ function grantClient(held: string[]) {
 }
 it('accepts a platform actor at the request gate only while it holds operations.manage, read with a lock before the tenant', async () => {
   const { client, asked } = grantClient(['42:operations.manage', '43:workspaces.suspend'])
-  await requireJobRequestAuthority(client, request.requestId, platformJobActor(42))
+  await requireJobRequestAuthority(client, request.requestId, platformJobActor(fixtureAuthority(42)))
   expect(asked.map(({ sql }) => sql)).toEqual([expect.stringMatching(/FROM platform_actors .*revoked_at IS NULL FOR SHARE$/), expect.stringMatching(/FROM tenants .*FOR SHARE$/)])
-  for (const uid of [43, 44, 0, -42, 4.2, Number.NaN]) await expect(requireJobRequestAuthority(client, request.requestId, platformJobActor(uid))).rejects.toThrow('shared_job_forbidden')
+  for (const uid of [43, 44, 0, -42, 4.2, Number.NaN]) await expect(requireJobRequestAuthority(client, request.requestId, platformJobActor(fixtureAuthority(uid)))).rejects.toThrow('shared_job_forbidden')
 })
 it('accepts a platform actor at no other gate, whatever it holds', async () => {
   const { client, asked } = grantClient(['42:operations.manage'])
-  await expect(requireJobAuthority(client, request.requestId, platformJobActor(42))).rejects.toThrow('shared_job_forbidden')
+  await expect(requireJobAuthority(client, request.requestId, platformJobActor(fixtureAuthority(42)))).rejects.toThrow('shared_job_forbidden')
   expect(asked).toEqual([])
 })

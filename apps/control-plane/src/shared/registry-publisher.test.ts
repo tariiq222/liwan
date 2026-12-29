@@ -161,3 +161,14 @@ it('refuses explicitly when the registry directory mode cannot be set by this pr
   vi.mocked(fs.chmod).mockRejectedValueOnce(Object.assign(new Error('EIO'), { code: 'EIO' }))
   await expect(withPublicationLock(path, async () => 'must_not_enter')).rejects.toThrow('EIO')
 })
+
+it('keeps a new snapshot invisible when final authority is revoked during staging', async () => {
+  const path = join(await mkdtemp(join(tmpdir(), 'liwan-publish-authority-')), 'registry.json')
+  await writeFile(path, JSON.stringify({ revision: 1 }))
+  await beginPublication(path, 2)
+  let checks = 0
+  await expect(completePublication(path, { revision: 2 }, async () => {
+    if (++checks === 2) throw Error('founding_execution_expired')
+  })).rejects.toThrow('founding_execution_expired')
+  await access(`${path}.pending`)
+})

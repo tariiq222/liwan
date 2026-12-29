@@ -1,3 +1,4 @@
+const subject = 'a9e00877-ec70-45ec-a031-e667fbd97394'
 import { describe, expect, it } from 'vitest'
 import { AUDIT_PAGE_SIZE } from '../audit.js'
 import { PLATFORM_READ_PAGE_SIZE } from '../platform/read/common.js'
@@ -9,7 +10,7 @@ const event = {
   id, actor: 'account:7', actor_name: 'Staff', action: 'tenant.registered', subject: id, reason: 'Registered',
   subject_ref: { kind: 'tenant', name: 'Acme', customer_id: null, tenant_id: id, invoice_id: null }, created_at: at,
 }
-const call = { id, actor_user_id: 7, capability: 'audit.read', method: 'POST', route: 'audit.list', target: null, result: 'authorized', status: null, code: null, created_at: at }
+const call = { issuer: 'liwan-instance', actor_subject: subject, grant_id: null, id, actor_user_id: 7, capability: 'audit.read', method: 'POST', route: 'audit.list', target: null, result: 'authorized', status: null, code: null, created_at: at }
 
 describe('platform read contracts: audit', () => {
   it('lists with the same page size as the console feed it reuses', () => {
@@ -40,7 +41,12 @@ describe('platform read contracts: audit', () => {
     expect(PLATFORM_AUDIT_REASON_ACTIONS).toContain('tenant.registered')
     expect(PLATFORM_AUDIT_REASON_ACTIONS).toContain('operation.tenant.create.queued')
     expect(PLATFORM_AUDIT_REASON_ACTIONS).toContain('operation.health.failed')
-    for (const action of ['auth.failed', 'auth.locked', 'shared_job.recovery_completed', 'shared_job.abandoned', 'catalog.sync_failed', 'invoice.voided', 'payment.intervention', 'order.accepted', 'customer.admin_login_changed', 'lead.updated', 'transfer.rejected', 'subscription.suspended']) {
+    for (const action of [
+      'auth.failed', 'auth.locked', 'shared_job.recovery_completed', 'shared_job.abandoned', 'catalog.sync_failed', 'invoice.voided', 'payment.intervention', 'order.accepted', 'customer.admin_login_changed', 'lead.updated', 'transfer.rejected', 'subscription.suspended',
+      'billing_source.founding_confirmation_reconciled', 'registry.closure_recovery_requested', 'platform_actor.all_revoked',
+      'subscription.billing_source_founding_retry_requested', 'subscription.billing_source_founding_retry_stopped',
+      'subscription.billing_source_founding_retry_approved', 'subscription.billing_source_founding_retry_refused',
+    ]) {
       expect(PLATFORM_AUDIT_REASON_ACTIONS, action).not.toContain(action)
     }
     // A plan or bundle revision can be offered to one customer, so its reason and name are never shown.

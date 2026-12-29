@@ -1,3 +1,4 @@
+import { actorLabelFor } from './helpers.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
@@ -50,9 +51,9 @@ describe.skipIf(!url)('platform workspace suspension (live PostgreSQL)', () => {
   describe.each(SOURCES)('a workspace fed by %s', source => {
     const active = (workspace_id: string) => ({ workspace_id, source, status: 'active', suspension_reason: null })
     const suspended = (workspace_id: string) => ({ workspace_id, source, status: 'suspended', suspension_reason: 'vendor' })
-    const expected = (actor: number, moved: 'suspended' | 'resumed') => source === 'billing'
-      ? { actor: `platform:${actor}`, action: `subscription.${moved}`, reason: 'vendor_decision', metadata: expect.objectContaining({ operator_reason: reason }) }
-      : { actor: `platform:${actor}`, action: `tenant.vendor_${moved}`, reason, metadata: { source } }
+    const expected = async (actor: number, moved: 'suspended' | 'resumed') => source === 'billing'
+      ? { actor: (await actorLabelFor(pool, actor, 'workspaces.suspend', false)), action: `subscription.${moved}`, reason: 'vendor_decision', metadata: expect.objectContaining({ operator_reason: reason }) }
+      : { actor: (await actorLabelFor(pool, actor, 'workspaces.suspend', false)), action: `tenant.vendor_${moved}`, reason, metadata: { source } }
 
     it('is suspended and resumed as the Liwan user, and a repeat of either changes nothing', async () => {
       const { workspace, subject } = await workspaceFedBy(source)
@@ -61,11 +62,11 @@ describe.skipIf(!url)('platform workspace suspension (live PostgreSQL)', () => {
       expect(await move(actor, workspace, 'suspend')).toEqual({ status: 200, data: { ...suspended(workspace), changed: true } })
       expect(await move(actor, workspace, 'suspend')).toEqual({ status: 200, data: { ...suspended(workspace), changed: false } })
       expect(await read(workspace)).toEqual(suspended(workspace))
-      expect(await written(subject)).toEqual([expected(actor, 'suspended')])
+      expect(await written(subject)).toEqual([await expected(actor, 'suspended')])
       expect(await move(actor, workspace, 'resume')).toEqual({ status: 200, data: { ...active(workspace), changed: true } })
       expect(await move(actor, workspace, 'resume')).toEqual({ status: 200, data: { ...active(workspace), changed: false } })
       expect(await read(workspace)).toEqual(active(workspace))
-      expect(await written(subject)).toEqual([expected(actor, 'suspended'), expected(actor, 'resumed')])
+      expect(await written(subject)).toEqual([await expected(actor, 'suspended'), await expected(actor, 'resumed')])
     })
 
     it('is not suspended by the vendor on top of a non-payment suspension', async () => {

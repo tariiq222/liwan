@@ -73,6 +73,7 @@ function barrierRevision(path) {
   let recorded
   try { recorded = JSON.parse(readFileSync(path, 'utf8')) }
   catch { throw new RecoveryRefused('barrier_unverifiable', `${path} does not record a snapshot revision`) }
+  if (recorded?.sourceConfirmationRequired === true) throw new RecoveryRefused('source_confirmation_required', 'recover through the control plane to revalidate the current founding execution; offline flags cannot confirm delivery')
   const keys = recorded && typeof recorded === 'object' ? Object.keys(recorded) : []
   if (keys.length !== 1 || keys[0] !== 'snapshotRevision' || !Number.isSafeInteger(recorded.snapshotRevision) || recorded.snapshotRevision < 1) {
     throw new RecoveryRefused('barrier_unverifiable', `${path} does not record a snapshot revision`)
@@ -174,6 +175,7 @@ const refusalText = code => ({
   registry_unreadable: 'the registry file cannot be read',
   registry_invalid: 'the registry file is invalid; fix or republish it before removing the barrier',
   registry_behind_barrier: `the registry file is older than the interrupted publication, so it may predate a committed change (for example a disabled tenant); the barrier was kept. Recover through the control plane (POST /v1/registry/recover) so the file is republished from the database. ${lockHint}`,
+  source_confirmation_required: 'this publication requires current source confirmation; recover through the control plane and retain the publication barrier',
   barrier_unverifiable: `the publication barrier does not record which snapshot it was publishing, so the registry cannot be proven current; the barrier was kept. Recover through the control plane (POST /v1/registry/recover). ${lockHint}`,
   lock_missing: 'there is no publisher lock to release; nothing was changed',
   barrier_missing: 'there is no publication barrier to recover; nothing was changed',

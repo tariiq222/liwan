@@ -52,12 +52,14 @@ class TestSupportAccessSwitch(TransactionCase):
 
     def test_the_switch_changes_nothing_for_a_customer_user(self):
         before = self.service._liwan_capability_keys(self.admin)
+        root = self.env.ref('base.user_root')
+        root_before = self.service._liwan_capability_keys(root)
         self.assertIn(KEY, before)
+        self.assertIn(KEY, root_before)
         self._switch(False)
         self.assertEqual(self.service._liwan_capability_keys(self.admin), before)
         self.assertTrue(self.service._liwan_has_capability(self.admin, KEY))
-        root = self.env.ref('base.user_root')
-        self.assertEqual(self.service._liwan_capability_keys(root), set(self.service._liwan_capability_map()))
+        self.assertEqual(self.service._liwan_capability_keys(root), root_before)
 
     def test_the_switch_closes_what_a_record_grants_its_owner(self):
         key = 'settings.company.vat.manage'

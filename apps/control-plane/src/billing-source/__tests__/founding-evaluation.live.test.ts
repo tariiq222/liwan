@@ -188,31 +188,47 @@ suite('billing source: who may be founded, and what holds it', () => {
   })
 
   describe('a workspace being built', () => {
-    it('is not touched by a suspension: the build finishes, then the tenant is suspended, with no release and no invitation', async () => {
+    async function expectSourceRefused(tenantId: string) {
+      await expect(h.build(tenantId)).rejects.toThrow('founding_execution_source_changed')
+      await h.activate()
+      expect((await h.pool.query('SELECT state,receipt FROM shared_jobs WHERE control_tenant_id=$1', [tenantId])).rows).toEqual([{ state: 'needs_intervention', receipt: null }])
+      expect((await h.pool.query('SELECT enabled FROM shared_registry_bindings WHERE control_tenant_id=$1', [tenantId])).rows).toEqual([{ enabled: false }])
+      expect((await h.onboarding(tenantId)).stage).not.toBe('active')
+      expect((await h.pool.query('SELECT job_id FROM billing_source_founding_executions WHERE control_tenant_id=$1', [tenantId])).rows).toEqual([])
+      expect([await releases(tenantId), await invitations(tenantId)]).toEqual([[], []])
+    }
+
+    it('cannot start after the source suspends it, with no activation, release or invitation', async () => {
       const { snapshot, tenantId } = await founded()
       await h.apply({ ...snapshot, revision: 2, status: 'suspended' })
       expect(await hold(snapshot.id)).toBe('founding')
       expect(await state(tenantId)).toEqual({ status: 'active', suspension_reason: null })
+      await expectSourceRefused(tenantId)
+    })
+
+    it('builds after the source resumes before admission, with one release and invitation across repeated evaluation', async () => {
+      const { snapshot, tenantId } = await founded()
+      await h.apply({ ...snapshot, revision: 2, status: 'suspended' })
+      expect([await releases(tenantId), await invitations(tenantId)]).toEqual([[], []])
+      await h.apply({ ...snapshot, revision: 3 })
       await h.build(tenantId)
       await h.activate()
       await h.evaluate(snapshot.id)
-      expect(await state(tenantId)).toEqual({ status: 'suspended', suspension_reason: 'non_payment' })
-      expect([await releases(tenantId), await invitations(tenantId)]).toEqual([[], []])
-      await h.apply({ ...snapshot, revision: 3 })
+      await h.activate()
+      await h.evaluate(snapshot.id)
+      expect(await state(tenantId)).toEqual({ status: 'active', suspension_reason: null })
       expect(await releases(tenantId)).toHaveLength(1)
+      const [release] = await releases(tenantId)
+      await billingSourceReleaseSink.applied(h.pool, { releaseId: release!.id } as Parameters<typeof billingSourceReleaseSink.applied>[1])
+      await billingSourceReleaseSink.applied(h.pool, { releaseId: release!.id } as Parameters<typeof billingSourceReleaseSink.applied>[1])
+      expect(await invitations(tenantId)).toHaveLength(1)
     })
 
-    it('ends in the two existing steps after the build, uninvited', async () => {
+    it('cannot start after the source ends it, even while the reserved workspace still awaits its build', async () => {
       const { snapshot, tenantId } = await founded()
       await h.apply({ ...snapshot, revision: 2, status: 'ended' })
       expect([await hold(snapshot.id), (await state(tenantId)).status]).toEqual(['founding', 'active'])
-      await h.build(tenantId)
-      await h.activate()
-      await h.evaluate(snapshot.id)
-      expect([await hold(snapshot.id), await state(tenantId)]).toEqual(['awaiting_status_push', { status: 'suspended', suspension_reason: 'non_payment' }])
-      await h.pool.query("UPDATE entitlement_state SET status_pushed='suspended',suspension_reason_pushed='non_payment' WHERE control_tenant_id=$1", [tenantId])
-      await h.evaluate(snapshot.id)
-      expect([await hold(snapshot.id), (await state(tenantId)).status, await invitations(tenantId)]).toEqual([null, 'ended', []])
+      await expectSourceRefused(tenantId)
     })
 
     it('reports a quarantined build as failed, and goes on when the operator recovers it', async () => {
@@ -228,7 +244,7 @@ suite('billing source: who may be founded, and what holds it', () => {
       expect(await h.writeback(snapshot.id)).toEqual({ state: 'pending', reason: 'awaiting_workspace' })
     })
 
-    it('closes the open failure when the subscription of a failed build ends, and ends the workspace once the operator recovers it', async () => {
+    it('closes the open failure when the subscription ends, and refuses a queued recovery without activating it', async () => {
       const { snapshot, tenantId } = await founded()
       await quarantine(tenantId)
       await h.evaluate(snapshot.id)
@@ -239,13 +255,9 @@ suite('billing source: who may be founded, and what holds it', () => {
       await pass()
       expect(await h.issues(snapshot.id)).toEqual({})
       await h.pool.query("UPDATE shared_jobs SET state='queued' WHERE control_tenant_id=$1", [tenantId])
-      await h.build(tenantId)
-      await h.activate()
+      await expectSourceRefused(tenantId)
       await pass()
-      expect(await state(tenantId)).toEqual({ status: 'suspended', suspension_reason: 'non_payment' })
-      await h.pool.query("UPDATE entitlement_state SET status_pushed='suspended',suspension_reason_pushed='non_payment' WHERE control_tenant_id=$1", [tenantId])
-      await pass()
-      expect([await hold(snapshot.id), (await state(tenantId)).status, await invitations(tenantId)]).toEqual([null, 'ended', []])
+      expect([await hold(snapshot.id), await h.issues(snapshot.id)]).toEqual(['founding_failed', {}])
     })
   })
 

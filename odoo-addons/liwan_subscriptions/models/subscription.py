@@ -124,7 +124,7 @@ class LiwanSubscription(models.Model):
     revised_at = fields.Datetime(required=True, default=fields.Datetime.now, readonly=True, copy=False)
     # The moment ``delivery_state`` became ``failed`` from another state, null otherwise: the 72-hour refund clock starts here.
     delivery_failed_at = fields.Datetime(readonly=True, copy=False)
-    # The moment the system marked the subscription as owing a refund: a paid deal whose delivery stayed failed 72 hours, or
+    # The refund's due time: original 72-hour deadline when held money is proved, otherwise its recognition time, or
     # money that arrived after the end.
     refund_due_at = fields.Datetime(readonly=True, copy=False)
     refund_due = fields.Boolean(compute='_compute_refund_due')
@@ -241,6 +241,18 @@ class LiwanSubscription(models.Model):
 
     def write(self, vals):
         refuse_machine_write(self, vals, MACHINE_FIELDS)
+        # The action gate protects fields, not business authority: direct staff writes and internal transitions must
+        # share the source interlock and cutoff with the integration report.
+        if 'delivery_state' in vals or vals.get('status') == 'ended':
+            self.check_access('write')
+            self._liwan_lock()
+            for subscription in self:
+                if vals.get('status') == 'ended':
+                    subscription._liwan_require_founding_financial_permission()
+                if 'delivery_state' in vals and not (vals.get('status') == 'ended' and vals['delivery_state'] == 'failed'):
+                    refusal = subscription._liwan_delivery_refusal(vals['delivery_state'])
+                    if refusal:
+                        conflict(refusal, 'delivery requires current founding authority before its deadline')
         if 'revision' in vals or 'revised_at' in vals:
             forbidden('the revision is bumped by the system, never written')
         if not gate.is_open(self):
@@ -375,7 +387,7 @@ class LiwanSubscription(models.Model):
                 'subscription_id': self.id, 'kind': kind, 'trigger': trigger, 'reason': reason,
                 'from_status': from_status, 'to_status': to_status, 'old_date': old_date, 'new_date': new_date,
                 'detail': detail, 'charge_id': charge.id if charge else False, 'invoice_id': invoice_id or False,
-                'user_id': self.env.uid if trigger == 'seller' else False, 'revision_after': self.revision,
+                'user_id': self.env.uid if trigger == 'seller' else False, 'revision_after': self.revision, 'at': self._liwan_now(),
             })
 
     def _liwan_log_delivery(self, before, reason=None):

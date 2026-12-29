@@ -11,12 +11,13 @@ const props = defineProps<{ subscription: Pick<Subscription, 'delivery_state' | 
 const { t } = useI18n()
 // A link is shown only when it is an https address: the delivery side reports one, and anything else is plain text.
 const workspaceLink = computed(() => props.subscription.workspace_url?.startsWith('https://') ? props.subscription.workspace_url : null)
+const refundHeld = computed(() => props.subscription.refund.reason === 'founding_execution_held')
 const reason = computed(() => props.subscription.delivery_reason ? deliveryReasonLabel(t, props.subscription.delivery_reason) : null)
 </script>
 
 <template>
   <SharedPropertiesPanel :title="t('subscriptions.record.delivery')" data-testid="subscriptions-delivery">
-    <UAlert v-if="props.subscription.refund_due_at" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('subscriptions.delivery.refundDue', { date: formatDateTime(props.subscription.refund_due_at) })" data-testid="subscriptions-refund-due" />
+    <UAlert v-if="props.subscription.refund_due_at" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t(refundHeld ? 'subscriptions.delivery.refundDueHeld' : 'subscriptions.delivery.refundDue', { date: formatDateTime(props.subscription.refund_due_at) })" data-testid="subscriptions-refund-due" />
     <SharedPropertyRow :label="t('subscriptions.delivery.state')">
       <SharedStatusBadge :tone="SUBSCRIPTION_DELIVERY_TONE[props.subscription.delivery_state]" :label="t(`subscriptions.delivery.${props.subscription.delivery_state}`)" size="sm" data-testid="subscriptions-delivery-state" />
     </SharedPropertyRow>
@@ -39,8 +40,8 @@ const reason = computed(() => props.subscription.delivery_reason ? deliveryReaso
     <SharedPropertyRow v-if="props.subscription.usage_reported_at" :label="t('subscriptions.usage.updatedAt')" data-testid="subscriptions-usage-updated"><bdi dir="ltr" class="tabular-nums">{{ formatDateTime(props.subscription.usage_reported_at) }}</bdi></SharedPropertyRow>
     <SharedPropertyRow :label="t('subscriptions.refund.title')">
       <span class="flex flex-col gap-1" data-testid="subscriptions-refund">
-        <SharedStatusBadge :tone="props.subscription.refund.allowed ? 'success' : 'neutral'" :label="t(props.subscription.refund.allowed ? 'subscriptions.refund.allowed' : 'subscriptions.refund.notAllowed')" size="sm" />
-        <span class="text-sm text-muted">{{ t(`subscriptions.refund.reason.${props.subscription.refund.reason}`) }}</span>
+        <SharedStatusBadge :tone="refundHeld ? 'warning' : props.subscription.refund.allowed ? 'success' : 'neutral'" :label="t(refundHeld ? 'subscriptions.refund.pendingVerification' : props.subscription.refund.allowed ? 'subscriptions.refund.allowed' : 'subscriptions.refund.notAllowed')" size="sm" />
+        <span class="text-sm text-muted">{{ t(refundHeld && props.subscription.refund_due_at ? 'subscriptions.refund.reason.founding_execution_held_due' : `subscriptions.refund.reason.${props.subscription.refund.reason}`) }}</span>
       </span>
     </SharedPropertyRow>
   </SharedPropertiesPanel>

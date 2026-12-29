@@ -1,3 +1,4 @@
+import { fixtureAuthority } from '../../__tests__/helpers.js'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { platformHealthSchema } from '@liwan/commercial-contracts/platform/read'
@@ -56,7 +57,7 @@ describe('platform read: health answer', () => {
       },
     } as unknown as Pool
   }
-  const run = (pool: Pool) => route!.handler({ pool, actor_user_id: 1, match: [] as unknown as RegExpExecArray, input: {} })
+  const run = (pool: Pool) => route!.handler({ pool, actor: fixtureAuthority(1), match: [] as unknown as RegExpExecArray, input: {} })
   const counts = { tenants: 5, active: 3, pending_operations: 2, failed_operations: 1, last_health_at: new Date('2026-12-21T08:00:00Z') }
 
   it('keeps the fixed detail keys, drops the others, and drops a value of the wrong type', async () => {
