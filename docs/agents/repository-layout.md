@@ -380,7 +380,11 @@ Unmerged branches and local lanes are not tracked here; check live state with
   public product image route Meta fetches from, a minimal editor of catalog-made products, the implementations of
   the neutral commerce hooks, and the carts that become online orders of `liwan.payments.service` (checkout, pay
   link, paid and cancelled notes). Feature `inbox.catalog`; capabilities `inbox.catalog.manage` and
-  `inbox.orders.manage`.
+  `inbox.orders.manage`. It is a base (`inbox.enabled`, which offers the starting packages `reply`, `service`,
+  `selling` and `full`) plus per-tenant modules: `inbox.whatsapp` (with templates), `inbox.tiktok`, `inbox.team`
+  (departments, availability and shifts, automatic distribution), `inbox.automation`, `inbox.campaigns`,
+  `inbox.catalog`, `inbox.flows` and `inbox.reports`. Company answering hours are base data, open with automation,
+  campaigns or team. A channel kind whose module is off neither receives nor sends; its history stays readable.
 - `odoo-addons/liwan_inventory` (Inventory, `/api/v1/inventory`, rank 4) depends on the foundation `liwan_api`,
   the shared service `liwan_products` and stock `stock`/`sale_stock` (delivery of a sale is switched off by default).
   It owns the inventory application over stock's engine: warehouses, locations (archive/restore), stock on hand,
