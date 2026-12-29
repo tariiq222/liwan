@@ -7,6 +7,7 @@ from . import (
     audience,
     auto_message,
     automation,
+    board_node,
     campaign,
     campaign_dispatch,
     campaign_inbound,

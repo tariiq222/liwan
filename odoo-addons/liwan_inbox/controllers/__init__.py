@@ -3,6 +3,7 @@ from . import (
     agents,
     audiences,
     automation,
+    board,
     campaigns,
     catalog_items,
     catalogs,
