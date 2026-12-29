@@ -4,6 +4,7 @@ from odoo.tests import tagged
 
 from .common import ORDERS, SalesFinanceCase
 from odoo.addons.liwan_sales.serializers.public import dump_public_quotation
+from odoo.addons.sale.models.sale_order import SaleOrder as StockSaleOrder
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -72,6 +73,10 @@ class TestDownPaymentLines(SalesFinanceCase):
         invoice_id = self.invoice_order(self.biller, order, {'method': 'percent', 'percent': 30})['invoicing']['invoices'][0]['id']
         self.post_invoice(invoice_id)
         order = self.env['sale.order'].browse(order.id)
+        self.assertTrue(order.liwan_staff_document)
+        down = order.order_line.filtered('is_downpayment')
+        self.assertEqual(len(down), 2)
+        self.assertEqual(StockSaleOrder._get_order_lines_to_report(order).filtered('is_downpayment'), down)
         shown = order._get_order_lines_to_report()
-        self.assertTrue(shown and not shown.filtered('is_downpayment'), shown.mapped('name'))
+        self.assertEqual(shown, order.order_line - down)
         self.assertEqual([line['kind'] for line in dump_public_quotation(order)['lines']], ['product'])
