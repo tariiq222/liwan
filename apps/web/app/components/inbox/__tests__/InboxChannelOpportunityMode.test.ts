@@ -5,6 +5,8 @@ import { InboxChannelPatchSchema } from '@liwan/contracts'
 import { statusTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import * as connections from '../../../composables/inbox/inboxChannelConnection'
 import { channelKindLabelKey } from '../../../composables/inbox/inboxChannelKind'
+import { openChannels } from '../../../composables/inbox/useInboxBoardChannels'
+import { hasFeature } from '../../../modules/registry'
 import { CHANNEL_STATE_TONE } from '../../../composables/inbox/inboxPresentation'
 import { renderShared } from '@liwan/ui/test/helpers/renderShared'
 
@@ -68,6 +70,8 @@ describe('InboxChannelOpportunityMode', () => {
   })
 })
 
+const FEATURES = ['inbox.enabled', 'inbox.whatsapp', 'inbox.tiktok']
+
 function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: 'connected' | 'error', manage = true, view = manage, { locked = false, department = null as { id: number; name: string } | null } = {}) {
   const kind = provider === 'tiktok' ? 'tiktok' : 'whatsapp'
   const mutation = () => ({ mutate: vi.fn(), isPending: Vue.ref(false) })
@@ -80,6 +84,7 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
   return renderShared(resolve(import.meta.dirname, '../../../pages/settings/apps/inbox/channels/[id]/index.vue'), {}, {}, {
     globals: {
       useRoute: () => ({ params: { id: '4' } }),
+      useMe: () => ({ me: Vue.ref({ platform: { readable_features: FEATURES, writable_features: FEATURES } }) }),
       useToast: () => ({ add: vi.fn() }),
       useAccess: () => ({
         can: (capability: string) => capability !== 'inbox.channels.manage' || manage,
@@ -88,6 +93,8 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
     },
     modules: {
       '@liwan/contracts': { InboxChannelPatchSchema },
+      '@/composables/inbox/useInboxBoardChannels': { openChannels },
+      '@/modules/registry': { hasFeature },
       '@/composables/settings/useApprovalSettingsLock': { useApprovalSettingsLock: () => ({ locked: Vue.ref(locked), reason: Vue.ref(locked ? 'locked-reason' : undefined) }) },
       '@liwan/ui/app/utils/pageHeaderTag': { statusTag },
       '@/components/inbox/InboxChannelFailedDeliveries.vue': empty,

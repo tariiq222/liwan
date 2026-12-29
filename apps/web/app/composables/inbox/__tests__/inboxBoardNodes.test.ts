@@ -29,7 +29,7 @@ function context({ off = [], writable = true, capabilities = MANAGE, ...rest }: 
     t: (key, values) => (values ? `${key} ${JSON.stringify(values)}` : key),
     features: (key, write = false) => FEATURES.includes(key) && !off.includes(key) && (writable || !write),
     can: capability => capabilities.includes(capability),
-    channel: WHATSAPP, teams: [{ id: 4 }], rules: [rule(1), rule(2)], companyId: 1, draftAfter: undefined,
+    channel: WHATSAPP, teams: [{ id: 4 }], rules: [rule(1), rule(2)], companyId: 1, demo: false, draftAfter: undefined,
     ...rest,
   }
 }

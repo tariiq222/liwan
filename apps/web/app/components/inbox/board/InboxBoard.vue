@@ -7,7 +7,7 @@ import InboxBoardPanelFrame from '@/components/inbox/board/InboxBoardPanelFrame.
 import InboxBoardTester from '@/components/inbox/board/InboxBoardTester.vue'
 import { boardContent, boardPanel } from '@/components/inbox/board/boardParts'
 import {
-  DRAFT_STOP, boardEdges, boardUnits, draftAfterOf, draftOfStop, inboxModuleOpen, panelOfStop, parseNodeQuery, ruleIdOfUnit, unitOfStop, type InboxBoardContext,
+  CHANNEL_STOPS, DRAFT_STOP, boardEdges, boardUnits, draftAfterOf, draftOfStop, inboxModuleOpen, panelOfStop, parseNodeQuery, ruleIdOfUnit, unitOfStop, type InboxBoardContext,
 } from '@/composables/inbox/inboxBoardNodes'
 import { connectOrder } from '@/composables/inbox/inboxBoardOrder'
 import { testHighlights } from '@/composables/inbox/inboxBoardTest'
@@ -74,6 +74,7 @@ const context = computed<InboxBoardContext>(() => ({
   teams: teams.data.value?.items ?? [],
   rules: rules.data.value?.items ?? [],
   companyId: me.value?.company.id,
+  demo: me.value?.platform?.is_demo === true,
   draftAfter: draftAfterOf(route.query),
 }))
 const units = computed(() => boardUnits(context.value))
@@ -82,7 +83,9 @@ const readonly = computed(() => !features('inbox.enabled', true))
 
 /* The open step. */
 const opened = computed(() => parseNodeQuery(route.query, units.value))
-const stop = computed(() => opened.value.stop)
+/** Whether the address names no channel, or the one shown; a named channel the board does not offer is replaced by another. */
+const knownChannel = computed(() => route.query.channel === undefined || firstQuery(route.query.channel) === String(channel.value?.id))
+const stop = computed(() => (!knownChannel.value && CHANNEL_STOPS.includes(opened.value.stop ?? '') ? null : opened.value.stop))
 const selectedUnit = computed(() => (stop.value === null ? undefined : units.value.find(({ id }) => id === unitOfStop(stop.value!))))
 
 /** The address with other `node`, `after` or `channel` values; one left out goes. */
@@ -140,7 +143,6 @@ async function showSaved(next: string, channelId: number | null) {
 }
 
 /* A link to a step, a channel or a place that is not on this board: cleaned without a trace in the history. */
-const knownChannel = computed(() => route.query.channel === undefined || firstQuery(route.query.channel) === String(channel.value?.id))
 const knownPlace = computed(() => route.query.after === undefined || opened.value.after !== null)
 const stale = computed(() => hydrated.value && ready.value && (!knownChannel.value || !knownPlace.value || (route.query.node !== undefined && stop.value === null)))
 watch([panelKey, () => route.fullPath], ([key, path], [previousKey, previousPath]) => {

@@ -122,6 +122,35 @@ it('offers no test send on a campaign while WhatsApp is off', async () => {
   expect(off.child('InboxCampaignActions')).toHaveLength(1)
 })
 
+// The messages of a channel are on the auto-reply board, which does not offer a channel of an off kind.
+describe.each(kinds)('the entries to the automatic messages of a %s channel', (kind, feature) => {
+  const entry = async (gated: GatedCase, id: string, writable: boolean, retained: string[]) =>
+    (await renderGated({ ...gated, retained }, writable)).control(id)
+  const section: GatedCase = {
+    file: 'components/inbox/InboxChannelsSection.vue', capabilities: ['inbox.automation.manage'],
+    data: { useInboxChannelWork: { items: [{ id: 4, name: 'Support', kind, department: null }], total: 1 } },
+  }
+  const page: GatedCase = {
+    file: 'pages/settings/apps/inbox/channels/[id]/index.vue', params: { id: '4' },
+    data: {
+      useInboxChannel: {
+        id: 4, name: 'Support', kind, state: 'connected', connection: { id: 2, provider: kind === 'tiktok' ? 'tiktok' : 'meta', state: 'connected', label: 'x' },
+        department: null, last_event_at: null, last_error: null, needs_reconnect: false, tiktok_welcome_audit: null,
+      },
+      useInboxChannelAccounts: { items: [] },
+    },
+    hooks: { useInboxProviderError: () => ({ providerText: String }), useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }) },
+  }
+
+  it.each([['the channels list', section, 'inbox-work-automation-4'], ['the channel page', page, 'inbox-channel-automation']])(
+    '%s offers them only while the module is on', async (_name, gated, id) => {
+      expect(await entry(gated, id, true, [])).toHaveLength(1)
+      expect(await entry(gated, id, true, [feature])).toEqual([])
+      expect(await entry(gated, id, false, [])).toHaveLength(1)
+    },
+  )
+})
+
 describe('the WhatsApp business profile page', () => {
   const page = async (writable: boolean, retained: string[]) => {
     const enabled: boolean[] = []

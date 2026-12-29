@@ -167,6 +167,7 @@ export interface BoardOptions {
   path?: string
   capabilities?: readonly string[]
   writable?: boolean
+  demo?: boolean
   /** Modules switched off. */
   off?: readonly string[]
   rules?: InboxRule[]
@@ -178,9 +179,9 @@ export interface BoardOptions {
   parts?: Parts
 }
 
-export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE, writable = true, off = [], rules = [rule(1), rule(2), rule(3, 2)], refuse, prepare, parts }: BoardOptions = {}) {
+export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE, writable = true, demo = false, off = [], rules = [rule(1), rule(2), rule(3, 2)], refuse, prepare, parts }: BoardOptions = {}) {
   const features = FEATURES.filter(feature => !off.includes(feature))
-  me.value = { capabilities, company: { id: 1, name: 'Root' }, platform: { readable_features: features, writable_features: writable ? features : [] } }
+  me.value = { capabilities, company: { id: 1, name: 'Root' }, platform: { readable_features: features, writable_features: writable ? features : [], is_demo: demo } }
   const { server, requests } = serve(rules, refuse)
   prepare?.(server)
 

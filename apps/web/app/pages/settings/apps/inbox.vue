@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { INBOX_HOURS_STEP } from '@/utils/inboxBoardLinks'
 import InboxCampaignSettingsCard from '@/components/inbox/campaigns/InboxCampaignSettingsCard.vue'
 import InboxAgentsSection from '@/components/inbox/InboxAgentsSection.vue'
 import InboxChannelsSection from '@/components/inbox/InboxChannelsSection.vue'
@@ -84,7 +85,7 @@ const isSubPage = computed(() => /^\/settings\/apps\/inbox\/(?:channels\/(?!new$
                 v-if="shows('working-hours')"
                 id="working-hours"
                 class="liwan-settings-anchor"
-                to="/inbox/rules?node=hours"
+                :to="INBOX_HOURS_STEP"
                 icon="i-lucide-clock"
                 tint="teal"
                 :label="t('inbox.automation.hours.title')"
@@ -95,7 +96,7 @@ const isSubPage = computed(() => /^\/settings\/apps\/inbox\/(?:channels\/(?!new$
                 v-if="shows('auto-messages')"
                 id="auto-messages"
                 class="liwan-settings-anchor"
-                to="/inbox/rules?node=welcome"
+                to="/inbox/rules?node=away"
                 icon="i-lucide-bot-message-square"
                 tint="teal"
                 :label="t('inbox.automation.messages.title')"

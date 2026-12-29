@@ -6,8 +6,8 @@ import { automationBlockWrite, automationToDraft, type AutoContentMode } from '@
 import { useInboxAutomationChannels, useInboxChannelAutomation, useSaveInboxChannelAutomation } from '@/composables/inbox/useInboxAutomation'
 import { useInboxBoardDraft } from '@/composables/inbox/useInboxBoardDraft'
 
-// The welcome or the away message of the picked channel, saved as its own block. A TikTok channel has no welcome here,
-// and saving its away message sends the stored welcome back as it is.
+// The welcome or the away message of the picked channel, saved as its own block: a TikTok welcome that was sent back,
+// even unchanged, would be pushed to TikTok again and reviewed again.
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{ stop: string; channelId: number | null; readonly: boolean }>()
 const emit = defineEmits<{ 'update:dirty': [dirty: boolean]; 'close': [] }>()
@@ -35,8 +35,7 @@ const loaded = computed(() => !!draft.value && !!channel.value)
 
 function submit() {
   if (off.value || !dirty.value || !write.value) return
-  const body = tiktok.value ? { welcome: query.data.value!.welcome, ...write.value } : write.value
-  save(body, {
+  save(write.value, {
     onSuccess: (saved) => {
       reset(saved)
       toast.add({ title: t('inbox.settings.saved'), color: 'success' })

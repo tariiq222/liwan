@@ -27,6 +27,8 @@ export interface InboxBoardContext {
   rules: readonly InboxRule[]
   /** The company the session works in: the layout stores its rules only, and a parent also reads those of its branches. */
   companyId: number | undefined
+  /** A demo tenant: what lived on a settings page before stays closed to change, as every settings page does. */
+  demo: boolean
   /** The rule a new one is drafted after, null for the first place; undefined while no draft is open. */
   draftAfter: number | null | undefined
 }
@@ -63,6 +65,9 @@ function stateOf(ctx: Gate, readable: boolean, modules: readonly string[] = ['in
   if (!readable) return 'locked'
   return ctx.features('inbox.enabled', true) && modules.some(key => ctx.features(key, true)) ? 'open' : 'readonly'
 }
+
+/** The hours, the messages and the survey had settings pages, which a demo tenant may not change (`demoPageRestricted`). */
+const formerSettings = (ctx: Pick<InboxBoardContext, 'demo'>, state: InboxBoardState): InboxBoardState => (ctx.demo && state === 'open' ? 'readonly' : state)
 
 const ruleState = (ctx: Gate) => stateOf(ctx, ctx.can(AUTOMATION), ['inbox.automation'])
 
@@ -109,7 +114,7 @@ function hoursUnit(ctx: InboxBoardContext): InboxBoardUnit {
     : ctx.channel.kind === 'tiktok' ? ['away'] : ['welcome', 'away']
   const readsMessages = ctx.can(AUTOMATION)
   return unit(ctx, {
-    id: 'hours', icon: 'i-lucide-clock', component: 'Hours', state: stateOf(ctx, readsMessages || ctx.can(SETTINGS), INBOX_COMPANY_HOURS_FEATURES),
+    id: 'hours', icon: 'i-lucide-clock', component: 'Hours', state: formerSettings(ctx, stateOf(ctx, readsMessages || ctx.can(SETTINGS), INBOX_COMPANY_HOURS_FEATURES)),
     stops: ['hours', ...(readsMessages ? messages : [])],
     lockedStops: readsMessages ? [] : messages,
     port: ruleState(ctx) === 'open',
@@ -168,7 +173,7 @@ export function boardUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
   if (automation) units.find(({ id }) => id === (teams ? 'distribution' : 'general'))!.target = ruleState(ctx) === 'open'
   if (automation) units.push(unit(ctx, { id: 'alert', icon: 'i-lucide-bell-ring', component: 'Alert', state: stateOf(ctx, settings, ['inbox.automation']) }))
   units.push(unit(ctx, { id: 'autoclose', icon: 'i-lucide-archive', component: 'Autoclose', state: stateOf(ctx, settings) }))
-  if (automation && ctx.channel) units.push(unit(ctx, { id: 'survey', icon: 'i-lucide-smile', component: 'Survey', state: ruleState(ctx) }))
+  if (automation && ctx.channel) units.push(unit(ctx, { id: 'survey', icon: 'i-lucide-smile', component: 'Survey', state: formerSettings(ctx, ruleState(ctx)) }))
   return units
 }
 
@@ -186,6 +191,9 @@ export function boardEdges(units: readonly InboxBoardUnit[], ctx: InboxBoardCont
     }
   })
 }
+
+/** The steps that show the picked channel's own settings: a link to one says nothing about another channel. */
+export const CHANNEL_STOPS: readonly string[] = ['start', 'tiktok', 'opportunity', 'welcome', 'away', 'survey']
 
 /** The unit a stop belongs to. */
 export function unitOfStop(stop: string): string {

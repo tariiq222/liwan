@@ -235,8 +235,8 @@ export function isNavPathActive(path: string, target: string): boolean {
 /** The rule of the manifest that claims `path` by prefix, or whose settings page contains it (a settings sub-page with a capability of its own). */
 function ownedRouteRule(path: string) {
   const normalized = normalizedPath(path)
-  // A rule may name one step of a page by its query (`?node=`); every other rule matches the path alone.
-  return (manifestForPath(normalized) ?? settingsPartForPath(normalized)?.manifest)?.routeCapabilities?.find(rule => rule.pattern.test(path) || rule.pattern.test(normalized))
+  return (manifestForPath(normalized) ?? settingsPartForPath(normalized)?.manifest)?.routeCapabilities
+    ?.find(rule => rule.pattern.test(normalized) && (rule.link === undefined || rule.link === path))
 }
 /** The optional section the tenant switched off that owns `path`, with where its switch lives; null when the path's section is open or it has none. */
 export function disabledSectionForPath(identity: AccessIdentity, path: string): AppSection | null {

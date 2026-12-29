@@ -452,6 +452,8 @@ export interface AppManifest {
   contextLinks?: (path: string | undefined) => AppContextLink[]  // keyed by rail id via link module in nav
   routeCapabilities?: Array<{
     pattern: RegExp; capability: string; feature?: string; capabilityFeature?: string
+    /** The rule is for this one link into the page, query included, such as a step it opens; a rule without it matches the path alone. */
+    link?: string
     /** At least one of these features, at the path's read or write level, on top of the capability (the server's `match='any'`). */
     anyFeatures?: readonly string[]
     /** The tenant's switch (`AppSection.key`) the route needs on top of its capability. */

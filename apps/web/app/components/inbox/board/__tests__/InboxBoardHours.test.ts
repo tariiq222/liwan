@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { findNodes, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
-import { AUTOMATION, HOURS, mountBoard, rule, settle, texts, type BoardOptions, type Screen } from './boardHarness'
+import { HOURS, mountBoard, rule, settle, texts, type BoardOptions, type Screen } from './boardHarness'
 
 const open = (options: BoardOptions = {}) => mountBoard({ rules: [rule(1)], ...options })
 const at = (node: string, options: BoardOptions = {}, channel?: number) =>
@@ -82,27 +82,42 @@ describe('working hours and the automatic messages on the board', () => {
     expect([screen.byId('question'), screen.writes()]).toEqual([undefined, []])
   })
 
-  it('on a TikTok channel welcome is not drawn, and saving away sends the stored welcome unchanged', async () => {
+  it('on a TikTok channel welcome is not drawn, and saving away leaves the stored welcome alone', async () => {
     const screen = await at('away', {}, 2)
     expect(screen.byId('inbox-board-welcome')).toBeUndefined()
     expect(screen.byId('inbox-board-away')).toBeDefined()
     await screen.set('inbox-away-enabled', true)
     await type(screen, 'Later')
     await save(screen)
-    expect(screen.writes()).toEqual([['PATCH', '/channels/2/automation', {
-      welcome: AUTOMATION.welcome, away: { enabled: true, repeat_hours: 12, content: { body: 'Later' } },
-    }]])
+    // Sending the welcome back would push it to TikTok again, which puts it back in review.
+    expect(screen.writes()).toEqual([['PATCH', '/channels/2/automation', { away: { enabled: true, repeat_hours: 12, content: { body: 'Later' } } }]])
 
     const linked = await at('welcome', {}, 2)
     expect(linked.query()).toEqual({ channel: '2' })
     expect(linked.byId('inbox-board-panel')).toBeUndefined()
   })
 
-  it('offers no TikTok channel, and so none of its messages, while TikTok is off', async () => {
-    const screen = await at('away', { off: ['inbox.tiktok'] }, 2)
-    expect(screen.board.props.nodes.map((node: { id: string }) => node.id)).toContain('hours')
-    expect(screen.query()).toEqual({ node: 'away' })
-    expect((screen.byId('inbox-board-channel')!.props.items as { value: number }[]).map(({ value }) => value)).toEqual([1])
+  it('opens no other channel\'s settings for a link to a channel the board does not offer', async () => {
+    for (const node of ['welcome', 'away', 'survey', 'start']) {
+      const screen = await at(node, { off: ['inbox.tiktok'] }, 2)
+      expect(screen.query(), node).toEqual({})
+      expect(screen.byId('inbox-board-panel'), node).toBeUndefined()
+      expect((screen.byId('inbox-board-channel')!.props.items as { value: number }[]).map(({ value }) => value)).toEqual([1])
+    }
+    // The company hours belong to no channel.
+    const hours = await at('hours', { off: ['inbox.tiktok'] }, 2)
+    expect(hours.query()).toEqual({ node: 'hours' })
+    expect(hours.byId('inbox-board-panel')).toBeDefined()
+  })
+
+  it('changes nothing of the hours and the messages for a demo tenant, as their settings pages did', async () => {
+    for (const node of ['hours', 'welcome', 'away', 'survey']) {
+      const screen = await at(node, { demo: true })
+      expect(screen.byId('inbox-board-panel'), node).toBeDefined()
+      expect(screen.byId('inbox-board-panel-save'), node).toBeUndefined()
+    }
+    // The rules were on the application's own page already.
+    expect((await at('rule-1.when', { demo: true })).byId('inbox-board-panel-save')).toBeDefined()
   })
 
   it('without a channel the two parts and the survey are not drawn', async () => {

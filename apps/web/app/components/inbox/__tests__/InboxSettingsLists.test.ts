@@ -345,8 +345,8 @@ describe('inbox settings page shell', () => {
   it('renders SharedForbiddenState when no parts are visible and overlays /new create panels while routing /edit as sub-pages', () => {
     const source = readFileSync(inboxSettingsPageFile, 'utf8')
     expect(source).toContain('<SharedForbiddenState v-if="!parts.length"')
-    expect(source).toContain('to="/inbox/rules?node=hours"')
-    expect(source).toContain('to="/inbox/rules?node=welcome"')
+    expect(source).toContain(':to="INBOX_HOURS_STEP"')
+    expect(source).toContain('to="/inbox/rules?node=away"')
     expect(source).toContain('<SharedSettingsNavList')
     expect(source).toContain('<SharedSettingsNavRow')
     expect(source).toContain(':variant="domainTabs.length ? \'pill\' : \'underline\'"')

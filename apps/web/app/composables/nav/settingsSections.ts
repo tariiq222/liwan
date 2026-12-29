@@ -1,4 +1,5 @@
 // Relative imports: unit-tested directly under plain vitest.
+import { INBOX_HOURS_STEP } from '../../utils/inboxBoardLinks'
 import type { IconTint } from '@liwan/ui/app/types/shell'
 import { activeManifests, appManifests } from '../../modules/manifests'
 import type { AppIcon, AppSettingsGroup, AppSettingsPage, AppSettingsPart, SettingsDomainId } from '../../modules/types'
@@ -79,7 +80,7 @@ const MESSAGING: SettingsPage = {
     { id: 'templates', labelKey: 'settings.messageTemplates.title', icon: 'i-lucide-file-pen-line', capability: 'mail.templates.manage' },
     { id: 'mail', labelKey: 'settings.mail.title', icon: 'i-lucide-mail-check', capability: 'mail.domain.manage', saasOnly: true },
     { id: 'communications', labelKey: 'integrations.communications.title', icon: 'i-lucide-message-square-text', capability: 'integrations.read', anyCapabilities: ['integrations.log.read'], within: '/settings/integrations/communications' },
-    { id: 'messaging-general', labelKey: 'settings.domains.messaging.tabs.settings', icon: 'i-lucide-sliders-horizontal', capability: 'chat.settings.manage', anyCapabilities: ['inbox.automation.manage', 'inbox.settings.manage'], capabilityPaths: { 'inbox.automation.manage': '/inbox/rules?node=hours', 'inbox.settings.manage': '/inbox/rules?node=hours' } },
+    { id: 'messaging-general', labelKey: 'settings.domains.messaging.tabs.settings', icon: 'i-lucide-sliders-horizontal', capability: 'chat.settings.manage', anyCapabilities: ['inbox.automation.manage', 'inbox.settings.manage'], capabilityPaths: { 'inbox.automation.manage': INBOX_HOURS_STEP, 'inbox.settings.manage': INBOX_HOURS_STEP } },
   ],
   groups: [
     { id: 'reminders', labelKey: 'settings.domains.messaging.tabs.reminders', parts: ['reminders', 'templates'] },
