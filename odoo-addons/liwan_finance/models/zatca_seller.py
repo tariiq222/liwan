@@ -6,6 +6,7 @@ Stock names the company of the document alone, which for a branch is not the tax
 overrides below and when to remove them are entry 10 of ``docs/odoo-update-assessment.md``, section 9.
 """
 import re
+from decimal import ROUND_HALF_UP, Decimal
 
 from lxml import etree
 
@@ -22,8 +23,8 @@ MAX_QR_VALUE_BYTES = 255
 # type and the certificate template are not here: a cut one would be wrong, so stock still refuses them.
 CSR_TEXT_KEYS = ('org_unit_name', 'org_name', 'common_name', 'state_name', 'locality_name', 'location', 'industry')
 MAX_CSR_VALUE_BYTES = 64
-# ZATCA's native UBL PriceAmount uses ten decimal places (BR-KSA-EN16931-11).
-UNIT_PRICE_MAX_DIGITS = 10
+# Bound report precision by the native UBL unit-price precision (BR-KSA-EN16931-11).
+PRINT_AMOUNT_MAX_DIGITS = 10
 COMMERCIAL_REGISTRATION_SCHEME = 'CRN'
 # What continues a word: the letters and digits, and the Arabic vowel marks, which a word class leaves out.
 WORD_CHARACTER = r'[\w\u064b-\u0652\u0670]'
@@ -98,35 +99,59 @@ class AccountMove(models.Model):
         """
         self.ensure_one()
         account_tax = self.env['account.tax']
-        projections = []
-        by_line = {}
-        for line in self.invoice_line_ids.filtered(lambda item: item.display_type == 'product'):
-            discounted = self._prepare_product_base_line_for_taxes_computation(line)
-            gross = {**discounted, 'discount': 0.0}
-            unit = {**gross, 'quantity': 1.0}
-            projections.extend((discounted, gross))
-            by_line[line] = discounted, gross, unit
-        account_tax._add_tax_details_in_base_lines(projections, self.company_id)
+        currency = self.currency_id
+        increment = Decimal(str(currency.rounding))
+        minimum_digits = max(2, currency.decimal_places)
+        quantity_digits = self.env['decimal.precision'].precision_get('Product Unit')
+        percentage_digits = self.env['decimal.precision'].precision_get('Discount')
+
+        def printed_decimal(value, digits):
+            # Match ir.qweb.field.float: float_round followed by fixed-decimal formatting.
+            return Decimal(f'{float_round(value, precision_digits=digits):.{digits}f}')
+
+        def money(value):
+            return (value / increment).quantize(Decimal('1'), rounding=ROUND_HALF_UP) * increment
 
         reason_field = account_tax._fields['l10n_sa_exemption_reason_code']
         reasons_ar = dict(reason_field._description_selection(self.with_context(lang='ar_001').env))
         reasons_en = dict(reason_field._description_selection(self.with_context(lang='en_US').env))
         values = {}
-        for line, (discounted, gross, unit) in by_line.items():
-            # Per-line rounding would turn 0.01 VAT-inclusive into a 0.01 VAT-exclusive unit. Keep native rounding on
-            # original-quantity projections, but obtain the unrounded unit independently, using the native API.
-            account_tax._add_tax_details_in_base_line(unit, self.company_id, rounding_method='round_globally')
-            price_unit = round(unit['tax_details']['raw_total_excluded_currency'], UNIT_PRICE_MAX_DIGITS)
-            unit_price_digits = UNIT_PRICE_MAX_DIGITS
-            for digits in range(max(2, self.currency_id.decimal_places), UNIT_PRICE_MAX_DIGITS + 1):
-                extended = float_round(price_unit, precision_digits=digits) * line.quantity
+        for line in self.invoice_line_ids.filtered(lambda item: item.display_type == 'product'):
+            discounted = self._prepare_product_base_line_for_taxes_computation(line)
+            gross = {**discounted, 'discount': 0.0}
+            unit = {**gross, 'quantity': 1.0}
+            # Report-local projections remain unrounded even when native company rounding is per-line.
+            for projection in (discounted, gross, unit):
+                account_tax._add_tax_details_in_base_line(projection, self.company_id, rounding_method='round_globally')
+            price_unit = unit['tax_details']['raw_total_excluded_currency']
+            gross_amount = gross['tax_details']['raw_total_excluded_currency']
+            discount_amount = account_tax._get_discount_amount_without_tax(discounted, self.company_id, gross_amount)
+            if not line.discount:
+                discount_amount = 0.0
+            quantity = printed_decimal(line.quantity, quantity_digits)
+            factor = 1 - printed_decimal(line.discount, percentage_digits) / 100
+            target_net = money(Decimal(str(line.price_subtotal)))
+            target_gross = money(Decimal(str(gross_amount)))
+            target_discount = money(Decimal(str(discount_amount)))
+            units = {digits: printed_decimal(price_unit, digits) for digits in range(minimum_digits, PRINT_AMOUNT_MAX_DIGITS + 1)}
+            discounts = {digits: printed_decimal(discount_amount, digits) for digits in units}
+            unit_price_digits = discount_amount_digits = PRINT_AMOUNT_MAX_DIGITS
+            # Minimize combined precision without inventing balancing amounts. Use the exact printed decimals so
+            # half-cent boundaries, monetary subtraction and the percentage all describe the same native subtotal.
+            for unit_digits, discount_digits in sorted(
+                ((u, d) for u in units for d in discounts), key=lambda pair: (sum(pair), pair[0]),
+            ):
+                extension = units[unit_digits] * quantity
+                shown_discount = discounts[discount_digits]
+                if discount_amount > 0 and quantity > 0 and shown_discount == 0:
+                    continue
                 if (
-                    self.currency_id.compare_amounts(extended, gross['tax_details']['raw_total_excluded_currency']) == 0
-                    and self.currency_id.compare_amounts(
-                        extended * (1 - line.discount / 100), discounted['tax_details']['raw_total_excluded_currency'],
-                    ) == 0
+                    money(extension) == target_gross
+                    and money(shown_discount) == target_discount
+                    and money(extension * factor) == target_net
+                    and money(extension - shown_discount) == target_net
                 ):
-                    unit_price_digits = digits
+                    unit_price_digits, discount_amount_digits = unit_digits, discount_digits
                     break
             reasons = []
             for tax in line.tax_ids.flatten_taxes_hierarchy():
@@ -136,10 +161,8 @@ class AccountMove(models.Model):
             values[line.id] = {
                 'price_unit_excluded': price_unit,
                 'unit_price_digits': unit_price_digits,
-                'discount_amount_excluded': account_tax._get_discount_amount_without_tax(
-                    discounted, self.company_id, gross['tax_details']['raw_total_excluded_currency'],
-                    precision_digits=self.currency_id.decimal_places,
-                ),
+                'discount_amount_excluded': discount_amount,
+                'discount_amount_digits': discount_amount_digits,
                 'tax_reasons': reasons,
             }
         return values

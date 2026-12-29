@@ -1344,7 +1344,10 @@ and buyer blocks, a compact date strip, an ink table header and a prominent tota
 logos appear; Odoo's default placeholder does not. Header, body and footer use the deployed Noto Arabic and Latin fonts.
 Known untranslated stock VAT captions have a scoped Arabic fallback; custom tax-group and fiscal-identifier labels remain data.
 Line unit prices and monetary discounts print excluding VAT, with the original discount percentage retained. Unit prices
-retain the precision needed to reproduce the native subtotal (up to 10 decimal places), with the currency shown separately. Tax-treatment
+and discounts retain the least precision needed to reproduce the native subtotal through both the printed discount amount
+and percentage (up to 10 decimal places), with the currency shown separately. Gross and discount values also retain their
+native currency rounding. If no pair fits the bounded precision, both native projections print at full precision without a
+synthetic adjustment or refusing the report. Tax-treatment
 reasons accompany zero-rated or exempt lines. These print values come from Odoo's tax engine without changing the invoice.
 This presentation does not change bills, credit notes, debit
 notes, the localization's monetary calculations, legal-document warnings or payment visibility. A draft or cancelled invoice
