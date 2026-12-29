@@ -372,3 +372,68 @@ class TestCrmSalesRequest(LiwanCrmCase):
         self.env['liwan.access.service']._liwan_replace_assignments(reader, [])
         with self.assertRaises(AccessError):
             row.read(['registration_phone'])
+
+    def conflicting_contacts(self):
+        self.enable()
+        email_owner = self.make_lead(self.agent, contact_name='Email owner', email_from=self.identity['email'], phone='+966551234567')
+        phone_owner = self.make_lead(self.agent2, contact_name='Phone owner', email_from='other@example.com', phone=self.identity['phone'])
+        return email_owner, phone_owner
+
+    def review_conflict(self, row):
+        response = self.as_manager().url_open(f'/api/v1/crm/sales-requests/{row.id}/review', json={}, method='POST')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(row.state, 'reviewed')
+
+    def repair_conflicting_contacts(self, email_owner, phone_owner):
+        email_owner.email_from = False
+        phone_owner.email_from = self.identity['email']
+
+    def test_identical_unresolved_registration_keeps_one_conflict(self):
+        email_owner, phone_owner = self.conflicting_contacts()
+        for _ in range(2):
+            self.assertEqual(self.call(self.secret, self.identity).json(), {'status': 'review'})
+        self.assertEqual(len(self.requests()), 1)
+        self.assertEqual(self.requests().state, 'review')
+        self.assertEqual((email_owner.contact_name, phone_owner.contact_name), ('Email owner', 'Phone owner'))
+        self.assertFalse((email_owner | phone_owner).filtered('liwan_sales_hot'))
+
+    def test_reviewed_registration_matches_normally_after_identity_repair(self):
+        email_owner, phone_owner = self.conflicting_contacts()
+        self.assertEqual(self.call(self.secret, self.identity).json(), {'status': 'review'})
+        row = self.requests()
+        self.review_conflict(row)
+        self.repair_conflicting_contacts(email_owner, phone_owner)
+        response = self.call(self.secret, self.identity)
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(response.json(), {'status': 'received', 'lead_id': phone_owner.id})
+        self.assertEqual(self.requests(), row)
+        self.assertEqual(row.state, 'reviewed')
+        self.assertFalse(row.lead_id)
+        self.assertEqual(phone_owner.contact_name, 'Phone owner')
+        self.assertFalse((email_owner | phone_owner).filtered('liwan_sales_hot'))
+        self.assertEqual(self.call(self.secret, self.identity).json(), {'status': 'received', 'lead_id': phone_owner.id})
+        self.assertEqual(len(self.requests()), 1)
+
+    def test_review_acknowledgment_does_not_merge_still_conflicting_registration(self):
+        email_owner, phone_owner = self.conflicting_contacts()
+        self.assertEqual(self.call(self.secret, self.identity).json(), {'status': 'review'})
+        row = self.requests()
+        self.review_conflict(row)
+        for _ in range(2):
+            self.assertEqual(self.call(self.secret, self.identity).json(), {'status': 'review'})
+        self.assertEqual(self.requests(), row)
+        self.assertFalse(row.lead_id)
+        self.assertEqual(email_owner.email_from, self.identity['email'])
+        self.assertEqual(phone_owner.email_from, 'other@example.com')
+        self.assertFalse((email_owner | phone_owner).filtered('liwan_sales_hot'))
+
+    def test_reviewed_quote_uuid_replay_stays_terminal_after_identity_repair(self):
+        email_owner, phone_owner = self.conflicting_contacts()
+        self.assertEqual(self.submit().json(), {'status': 'review'})
+        row = self.requests()
+        self.review_conflict(row)
+        self.repair_conflicting_contacts(email_owner, phone_owner)
+        self.assertEqual(self.submit().json(), {'status': 'review'})
+        self.assertEqual(self.requests(), row)
+        self.assertFalse(row.lead_id)
+        self.assertFalse((email_owner | phone_owner).filtered('liwan_sales_hot'))

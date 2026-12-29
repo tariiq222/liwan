@@ -220,12 +220,14 @@ class CrmLeadIntakeSalesRequest(models.Model):
         service = self.env['liwan.crm.sales.request']
         values = service._liwan_values(self, submission)
         existing = service._liwan_existing(values)
-        if existing:
+        # Quote receipts stay terminal; a reviewed registration can be matched again after an identity repair.
+        if existing and (existing.kind != 'registration' or existing.state != 'reviewed'):
             return existing.lead_id.id or None
         if submission['email']:
             self._liwan_serialize_email(submission['email'])
         if self._liwan_identity_conflict(submission):
-            service._liwan_store(values)
+            if not existing:
+                service._liwan_store(values)
             return None
         lead_id = super()._liwan_submit(submission)
         if submission.get('sales_request'):
