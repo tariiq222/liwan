@@ -3,7 +3,7 @@ import logging
 from datetime import timedelta
 
 from odoo import api, fields, models
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Domain
 
 from .mail_domain_provider import MailProviderError
@@ -30,6 +30,11 @@ RETENTION = timedelta(days=90)
 # A stock row ``send`` cancelled is kept this long, then purged: it holds no business log.
 BLOCKED_RETENTION = timedelta(days=1)
 BLOCKED_REASON = 'stock_mail_blocked'
+# A terminal, protected failure type, never free-text transport error authority.
+RESTORE_QUARANTINE = 'liwan_restore_quarantine'
+RESTORE_ACCOUNTING_FIELDS = frozenset({
+    'state', 'failure_type', 'liwan_kind', 'liwan_weight', 'scheduled_date', 'create_date',
+})
 # The failure reasons ``send`` writes when it holds a row back: no attempt was made, so none is spent.
 HOLD_REASONS = ('mail_domain_unverified', 'mail_paused', 'mail_sender_changed')
 # The provider status of a row stops being asked once it is final, or once the row is older than this.
@@ -79,6 +84,31 @@ class LiwanMailMail(models.Model):
     )
     liwan_provider_status = fields.Selection(PROVIDER_STATUSES, 'liwan Provider Status', copy=False)
     liwan_provider_checked_at = fields.Datetime('liwan Provider Checked At', copy=False)
+    failure_type = fields.Selection(
+        selection_add=[(RESTORE_QUARANTINE, 'Quarantined by workspace restore')],
+        ondelete={RESTORE_QUARANTINE: 'set null'},
+    )
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if (any(vals.get('failure_type') == RESTORE_QUARANTINE for vals in vals_list)
+                or self.env.context.get('default_failure_type') == RESTORE_QUARANTINE
+                or (any('failure_type' not in vals for vals in vals_list)
+                    and self.default_get(['failure_type']).get('failure_type') == RESTORE_QUARANTINE)):
+            raise AccessError(self.env._('Restore mail quarantine is written only by a trusted offline restore.'))
+        return super().create(vals_list)
+
+    def _liwan_restore_assert_removable(self):
+        quarantined = self.filtered(lambda mail: mail.failure_type == RESTORE_QUARANTINE)
+        if quarantined:
+            send = self.env['liwan.mail.send']
+            start, _end = send._liwan_day_bounds(fields.Datetime.now(), send._liwan_zone())
+            if any(not mail.scheduled_date or mail.scheduled_date >= start for mail in quarantined):
+                raise AccessError(self.env._('Quarantined mail accounting is retained until its ceiling windows have ended.'))
+
+    def unlink(self):
+        self._liwan_restore_assert_removable()
+        return super().unlink()
 
     def _postprocess_sent_message(self, success_pids, success_emails, failure_reason=False, failure_type=None):
         """Odoo calls this once an attempt has ended, sent or failed: scrub the sensitive rows that cannot be sent again.
@@ -99,6 +129,10 @@ class LiwanMailMail(models.Model):
 
     def write(self, vals):
         """A cancelled sensitive row will never be sent: scrub it at the write, whichever caller cancels it."""
+        if (vals.get('failure_type') == RESTORE_QUARANTINE
+                or (RESTORE_ACCOUNTING_FIELDS.intersection(vals)
+                    and any(mail.failure_type == RESTORE_QUARANTINE for mail in self))):
+            raise AccessError(self.env._('Restore mail quarantine accounting cannot be changed.'))
         result = super().write(vals)
         if vals.get('state') == 'cancel':
             self._liwan_wipe_unsendable()
@@ -143,8 +177,10 @@ class LiwanMailMail(models.Model):
         skipped: ``send_after_commit`` queues ids, and a savepoint rolled back after it removes the row but not the queued send.
         A demo sends nothing, so its waiting contract rows are cancelled and none stays queued or failed.
         """
+        if self.env['liwan.entitlement.service']._liwan_restore_hold_active():
+            return True
         held = self.browse()
-        existing = self.exists()
+        existing = self.exists().filtered(lambda mail: mail.failure_type != RESTORE_QUARANTINE)
         contract = existing.filtered('liwan_kind')
         stock = (existing - contract).filtered(lambda mail: mail.state == 'outgoing')
         if stock:
@@ -171,6 +207,20 @@ class LiwanMailMail(models.Model):
             auto_commit=auto_commit, raise_exception=raise_exception, post_send_callback=post_send_callback,
         )
 
+    def _send(self, auto_commit=False, raise_exception=False, smtp_session=None, alias_domain_id=False,
+              mail_server=False, post_send_callback=None):
+        # Odoo's send opens the connection before dispatch. Check again here so
+        # direct dispatch and a batch prepared before the hold cannot proceed.
+        if self.env['liwan.entitlement.service']._liwan_restore_hold_active():
+            return True
+        allowed = self.filtered(lambda mail: mail.failure_type != RESTORE_QUARANTINE)
+        if not allowed:
+            return True
+        return super(LiwanMailMail, allowed)._send(
+            auto_commit=auto_commit, raise_exception=raise_exception, smtp_session=smtp_session,
+            alias_domain_id=alias_domain_id, mail_server=mail_server, post_send_callback=post_send_callback,
+        )
+
     @api.model
     def _liwan_retry_failed(self):
         """Queue again the contract rows a transient failure left in ``exception``, up to the attempt cap.
@@ -181,6 +231,8 @@ class LiwanMailMail(models.Model):
         queued at once, outside the attempt cap, and keeps its attempt count. An invalid or missing address is a final
         failure and is not in ``RETRYABLE_FAILURES``.
         """
+        if self.env['liwan.entitlement.service']._liwan_restore_hold_active():
+            return
         # Stock ``_send`` re-raises a dropped relay session or a MemoryError without the post-processing, so a row can
         # be left failed for good with its content. Sweep these first: the sweep must not depend on the tenant being
         # allowed to send. An attempt in flight is not seen here: its pre-attempt ``exception`` state is written
@@ -220,10 +272,16 @@ class LiwanMailMail(models.Model):
 
         Stock rows ``send`` cancelled go after the shorter ``BLOCKED_RETENTION``; their attachments are left alone.
         """
+        if self.env['liwan.entitlement.service']._liwan_restore_hold_active():
+            return
         old = self.search([
             ('liwan_kind', '!=', False),
             ('create_date', '<', fields.Datetime.now() - RETENTION),
         ])
+        send = self.env['liwan.mail.send']
+        start, _end = send._liwan_day_bounds(fields.Datetime.now(), send._liwan_zone())
+        old = old.filtered(lambda mail: mail.failure_type != RESTORE_QUARANTINE
+                           or (mail.scheduled_date and mail.scheduled_date < start))
         old.attachment_ids.unlink()
         old.unlink()
         self.search([
@@ -237,6 +295,8 @@ class LiwanMailMail(models.Model):
 
         A demo asks no provider.
         """
+        if self.env['liwan.entitlement.service']._liwan_restore_hold_active():
+            return
         if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
             return
         domain = self.env['liwan.mail.domain']._liwan_tenant_domain()
