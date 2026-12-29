@@ -28,7 +28,7 @@ class TestModulesMergeMigration(TransactionCase):
         cls.validate = load_migration('19.0.1.32.0', 'pre-validate-modules.py')
         cls.merge = load_migration('19.0.1.32.0', 'post-merge-modules.py')
         cls.frozen = load_migration('19.0.1.31.0', 'post-leave-feature.py')
-        cls.profile = cls.env['liwan.tenant.profile'].search([], limit=1)
+        cls.tenant_profile = cls.env['liwan.tenant.profile'].search([], limit=1)
 
     def store(self, features, post_trial=None, retained=()):
         self.env.cr.execute(
@@ -36,13 +36,13 @@ class TestModulesMergeMigration(TransactionCase):
                   SET features = %s, post_trial_features = %s, retained_read_features = %s,
                       commercial_digest = 'original-policy', post_trial_digest = 'original-fallback'
                 WHERE id = %s''',
-            [Json(features), None if post_trial is None else Json(post_trial), Json(list(retained)), self.profile.id],
+            [Json(features), None if post_trial is None else Json(post_trial), Json(list(retained)), self.tenant_profile.id],
         )
 
     def snapshot(self):
         self.env.cr.execute(
             '''SELECT features, post_trial_features, retained_read_features, commercial_digest, post_trial_digest
-                 FROM liwan_tenant_profile WHERE id = %s''', [self.profile.id],
+                 FROM liwan_tenant_profile WHERE id = %s''', [self.tenant_profile.id],
         )
         return self.env.cr.fetchone()
 
@@ -100,14 +100,14 @@ class TestModulesMergeMigration(TransactionCase):
             with self.subTest(policy=policy, key=key, retained=retained):
                 self.store(features, post_trial, retained)
                 before = self.snapshot()
-                with self.assertRaisesRegex(ValueError, f'id={self.profile.id}, policy={policy}, {key}'):
+                with self.assertRaisesRegex(ValueError, f'id={self.tenant_profile.id}, policy={policy}, {key}'):
                     self.validate.migrate(self.env.cr, '19.0.1.30.0')
                 self.assertEqual(self.snapshot(), before)
 
     def test_direct_upgrade_validates_before_frozen_script_can_mask_invalid_leave(self):
         self.store({'hr.enabled': False, LEAVE: True})
         before = self.snapshot()
-        with self.assertRaisesRegex(ValueError, f'id={self.profile.id}'):
+        with self.assertRaisesRegex(ValueError, f'id={self.tenant_profile.id}'):
             self.upgrade(direct=True, version='19.0.1.30.0')
         self.assertEqual(self.snapshot(), before)
 
