@@ -172,7 +172,8 @@ is a whole number from 0 to 1,000,000,000.
 - Limits change no price and no invoice, so an edit of limits, modules or both is allowed while the first charge has a live invoice.
 - **Which limits a product has is not known here.** The hook `_liwan_check_line_limits(variant, limits)` is called before anything is
   written, for each line that gets another map with something in it, and refuses it (422 `invalid` on `lines`). An extension turns
-  limits on by overriding it, as it does for [the modules](#the-modules-of-a-line).
+  limits on by overriding it, as it does for [the modules](#the-modules-of-a-line). The vendor addon `liwan_platform_center`
+  is what accepts registered limits: it overrides the hook and accepts the numbers for the limits the registry holds.
 - The upgrade to `19.0.1.8.0` changes no existing subscription: its lines have no limits, so their bodies and revisions stay as they
   were.
 
