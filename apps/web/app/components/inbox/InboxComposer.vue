@@ -4,6 +4,8 @@ import type { InboxAttachment, InboxConversationDetail, InboxReplyCreate, InboxT
 import InboxTemplatePicker from '@/components/inbox/InboxTemplatePicker.vue'
 import { ApiError } from '@/composables/useApi'
 import { useInboxCannedReplies, useInboxTyping, useSendInboxNote, useSendInboxReply, useUploadInboxFile } from '@/composables/inbox/useInbox'
+import { CHANNEL_KIND_FEATURE, channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
+import { useInboxChannelKindWritable } from '@/composables/inbox/inboxFeatures'
 import { TWILIO_TEXT_MAX } from '@/composables/inbox/inboxAutomation'
 import { INBOX_CAPTION_MAX, inboxAcceptsCaption, inboxFileSize, inboxUploadAccept, inboxUploadProblem } from '@/composables/inbox/inboxAttachments'
 import { channelCarriesTemplates, inboxComposerActions } from '@/composables/inbox/inboxComposerKind'
@@ -24,6 +26,7 @@ import { cannedSuggestions, replyWindowOpen, replyWindowRemaining, windowClosedD
 // The kind decides what a reply may carry (D3): TikTok takes a text, one image of up to 3 MB without a caption and a
 // button card, and has no template, location, product, list or link, so those controls are not offered there.
 // `commerceReady`: the conversation's channel has a catalog, so products can be sent from it.
+// A kind whose module is off sends nothing: a notice stands in for the reply and only the internal note is written.
 const props = defineProps<{ conversation: InboxConversationDetail; replyTo?: { id: number; preview: string } | null; commerceReady?: boolean }>()
 const emit = defineEmits<{ 'update:replyTo': [target: { id: number; preview: string } | null] }>()
 const { t, locale } = useI18n()
@@ -41,7 +44,15 @@ const tiktok = computed(() => kind.value === 'tiktok')
 // TikTok takes images only, and limits them to some country pairs: where it refuses, the attachment control is off.
 const imageBlocked = computed(() => tiktok.value && !props.conversation.image_send_capable)
 const actions = computed(() => inboxComposerActions(kind.value, { commerceReady: !!props.commerceReady, twilio: twilio.value, hasMeta: props.conversation.channel.has_meta }))
-const mode = ref<'reply' | 'note'>('reply')
+const kindWritable = useInboxChannelKindWritable(() => kind.value)
+// The server's refusal of a send, for a module switched off while the conversation was open.
+const refused = ref(false)
+const channelOff = computed(() => !kindWritable.value || refused.value)
+const chosenMode = ref<'reply' | 'note'>('reply')
+const mode = computed({
+  get: () => (channelOff.value ? 'note' : chosenMode.value),
+  set: (value: 'reply' | 'note') => { chosenMode.value = value },
+})
 // Reply and note keep their own text, so switching the mode never loses what was typed.
 const texts = reactive({ reply: '', note: '' })
 const draft = computed({ get: () => texts[mode.value], set: (value: string) => { texts[mode.value] = value } })
@@ -379,6 +390,10 @@ async function submit() {
       emit('update:replyTo', null)
     }
   } catch (e) {
+    if (e instanceof ApiError && e.code === 'feature_not_included' && e.details?.feature === CHANNEL_KIND_FEATURE[kind.value]) {
+      refused.value = true
+      return
+    }
     // The draft stays so nothing typed is lost; the server's reason (for example a closed window) is shown translated,
     // and the closed window says the line of this conversation's kind, not one shared sentence for both kinds.
     const key = windowClosedErrorKey(e, kind.value) ?? inboxTikTokErrorKey(e)
@@ -389,6 +404,7 @@ async function submit() {
 
 <template>
   <form class="flex flex-col gap-2.5 border-t border-default bg-default px-4 py-3 md:px-5" data-testid="inbox-composer" @submit.prevent="submit">
+    <UAlert v-if="channelOff" color="neutral" variant="subtle" icon="i-lucide-circle-pause" data-testid="inbox-channel-off" :title="t('inbox.composer.channelOff.title', { kind: t(channelKindLabelKey(kind)) })" :description="t('inbox.composer.channelOff.description')" />
     <div v-if="closedWindow" class="flex flex-col overflow-hidden rounded-card border-[1.5px] border-default bg-default">
       <div
         class="liwan-touch-target-row-actions flex items-center justify-between gap-2 bg-status-info-soft/55 px-3.5 py-2"
@@ -475,7 +491,7 @@ async function submit() {
         : 'border-default bg-default focus-within:border-(--app-accent,var(--primary)) focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--app-accent,var(--primary))_14%,transparent)]'"
     >
       <div
-        v-if="quoted || uploadError || upload || captionTooLong || textTooLong || !captionAllowed || suggestions.length"
+        v-if="!channelOff && (quoted || uploadError || upload || captionTooLong || textTooLong || !captionAllowed || suggestions.length)"
         class="flex flex-col gap-2 px-3 pt-2.5"
         :class="{ 'pb-2.5': !(mode === 'note' || (!panel && captionAllowed)) }"
       >
@@ -551,7 +567,7 @@ async function submit() {
         @keydown="onKeydown"
       />
       <div class="liwan-touch-target-row-actions flex flex-wrap items-center gap-1.5 border-t border-default/60 px-2.5 py-2">
-        <UTooltip :text="mode === 'note' ? t('inbox.composer.reply') : t('inbox.composer.note')">
+        <UTooltip v-if="!channelOff" :text="mode === 'note' ? t('inbox.composer.reply') : t('inbox.composer.note')">
           <UButton
             type="button"
             size="sm"

@@ -26,13 +26,13 @@ const sources = {
 const utils = import.meta.glob(['../*.ts', '../../../../../packages/ui/app/utils/*.ts'], { eager: true })
 
 // The feature hooks run for real: they are part of what decides whether a control is offered.
-const REAL_HOOKS = /^useInbox(?:Writable|Feature|(?:WhatsApp|TikTok|Team|Flows|Automation|Catalog|Campaigns)(?:Enabled|Writable))$/
+const REAL_HOOKS = /^useInbox(?:Writable|Feature|AnyKindWritable|(?:WhatsApp|TikTok|Team|Flows|Automation|Catalog|Campaigns|ChannelKind)(?:Enabled|Writable))$/
 // Slots that take no row or item, so a marker can draw them.
 const SLOTS = ['default', 'filters', 'actions', 'action', 'emptyAction', 'add', 'before', 'footer', 'header', 'thread', 'composer', 'list', 'info', 'empty']
 
 const FEATURES = [
   'inbox.enabled', 'inbox.whatsapp', 'inbox.tiktok', 'inbox.team', 'inbox.campaigns', 'inbox.flows', 'inbox.automation', 'inbox.catalog', 'inbox.reports',
-  'telephony.enabled', 'telephony.queues', 'telephony.ivr', 'integrations.enabled', 'crm.enabled',
+  'payments.enabled', 'telephony.enabled', 'telephony.queues', 'telephony.ivr', 'integrations.enabled', 'crm.enabled',
 ]
 export const CAPABILITIES = [
   'inbox.conversations.read', 'inbox.conversations.reply', 'inbox.conversations.assign', 'inbox.settings.manage', 'inbox.channels.manage',

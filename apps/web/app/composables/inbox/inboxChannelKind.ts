@@ -6,6 +6,12 @@ export const CHANNEL_KIND_ICON: Record<InboxChannelKind, string> = {
   tiktok: 'i-liwan-tiktok',
 }
 
+/** The module that switches each kind: a channel sends only while it is writable. */
+export const CHANNEL_KIND_FEATURE: Record<InboxChannelKind, string> = {
+  whatsapp: 'inbox.whatsapp',
+  tiktok: 'inbox.tiktok',
+}
+
 /** The one question the UI asks about a kind: WhatsApp-only features (orders, forms, automatic opportunities) show for it alone. */
 export const isWhatsAppChannel = (kind: InboxChannelKind | null | undefined): boolean => kind === 'whatsapp'
 

@@ -7,6 +7,7 @@ import InboxCampaignForm from '@/components/inbox/campaigns/InboxCampaignForm.vu
 import InboxCampaignRecipients from '@/components/inbox/campaigns/InboxCampaignRecipients.vue'
 import InboxCampaignStats from '@/components/inbox/campaigns/InboxCampaignStats.vue'
 import InboxCampaignTestSend from '@/components/inbox/campaigns/InboxCampaignTestSend.vue'
+import { useInboxWhatsAppWritable } from '@/composables/inbox/inboxFeatures'
 import { CAMPAIGN_STATE_TONE, CONFIRMED_ACTIONS, type CampaignAction } from '@/composables/inbox/inboxCampaignPresentation'
 import { useDeleteInboxCampaign, useInboxCampaign, useInboxCampaignAction } from '@/composables/inbox/useInboxCampaigns'
 
@@ -29,6 +30,7 @@ const { mutate: run, isPending: running } = useInboxCampaignAction(() => id.valu
 const { mutate: remove, isPending: removing } = useDeleteInboxCampaign()
 const canOpenConversation = computed(() => can('inbox.conversations.read'))
 const manage = computed(() => can('inbox.campaigns.manage'))
+const whatsappWritable = useInboxWhatsAppWritable()
 
 const confirming = ref<CampaignAction | 'delete' | null>(null)
 const editVersion = ref(0)
@@ -97,7 +99,7 @@ const showTest = computed(() => !!campaign.value && ['draft', 'scheduled', 'paus
         @cancel="confirming = null"
       />
       <InboxCampaignStats :campaign="campaign" />
-      <InboxChannelSending :channel-id="campaign.channel.id" :can-edit="false" :readonly="!manage" show-health />
+      <InboxChannelSending :channel-id="campaign.channel.id" :can-edit="false" :readonly="!manage || !whatsappWritable" show-health />
       <InboxCampaignTestSend v-if="showTest && manage" :campaign="campaign" :can-open-conversation="canOpenConversation" />
       <InboxCampaignRecipients v-if="showRecipients" :campaign-id="campaign.id" :poll="campaign.state === 'running' || campaign.state === 'scheduled'" :can-open-conversation="canOpenConversation" />
       <SharedRecordSection v-if="campaign.can_edit && manage" variant="panel" :title="t('inbox.campaigns.edit')" :description="t('inbox.campaigns.editHint')">

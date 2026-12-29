@@ -145,6 +145,7 @@ describe('team controls while the team module is off', () => {
         useApprovalSettingsLock: lock, useInboxDepartments: () => ({ data: Vue.ref(empty) }),
         usePatchInboxChannel: idle, useTestInboxChannel: idle, useSyncInboxTemplates: idle, useDeleteInboxChannel: idle,
         useInboxChannelAccounts: () => ({ data: Vue.ref(empty) }), useInboxTeamWritable: () => Vue.ref(teamOn),
+        useInboxChannelKindWritable: () => Vue.ref(true),
         useInboxCatalogEnabled: () => Vue.ref(false), useInboxWhatsAppEnabled: () => Vue.ref(true), useInboxFlowsEnabled: () => Vue.ref(false),
       }, {})
       state.name = 'New name'

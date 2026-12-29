@@ -9,7 +9,7 @@ function mountPage(page: 'health' | 'profile', kind: 'whatsapp' | 'tiktok', prov
     ...Object.fromEntries(['InboxChannelActions', 'InboxChannelAlerts', 'InboxChannelFailedDeliveries', 'InboxChannelHealthCard', 'InboxChannelSending', 'InboxChannelTabs', 'InboxTwilioWebhook', 'InboxWebhookFields', 'InboxBusinessProfileForm'].map(name => [name, {}])),
     useRoute: () => ({ params: { id: '2' } }),
     useInboxProviderError: () => ({ providerText: (v: string) => v }),
-    useInboxCampaignsEnabled: () => Vue.ref(true),
+    useInboxCampaignsEnabled: () => Vue.ref(true), useInboxWhatsAppWritable: () => Vue.ref(true),
     useInboxChannel: () => ({ data: channel, error: Vue.ref(null), isPending: Vue.ref(false) }),
     useTestInboxChannel: () => ({ mutate: vi.fn(), isPending: Vue.ref(false) }),
     useInboxBusinessProfile: (_id: unknown, enabled: Vue.MaybeRefOrGetter<boolean>) => { profileEnabled = enabled; return { data: Vue.ref(null), isPending: Vue.ref(true) } },

@@ -329,6 +329,10 @@
       "noTemplates": "This channel has no approved templates. Ask a manager to create a template or sync templates.",
       "noTemplatesManage": "This channel has no approved templates.",
       "createTemplate": "Create a template",
+      "channelOff": {
+        "title": "{kind} is not active for this workspace",
+        "description": "You can still read the earlier conversation and write internal notes."
+      },
       "readOnly": "Read only",
       "readOnlyDescription": "You do not have permission to reply to conversations.",
       "attachments": "Add to the reply",
@@ -513,7 +517,8 @@
       },
       "presets": {
         "title": "Sector presets",
-        "hint": "Each preset sets up departments, tags, canned replies, a welcome menu, routing rules, an away message and marketing stop words. Choose \"View details\" to see what will be added before you apply it.",
+        "hint": "Each preset sets up tags, canned replies, a welcome menu, routing rules, an away message and marketing stop words. Choose \"View details\" to see what will be added before you apply it.",
+        "hintDepartments": "It also adds the departments of the sector.",
         "apply": "Apply",
         "applied": "{name} preset applied",
         "confirmTitle": "Apply the {name} preset?",
@@ -548,15 +553,18 @@
         },
         "clinic": {
           "name": "Clinic",
-          "description": "Reception, appointments and accounts departments, tags for booking, changing and complaints, canned replies for the welcome, hours and booking, a welcome menu with three buttons and routing rules, an away message, and stop words for reminders."
+          "departments": "Adds the reception, appointments and accounts departments.",
+          "description": "Tags for booking, changing and complaints, canned replies for the welcome, hours and booking, a welcome menu with three buttons and routing rules, an away message, and stop words for reminders."
         },
         "store": {
           "name": "Store",
-          "description": "Sales, support and shipping departments, tags for inquiries, orders, tracking and returns, canned replies for tracking and returns, a welcome menu with three buttons and routing rules, an away message, and stop words for offers."
+          "departments": "Adds the sales, support and shipping departments.",
+          "description": "Tags for inquiries, orders, tracking and returns, canned replies for tracking and returns, a welcome menu with three buttons and routing rules, an away message, and stop words for offers."
         },
         "public_service": {
           "name": "Public service",
-          "description": "Beneficiary service and complaints departments, tags for requests, follow-up and complaints, canned replies for transactions, a welcome menu with three buttons and routing rules, an away message, and stop words for notices. It also limits visibility to the assignee and keeps conversations for 60 months."
+          "departments": "Adds the beneficiary service and complaints departments.",
+          "description": "Tags for requests, follow-up and complaints, canned replies for transactions, a welcome menu with three buttons and routing rules, an away message, and stop words for notices. It also limits visibility to the assignee and keeps conversations for 60 months."
         }
       },
       "departments": {

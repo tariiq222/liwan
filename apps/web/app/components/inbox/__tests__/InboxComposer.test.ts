@@ -15,6 +15,7 @@ import { HEADER_MEDIA_ACCEPT, buildTemplateReply, dynamicButtons, headerInput, t
 import { durationUnits, formatDuration } from '../../../composables/inbox/inboxReportCharts'
 import { cannedSuggestions, replyWindowOpen, replyWindowRemaining, windowClosedDescriptionKey, windowClosedErrorKey } from '../../../composables/inbox/inboxWindow'
 import { inboxTikTokErrorKey } from '../../../composables/inbox/inboxTikTok'
+import { CHANNEL_KIND_FEATURE, channelKindLabelKey } from '../../../composables/inbox/inboxChannelKind'
 
 const filename = new URL('../InboxComposer.vue', import.meta.url).pathname
 const desktop = Vue.ref(true)
@@ -26,10 +27,10 @@ const TEMPLATE = {
 
 // The component script is compiled and run against stubbed composables, as the other component tests do.
 class ApiError extends Error {
-  constructor(public status: number) { super('refused') }
+  constructor(public status: number, public code?: string, public details?: Record<string, unknown>) { super('refused') }
 }
 
-function mountComposer(endsAt: string | null, store = new Map<string, string>(), template: Record<string, unknown> = TEMPLATE, kind: 'whatsapp' | 'tiktok' = 'whatsapp', capabilities: string[] = [], provider?: 'twilio') {
+function mountComposer(endsAt: string | null, store = new Map<string, string>(), template: Record<string, unknown> = TEMPLATE, kind: 'whatsapp' | 'tiktok' = 'whatsapp', capabilities: string[] = [], provider?: 'twilio', kindWritable = true) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-composer' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const inboxDrafts = createInboxDrafts(() => ({ getItem: k => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: k => void store.delete(k) }))
@@ -45,6 +46,7 @@ function mountComposer(endsAt: string | null, store = new Map<string, string>(),
     _defineComponent: Vue.defineComponent, _unref: Vue.unref, ref: Vue.ref, reactive: Vue.reactive, computed: Vue.computed, watch: Vue.watch,
     onMounted: (fn: () => void) => mounted.push(fn), onBeforeUnmount: (fn: () => void) => unmounting.push(fn),
     useI18n: () => ({ t: (key: string, params?: { time?: string }) => params?.time ? `${key}:${params.time}` : key, locale: Vue.ref('en') }), durationUnits, formatDuration, replyWindowRemaining, useHydrated: () => Vue.ref(true), useToast: () => ({ add: toast }), useMe: () => ({ me: Vue.ref({ id: 3 }) }), useAccess: () => ({ can: (key: string) => capabilities.includes(key) }),
+    useInboxChannelKindWritable: () => Vue.ref(kindWritable), CHANNEL_KIND_FEATURE, channelKindLabelKey,
     useMediaQuery: () => desktop, ApiError, InboxTemplatePicker: {}, TWILIO_TEXT_MAX, useInboxTyping: () => notifyTyping, useUploadInboxFile: () => ({ mutateAsync: uploadInboxFile }), INBOX_CAPTION_MAX, inboxAcceptsCaption, inboxFileSize, inboxUploadProblem,
     inboxUploadAccept, channelCarriesTemplates, inboxComposerActions, windowClosedDescriptionKey, windowClosedErrorKey, inboxTikTokErrorKey, emptyInboxDraft,
     buildCommerceContent, emptyCommerceDraft, buildInteractive, emptyInteractiveDraft, buildLocation, emptyLocationDraft,
@@ -604,5 +606,47 @@ describe('InboxComposer', () => {
       expect(mountComposer('2026-10-28T20:00:00Z').state.canCreateTemplate.value).toBe(false)
       expect(mountComposer('2026-10-28T20:00:00Z', undefined, undefined, 'whatsapp', ['inbox.channels.manage']).state.canCreateTemplate.value).toBe(false)
     })
+  })
+})
+
+describe('InboxComposer on a channel whose kind is off', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(NOW) })
+  afterEach(() => vi.useRealTimers())
+  const kinds = Object.keys(CHANNEL_KIND_FEATURE) as Array<'whatsapp' | 'tiktok'>
+  const off = (kind: 'whatsapp' | 'tiktok') => mountComposer('2026-10-28T20:00:00Z', new Map(), TEMPLATE, kind, [], undefined, false)
+
+  it.each(kinds)('sends a note and never a reply on %s', async (kind) => {
+    const { state, sendNote, sendReply, unmount } = off(kind)
+    expect(state.mode.value).toBe('note')
+    state.draft.value = 'ملاحظة'
+    await state.submit()
+    expect(sendNote).toHaveBeenCalledWith({ body: 'ملاحظة' })
+    state.toggleMode()
+    expect(state.mode.value).toBe('note')
+    expect(sendReply).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it.each(kinds)('turns to the notice, keeping the text, when a %s reply is refused for the kind', async (kind) => {
+    const { state, sendReply, toast, unmount } = mountComposer('2026-10-28T20:00:00Z', new Map(), TEMPLATE, kind)
+    sendReply.mockRejectedValueOnce(new ApiError(403, 'feature_not_included', { feature: CHANNEL_KIND_FEATURE[kind] }))
+    state.draft.value = 'مرحبا'
+    await state.submit()
+    expect(state.channelOff.value).toBe(true)
+    expect(state.mode.value).toBe('note')
+    expect(toast).not.toHaveBeenCalled()
+    state.chosenMode.value = 'reply'
+    expect(state.mode.value).toBe('note')
+    unmount()
+  })
+
+  it('keeps the generic error for another refusal', async () => {
+    const { state, sendReply, toast, unmount } = mountComposer('2026-10-28T20:00:00Z')
+    sendReply.mockRejectedValueOnce(new ApiError(403, 'feature_not_included', { feature: 'inbox.catalog' }))
+    state.draft.value = 'مرحبا'
+    await state.submit()
+    expect(state.channelOff.value).toBe(false)
+    expect(toast).toHaveBeenCalled()
+    unmount()
   })
 })

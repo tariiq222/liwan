@@ -220,10 +220,10 @@ it('refuses company working hours with all three modules off', async () => {
   expect(screen.child('SharedForbiddenState')).toHaveLength(1)
 })
 
-it('offers no template action on a WhatsApp channel while WhatsApp is off', async () => {
+it('offers no template action and no connection test on a WhatsApp channel while WhatsApp is off', async () => {
   const page = pages.find(check => check.file === 'pages/settings/apps/inbox/channels/[id]/index.vue')!
   const screen = await renderGated({ ...page, featuresOff: ['inbox.whatsapp'] }, true)
-  expect(screen.control('inbox-channel-test')).toHaveLength(1)
+  expect(screen.control('inbox-channel-test')).toEqual([])
   expect(screen.control('inbox-channel-templates')).toEqual([])
   expect(screen.control('inbox-channel-sync')).toEqual([])
 })
@@ -262,4 +262,28 @@ it.each([
   }
   for (const key of page.offered ?? []) expect(screen.control(key), key).toEqual([])
   for (const child of page.children ?? []) expect(screen.child(child), child).toEqual([])
+})
+
+it.each([
+  [['inbox.settings.manage'], [], '/settings/apps/inbox'],
+  [['inbox.automation.manage'], [], '/settings/apps/inbox'],
+  [['inbox.automation.manage'], ['inbox.automation'], '/settings/messaging'],
+])('the company hours of %j with %j off go back to a page that opens', async (capabilities, featuresOff, backTo) => {
+  const screen = await renderGated({ file: 'pages/settings/apps/inbox/working-hours.vue', data: { useInboxWorkingHours: hours }, capabilities, featuresOff }, true)
+  expect(screen.child('SharedRecordPage')[0]!.attrs.backTo).toBe(backTo)
+})
+
+it.each([
+  [['inbox.whatsapp'], 1],
+  [['inbox.tiktok'], 1],
+  [['inbox.whatsapp', 'inbox.tiktok'], 0],
+])('the channels card with %j retained off offers to connect while a kind is writable', async (retained, offered) => {
+  const screen = await renderGated({ file: 'components/inbox/InboxChannelsSection.vue', data: { useInboxChannels: empty }, retained }, true)
+  expect(screen.control('inbox-channel-connect')).toHaveLength(offered)
+})
+
+it('offers no sending refresh on a campaign while WhatsApp is retained off', async () => {
+  const page = pages.find(check => check.file === 'pages/inbox/campaigns/[campaignId].vue')!
+  const screen = await renderGated({ ...page, retained: ['inbox.whatsapp'] }, true)
+  expect(screen.child('InboxChannelSending').map(found => Boolean(found.attrs.readonly))).toEqual([true])
 })

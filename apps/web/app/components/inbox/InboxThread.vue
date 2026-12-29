@@ -2,6 +2,7 @@
 import { useMediaQuery } from '@vueuse/core'
 import { useInboxProviderError } from '@/composables/inbox/inboxProviderError'
 import type { InboxChannelKind, InboxMessage } from '@liwan/contracts'
+import { useInboxChannelKindWritable } from '@/composables/inbox/inboxFeatures'
 import { useInboxMessages, useReactToInboxMessage, useRetryInboxMessage } from '@/composables/inbox/useInbox'
 import { DELIVERY_ICON, inboxDayKey } from '@/composables/inbox/inboxPresentation'
 import { INBOX_REACTION_EMOJIS } from '@/composables/inbox/inboxReactions'
@@ -9,12 +10,14 @@ import { windowClosedErrorKey } from '@/composables/inbox/inboxWindow'
 
 // The message thread of one conversation, oldest first. Inbound messages sit at the start of the line, replies at the
 // end, internal notes are a full-width tinted block that is never sent to the customer. Inside the reply window an agent
-// can quote a message (the `reply` event) and react to it with an emoji; the customer's reaction shows beside it.
+// can quote a message (the `reply` event) and react to it with an emoji; the customer's reaction shows beside it. A kind
+// whose module is off keeps the history and offers no quote, reaction or retry.
 const props = defineProps<{ conversationId: number; channelId?: number; channelKind?: InboxChannelKind; channelProvider?: 'twilio'; canReply: boolean; windowOpen: boolean }>()
 const emit = defineEmits<{ reply: [target: { id: number; preview: string }] }>()
 const { t, locale } = useI18n()
 const { providerText } = useInboxProviderError()
 const hydrated = useHydrated()
+const kindWritable = useInboxChannelKindWritable(() => props.channelKind)
 const toast = useToast()
 const { items, isLoading, isError, error, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } = useInboxMessages(() => props.conversationId)
 const { mutate: retry, isPending: retrying, variables: retryingId } = useRetryInboxMessage(() => props.conversationId)
@@ -115,7 +118,7 @@ function retryMessage(id: number) {
 const loadedIds = computed(() => new Set(items.value.map(item => item.id)))
 // Only a message WhatsApp knows can be quoted or reacted to: every inbound one, and an outbound one once sent.
 const PROVIDER_STATES = new Set<InboxMessage['delivery_state']>(['received', 'sent', 'delivered', 'read'])
-const canAct = (item: InboxMessage) => props.channelProvider !== 'twilio' && props.canReply && props.windowOpen && item.direction !== 'note' && PROVIDER_STATES.has(item.delivery_state)
+const canAct = (item: InboxMessage) => kindWritable.value && props.channelProvider !== 'twilio' && props.canReply && props.windowOpen && item.direction !== 'note' && PROVIDER_STATES.has(item.delivery_state)
 
 function quote(item: InboxMessage) {
   emit('reply', { id: item.id, preview: (item.body || t(`inbox.kinds.${item.kind}`)).slice(0, 80) })
@@ -289,7 +292,7 @@ const deliveryLabel = (item: InboxMessage) => t(`inbox.delivery.${item.delivery_
             <div v-if="row.item.direction === 'out' && row.item.delivery_state === 'failed'" class="flex flex-wrap items-center gap-2 text-xs text-error" role="alert">
               <span>{{ row.item.unconfirmed ? t('inbox.providerError.uncertain') : row.item.error ? providerText(row.item.error, row.item.error_code) : t('inbox.thread.failed') }}</span>
               <UButton
-                v-if="props.canReply"
+                v-if="props.canReply && kindWritable"
                 type="button"
                 size="xs"
                 color="error"

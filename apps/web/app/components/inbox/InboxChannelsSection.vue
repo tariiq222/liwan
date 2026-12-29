@@ -2,7 +2,7 @@
 import type { InboxChannelWork } from '@liwan/contracts'
 import { channelCanManageMeta } from '@/composables/inbox/inboxChannelConnection'
 import { CHANNEL_KIND_ICON, channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
-import { useInboxFlowsEnabled, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
+import { useInboxAnyKindWritable, useInboxFlowsEnabled, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 import { CHANNEL_STATE_TONE } from '@/composables/inbox/inboxPresentation'
 import { useInboxChannels, useInboxChannelWork } from '@/composables/inbox/useInboxSettings'
 
@@ -17,6 +17,7 @@ const { can, canView } = useAccess()
 const administers = computed(() => canView('inbox.channels.manage'))
 const whatsappOn = useInboxWhatsAppEnabled()
 const flowsOn = useInboxFlowsEnabled()
+const connectable = useInboxAnyKindWritable()
 const admin = useInboxChannels(computed(() => administers.value))
 const work = useInboxChannelWork(computed(() => !administers.value))
 // A reference row is offered only when the viewer can do one of its actions; a templates manager never sees a TikTok
@@ -34,7 +35,7 @@ const refetch = () => (administers.value ? admin.refetch() : work.refetch())
 <template>
   <SharedRecordSection id="channels" variant="list" class="liwan-settings-anchor" :title="t('inbox.settings.channels.title')" :description="administers ? t('inbox.settings.channels.hint') : t('inbox.settings.channels.workHint')">
     <template #actions>
-      <UButton v-if="can('inbox.channels.manage')" to="/settings/apps/inbox/channels/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.settings.channels.connect')" data-testid="inbox-channel-connect" />
+      <UButton v-if="can('inbox.channels.manage') && connectable" to="/settings/apps/inbox/channels/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.settings.channels.connect')" data-testid="inbox-channel-connect" />
     </template>
     <SharedLoadingSkeleton v-if="isLoading" class="m-4" />
     <SharedPageState v-else-if="error" class="m-4" :error="error" @retry="refetch()" />

@@ -16,6 +16,7 @@ function mountPresets() {
     _defineComponent: Vue.defineComponent, _unref: Vue.unref, ref: Vue.ref,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useToast: () => ({ add }), useAccess: () => ({ can: () => true }),
     useApplyInboxPreset: () => ({ mutate: apply, isPending: Vue.ref(false) }),
+    useInboxTeamWritable: () => Vue.ref(true), computed: Vue.computed,
     InboxPresetKeySchema: { options: ['clinic', 'store', 'public_service'] },
   }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
@@ -57,5 +58,22 @@ describe('InboxPresetDetails departments', () => {
     expect(off).not.toContain('inbox.settings.presets.details.departments')
     expect(off).not.toContain('inbox.settings.presets.details.ruleDepartment')
     expect(off).toContain('inbox.settings.presets.details.rules')
+  })
+})
+
+describe('InboxPresets departments wording', () => {
+  const words = async (retained: string[]) => {
+    const screen = await renderGated({ file: 'components/inbox/InboxPresets.vue', retained }, true)
+    return `${screen.child('SharedRecordSection')[0]!.attrs.description} ${screen.html}`
+  }
+
+  it('speaks of departments only while the team module is writable', async () => {
+    const on = await words([])
+    expect(on).toContain('inbox.settings.presets.hintDepartments')
+    expect(on).toContain('inbox.settings.presets.clinic.departments')
+    const off = await words(['inbox.team'])
+    expect(off).toContain('inbox.settings.presets.hint')
+    expect(off).not.toContain('Departments')
+    expect(off).not.toContain('.departments')
   })
 })
