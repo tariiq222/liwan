@@ -13,6 +13,7 @@ export function useInboxWritable() {
 }
 
 export const useInboxWhatsAppEnabled = () => useInboxFeature('inbox.whatsapp')
-export const useInboxTemplatesEnabled = () => useInboxFeature('inbox.templates')
+export const useInboxTikTokEnabled = () => useInboxFeature('inbox.tiktok')
+export const useInboxTeamEnabled = () => useInboxFeature('inbox.team')
 export const useInboxFlowsEnabled = () => useInboxFeature('inbox.flows')
 export const useInboxAutomationEnabled = () => useInboxFeature('inbox.automation')

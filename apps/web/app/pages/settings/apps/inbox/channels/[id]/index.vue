@@ -7,7 +7,7 @@ import InboxTwilioWebhook from '@/components/inbox/InboxTwilioWebhook.vue'
 import InboxMetaLinkFields from '@/components/inbox/InboxMetaLinkFields.vue'
 import InboxChannelTabs from '@/components/inbox/InboxChannelTabs.vue'
 import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
-import { useInboxFlowsEnabled, useInboxTemplatesEnabled } from '@/composables/inbox/inboxFeatures'
+import { useInboxFlowsEnabled, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 import { channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
 import { CHANNEL_STATE_TONE } from '@/composables/inbox/inboxPresentation'
 import { channelCanManageMeta, connectionOptionLabel, connectionPagePath, selectableAccounts } from '@/composables/inbox/inboxChannelConnection'
@@ -43,7 +43,7 @@ const { mutate: remove, isPending: removing } = useDeleteInboxChannel()
 const readable = computed(() => canView('inbox.channels.manage'))
 const manage = computed(() => can('inbox.channels.manage'))
 const catalogOn = useInboxCatalogEnabled()
-const templatesOn = useInboxTemplatesEnabled()
+const whatsappOn = useInboxWhatsAppEnabled()
 const flowsOn = useInboxFlowsEnabled()
 const manageTemplates = computed(() => can('inbox.templates.manage'))
 const isTikTok = computed(() => channel.value?.kind === 'tiktok')
@@ -164,10 +164,10 @@ function confirmDelete() {
   >
     <template v-if="channel && readable" #actions>
       <UButton v-if="manage" color="neutral" variant="outline" icon="i-lucide-plug-zap" :loading="testing" :disabled="busy" :label="t('inbox.settings.channels.test')" data-testid="inbox-channel-test" @click="runTest" />
-      <UButton v-if="!isTikTok && templatesOn" color="neutral" variant="outline" icon="i-lucide-file-text" :to="`/inbox/templates/channels/${channel?.id}`" :disabled="busy" :label="t('inbox.templates.title')" data-testid="inbox-channel-templates" />
+      <UButton v-if="!isTikTok && whatsappOn" color="neutral" variant="outline" icon="i-lucide-file-text" :to="`/inbox/templates/channels/${channel?.id}`" :disabled="busy" :label="t('inbox.templates.title')" data-testid="inbox-channel-templates" />
       <UButton v-if="canManageMeta && flowsOn" color="neutral" variant="outline" icon="i-lucide-clipboard-list" :to="`/inbox/flows/channels/${channel?.id}`" :disabled="busy" :label="t('inbox.flows.title')" data-testid="inbox-channel-flows" />
       <UButton v-if="!isTikTok && canView('inbox.automation.manage')" color="neutral" variant="outline" icon="i-lucide-bot-message-square" :to="`/settings/apps/inbox/auto-messages/${channel?.id}`" :disabled="busy" :label="t('inbox.automation.messages.title')" data-testid="inbox-channel-automation" />
-      <UButton v-if="!isTikTok && manageTemplates" color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="syncing" :disabled="busy" :label="t('inbox.settings.channels.syncTemplates')" data-testid="inbox-channel-sync" @click="runSync" />
+      <UButton v-if="!isTikTok && whatsappOn && manageTemplates" color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="syncing" :disabled="busy" :label="t('inbox.settings.channels.syncTemplates')" data-testid="inbox-channel-sync" @click="runSync" />
     </template>
 
     <template v-if="channel">

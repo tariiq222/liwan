@@ -20,18 +20,18 @@ vi.mock('@/composables/useApi', () => import('../../composables/useApi'))
 const APP = resolve(import.meta.dirname, '../..')
 const UI = resolve(APP, '../../../packages/ui/app')
 const sources = {
-  ...import.meta.glob(['../../composables/**/*.ts', '../*.ts', '../../modules/registry.ts', '../../components/**/*.ts']),
+  ...import.meta.glob(['../../composables/**/*.ts', '../*.ts', '../../modules/registry.ts', '../../modules/inbox/companyHours.ts', '../../components/**/*.ts']),
   ...import.meta.glob('../../../../../packages/ui/app/utils/*.ts'),
 }
 const utils = import.meta.glob(['../*.ts', '../../../../../packages/ui/app/utils/*.ts'], { eager: true })
 
 // The feature hooks run for real: they are part of what decides whether a control is offered.
-const REAL_HOOKS = /^useInbox(?:Writable|Feature|(?:WhatsApp|Templates|Flows|Automation|Catalog|Campaigns)Enabled)$/
+const REAL_HOOKS = /^useInbox(?:Writable|Feature|(?:WhatsApp|TikTok|Team|Flows|Automation|Catalog|Campaigns)Enabled)$/
 // Slots that take no row or item, so a marker can draw them.
 const SLOTS = ['default', 'actions', 'action', 'emptyAction', 'add', 'before', 'footer', 'header', 'thread', 'composer', 'list', 'info', 'empty']
 
 const FEATURES = [
-  'inbox.enabled', 'inbox.whatsapp', 'inbox.campaigns', 'inbox.templates', 'inbox.flows', 'inbox.automation', 'inbox.catalog', 'inbox.reports',
+  'inbox.enabled', 'inbox.whatsapp', 'inbox.tiktok', 'inbox.team', 'inbox.campaigns', 'inbox.flows', 'inbox.automation', 'inbox.catalog', 'inbox.reports',
   'telephony.enabled', 'telephony.queues', 'telephony.ivr', 'integrations.enabled', 'crm.enabled',
 ]
 export const CAPABILITIES = [
@@ -41,10 +41,13 @@ export const CAPABILITIES = [
 ]
 
 /** The same holder of every capability, on a tenant that can write the features or can only read them. */
-export const identity = (writable: boolean, capabilities: readonly string[] = CAPABILITIES) => ({
-  id: 1, tz: 'Asia/Riyadh', capabilities: [...capabilities], company: { id: 1, name: 'Company' },
-  platform: { readable_features: FEATURES, writable_features: writable ? FEATURES : [] },
-})
+export const identity = (writable: boolean, capabilities: readonly string[] = CAPABILITIES, featuresOff: readonly string[] = []) => {
+  const features = FEATURES.filter(feature => !featuresOff.includes(feature))
+  return {
+    id: 1, tz: 'Asia/Riyadh', capabilities: [...capabilities], company: { id: 1, name: 'Company' },
+    platform: { readable_features: features, writable_features: writable ? features : [] },
+  }
+}
 
 export interface GatedCase {
   /** Path under apps/web/app. */
@@ -61,6 +64,8 @@ export interface GatedCase {
   /** Imported child components drawn for real, by file name, with their controls; the rest are markers. */
   real?: string[]
   capabilities?: readonly string[]
+  /** Features the tenant did not take, on top of the writer or reader split. */
+  featuresOff?: readonly string[]
 }
 
 export interface Drawn { name: string; attrs: Record<string, unknown> }
@@ -73,7 +78,7 @@ export const answer = (data?: unknown) => ({
 
 export async function renderGated(gated: GatedCase, writable: boolean) {
   const props = { ...gated.props, ...(writable ? {} : gated.readerProps) }
-  const me = identity(writable, gated.capabilities)
+  const me = identity(writable, gated.capabilities, gated.featuresOff)
   const drawn: Drawn[] = []
   const marker = (name: string) => Vue.defineComponent({
     name, inheritAttrs: false,

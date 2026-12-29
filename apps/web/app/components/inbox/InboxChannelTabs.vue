@@ -1,21 +1,23 @@
 <script setup lang="ts">
 import type { InboxChannelKind } from '@liwan/contracts'
 import { channelTabPath, channelTabs, visibleChannelTabs } from '@/composables/inbox/inboxChannelKind'
-import { useInboxAutomationEnabled, useInboxTemplatesEnabled } from '@/composables/inbox/inboxFeatures'
+import { useInboxAutomationEnabled, useInboxTikTokEnabled, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 
 // The sections of one channel in channel administration: a WhatsApp number's number health, business profile and
 // templates, or a TikTok account's automation, suggested questions and chat prompts, and history import. The list
 // follows the kind; the templates and flows pages of a channel are reached from its details actions, as before.
-// A section is offered only when its capability and its sub-feature are both open: the automation tab used to show to
-// a channel manager who could not open it, and a templates tab stayed when the tenant had templates switched off.
+// A section is offered only when its capability and its module are both open: the number health, profile and templates
+// follow WhatsApp, the suggested questions and history import follow TikTok.
 const props = defineProps<{ channelId: number; kind: InboxChannelKind }>()
 const route = useRoute()
 const { t } = useI18n()
 const { canView } = useAccess()
-const templatesOn = useInboxTemplatesEnabled()
+const whatsappOn = useInboxWhatsAppEnabled()
+const tiktokOn = useInboxTikTokEnabled()
 const automationOn = useInboxAutomationEnabled()
 const tabs = computed(() => visibleChannelTabs(props.kind, {
-  templates: templatesOn.value,
+  whatsapp: whatsappOn.value,
+  tiktok: tiktokOn.value,
   automation: automationOn.value,
   canTemplates: canView('inbox.templates.manage'),
   canChannels: canView('inbox.channels.manage'),

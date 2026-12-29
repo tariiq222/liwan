@@ -96,7 +96,7 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
       '@/components/inbox/InboxChannelTabs.vue': empty,
       '@/composables/inbox/inboxProviderError': { useInboxProviderError: () => ({ providerText: String }) },
       '@/composables/inbox/useInboxCatalog': { useInboxCatalogEnabled: () => Vue.ref(true) },
-      '@/composables/inbox/inboxFeatures': { useInboxFlowsEnabled: () => Vue.ref(true), useInboxTemplatesEnabled: () => Vue.ref(true) },
+      '@/composables/inbox/inboxFeatures': { useInboxFlowsEnabled: () => Vue.ref(true), useInboxWhatsAppEnabled: () => Vue.ref(true) },
       '@/composables/inbox/inboxChannelKind': { channelKindLabelKey },
       '@/composables/inbox/inboxPresentation': { CHANNEL_STATE_TONE },
       '@/composables/inbox/inboxChannelConnection': connections,

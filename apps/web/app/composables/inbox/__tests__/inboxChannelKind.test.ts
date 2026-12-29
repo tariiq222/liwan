@@ -27,11 +27,12 @@ describe('channel tabs', () => {
     expect(channelTabPath(7, 'import')).toBe('/settings/apps/inbox/channels/7/import')
   })
 
-  it('offers a section only when its sub-feature and its capability are both open', () => {
-    const open = { templates: true, automation: true, canTemplates: true, canChannels: true, canAutomation: true }
+  it('offers a section only when its module and its capability are both open', () => {
+    const open = { whatsapp: true, tiktok: true, automation: true, canTemplates: true, canChannels: true, canAutomation: true }
     expect(visibleChannelTabs('whatsapp', open)).toEqual(['details', 'health', 'profile', 'templates'])
     expect(visibleChannelTabs('tiktok', open)).toEqual(['details', 'automation', 'shortcuts', 'import'])
-    expect(visibleChannelTabs('whatsapp', { ...open, templates: false })).toEqual(['details', 'health', 'profile'])
+    expect(visibleChannelTabs('whatsapp', { ...open, whatsapp: false })).toEqual(['details'])
+    expect(visibleChannelTabs('tiktok', { ...open, tiktok: false })).toEqual(['details', 'automation'])
     expect(visibleChannelTabs('tiktok', { ...open, canAutomation: false })).toEqual(['details', 'shortcuts', 'import'])
     expect(visibleChannelTabs('tiktok', { ...open, automation: false })).toEqual(['details', 'shortcuts', 'import'])
     // A templates manager who is not a channel administrator keeps the templates tab, never the admin-only tabs.

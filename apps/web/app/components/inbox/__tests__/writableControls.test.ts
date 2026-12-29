@@ -197,3 +197,45 @@ describe('the canned replies page', () => {
     expect(screen.child('SharedForbiddenState')).toHaveLength(1)
   })
 })
+
+// The server opens company hours to either capability while any of automation, campaigns or team is on.
+describe.each([
+  ['a settings manager on a campaigns-only tenant', 'inbox.settings.manage', ['inbox.automation', 'inbox.team']],
+  ['a settings manager on a team-only tenant', 'inbox.settings.manage', ['inbox.automation', 'inbox.campaigns']],
+  ['an automation manager on a campaigns-only tenant', 'inbox.automation.manage', ['inbox.automation', 'inbox.team']],
+])('company working hours for %s', (_who, capability, featuresOff) => {
+  const page: GatedCase = { file: 'pages/settings/apps/inbox/working-hours.vue', data: { useInboxWorkingHours: hours }, capabilities: [capability], featuresOff }
+
+  it('draws an editable form to a writer and a readonly one to a reader', async () => {
+    const writer = await renderGated(page, true)
+    const reader = await renderGated(page, false)
+    expect(writer.child('InboxWorkingHoursForm').map(found => Boolean(found.attrs.readonly))).toEqual([false])
+    expect(reader.child('InboxWorkingHoursForm').map(found => Boolean(found.attrs.readonly))).toEqual([true])
+  })
+})
+
+it('refuses company working hours with all three modules off', async () => {
+  const screen = await renderGated({ file: 'pages/settings/apps/inbox/working-hours.vue', data: { useInboxWorkingHours: hours }, featuresOff: ['inbox.automation', 'inbox.campaigns', 'inbox.team'] }, true)
+  expect(screen.child('InboxWorkingHoursForm')).toEqual([])
+  expect(screen.child('SharedForbiddenState')).toHaveLength(1)
+})
+
+it('offers no template action on a WhatsApp channel while WhatsApp is off', async () => {
+  const page = pages.find(check => check.file === 'pages/settings/apps/inbox/channels/[id]/index.vue')!
+  const screen = await renderGated({ ...page, featuresOff: ['inbox.whatsapp'] }, true)
+  expect(screen.control('inbox-channel-test')).toHaveLength(1)
+  expect(screen.control('inbox-channel-templates')).toEqual([])
+  expect(screen.control('inbox-channel-sync')).toEqual([])
+})
+
+it.each([
+  [[], 1, ['whatsapp', 'tiktok']],
+  [['inbox.tiktok'], 1, ['whatsapp']],
+  [['inbox.whatsapp'], 1, ['tiktok']],
+  [['inbox.whatsapp', 'inbox.tiktok'], 0, []],
+])('the new channel panel with %j off offers the kinds that are on', async (featuresOff, forms, kinds) => {
+  const screen = await renderGated({ file: 'pages/settings/apps/inbox/channels/new.vue', featuresOff }, true)
+  expect(screen.child('InboxChannelForm')).toHaveLength(forms)
+  if (forms) expect(screen.child('InboxChannelForm')[0]!.attrs.kinds).toEqual(kinds)
+  else expect(screen.child('SharedForbiddenState')).toHaveLength(1)
+})
