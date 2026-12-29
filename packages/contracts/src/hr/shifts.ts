@@ -104,6 +104,36 @@ export type HrShiftRoster = z.infer<typeof HrShiftRosterSchema>
 export type HrShiftMyWeek = z.infer<typeof HrShiftMyWeekSchema>
 export type HrShiftWeekSet = z.infer<typeof HrShiftWeekSetSchema>
 
+/** A change someone asks the shift managers for: they apply it with a schedule of their choice, or reject it with a reason. */
+export const HrShiftRequestSchema = z.object({
+  id: z.number().int().positive(),
+  employee: HrRefSchema,
+  requested_by: HrRefSchema,
+  date_start: isoDate,
+  date_end: isoDate.nullable(),
+  note: z.string(),
+  state: z.enum(['pending', 'applied', 'rejected']),
+  rejection_reason: z.string().nullable(),
+  decided_by: HrRefSchema.nullable(),
+  decided_at: z.string().nullable(),
+  assignment_id: z.number().int().positive().nullable(),
+  created_at: z.string(),
+}).strict()
+
+export const HrShiftRequestListSchema = z.object({
+  items: z.array(HrShiftRequestSchema),
+  total: z.number().int().nonnegative(),
+}).strict()
+
+export const HrShiftRequestApplySchema = z.object({ schedule_id: z.number().int().positive() }).strict()
+
+export const HrShiftRequestRejectSchema = z.object({ reason: z.string().trim().min(1).max(1000) }).strict()
+
+export type HrShiftRequest = z.infer<typeof HrShiftRequestSchema>
+export type HrShiftRequestList = z.infer<typeof HrShiftRequestListSchema>
+export type HrShiftRequestApply = z.infer<typeof HrShiftRequestApplySchema>
+export type HrShiftRequestReject = z.infer<typeof HrShiftRequestRejectSchema>
+
 /** Calendar-day reference of the current company. `today` is resolved by the server. */
 export const HrShiftSettingsSchema = z.object({
   day_reference: z.enum(['company', 'user']),

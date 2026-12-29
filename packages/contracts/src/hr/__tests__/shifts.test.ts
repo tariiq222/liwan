@@ -5,6 +5,10 @@ import {
   HrShiftAssignmentPatchSchema,
   HrShiftAssignmentSchema,
   HrShiftAttendanceSchema,
+  HrShiftRequestApplySchema,
+  HrShiftRequestListSchema,
+  HrShiftRequestRejectSchema,
+  HrShiftRequestSchema,
   HrShiftScheduleCreateSchema,
   HrShiftScheduleListSchema,
   HrShiftSchedulePatchSchema,
@@ -103,6 +107,48 @@ describe('HrShiftAssignmentSchema', () => {
 
   it('rejects an assignment payload that names the employee twice', () => {
     expect(() => HrShiftAssignmentSchema.parse({ ...ASSIGNMENT, employee_id: 10 })).toThrow()
+  })
+})
+
+describe('shift change requests', () => {
+  const PENDING = {
+    id: 12,
+    employee: { id: 10, name: 'Noura' },
+    requested_by: { id: 3, name: 'Fahd' },
+    date_start: '2026-11-02',
+    date_end: null,
+    note: 'صباحي فقط',
+    state: 'pending',
+    rejection_reason: null,
+    decided_by: null,
+    decided_at: null,
+    assignment_id: null,
+    created_at: '2026-10-29T09:00:00Z',
+  }
+
+  it('accepts a pending request with every nullable field null inside the list envelope', () => {
+    expect(HrShiftRequestSchema.parse(PENDING)).toEqual(PENDING)
+    expect(HrShiftRequestListSchema.parse({ items: [PENDING], total: 1 }).total).toBe(1)
+    expect(() => HrShiftRequestListSchema.parse({ items: [PENDING] })).toThrow()
+  })
+
+  it('accepts the two decided states', () => {
+    const decision = { decided_by: { id: 4, name: 'Reem' }, decided_at: '2026-10-30T09:00:00Z' }
+    expect(HrShiftRequestSchema.parse({ ...PENDING, ...decision, state: 'applied', assignment_id: 9 }).assignment_id).toBe(9)
+    expect(HrShiftRequestSchema.parse({ ...PENDING, ...decision, state: 'rejected', rejection_reason: 'لا يوجد بديل' }).state).toBe('rejected')
+  })
+
+  it('rejects an unknown state and an extra key', () => {
+    expect(() => HrShiftRequestSchema.parse({ ...PENDING, state: 'cancelled' })).toThrow()
+    expect(() => HrShiftRequestSchema.parse({ ...PENDING, employee_id: 10 })).toThrow()
+  })
+
+  it('validates the two decisions', () => {
+    expect(HrShiftRequestApplySchema.parse({ schedule_id: 5 })).toEqual({ schedule_id: 5 })
+    expect(() => HrShiftRequestApplySchema.parse({ schedule_id: 5, date_start: '2026-11-02' })).toThrow()
+    expect(HrShiftRequestRejectSchema.parse({ reason: ' لا يوجد بديل ' }).reason).toBe('لا يوجد بديل')
+    for (const reason of ['', '   ', 'x'.repeat(1001)]) expect(() => HrShiftRequestRejectSchema.parse({ reason })).toThrow()
+    expect(() => HrShiftRequestRejectSchema.parse({ reason: 'x', state: 'rejected' })).toThrow()
   })
 })
 

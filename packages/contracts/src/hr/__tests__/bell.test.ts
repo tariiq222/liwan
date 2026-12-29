@@ -1,4 +1,4 @@
-import { HrLeaveBellKindSchema, HrLeaveBellRowSchema, HrOnboardingStepBellRowSchema } from '../index'
+import { HrLeaveBellKindSchema, HrLeaveBellRowSchema, HrOnboardingStepBellRowSchema, HrShiftRequestBellRowSchema } from '../index'
 
 const row = { id: 4, kind: 'hr.leave_approved', leave_id: 9, title: '2026-11-02 - 2026-11-03', created_at: '2026-10-29T09:00:00Z', is_read: false }
 
@@ -24,5 +24,18 @@ describe('HrOnboardingStepBellRowSchema', () => {
   it('rejects a row without its run or with another kind', () => {
     expect(() => HrOnboardingStepBellRowSchema.parse({ ...step, run_id: undefined })).toThrow()
     expect(() => HrOnboardingStepBellRowSchema.parse({ ...step, kind: 'hr.leave_approved' })).toThrow()
+  })
+})
+
+describe('HrShiftRequestBellRowSchema', () => {
+  const request = { id: 6, kind: 'hr.shift_change_requested', request_id: 12, title: 'Noura', created_at: '2026-10-29T09:00:00Z', is_read: false }
+
+  it('accepts a row that points at its request', () => {
+    expect(HrShiftRequestBellRowSchema.parse(request).request_id).toBe(12)
+  })
+
+  it('rejects a row without its request or with another kind', () => {
+    expect(() => HrShiftRequestBellRowSchema.parse({ ...request, request_id: undefined })).toThrow()
+    expect(() => HrShiftRequestBellRowSchema.parse({ ...request, kind: 'hr.warning_issued' })).toThrow()
   })
 })

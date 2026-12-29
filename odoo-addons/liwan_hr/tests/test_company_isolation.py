@@ -49,6 +49,7 @@ CURRENT_COMPANY_ROUTES = {
     'base_departure': '/api/v1/hr/employees/{}/departure',
     'schedule': '/api/v1/hr/shifts/schedules/{}',
     'assignment': '/api/v1/hr/shifts/assignments/{}',
+    'shift_request': '/api/v1/hr/shifts/requests/{}',
     # Keyed by the employee id: the figure counts that employee's warnings in the current company only.
     'standing': '/api/v1/hr/warnings/standing/{}',
     # Insurance is private to the current company: a branch or a parent never reads it.
@@ -59,9 +60,9 @@ CURRENT_COMPANY_ROUTES = {
     'custody': '/api/v1/hr/expenses/custody/{}',
 }
 
-# Every GET /api/v1 record, export or file route of liwan_hr, counted by the discovery test: the pillar's own 27,
+# Every GET /api/v1 record, export or file route of liwan_hr, counted by the discovery test: the pillar's own 29,
 # the own-employee document routes (3), the leave approval route (1) and the expense claim, receipt and custody routes (4).
-EXPECTED_GET_RECORD_ROUTES = 36
+EXPECTED_GET_RECORD_ROUTES = 37
 
 # The lists the pillar serves, with the fixture key whose id must be the only one.
 LISTS = (
@@ -165,6 +166,10 @@ class TestHrCompanyIsolation(CompanyIsolationCase):
                 'schedule': schedule,
                 'assignment': cls.env['hr.employee.calendar'].create({
                     'employee_id': employee.id, 'calendar_id': schedule.id, 'date_start': '2026-11-01',
+                }),
+                'shift_request': cls.env['liwan.hr.shift.request'].create({
+                    'employee_id': employee.id, 'company_id': company.id, 'requested_by_id': cls.env.uid,
+                    'date_start': '2026-11-01', 'note': 'Isolation',
                 }),
                 # The departure register is keyed by the employee id itself.
                 'departure': employee,
@@ -557,7 +562,7 @@ class TestHrCompanyIsolation(CompanyIsolationCase):
         self.assert_matrix('compensated')
 
     def test_current_company_only_records_hide_branches_and_parents(self):
-        """Shift schedules, planning rows, the warning figure and insurance records belong to one company: a branch or parent is hidden too."""
+        """Shift schedules, planning rows, shift requests, the warning figure and insurance records belong to one company: a branch or parent is hidden too."""
         for current in self.by_tag:
             self.env_in(self.by_tag[current])
             for kind, template in CURRENT_COMPANY_ROUTES.items():
@@ -624,6 +629,7 @@ cover_isolation_routes((
     '/api/v1/hr/payroll/compensation/<int:employee_id>',
     '/api/v1/hr/shifts/schedules/<int:schedule_id>',
     '/api/v1/hr/shifts/assignments/<int:assignment_id>',
+    '/api/v1/hr/shifts/requests/<int:request_id>',
     '/api/v1/hr/warnings/<int:warning_id>',
     '/api/v1/hr/warnings/standing/<int:employee_id>',
     '/api/v1/hr/insurance/plans/<int:plan_id>',

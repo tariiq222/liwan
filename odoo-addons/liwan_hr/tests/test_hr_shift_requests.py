@@ -1,0 +1,286 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+from datetime import date
+
+from psycopg2.errors import CheckViolation
+
+from odoo.exceptions import ValidationError
+from odoo.tests import new_test_user, tagged
+from odoo.tools import mute_logger
+
+from .common import LiwanHrCase, live_support_user, make_archivable, set_hr_feature
+
+REQUEST = 'liwan.hr.shift.request'
+KIND = 'hr.shift_change_requested'
+ROUTE = '/api/v1/hr/shifts/requests'
+START = date(2026, 11, 2)
+END = date(2026, 11, 30)
+MONDAY_ONLY = {'dayofweek': '0', 'day_period': 'morning', 'hour_from': 8, 'hour_to': 12, 'week_type': False}
+REQUEST_KEYS = {
+    'id', 'employee', 'requested_by', 'date_start', 'date_end', 'note', 'state', 'rejection_reason', 'decided_by',
+    'decided_at', 'assignment_id', 'created_at',
+}
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestHrShiftRequests(LiwanHrCase):
+    """A shift change is asked for once, and the company's shift managers apply or reject it."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.company = cls.env.company
+        cls.manager = cls._manager('hr_request_mgr', 'Request Manager')
+        cls.second_manager = cls._manager('hr_request_mgr2', 'Second Manager')
+        cls.requester = new_test_user(
+            cls.env, login='hr_request_asker', password='hr_request_asker_pass_123',
+            name='Request Asker', groups='liwan_core.group_employee',
+        )
+        cls.worker = cls.env['hr.employee'].create({'name': 'Request Worker', 'company_id': cls.company.id})
+        cls.schedule = cls.env['resource.calendar'].create({
+            'name': 'Requested Shift', 'company_id': cls.company.id, 'tz': 'UTC',
+            'attendance_ids': [(0, 0, {'name': 'Requested Shift', **MONDAY_ONLY})],
+        })
+        cls.other_company = cls.env['res.company'].create({'name': 'Request Other Company'})
+        cls.other_employee = cls.env['hr.employee'].create({
+            'name': 'Request Other Employee', 'company_id': cls.other_company.id,
+        })
+
+    @classmethod
+    def _manager(cls, login, name):
+        user = new_test_user(
+            cls.env, login=login, password=f'{login}_pass_123', name=name, groups='liwan_core.group_employee',
+        )
+        cls.env['liwan.access.service']._liwan_replace_assignments(user, [{
+            'role_id': cls.env.ref('liwan_hr.role_hr_manager').id,
+            'company_id': cls.company.id,
+        }])
+        return user
+
+    def _login(self, user):
+        self.authenticate(user.login, f'{user.login}_pass_123')
+
+    def _submit(self, employee=None, user=None, company=None, date_end=END):
+        """A pending request. No group creates one yet, so the requester's environment is elevated."""
+        requests = self.env[REQUEST].with_user(user or self.requester).sudo().with_company(company or self.company)
+        request = requests._liwan_submit((employee or self.worker).id, START, date_end, 'Mornings only, please')
+        return request.with_env(self.env)
+
+    def _apply(self, request, schedule=None):
+        return self.api('POST', f'{ROUTE}/{request.id}/apply', {'schedule_id': (schedule or self.schedule).id})
+
+    def _reject(self, request, body=None):
+        return self.api('POST', f'{ROUTE}/{request.id}/reject', {'reason': 'Not enough cover'} if body is None else body)
+
+    def _planning(self, employee=None):
+        rows = self.env['hr.employee.calendar'].search([('employee_id', '=', (employee or self.worker).id)], order='id')
+        return [(row.id, row.calendar_id.id, row.date_start, row.date_end) for row in rows]
+
+    def assert_refused(self, response, status, code, field=None):
+        body = response.json()
+        self.assertEqual((response.status_code, body['code'], body.get('field')), (status, code, field), response.text)
+
+    def assert_pending(self, request):
+        self.env.invalidate_all()
+        self.assertEqual(request.state, 'pending')
+        self.assertFalse(request.decided_by_id or request.decided_at or request.assignment_id)
+
+    def test_apply_creates_the_assignment_and_closes_the_request(self):
+        request = self._submit()
+        self._login(self.manager)
+        pending = self.api('GET', f'{ROUTE}/{request.id}').json()
+        self.assertEqual(set(pending), REQUEST_KEYS)
+        self.assertEqual(pending['employee'], {'id': self.worker.id, 'name': 'Request Worker'})
+        self.assertEqual(pending['requested_by'], {'id': self.requester.id, 'name': 'Request Asker'})
+        self.assertEqual(
+            (pending['state'], pending['date_start'], pending['date_end'], pending['note']),
+            ('pending', '2026-11-02', '2026-11-30', 'Mornings only, please'),
+        )
+        for key in ('rejection_reason', 'decided_by', 'decided_at', 'assignment_id'):
+            self.assertIsNone(pending[key], key)
+        response = self._apply(request)
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['state'], 'applied')
+        self.assertEqual(body['decided_by'], {'id': self.manager.id, 'name': 'Request Manager'})
+        self.assertTrue(body['decided_at'])
+        assignment = self.env['hr.employee.calendar'].browse(body['assignment_id'])
+        self.assertEqual(
+            (assignment.employee_id, assignment.calendar_id, assignment.date_start, assignment.date_end),
+            (self.worker, self.schedule, START, END),
+        )
+
+    def test_a_request_without_an_end_date_plans_an_open_ended_assignment(self):
+        request = self._submit(date_end=None)
+        self._login(self.manager)
+        response = self._apply(request)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()['date_end'])
+        self.assertFalse(self.env['hr.employee.calendar'].browse(response.json()['assignment_id']).date_end)
+
+    def test_apply_refuses_an_overlapping_period(self):
+        self.env['hr.employee.calendar'].search([('employee_id', '=', self.worker.id)]).unlink()
+        self.env['hr.employee.calendar'].create({
+            'employee_id': self.worker.id, 'calendar_id': self.schedule.id,
+            'date_start': date(2026, 11, 20), 'date_end': date(2026, 12, 20),
+        })
+        request = self._submit()
+        before = self._planning()
+        self._login(self.manager)
+        self.assert_refused(self._apply(request), 422, 'assignment_overlap', 'date_start')
+        self.assert_pending(request)
+        self.assertEqual(self._planning(), before)
+
+    def test_apply_refuses_a_schedule_it_cannot_assign_and_an_unknown_field(self):
+        request = self._submit()
+        foreign = self.env['resource.calendar'].create({'name': 'Foreign', 'company_id': self.other_company.id})
+        self._login(self.manager)
+        self.assert_refused(self._apply(request, foreign), 422, 'invalid', 'schedule_id')
+        self.assert_refused(self.api('POST', f'{ROUTE}/{request.id}/apply', {}), 422, 'invalid', 'schedule_id')
+        extra = self.api('POST', f'{ROUTE}/{request.id}/apply', {'schedule_id': self.schedule.id, 'date_start': '2026-11-03'})
+        self.assert_refused(extra, 422, 'invalid', 'date_start')
+        self.assert_pending(request)
+
+    def test_an_archived_employee_gets_no_assignment_but_the_request_can_be_rejected(self):
+        request = self._submit()
+        make_archivable(self.env, self.worker).active = False
+        before = self._planning()
+        self._login(self.manager)
+        self.assert_refused(self._apply(request), 422, 'invalid', 'employee_id')
+        self.assert_pending(request)
+        self.assertEqual(self._planning(), before)
+        self.assertEqual(self._reject(request).status_code, 200)
+
+    def test_a_decided_request_cannot_be_decided_again(self):
+        self._login(self.manager)
+        for decide in (self._apply, self._reject):
+            request = self._submit(self.env['hr.employee'].create({'name': 'Decided', 'company_id': self.company.id}))
+            self.assertEqual(decide(request).status_code, 200)
+            self.env.invalidate_all()
+            decided = request.read()
+            planning = self._planning(request.employee_id)
+            for again in (self._apply, self._reject):
+                self.assert_refused(again(request), 409, 'shift_request_decided')
+            self.env.invalidate_all()
+            self.assertEqual(request.read(), decided)
+            self.assertEqual(self._planning(request.employee_id), planning)
+
+    def test_reject_needs_a_reason_and_records_it(self):
+        request = self._submit()
+        before = self._planning()
+        self._login(self.manager)
+        for body in ({}, {'reason': ''}, {'reason': '   '}, {'reason': 5}, {'reason': 'x' * 1001}):
+            self.assert_refused(self._reject(request, body), 422, 'invalid', 'reason')
+        self.assert_refused(self._reject(request, {'reason': 'No', 'state': 'applied'}), 422, 'invalid', 'state')
+        self.assert_pending(request)
+        response = self._reject(request, {'reason': ' Not enough cover '})
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual((body['state'], body['rejection_reason']), ('rejected', 'Not enough cover'))
+        self.assertEqual(body['decided_by']['id'], self.manager.id)
+        self.assertIsNone(body['assignment_id'])
+        self.env.invalidate_all()
+        self.assertEqual(request.rejection_reason, 'Not enough cover')
+        self.assertEqual(self._planning(), before)
+
+    def test_the_requester_the_employee_and_support_decide_nothing(self):
+        own_record = self.env['hr.employee'].create({
+            'name': 'Second Manager', 'user_id': self.second_manager.id, 'company_id': self.company.id,
+        })
+        support = live_support_user(self.env, 'hr_request_support')
+        for user, request, code in (
+            (self.manager, self._submit(user=self.manager), 'forbidden'),
+            (self.second_manager, self._submit(own_record), 'forbidden'),
+            (support, self._submit(), 'support_cannot_decide'),
+        ):
+            self._login(user)
+            for decide in (self._apply, self._reject):
+                with self.subTest(user=user.login, decide=decide.__name__):
+                    self.assert_refused(decide(request), 403, code)
+                    self.assert_pending(request)
+
+    def test_reading_needs_the_capability_and_the_feature(self):
+        request = self._submit()
+        reads = (('GET', ROUTE, None), ('GET', f'{ROUTE}/{request.id}', None))
+        writes = (
+            ('POST', f'{ROUTE}/{request.id}/apply', {'schedule_id': self.schedule.id}),
+            ('POST', f'{ROUTE}/{request.id}/reject', {'reason': 'No'}),
+        )
+        self._login(self.requester)
+        for method, path, body in (*reads, *writes):
+            self.assert_refused(self.api(method, path, body), 403, 'forbidden')
+        self._login(self.manager)
+        for method, path, body in reads:
+            self.assertEqual(self.api(method, path, body).status_code, 200, path)
+        set_hr_feature(self, 'hr.shifts', False)
+        for method, path, body in (*reads, *writes):
+            self.assert_refused(self.api(method, path, body), 403, 'feature_not_included')
+        self.assert_pending(request)
+
+    def test_another_company_is_not_found(self):
+        own = self._submit()
+        foreign = self._submit(self.other_employee, company=self.other_company)
+        self._login(self.manager)
+        self.assert_refused(self.api('GET', f'{ROUTE}/{foreign.id}'), 404, 'not_found')
+        self.assert_refused(self._apply(foreign), 404, 'not_found')
+        self.assert_refused(self._reject(foreign), 404, 'not_found')
+        self.assert_pending(foreign)
+        body = self.api('GET', ROUTE).json()
+        self.assertEqual(([item['id'] for item in body['items']], body['total']), ([own.id], 1))
+
+    def test_the_list_filters_by_state_pages_and_starts_with_the_newest(self):
+        first, second, third = self._submit(), self._submit(), self._submit()
+        self._login(self.manager)
+        self.assertEqual(self._reject(second).status_code, 200)
+
+        def listed(query):
+            body = self.api('GET', f'{ROUTE}{query}').json()
+            return [item['id'] for item in body['items']], body['total']
+
+        self.assertEqual(listed(''), ([third.id, second.id, first.id], 3))
+        self.assertEqual(listed('?state=pending'), ([third.id, first.id], 2))
+        self.assertEqual(listed('?state=rejected'), ([second.id], 1))
+        self.assertEqual(listed('?limit=1&offset=1'), ([second.id], 3))
+        self.assert_refused(self.api('GET', f'{ROUTE}?state=open'), 422, 'invalid', 'state')
+
+    def test_submit_rings_the_shift_managers_only(self):
+        asker = self._manager('hr_request_asking_mgr', 'Asking Manager')
+        support = live_support_user(self.env, 'hr_request_bell_support')
+        request = self._submit(user=asker)
+        rows = self.env['mail.message'].search([
+            ('liwan_notification_kind', '=', KIND), ('model', '=', REQUEST), ('res_id', '=', request.id),
+        ])
+        partners = rows.notified_partner_ids
+        holders = self.env['liwan.access.service']._liwan_users_with_capability(self.company, 'hr.shifts.manage')
+        self.assertEqual(partners, (holders - asker).partner_id)
+        self.assertEqual(len(rows), len(partners))
+        for manager in (self.manager, self.second_manager):
+            self.assertIn(manager.partner_id, partners)
+        for user in (asker, self.requester, support):
+            self.assertNotIn(user.partner_id, partners)
+        self.assertEqual(
+            set(rows.mapped('liwan_notification_key')), {f'{KIND}:{request.id}:{partner.id}' for partner in partners},
+        )
+        self._login(self.manager)
+        bell = [row for row in self.api('GET', '/api/v1/notifications').json()['items'] if row['kind'] == KIND]
+        self.assertEqual([(row['request_id'], row['title']) for row in bell], [(request.id, 'Request Worker')])
+        set_hr_feature(self, 'hr.shifts', False)
+        hidden = self.api('GET', '/api/v1/notifications').json()['items']
+        self.assertNotIn(KIND, {row['kind'] for row in hidden})
+
+    def test_the_record_refuses_what_a_request_cannot_be(self):
+        values = {
+            'employee_id': self.worker.id, 'requested_by_id': self.requester.id, 'date_start': START, 'note': 'Please',
+        }
+        with self.assertRaises(ValidationError):
+            self.env[REQUEST].create({**values, 'employee_id': self.other_employee.id})
+        for refused in (
+            {'date_end': date(2026, 11, 1)},
+            {'decided_at': '2026-11-01 08:00:00'},
+            {'state': 'rejected', 'decided_at': '2026-11-01 08:00:00', 'rejection_reason': ' '},
+            {'state': 'rejected', 'decided_at': '2026-11-01 08:00:00'},
+        ):
+            with (
+                self.subTest(refused=refused), mute_logger('odoo.sql_db'), self.assertRaises(CheckViolation),
+                self.env.cr.savepoint(),
+            ):
+                self.env[REQUEST].create({**values, **refused})

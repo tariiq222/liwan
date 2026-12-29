@@ -75,6 +75,7 @@ from . import (
     res_partner,
     res_users,
     resource_calendar,
+    shift_request,
     shift_settings,
     tenant_export,
     warning_settings,
