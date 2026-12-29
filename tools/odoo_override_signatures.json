@@ -2302,7 +2302,7 @@
     {
       "addon": "liwan_notify",
       "file": "odoo-addons/liwan_notify/models/mail_mail.py",
-      "line": 83,
+      "line": 113,
       "class": "LiwanMailMail",
       "model": "mail.mail",
       "method": "_postprocess_sent_message",
@@ -2315,6 +2315,25 @@
           "decorators": [],
           "params": "self, success_pids, success_emails, failure_reason ~ False, failure_type ~ None",
           "body_sha256": "7562adc3be279a63"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_notify",
+      "file": "odoo-addons/liwan_notify/models/mail_mail.py",
+      "line": 210,
+      "class": "LiwanMailMail",
+      "model": "mail.mail",
+      "method": "_send",
+      "stock": [
+        {
+          "module": "mail",
+          "file": "addons/mail/models/mail_mail.py",
+          "line": 769,
+          "class": "MailMail",
+          "decorators": [],
+          "params": "self, auto_commit ~ False, raise_exception ~ False, smtp_session ~ None, alias_domain_id ~ False, mail_server ~ False, post_send_callback ~ None",
+          "body_sha256": "9cf9126f834152ae"
         }
       ]
     },
@@ -2399,7 +2418,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/account_move.py",
-      "line": 48,
+      "line": 81,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_compute_invoice_default_sale_person",
@@ -2420,7 +2439,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/account_move.py",
-      "line": 66,
+      "line": 101,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_compute_access_url",
@@ -3746,7 +3765,7 @@
     {
       "addon": "liwan_sales",
       "file": "odoo-addons/liwan_sales/models/sale_order.py",
-      "line": 314,
+      "line": 318,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_is_confirmation_amount_reached",
