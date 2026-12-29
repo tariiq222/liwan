@@ -15,7 +15,6 @@ const HOURS = '/inbox/rules?node=hours'
 const MODULES = [
   ['inbox.whatsapp', '/inbox/templates', 'inbox.templates.manage'],
   ['inbox.tiktok', '/settings/apps/inbox/channels/1/shortcuts', 'inbox.channels.manage'],
-  ['inbox.team', '/settings/apps/inbox/departments/new', 'inbox.settings.manage'],
   ['inbox.campaigns', '/inbox/campaigns', 'inbox.campaigns.manage'],
   ['inbox.catalog', '/inbox/catalog', 'inbox.catalog.manage'],
   ['inbox.flows', '/inbox/flows', 'inbox.flows.manage'],
@@ -56,6 +55,12 @@ describe('customer messages base and independent modules', () => {
     expect(canReach(identity([], ['inbox.settings.manage']), 'inbox.settings.manage', HOURS)).toBe(false)
     // The page itself stays open: its other steps follow their own modules.
     expect(canReachPath(identity([], ['inbox.settings.manage']), HOURS)).toBe(true)
+  })
+
+  it('keeps the teams and the agents with the team module', () => {
+    expect(parts(identity(['inbox.team']))).toEqual(expect.arrayContaining(['departments', 'agents']))
+    expect(parts(identity(['inbox.automation', 'inbox.campaigns']))).not.toContain('departments')
+    expect(parts(identity(['inbox.team'], ['inbox.channels.manage']))).not.toContain('departments')
   })
 
   it('keeps the automatic messages with the automation module', () => {

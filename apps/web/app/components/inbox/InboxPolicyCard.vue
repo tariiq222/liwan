@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { InboxSettingsPatchSchema, type InboxAssignmentPolicy, type InboxSettings, type InboxUnavailableRelease, type InboxVisibilityPolicy } from '@liwan/contracts'
+import { InboxSettingsPatchSchema, type InboxSettings, type InboxVisibilityPolicy } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
-import { useInboxAutomationEnabled, useInboxModuleOff, useInboxTeamEnabled, useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
+import { useInboxAutomationEnabled, useInboxModuleOff } from '@/composables/inbox/inboxFeatures'
 import { useUpdateInboxSettings } from '@/composables/inbox/useInboxSettings'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 
-// Visibility, automatic closing, retention, who gets new conversations and the first-response alert: the tenant-wide
-// policies of the inbox. The server enforces the visibility policy on every read, reply, export and download; this
+// Visibility, automatic closing, retention and the first-response alert: the tenant-wide policies of the inbox. Who gets a
+// conversation and the agents' shifts are steps of the auto-reply board, so this card never sends them. The server enforces the visibility policy on every read, reply, export and download; this
 // card only chooses it. The card saves through the settings page's one save bar.
 const props = defineProps<{ settings: InboxSettings; canEdit: boolean; reloadSettings: () => Promise<InboxSettings> }>()
 const { t } = useI18n()
@@ -20,22 +20,16 @@ const { mutateAsync: saveSettings } = useUpdateInboxSettings()
 // A tenant that never held the module, or switched it off, is limited; a read-only one keeps what it has.
 const automationReadable = useInboxAutomationEnabled()
 const automationOff = useInboxModuleOff(() => 'inbox.automation')
-// Who gets new conversations, the agent shifts and the release belong to the team module: while it is not writable they
-// are read only and not saved, so the stored values stay.
-const teamReadable = useInboxTeamEnabled()
-const teamWritable = useInboxTeamWritable()
 
 const POLICIES: readonly InboxVisibilityPolicy[] = ['assigned_only', 'department', 'all']
-const ASSIGNMENTS: readonly InboxAssignmentPolicy[] = ['manual', 'round_robin', 'least_open']
-const RELEASES: readonly InboxUnavailableRelease[] = ['keep', 'release']
+type PolicyDraft = Omit<InboxSettings, 'assignment_policy' | 'agent_shifts_enabled' | 'unavailable_release'>
 
-const { draft, state, save, revert, reload } = useSettingsForm<InboxSettings, InboxSettings>({
+const { draft, state, save, revert, reload } = useSettingsForm<InboxSettings, PolicyDraft>({
   source: () => props.settings,
-  read: settings => ({ ...settings }),
+  read: ({ assignment_policy: _assignment, agent_shifts_enabled: _shifts, unavailable_release: _release, ...own }) => own,
   save: (values) => {
     if (!InboxSettingsPatchSchema.safeParse(values).success) throw new ApiError(422, 'invalid', t('errors.generic'))
-    const { assignment_policy, agent_shifts_enabled, unavailable_release, ...base } = values
-    return saveSettings(teamWritable.value ? values : base)
+    return saveSettings(values)
   },
   reload: () => props.reloadSettings(),
 })
@@ -43,17 +37,11 @@ const locked = computed(() => !hydrated.value || !props.canEdit || state.value.s
 const automationLimited = computed(() => !automationReadable.value || automationOff.value)
 const automationReason = computed(() => (automationLimited.value ? t('inbox.settings.policy.automationLocked') : undefined))
 const policyItems = computed(() => POLICIES.map(value => ({ value, label: t(`inbox.settings.policy.visibility.${value}`), description: t(`inbox.settings.policy.visibilityHint.${value}`) })))
-const assignmentItems = computed(() => ASSIGNMENTS.map(value => ({
-  value,
-  label: t(`inbox.settings.policy.assignment.${value}`),
-  description: t(`inbox.settings.policy.assignmentHint.${value}`),
-})))
 const firstResponseItems = computed(() => {
   const saved = props.settings.first_response_alert_minutes
   const items = [{ value: 0, label: t('inbox.settings.policy.firstResponseOff') }]
   return saved === 0 ? items : [...items, { value: saved, label: String(saved) }]
 })
-const releaseItems = computed(() => RELEASES.map(value => ({ value, label: t(`inbox.settings.policy.release.${value}`), description: t(`inbox.settings.policy.releaseHint.${value}`) })))
 </script>
 
 <template>
@@ -76,16 +64,5 @@ const releaseItems = computed(() => RELEASES.map(value => ({ value, label: t(`in
         <UInputNumber v-else id="inbox-first-response" v-model="draft.first_response_alert_minutes" class="w-full" :min="0" :max="1440" :disabled="locked" data-testid="inbox-first-response" />
       </UFormField>
     </div>
-    <template v-if="teamReadable">
-      <SharedSettingRow stacked :label="t('inbox.settings.policy.assignmentLabel')" :description="t('inbox.settings.policy.assignmentDescription')">
-        <SharedOptionCards v-model="draft.assignment_policy" :options="assignmentItems" :label="t('inbox.settings.policy.assignmentLabel')" :disabled="locked || !teamWritable" data-testid="inbox-assignment" />
-      </SharedSettingRow>
-      <SharedSettingRow :label="t('inbox.settings.policy.shifts')" :description="t('inbox.settings.policy.shiftsHint')">
-        <USwitch v-model="draft.agent_shifts_enabled" :aria-label="t('inbox.settings.policy.shifts')" :disabled="locked || !teamWritable" data-testid="inbox-agent-shifts-enabled" />
-      </SharedSettingRow>
-      <SharedSettingRow stacked :label="t('inbox.settings.policy.releaseLabel')" :description="t('inbox.settings.policy.releaseDescription')">
-        <SharedOptionCards v-model="draft.unavailable_release" :options="releaseItems" :label="t('inbox.settings.policy.releaseLabel')" :disabled="locked || !teamWritable" data-testid="inbox-unavailable-release" />
-      </SharedSettingRow>
-    </template>
   </SharedSettingsCard>
 </template>

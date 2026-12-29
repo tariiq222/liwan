@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { InboxCannedReplyWriteSchema, InboxDepartmentWriteSchema, type InboxCannedReply, type InboxDepartment, type InboxTag } from '@liwan/contracts'
+import { InboxCannedReplyWriteSchema, type InboxCannedReply, type InboxTag } from '@liwan/contracts'
 import { returnToQuery, safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import { committedName } from '@liwan/ui/app/utils/settingsListName'
 import * as Vue from 'vue'
@@ -10,10 +10,6 @@ import { mountScript } from './scriptHarness'
 
 const tagsFile = new URL('../InboxTagsSection.vue', import.meta.url)
 const tagCreateFile = new URL('../InboxTagCreate.vue', import.meta.url)
-const departmentsFile = new URL('../InboxDepartmentsSection.vue', import.meta.url)
-const departmentFormFile = new URL('../InboxDepartmentForm.vue', import.meta.url)
-const departmentHoursFile = new URL('../InboxDepartmentHours.vue', import.meta.url)
-const departmentEditPageFile = new URL('../../../pages/settings/apps/inbox/departments/[id]/edit.vue', import.meta.url)
 const cannedFile = new URL('../InboxCannedRepliesSection.vue', import.meta.url)
 const cannedFormFile = new URL('../InboxCannedReplyForm.vue', import.meta.url)
 const cannedEditPageFile = new URL('../../../pages/inbox/canned-replies/[id]/edit.vue', import.meta.url)
@@ -138,16 +134,8 @@ describe('InboxTagsSection', () => {
   })
 })
 
-describe('InboxDepartmentsSection and InboxCannedRepliesSection', () => {
-  it('have no inline form or toast and link create/edit through routes with SharedRowActions and SharedInlineConfirm', () => {
-    const deptSource = readFileSync(departmentsFile, 'utf8')
-    expect(deptSource).not.toContain('<form')
-    expect(deptSource).not.toContain('useToast')
-    expect(deptSource).toContain('/settings/apps/inbox/departments/new')
-    expect(deptSource).toContain('/settings/apps/inbox/departments/${department.id}/edit')
-    expect(deptSource).toContain('<SharedRowActions')
-    expect(deptSource).toContain('<SharedInlineConfirm')
-
+describe('InboxCannedRepliesSection', () => {
+  it('has no inline form or toast and links create/edit through routes with SharedRowActions and SharedInlineConfirm', () => {
     const cannedSource = readFileSync(cannedFile, 'utf8')
     expect(cannedSource).not.toContain('<form')
     expect(cannedSource).not.toContain('useToast')
@@ -158,21 +146,8 @@ describe('InboxDepartmentsSection and InboxCannedRepliesSection', () => {
   })
 
   it('builds edit and delete row actions with returnTo and surfaces delete errors in-card', async () => {
-    const department: InboxDepartment = { id: 4, name: 'المبيعات', members: [{ id: 10, name: 'سارة' }], assignment_policy: null }
-    const customDepartment: InboxDepartment = { id: 5, name: 'الدعم', members: [], assignment_policy: 'round_robin' }
-    const matchingDepartment: InboxDepartment = { id: 6, name: 'الاستقبال', members: [], assignment_policy: 'manual' }
-    const removeDept = vi.fn().mockRejectedValueOnce(new ApiError(409, 'conflict', 'in use')).mockResolvedValueOnce(undefined)
-    const deptMount = mountScript(departmentsFile, {
-      returnToQuery,
-      saveErrorMessage,
-      useRoute: () => ({ fullPath: '/settings/apps/inbox?tab=basics#departments' }),
-      useInboxTeamWritable: () => Vue.ref(true),
-      useInboxDepartments: () => ({ data: Vue.ref({ items: [department, customDepartment, matchingDepartment], total: 3 }), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
-      useDeleteInboxDepartment: () => ({ mutateAsync: removeDept, isPending: Vue.ref(false) }),
-    }, { companyPolicy: 'manual' })
-
     const reply: InboxCannedReply = { id: 9, shortcut: 'welcome', body: 'مرحبًا بك' }
-    const removeReply = vi.fn().mockResolvedValue(undefined)
+    const removeReply = vi.fn().mockRejectedValueOnce(new ApiError(409, 'conflict', 'in use')).mockResolvedValueOnce(undefined)
     const cannedMount = mountScript(cannedFile, {
       returnToQuery,
       saveErrorMessage,
@@ -182,24 +157,6 @@ describe('InboxDepartmentsSection and InboxCannedRepliesSection', () => {
     }, {})
 
     try {
-      expect(deptMount.state.hasCustomPolicy(department)).toBe(false)
-      expect(deptMount.state.hasCustomPolicy(customDepartment)).toBe(true)
-      expect(deptMount.state.hasCustomPolicy(matchingDepartment)).toBe(false)
-
-      const deptActions = deptMount.state.rowActions(department)
-      expect(deptActions[0]?.to).toEqual({
-        path: '/settings/apps/inbox/departments/4/edit',
-        query: { returnTo: '/settings/apps/inbox?tab=basics#departments' },
-      })
-      expect(deptActions[1]?.destructive).toBe(true)
-      deptActions[1]?.onSelect?.()
-      expect(deptMount.state.deleting).toEqual(department)
-      await deptMount.state.confirmDelete()
-      expect(deptMount.state.deleteError).toBe('in use')
-      await deptMount.state.confirmDelete()
-      expect(deptMount.state.deleting).toBeNull()
-      expect(deptMount.state.deleteError).toBe('')
-
       const replyActions = cannedMount.state.rowActions(reply)
       expect(replyActions[0]?.to).toEqual({
         path: '/inbox/canned-replies/9/edit',
@@ -208,97 +165,22 @@ describe('InboxDepartmentsSection and InboxCannedRepliesSection', () => {
       expect(replyActions[1]?.destructive).toBe(true)
       replyActions[1]?.onSelect?.()
       await cannedMount.state.confirmDelete()
+      expect(cannedMount.state.deleteError).toBe('in use')
+      await cannedMount.state.confirmDelete()
       expect(removeReply).toHaveBeenCalledWith(9)
       expect(cannedMount.state.deleting).toBeNull()
     } finally {
-      deptMount.stop()
       cannedMount.stop()
     }
   })
 })
 
-describe('InboxDepartmentForm and InboxCannedReplyForm', () => {
-  it('use SharedUnsavedChanges and SharedFormActions without toasts', () => {
-    for (const file of [departmentFormFile, cannedFormFile]) {
-      const source = readFileSync(file, 'utf8')
-      expect(source).toContain('<SharedUnsavedChanges :dirty="dirty"')
-      expect(source).toContain('<SharedFormActions>')
-      expect(source).not.toContain('useToast')
-    }
-  })
-
-  it('InboxDepartmentForm validates, tracks dirty state and clears dirty before emitting done', async () => {
-    const save = vi.fn().mockResolvedValue({ id: 5, name: 'الدعم', members: [], assignment_policy: 'round_robin' })
-    const { state, emitted, stop } = mountScript(departmentFormFile, {
-      InboxDepartmentWriteSchema,
-      saveErrorMessage,
-      useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
-      useSaveInboxDepartment: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
-    }, {})
-
-    try {
-      expect(state.dirty).toBe(false)
-      expect(state.assignmentPolicy).toBeNull()
-      await state.submit()
-      expect(save).not.toHaveBeenCalled()
-      expect(state.attempted).toBe(true)
-
-      state.name = '  الدعم  '
-      state.setMembers([7, 8])
-      state.setAssignmentPolicy('round_robin')
-      expect(state.dirty).toBe(true)
-
-      await state.submit()
-      expect(save).toHaveBeenCalledWith({ id: undefined, body: { name: 'الدعم', member_ids: [7, 8], assignment_policy: 'round_robin' } })
-      expect(state.dirty).toBe(false)
-      expect(emitted).toContainEqual(['done', undefined])
-
-      state.setAssignmentPolicy('inherit')
-      expect(state.assignmentPolicy).toBeNull()
-    } finally {
-      stop()
-    }
-  })
-
-  it('InboxDepartmentForm leaves the members out of an edit while support may not change them', async () => {
-    const existing: InboxDepartment = { id: 8, name: 'المواعيد', members: [{ id: 10, name: 'سارة' }], assignment_policy: null }
-    const saved = async (locked: boolean, props: { department?: InboxDepartment }) => {
-      const save = vi.fn().mockResolvedValue(existing)
-      const { state, stop } = mountScript(departmentFormFile, {
-        InboxDepartmentWriteSchema,
-        saveErrorMessage,
-          useApprovalSettingsLock: () => ({ locked: Vue.ref(locked), reason: Vue.ref(undefined) }),
-        useSaveInboxDepartment: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
-      }, props)
-      state.name = 'الاستقبال'
-      await state.submit()
-      stop()
-      return save.mock.calls
-    }
-
-    expect(await saved(true, { department: existing })).toEqual([[{ id: 8, body: { name: 'الاستقبال', assignment_policy: null } }]])
-    expect(await saved(false, { department: existing })).toEqual([[{ id: 8, body: { name: 'الاستقبال', member_ids: [10], assignment_policy: null } }]])
-    expect(await saved(true, {})).toEqual([[{ id: undefined, body: { name: 'الاستقبال', member_ids: [], assignment_policy: null } }]])
-  })
-
-  it('InboxDepartmentForm offers every assignment policy without asking about automation', () => {
-    const { state, stop } = mountScript(departmentFormFile, {
-      InboxDepartmentWriteSchema,
-      saveErrorMessage,
-      useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
-      useSaveInboxDepartment: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
-    }, {})
-
-    try {
-      expect(state.policyItems.map((item: { value: string; disabled?: boolean }) => [item.value, item.disabled ?? false])).toEqual([
-        ['inherit', false],
-        ['manual', false],
-        ['round_robin', false],
-        ['least_open', false],
-      ])
-    } finally {
-      stop()
-    }
+describe('InboxCannedReplyForm', () => {
+  it('uses SharedUnsavedChanges and SharedFormActions without toasts', () => {
+    const source = readFileSync(cannedFormFile, 'utf8')
+    expect(source).toContain('<SharedUnsavedChanges :dirty="dirty"')
+    expect(source).toContain('<SharedFormActions>')
+    expect(source).not.toContain('useToast')
   })
 
   it('InboxCannedReplyForm strips a leading slash, validates, and surfaces server failures', async () => {
@@ -342,10 +224,11 @@ describe('inbox settings page shell', () => {
     },
   })
 
-  it('renders SharedForbiddenState when no parts are visible and overlays /new create panels while routing /edit as sub-pages', () => {
+  it('renders SharedForbiddenState when no parts are visible and overlays /new create panels while routing a channel as a sub-page', () => {
     const source = readFileSync(inboxSettingsPageFile, 'utf8')
     expect(source).toContain('<SharedForbiddenState v-if="!parts.length"')
     expect(source).toContain(':to="INBOX_HOURS_STEP"')
+    expect(source).toContain(':to="INBOX_TEAMS_STEP"')
     expect(source).toContain('to="/inbox/rules?node=away"')
     expect(source).toContain('<SharedSettingsNavList')
     expect(source).toContain('<SharedSettingsNavRow')
@@ -357,7 +240,6 @@ describe('inbox settings page shell', () => {
       InboxCampaignSettingsCard: stub,
       InboxAgentsSection: stub,
       InboxChannelsSection: stub,
-      InboxDepartmentsSection: stub,
       InboxPolicyCard: stub,
       InboxPresets: stub,
       InboxTagsSection: stub,
@@ -374,14 +256,12 @@ describe('inbox settings page shell', () => {
         { key: 'settings-domain-tab-inbox', label: 'settings.domains.customer-support.tabs.inbox', to: '/settings/apps/inbox', active: true },
         { key: 'settings-domain-tab-helpdesk', label: 'settings.domains.customer-support.tabs.helpdesk', to: '/settings/apps/helpdesk', active: false },
       ])
-      for (const overlaid of ['/settings/apps/inbox', '/settings/apps/inbox/channels/new', '/settings/apps/inbox/departments/new']) {
+      for (const overlaid of ['/settings/apps/inbox', '/settings/apps/inbox/channels/new']) {
         route.path = overlaid
         expect(state.isSubPage, overlaid).toBe(false)
       }
-      for (const subPage of ['/settings/apps/inbox/channels/4', '/settings/apps/inbox/departments/4/edit']) {
-        route.path = subPage
-        expect(state.isSubPage, subPage).toBe(true)
-      }
+      route.path = '/settings/apps/inbox/channels/4'
+      expect(state.isSubPage).toBe(true)
     } finally {
       stop()
     }
@@ -394,7 +274,6 @@ describe('inbox settings page shell', () => {
       InboxCampaignSettingsCard: stub,
       InboxAgentsSection: stub,
       InboxChannelsSection: stub,
-      InboxDepartmentsSection: stub,
       InboxPolicyCard: stub,
       InboxPresets: stub,
       InboxTagsSection: stub,
@@ -441,14 +320,5 @@ describe('inbox settings page shell', () => {
     } finally {
       stop()
     }
-  })
-
-  it('renders InboxDepartmentHours cleanly inside departments/[id]/edit.vue without a redundant top divider or duplicated title', () => {
-    const hoursSource = readFileSync(departmentHoursFile, 'utf8')
-    const editSource = readFileSync(departmentEditPageFile, 'utf8')
-    expect(hoursSource).not.toContain('border-t border-default pt-3')
-    expect(hoursSource).toContain('<SharedSettingRow')
-    expect(editSource).toContain("t('inbox.automation.hours.title')")
-    expect(editSource).not.toContain("t('inbox.automation.hours.ownHours')")
   })
 })

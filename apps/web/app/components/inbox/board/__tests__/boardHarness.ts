@@ -6,7 +6,7 @@ import ts from 'typescript'
 import * as Vue from 'vue'
 import * as VueRouter from 'vue-router'
 import { afterEach, vi } from 'vitest'
-import type { InboxChannelAutomation, InboxRule, InboxWorkingHours } from '@liwan/contracts'
+import type { InboxAgentShifts, InboxChannelAutomation, InboxDepartment, InboxRule, InboxSettings, InboxWorkingHours } from '@liwan/contracts'
 import { DEFAULT_STUBS, pageStateStub } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, findNode, findNodes, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
 import { canReach } from '../../../../utils/accessPolicy'
@@ -21,6 +21,8 @@ const $api = vi.fn()
 vi.stubGlobal('useApi', () => ({ $api }))
 const me = Vue.ref()
 vi.stubGlobal('useMe', () => ({ me }))
+const t = (key: string, values?: Record<string, unknown>) => (values ? `${key} ${Object.values(values).join(' ')}` : key)
+vi.stubGlobal('useI18n', () => ({ t, locale: Vue.ref('ar') }))
 vi.mock('@/modules/registry', () => import('../../../../modules/registry'))
 vi.mock('@/composables/useApi', () => import('../../../../composables/useApi'))
 // `v-show` writes the style of an element, which a host node does not have.
@@ -37,7 +39,7 @@ const APP = resolve(import.meta.dirname, '../../../..')
 const SHARED = resolve(APP, '../../../packages/ui/app/components/shared')
 const HERE = '../../../../'
 const sources = import.meta.glob([
-  '../../../../composables/inbox/*.ts', '../../../../utils/{accessPolicy,formFeedback,listFormat,routeParams,routeQuery}.ts',
+  '../../../../composables/inbox/*.ts', '../../../../composables/settings/useApprovalSettingsLock.ts', '../../../../utils/{accessPolicy,formFeedback,listFormat,routeParams,routeQuery}.ts',
   '../../../../modules/registry.ts', '../../../../modules/inbox/companyHours.ts',
 ], { eager: true })
 /** Editors with tests of their own, drawn as an element that keeps what they are given. */
@@ -85,6 +87,11 @@ export const AUTOMATION: InboxChannelAutomation = {
   csat: { enabled: false, question: 'How was it?', good: 'Good', neutral: 'Fine', bad: 'Bad' },
 }
 
+export const SETTINGS: InboxSettings = {
+  visibility_policy: 'department', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0,
+  report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep',
+}
+
 export interface Request { method?: string; body?: Record<string, any> }
 export type Refusal = Error | boolean | undefined
 
@@ -93,6 +100,10 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
     hours: structuredClone(HOURS),
     automation: { 1: structuredClone(AUTOMATION), 2: structuredClone(AUTOMATION) } as Record<number, InboxChannelAutomation>,
     channels: [{ id: 1, name: 'WhatsApp', kind: 'whatsapp', department: null }, { id: 2, name: 'TikTok', kind: 'tiktok', department: null }] as Record<string, unknown>[],
+    departments: [{ id: 4, name: 'Reception', members: [{ id: 8, name: 'Sara' }, { id: 9, name: 'Omar' }], assignment_policy: null }] as InboxDepartment[],
+    departmentHours: {} as Record<number, InboxWorkingHours | null>,
+    settings: { ...SETTINGS },
+    shifts: {} as Record<number, InboxAgentShifts>,
     rules,
     nodes: [{ key: 'hours', rule_id: null, x: 5, y: 7 }] as { key: string | null; rule_id: number | null; x: number; y: number }[],
     tags: [{ id: 1, name: 'tag 1' }],
@@ -110,12 +121,32 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
     if (/^\/channels\/\d+\/automation$/.test(path)) {
       return method === 'PATCH' ? (server.automation[id] = { ...server.automation[id]!, ...body }) : server.automation[id]
     }
+    if (/^\/departments\/\d+\/working-hours$/.test(path)) {
+      if (method === 'PUT') server.departmentHours[id] = body!.working_hours
+      return { working_hours: server.departmentHours[id] ?? null }
+    }
+    if (/^\/agents\/\d+\/shifts$/.test(path)) return method === 'PUT' ? (server.shifts[id] = body as InboxAgentShifts) : server.shifts[id] ?? { ranges: [] }
+    if (path === '/api/v1/settings/inbox') return method === 'PATCH' ? (server.settings = { ...server.settings, ...body }) : server.settings
     if (path === '/working-hours') return method === 'PUT' ? (server.hours = body as InboxWorkingHours) : server.hours
     switch (`${method} ${path.replace(/\/\d+$/, '/id')}`) {
       case 'GET /channels':
-      case 'GET /channels/work': return list(server.channels)
+      case 'GET /channels/work': return list(server.channels.map(channel => ({ ...channel })))
       case 'GET /automation/channels': return list(server.channels.map(({ department: _department, ...channel }) => channel))
-      case 'GET /departments': return list([{ id: 4, name: 'Reception', members: [], assignment_policy: null }])
+      case 'PATCH /channels/id': {
+        const channel = server.channels.find(item => item.id === id)!
+        channel.department = server.departments.find(item => item.id === body!.department_id) ?? null
+        return { ...channel, connection: { provider: 'meta' } }
+      }
+      case 'GET /departments': return list(server.departments)
+      case 'POST /departments':
+      case 'PATCH /departments/id': {
+        const { member_ids, ...fields } = body!
+        const before = server.departments.find(item => item.id === id) ?? { id: 40 + server.departments.length, name: '', members: [], assignment_policy: null }
+        const saved = { ...before, ...fields, ...(member_ids && { members: (member_ids as number[]).map(member => named(member, 'agent')!) }) }
+        server.departments = [...server.departments.filter(item => item.id !== saved.id), saved]
+        return saved
+      }
+      case 'DELETE /departments/id': return void (server.departments = server.departments.filter(item => item.id !== id))
       case 'GET /agents': return list([{ id: 8, name: 'Sara', available: true, in_shift: true }])
       case 'GET /tags': return list(server.tags)
       case 'POST /tags': {
@@ -168,6 +199,8 @@ export interface BoardOptions {
   capabilities?: readonly string[]
   writable?: boolean
   demo?: boolean
+  /** The user is vendor support, kept off the customer's approval settings. */
+  support?: boolean
   /** Modules switched off. */
   off?: readonly string[]
   rules?: InboxRule[]
@@ -179,9 +212,9 @@ export interface BoardOptions {
   parts?: Parts
 }
 
-export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE, writable = true, demo = false, off = [], rules = [rule(1), rule(2), rule(3, 2)], refuse, prepare, parts }: BoardOptions = {}) {
+export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE, writable = true, demo = false, support = false, off = [], rules = [rule(1), rule(2), rule(3, 2)], refuse, prepare, parts }: BoardOptions = {}) {
   const features = FEATURES.filter(feature => !off.includes(feature))
-  me.value = { capabilities, company: { id: 1, name: 'Root' }, platform: { readable_features: features, writable_features: writable ? features : [], is_demo: demo } }
+  me.value = { capabilities, company: { id: 1, name: 'Root' }, platform: { readable_features: features, writable_features: writable ? features : [], is_demo: demo }, can_change_approval_settings: !support }
   const { server, requests } = serve(rules, refuse)
   prepare?.(server)
 
@@ -209,7 +242,6 @@ export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE,
   })
 
   const router = VueRouter.createRouter({ history: VueRouter.createMemoryHistory(), routes: [{ path: '/inbox/rules', component: { render: () => Vue.h(Vue.resolveComponent('Board')) } }] })
-  const t = (key: string, values?: Record<string, unknown>) => (values ? `${key} ${Object.values(values).join(' ')}` : key)
   const globals: Record<string, unknown> = {
     ...Object.fromEntries(['ref', 'computed', 'watch', 'nextTick', 'useTemplateRef', 'onMounted', 'onBeforeUnmount'].map(name => [name, Vue[name as 'ref']])),
     useI18n: () => ({ t, locale: Vue.ref('ar') }), useHydrated: () => Vue.ref(true), useToast: () => ({ add: toast }),
@@ -254,7 +286,7 @@ export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE,
   const UModal = Vue.defineComponent({ props: ['open'], setup: (props, { slots }) => () => (props.open ? Vue.h('div', { 'data-testid': 'question' }, slots.footer?.()) : null) })
   const components: Record<string, Vue.Component> = {
     ...DEFAULT_STUBS, SharedFlowBoard, UModal, SharedPageState: pageStateStub, SharedInlineConfirm: confirm,
-    ...Object.fromEntries(['UFormField', 'UInput', 'UInputTags', 'UTextarea', 'USelect', 'USelectMenu', 'USwitch', 'SharedDateField', 'SharedTimeSelect', 'SharedPersonPicker', 'UInputNumber', 'SharedRecordSection', 'SharedSegmentedControl', 'SharedSubCard'].map(name => [name, element(name)])),
+    ...Object.fromEntries(['UFormField', 'UInput', 'UInputTags', 'UTextarea', 'USelect', 'USelectMenu', 'USwitch', 'SharedDateField', 'SharedTimeSelect', 'SharedPersonPicker', 'UInputNumber', 'SharedRecordSection', 'SharedSegmentedControl', 'SharedSubCard', 'SharedOptionCards', 'SharedPersonAvatar', 'SharedSettingRow'].map(name => [name, element(name)])),
     SharedUnsavedChanges: load(resolve(SHARED, 'form/UnsavedChanges.vue')),
     Board: load(resolve(APP, 'components/inbox/board/InboxBoard.vue')),
   }

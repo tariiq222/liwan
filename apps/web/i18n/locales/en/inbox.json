@@ -471,36 +471,12 @@
         "autoCloseHint": "0 means never close automatically.",
         "retention": "Retention (months)",
         "retentionHint": "Conversations older than this are deleted with their attachments.",
-        "assignmentLabel": "New conversation assignment",
-        "assignmentDescription": "A conversation left unassigned after the rules goes to its department, or to all agents without one.",
-        "assignment": {
-          "manual": "Manual",
-          "round_robin": "Round robin",
-          "least_open": "Least busy"
-        },
-        "assignmentHint": {
-          "manual": "Nothing is assigned automatically; staff pick what they handle.",
-          "round_robin": "New conversations go to the members in turn.",
-          "least_open": "New conversations go to the member with the fewest open conversations."
-        },
         "firstResponse": "First-response alert (minutes)",
         "automationLocked": "Your plan does not include message automation, so this setting has no effect. You can only turn it off or keep its current value.",
         "firstResponseHint": "The assignee is notified when a customer has waited this long without a reply. 0 turns the alert off.",
         "firstResponseOff": "Off",
         "reportRetention": "Report history retention (months)",
-        "reportRetentionHint": "How long the daily performance rows behind the reports are kept. It does not affect conversations.",
-        "shifts": "Agent shifts",
-        "shiftsHint": "When on, each agent gets a weekly shift in the inbox timezone and receives no new automatic assignments outside it. An agent with no ranges counts as always in shift.",
-        "releaseLabel": "When an agent becomes unavailable",
-        "releaseDescription": "What happens to their open and pending conversations when they switch to unavailable.",
-        "release": {
-          "keep": "Stay with them",
-          "release": "Take them back"
-        },
-        "releaseHint": {
-          "keep": "Conversations stay assigned to them until they return (default).",
-          "release": "They are unassigned and assigned again when the customer's next message arrives."
-        }
+        "reportRetentionHint": "How long the daily performance rows behind the reports are kept. It does not affect conversations."
       },
       "agents": {
         "title": "Agents",
@@ -509,11 +485,7 @@
         "search": "Search agents by name",
         "noMatch": "No agent has that name.",
         "available": "{name} is available for conversations",
-        "shift": "Shift",
-        "alwaysInShift": "No ranges: the agent is always in shift.",
-        "discardTitle": "Discard the changes to {name}'s shift?",
-        "discardDescription": "The shift has unsaved changes and they are lost if you continue.",
-        "discard": "Discard changes"
+        "alwaysInShift": "No ranges: the agent is always in shift."
       },
       "presets": {
         "title": "Sector presets",
@@ -568,25 +540,8 @@
         }
       },
       "departments": {
-        "title": "Departments",
-        "hint": "Departments route conversations to the people who answer them.",
-        "add": "Add department",
-        "editTitle": "Edit department",
-        "actionsNamed": "Actions for {name}",
-        "members": "Members",
-        "membersHint": "Staff who see this department's conversations and reply to them.",
-        "assignmentPolicy": "Conversation assignment policy",
-        "assignmentPolicyHint": "Sets how this department's conversations are assigned automatically, or follows the company policy.",
-        "assignmentOptions": {
-          "inherit": "Follow company policy",
-          "manual": "Manual",
-          "round_robin": "Round robin",
-          "least_open": "Least busy"
-        },
-        "noMembers": "No members",
-        "empty": "No departments yet.",
-        "deleteTitle": "Delete the department \"{name}\"?",
-        "deleteDescription": "Its conversations stay but lose their department."
+        "title": "Teams",
+        "hint": "Each team's members, working hours and distribution, among the auto-reply steps."
       },
       "tags": {
         "title": "Tags",
@@ -624,28 +579,28 @@
         "department": "Default department",
         "departmentHint": "Conversations of this channel reach this department.",
         "noDepartment": "No department",
-          "provider": "WhatsApp provider",
-          "metaLink": {
-            "label": "Optional Meta account",
-            "hint": "Link the same number in Meta to manage its catalog and forms. Messages for this channel go through Twilio.",
-            "none": "No Meta account"
-          },
-          "twilio": {
-            "phone": "WhatsApp sender number",
-            "phoneHint": "Use the number registered in Twilio, with + and the country code.",
-            "webhookTitle": "Twilio WhatsApp webhook",
-            "webhookUnavailable": "Set the public HTTPS address of this workspace before configuring the Twilio webhook.",
+        "provider": "WhatsApp provider",
+        "metaLink": {
+          "label": "Optional Meta account",
+          "hint": "Link the same number in Meta to manage its catalog and forms. Messages for this channel go through Twilio.",
+          "none": "No Meta account"
+        },
+        "twilio": {
+          "phone": "WhatsApp sender number",
+          "phoneHint": "Use the number registered in Twilio, with + and the country code.",
+          "webhookTitle": "Twilio WhatsApp webhook",
+          "webhookUnavailable": "Set the public HTTPS address of this workspace before configuring the Twilio webhook.",
           "webhookHint": "In the Twilio console, open this WhatsApp sender and paste this URL into the incoming message webhook. Choose HTTP POST and save.",
-            "healthHint": "Twilio manages this sender. Meta number administration is available on channels that send through Meta.",
-            "metaRequired": "Link a Meta account for this number in channel settings to manage its forms and catalog.",
-            "pictureHint": "Link this number in Meta to manage its profile picture.",
-            "flowsEmpty": "No WhatsApp channel with Meta management",
-            "flowsEmptyDescription": "Use a Meta channel or link the same number in Meta from the Twilio channel settings.",
-            "templateCreateHint": "Create a text template for review in Twilio.",
-            "templateReadOnly": "Changes to this template are managed in Twilio.",
+          "healthHint": "Twilio manages this sender. Meta number administration is available on channels that send through Meta.",
+          "metaRequired": "Link a Meta account for this number in channel settings to manage its forms and catalog.",
+          "pictureHint": "Link this number in Meta to manage its profile picture.",
+          "flowsEmpty": "No WhatsApp channel with Meta management",
+          "flowsEmptyDescription": "Use a Meta channel or link the same number in Meta from the Twilio channel settings.",
+          "templateCreateHint": "Create a text template for review in Twilio.",
+          "templateReadOnly": "Changes to this template are managed in Twilio.",
           "templateDeleteHint": "This removes the template from the Twilio account and from LiwanOS.",
           "templateHint": "Twilio accepts the template text and numbered variables."
-          },
+        },
         "phoneNumberId": "Phone number ID",
         "phoneNumberIdHint": "The Phone number ID from your Meta app dashboard.",
         "form": {
@@ -653,9 +608,9 @@
           "accountHint": "Pick the kind and the connected account. The account's keys are kept in Integrations, not here."
         },
         "invalid": {
-            "twilioPhone": "Use + followed by 7 to 15 digits.",
-            "meta_connection_id": "Choose a connected Meta account",
-            "meta_phone_number_id": "Enter a Meta number ID with 5 to 32 digits",
+          "twilioPhone": "Use + followed by 7 to 15 digits.",
+          "meta_connection_id": "Choose a connected Meta account",
+          "meta_phone_number_id": "Enter a Meta number ID with 5 to 32 digits",
           "name": "Enter the channel name",
           "phone_number_id": "Digits only (5 to 32 digits)",
           "connection_id": "Choose a connected account"
@@ -935,11 +890,7 @@
           "4": "Friday",
           "5": "Saturday",
           "6": "Sunday"
-        },
-        "ownHours": "Hours for this department only",
-        "ownHoursOn": "The department follows the hours below instead of the company's.",
-        "ownHoursOff": "The department follows the company working hours.",
-        "saveDepartment": "Save department hours"
+        }
       },
       "welcome": {
         "title": "Welcome message",

@@ -4,7 +4,7 @@ import InboxBoardRuleAfter from '@/components/inbox/board/InboxBoardRuleAfter.vu
 import InboxBoardRuleThen from '@/components/inbox/board/InboxBoardRuleThen.vue'
 import InboxBoardRuleWhen from '@/components/inbox/board/InboxBoardRuleWhen.vue'
 import { emptyRuleDraft, fitRuleDraft, ruleProblem, ruleToDraft, ruleWrite, ruleWriteCandidate } from '@/composables/inbox/inboxAutomation'
-import { RULE_PARTS, draftAfterOf, ruleIdOfUnit, ruleUnitId, rulesOfChannel, unitOfStop } from '@/composables/inbox/inboxBoardNodes'
+import { RULE_PARTS, draftAfterOf, ruleIdOfUnit, ruleUnitId, rulesOfChannel, teamStop, unitOfStop } from '@/composables/inbox/inboxBoardNodes'
 import { stepOrder } from '@/composables/inbox/inboxBoardOrder'
 import { openChannels } from '@/composables/inbox/useInboxBoardChannels'
 import { useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
@@ -18,6 +18,7 @@ import { hasFeature } from '@/modules/registry'
  */
 type RulePart = typeof RULE_PARTS[number]
 
+defineOptions({ inheritAttrs: false })
 const props = defineProps<{ stop: string; channelId: number | null; readonly: boolean }>()
 const emit = defineEmits<{
   'update:dirty': [dirty: boolean]
@@ -206,7 +207,7 @@ async function confirmDelete() {
     <!-- The parts stay mounted: a change of the channel reaches the fields of the closed ones too. -->
     <div :key="revision">
       <InboxBoardRuleWhen v-show="part === 'when'" v-model="draft" :rule="rule" :kind="kind" :disabled="off" :errors="errors" data-testid="inbox-rule-when" />
-      <InboxBoardRuleThen v-show="part === 'then'" v-model="draft" :rule="rule" :kind="kind" :twilio="twilio" :disabled="off" :errors="errors" data-testid="inbox-rule-then" />
+      <InboxBoardRuleThen v-show="part === 'then'" v-model="draft" :rule="rule" :kind="kind" :twilio="twilio" :disabled="off" :errors="errors" data-testid="inbox-rule-then" @open-team="emit('select', teamStop($event))" />
       <InboxBoardRuleAfter v-show="part === 'after'" v-model="draft" :disabled="off" :errors="errors" data-testid="inbox-rule-after" />
     </div>
     <div v-if="problem && !props.readonly" class="text-xs text-muted" role="status" data-testid="inbox-rule-problem">

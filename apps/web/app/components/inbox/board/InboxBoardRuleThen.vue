@@ -21,8 +21,10 @@ const props = defineProps<{
   /** The server's message by the field it refused. */
   errors: Readonly<Record<string, string>>
 }>()
+const emit = defineEmits<{ openTeam: [teamId: number] }>()
 const { t } = useI18n()
 const { can } = useAccess()
+const hydrated = useHydrated()
 const teamReadable = useInboxTeamEnabled()
 const teamWritable = useInboxTeamWritable()
 const departments = useInboxDepartments()
@@ -39,6 +41,8 @@ const teamItems = computed(() => {
   const unlisted = stored && !listed.some(({ id }) => id === stored.id) ? [stored] : []
   return [{ value: NONE, label: t('inbox.automation.rules.noChange') }, ...[...listed, ...unlisted].map(({ id, name }) => ({ value: String(id), label: name }))]
 })
+/** The chosen team, when it has settings to open here. */
+const openableTeam = computed(() => departments.data.value?.items.find(({ id }) => id === draft.value.departmentId))
 const priorityItems = computed(() => [{ value: NONE, label: t('inbox.automation.rules.noChange') }, ...PRIORITIES.map(value => ({ value, label: t(`inbox.priorities.${value}`) }))])
 const tagItems = computed(() => tags.data.value?.items ?? [])
 // The stored product reply of a TikTok rule is not shown as text: say why the reply is empty.
@@ -58,9 +62,12 @@ const productReplyDropped = computed(() => props.kind === 'tiktok' && !!props.ru
       <UAlert v-if="draft.reply.mode === 'commerce' && !draft.channelId" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :description="t('inbox.catalog.picker.allChannelsWarning')" data-testid="inbox-rule-commerce-warning" />
     </template>
     <p v-if="props.errors.reply" class="text-sm text-error" role="alert">{{ props.errors.reply }}</p>
-    <UFormField v-if="showsTeam" :label="t('inbox.automation.rules.department')" :error="props.errors.department_id">
-      <USelect :model-value="draft.departmentId ? String(draft.departmentId) : NONE" :items="teamItems" class="w-full" :disabled="props.disabled || !teamWritable" data-testid="inbox-rule-department" @update:model-value="draft.departmentId = $event === NONE ? null : Number($event)" />
-    </UFormField>
+    <div v-if="showsTeam" class="flex flex-col items-start gap-1.5">
+      <UFormField class="w-full" :label="t('inbox.automation.rules.department')" :error="props.errors.department_id">
+        <USelect :model-value="draft.departmentId ? String(draft.departmentId) : NONE" :items="teamItems" class="w-full" :disabled="props.disabled || !teamWritable" data-testid="inbox-rule-department" @update:model-value="draft.departmentId = $event === NONE ? null : Number($event)" />
+      </UFormField>
+      <UButton v-if="openableTeam" type="button" color="neutral" variant="link" size="sm" class="p-0 underline" :disabled="!hydrated" :label="t('inboxBoard.rule.openTeam', { name: openableTeam.name })" data-testid="inbox-rule-team-settings" @click="emit('openTeam', openableTeam.id)" />
+    </div>
     <UFormField :label="t('inbox.automation.rules.assignee')" :error="props.errors.assignee_id">
       <SharedPersonPicker v-model="draft.assigneeId" value-key="user_id" :options="agents.data.value?.items ?? []" :known="props.rule?.assignee ? [props.rule.assignee] : []" :placeholder="t('inbox.automation.rules.noChange')" :disabled="props.disabled" :aria-label="t('inbox.automation.rules.assignee')" data-testid="inbox-rule-assignee" />
     </UFormField>

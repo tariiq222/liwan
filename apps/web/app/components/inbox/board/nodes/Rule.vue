@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import InboxBoardNodeTitle from '@/components/inbox/board/InboxBoardNodeTitle.vue'
+import InboxBoardTeamCard from '@/components/inbox/board/InboxBoardTeamCard.vue'
 import { ruleCondition, ruleReplyPreview } from '@/composables/inbox/inboxAutomation'
-import { RULE_PARTS, ruleIdOfUnit, type InboxBoardUnit } from '@/composables/inbox/inboxBoardNodes'
-import { useInboxFlowsEnabled, useInboxModuleOff, useInboxTeamEnabled } from '@/composables/inbox/inboxFeatures'
+import { RULE_PARTS, inboxModuleOpen, ruleIdOfUnit, teamStop, type InboxBoardUnit } from '@/composables/inbox/inboxBoardNodes'
+import { useInboxFlowsEnabled } from '@/composables/inbox/inboxFeatures'
 import { useInboxRules } from '@/composables/inbox/useInboxAutomation'
+import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
 import { useInboxFlow } from '@/composables/inbox/useInboxFlows'
+import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
 
 // A rule group: when it runs, what it does and what comes after, each one opening its tab in the panel, and the team it
 // moves the conversation to in its corner. A rule that is not saved yet is its title alone.
@@ -19,9 +22,11 @@ const flowsOn = useInboxFlowsEnabled()
 const flow = useInboxFlow(() => (flowsOn.value && rule.value?.flow_field_key ? rule.value.flow?.id ?? null : null))
 const condition = computed(() => rule.value && ruleCondition(rule.value, t, flow.data.value))
 
-const teamsReadable = useInboxTeamEnabled()
-const teamsOff = useInboxModuleOff(() => 'inbox.team')
-const showsTeam = computed(() => teamsReadable.value && !teamsOff.value)
+const { features } = useInboxBoardGate()
+const showsTeam = computed(() => inboxModuleOpen(features, 'inbox.team'))
+const teams = useInboxDepartments(showsTeam)
+/** The rule's team as listed; a team of another company is not, and has no settings here. */
+const listedTeam = computed(() => teams.data.value?.items.find(({ id }) => id === rule.value?.department?.id))
 
 const reply = computed(() => (rule.value?.reply ? ruleReplyPreview(rule.value.reply) : null))
 const actions = computed(() => {
@@ -39,11 +44,7 @@ const actions = computed(() => {
 })
 
 const partStop = (part: typeof RULE_PARTS[number]) => `${props.unit.id}.${part}`
-/** For the pointer: the keyboard reaches the same panels from the action part and from the general inbox. */
-function openTeam() {
-  const team = rule.value?.department
-  props.open(team ? `department-${team.id}` : partStop('then'))
-}
+const openTeam = () => props.open(listedTeam.value ? teamStop(listedTeam.value.id) : partStop('then'))
 </script>
 
 <template>
@@ -52,16 +53,7 @@ function openTeam() {
     <div class="flex flex-wrap items-center gap-2">
       <p class="min-w-0 max-w-80 text-sm font-semibold wrap-anywhere text-highlighted">{{ rule.name }}</p>
       <UBadge v-if="!rule.active" color="neutral" variant="subtle" size="sm" :label="t('inboxBoard.rule.paused')" />
-      <span
-        v-if="showsTeam"
-        class="ms-auto inline-flex max-w-56 cursor-pointer items-center gap-1.5 rounded-inner border px-2 py-1 text-xs"
-        :class="rule.department ? 'border-primary/40 bg-primary/10 font-medium text-highlighted' : 'border-dashed border-accented text-muted'"
-        :data-testid="`inbox-board-${props.unit.id}-team`"
-        @click="openTeam"
-      >
-        <UIcon name="i-lucide-users" class="size-3.5 shrink-0" aria-hidden="true" />
-        <span class="truncate">{{ rule.department?.name ?? t('inboxBoard.rule.noTeam') }}</span>
-      </span>
+      <InboxBoardTeamCard v-if="showsTeam" class="ms-auto" :team="rule.department" :listed="listedTeam" :data-testid="`inbox-board-${props.unit.id}-team`" @click="openTeam" />
     </div>
     <div class="flex flex-col gap-2 md:flex-row">
       <div v-for="part in RULE_PARTS" v-bind="props.stop(partStop(part))" :key="part" class="flex min-w-0 flex-col gap-1.5 rounded-control border border-default p-3 md:w-52" :data-testid="`inbox-board-${partStop(part)}`">

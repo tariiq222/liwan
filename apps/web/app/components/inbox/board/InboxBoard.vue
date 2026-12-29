@@ -14,10 +14,10 @@ import { testHighlights } from '@/composables/inbox/inboxBoardTest'
 import { CHANNEL_KIND_ICON } from '@/composables/inbox/inboxChannelKind'
 import { useInboxRules, useReorderInboxRules } from '@/composables/inbox/useInboxAutomation'
 import { useInboxBoardChannels } from '@/composables/inbox/useInboxBoardChannels'
+import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
 import { useInboxBoardLayout } from '@/composables/inbox/useInboxBoardLayout'
 import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
-import { hasFeature } from '@/modules/registry'
-import { hasCapability } from '@/utils/accessPolicy'
+import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { firstQuery } from '@/utils/routeQuery'
 import { parsePositiveId } from '@/utils/routeParams'
 
@@ -36,8 +36,9 @@ const router = useRouter()
 const { me } = useMe()
 const { can: canReach } = useAccess()
 
-const features: InboxBoardContext['features'] = (key, write = false) => hasFeature(me.value, key, write)
-const can: InboxBoardContext['can'] = capability => hasCapability(me.value, capability)
+const { features, can } = useInboxBoardGate()
+/** Why this account may not change who sees a conversation. Read here and not in the panels: a route loads only the messages its static imports ask for. */
+const { reason: supportReason } = useApprovalSettingsLock()
 const say = (title: string) => (error: unknown) => {
   toast.add({ title, description: error instanceof Error ? error.message : t('errors.generic'), color: 'error' })
 }
@@ -228,6 +229,7 @@ async function pickChannel(id: number) {
           :is="boardContent(node.component)"
           v-if="node.state !== 'locked' && boardContent(node.component)"
           :unit="node"
+          :channel="channel"
           :channel-id="channel?.id ?? null"
           :highlighted="nodeLit"
           :lit="highlighted ?? []"
@@ -243,7 +245,9 @@ async function pickChannel(id: number) {
             v-if="panel"
             :key="panelKey"
             :stop="stop"
+            :channel="channel"
             :channel-id="channel?.id ?? null"
+            :support-reason="supportReason"
             :readonly="selectedUnit.state === 'readonly'"
             @update:dirty="dirty = $event"
             @close="closePanel(close)"

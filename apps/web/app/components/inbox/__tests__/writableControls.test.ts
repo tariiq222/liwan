@@ -62,6 +62,11 @@ const conversation = {
   id: 5, can_reply: true, can_assign: true, unread: false, state: 'open', priority: 'normal', csat: null, referral_source: null,
   contact: { id: 9, name: 'Sara', phone: null, erased: false }, channel: { id: 1, name: 'Support', kind: 'whatsapp' },
 }
+const boardChannel = { id: 4, name: 'Support', kind: 'whatsapp', department: null }
+const policies = {
+  visibility_policy: 'department', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0,
+  report_retention_months: 36, agent_shifts_enabled: true, unavailable_release: 'keep',
+}
 const empty = { items: [], total: 0 }
 const listed = (...items: unknown[]) => ({ items, total: items.length })
 const automated = listed({ id: 4, name: 'Support', kind: 'whatsapp', state: 'connected' })
@@ -99,6 +104,28 @@ const components: Check[] = [
     file: 'components/inbox/board/panels/Rule.vue', readerProps: { readonly: true }, props: { stop: 'rule-1.when', channelId: null, readonly: false }, real: ['InboxBoardPanelFrame'],
     data: { useInboxRules: listed(rule(1), rule(2)), useInboxAutomationChannels: empty },
     saves: ['inbox-board-panel-save'], switched: ['inbox-rule-name', 'inbox-rule-active'],
+  },
+  {
+    file: 'components/inbox/board/panels/Start.vue', readerProps: { readonly: true }, props: { channel: boardChannel, readonly: false }, real: ['InboxBoardPanelFrame'],
+    data: { useInboxDepartments: empty }, saves: ['inbox-board-panel-save'], switched: ['inbox-start-team'],
+  },
+  {
+    file: 'components/inbox/board/panels/General.vue', readerProps: { readonly: true }, props: { channel: boardChannel, readonly: false }, real: ['InboxBoardPanelFrame'],
+    data: { useInboxDepartments: empty }, offered: ['inbox-board-team-add'],
+  },
+  {
+    file: 'components/inbox/board/panels/Team.vue', readerProps: { readonly: true }, props: { stop: 'department-3', readonly: false },
+    real: ['InboxBoardPanelFrame', 'InboxBoardTeamMembers', 'InboxBoardTeamHours', 'InboxBoardMemberHours'],
+    data: {
+      useInboxDepartments: listed({ id: 3, name: 'Sales', members: [], assignment_policy: null }), useInboxDepartmentWorkingHours: { working_hours: null },
+      useInboxWorkingHours: hours, useInboxSettings: policies,
+    },
+    saves: ['inbox-board-panel-save'], offered: ['inbox-board-team-delete'],
+    switched: ['inbox-team-name', 'inbox-team-members', 'inbox-team-policy', 'inbox-team-hours-own', 'inbox-team-member-hours'],
+  },
+  {
+    file: 'components/inbox/board/panels/Distribution.vue', readerProps: { readonly: true }, props: { readonly: false }, real: ['InboxBoardPanelFrame'],
+    data: { useInboxSettings: policies }, saves: ['inbox-board-panel-save'], switched: ['inbox-assignment', 'inbox-unavailable-release'],
   },
   {
     file: 'components/inbox/board/InboxBoard.vue', data: { useInboxRules: listed(rule(1)), useInboxDepartments: empty },

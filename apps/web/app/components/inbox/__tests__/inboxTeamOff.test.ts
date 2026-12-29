@@ -2,7 +2,6 @@ import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import type { InboxRule } from '@liwan/contracts'
 import { emptyRuleDraft, ruleToDraft } from '../../../composables/inbox/inboxAutomation'
-import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
 import { useInboxDepartments } from '../../../composables/inbox/useInboxSettings'
 import { answer, identity, renderGated, type GatedCase } from '../../../utils/__tests__/renderGated'
 import { mountScript } from './scriptHarness'
@@ -34,13 +33,6 @@ const empty = { items: [], total: 0 }
 const listed = (...items: unknown[]) => ({ items, total: items.length })
 const channelPage = 'pages/settings/apps/inbox/channels/[id]/index.vue'
 
-const policy: GatedCase = {
-  file: 'components/inbox/InboxPolicyCard.vue', props: { canEdit: true, settings: {
-    visibility_policy: 'department', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0,
-    report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep',
-  } },
-  hooks: { useSettingsForm, useApprovalSettingsLock: lock },
-}
 const panel = (department: typeof conversation.department | null): GatedCase => ({
   file: 'components/inbox/InboxContactPanel.vue', props: { conversation: { ...conversation, department } },
   hooks: {
@@ -70,7 +62,6 @@ type Shown = 'hidden' | 'locked'
 const stored = conversation.department
 const checks: Array<[string, GatedCase, string[], Shown, Shown]> = [
   // name, screen, fields, never held, retained off
-  ['the policy card', policy, ['inbox-assignment', 'inbox-agent-shifts-enabled', 'inbox-unavailable-release'], 'hidden', 'locked'],
   ['the department of a conversation', panel(stored), ['inbox-contact-department'], 'locked', 'locked'],
   ['a conversation with no department', panel(null), ['inbox-contact-department'], 'hidden', 'locked'],
   ['a new channel', newChannel, ['inbox-channel-department'], 'hidden', 'hidden'],
@@ -117,29 +108,15 @@ describe('team fields while the team module is off', () => {
     expect((await renderGated({ ...workspace, retained: ['inbox.team'] }, true)).child('InboxAvailabilitySwitch')).toEqual([])
   })
 
-  it('keeps a retained-off department list readable and offers no change to it', async () => {
-    const section: GatedCase = {
-      file: 'components/inbox/InboxDepartmentsSection.vue',
-      data: { useInboxDepartments: listed({ id: 3, name: 'Sales', members: [], assignment_policy: null }) },
-    }
-    const on = await renderGated(section, true)
-    expect([on.control('inbox-department-add').length, on.child('SharedRowActions').length]).toEqual([1, 1])
-    const kept = await renderGated({ ...section, retained: ['inbox.team'] }, true)
-    expect([kept.control('inbox-department-add').length, kept.child('SharedRowActions').length]).toEqual([0, 0])
-    expect(kept.html).toContain('Sales')
-  })
-
-  it('keeps the agents of a retained-off team listed with their switch disabled and no shift editor', async () => {
+  it('keeps the agents of a retained-off team listed with their switch disabled', async () => {
     const section: GatedCase = {
       file: 'components/inbox/InboxAgentsSection.vue',
-      data: { useInboxAgents: listed({ id: 1, name: 'Sara', available: true, in_shift: true }), useInboxSettings: { agent_shifts_enabled: true } },
+      data: { useInboxAgents: listed({ id: 1, name: 'Sara', available: true, in_shift: true }) },
       hooks: { refDebounced: (source: unknown) => source },
     }
     const switched = (screen: Awaited<ReturnType<typeof renderGated>>) => screen.control('inbox.settings.agents.available').map(found => found.attrs.disabled === true)
-    const on = await renderGated(section, true)
-    expect([switched(on), on.control('inbox-agent-shift-1').length]).toEqual([[false], 1])
-    const kept = await renderGated({ ...section, retained: ['inbox.team'] }, true)
-    expect([switched(kept), kept.control('inbox-agent-shift-1').length]).toEqual([[true], 0])
+    expect(switched(await renderGated(section, true))).toEqual([false])
+    expect(switched(await renderGated({ ...section, retained: ['inbox.team'] }, true))).toEqual([true])
   })
 
   it('asks for no department list', () => {

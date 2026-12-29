@@ -7,6 +7,7 @@ import * as Vue from 'vue'
 import { vi } from 'vitest'
 import * as contracts from '@liwan/contracts'
 import * as VueUse from '@vueuse/core'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { hasFeature } from '../../modules/registry'
 import { canReach, canView } from '../accessPolicy'
 
@@ -26,7 +27,7 @@ const sources = {
 const utils = import.meta.glob(['../*.ts', '../../../../../packages/ui/app/utils/*.ts'], { eager: true })
 
 // The feature hooks run for real: they are part of what decides whether a control is offered.
-const REAL_HOOKS = /^useInbox(?:Writable|Feature|AnyKindWritable|(?:WhatsApp|TikTok|Team|Flows|Automation|Catalog|Campaigns|ChannelKind)(?:Enabled|Writable)|ModuleOff|ChannelKindOff|ChannelRefusal|BoardDraft)$/
+const REAL_HOOKS = /^useInbox(?:Writable|Feature|AnyKindWritable|(?:WhatsApp|TikTok|Team|Flows|Automation|Catalog|Campaigns|ChannelKind)(?:Enabled|Writable)|ModuleOff|ChannelKindOff|ChannelRefusal|BoardDraft|BoardGate)$/
 // Slots that take no row or item, so a marker can draw them.
 const SLOTS = ['default', 'filters', 'actions', 'action', 'emptyAction', 'add', 'before', 'footer', 'header', 'thread', 'composer', 'list', 'info', 'empty', 'bar']
 
@@ -148,6 +149,8 @@ export async function renderGated(gated: GatedCase, writable: boolean) {
   const page = await compile(resolve(APP, gated.file))
 
   const app = Vue.createSSRApp({ render: () => Vue.h(page, props) })
+  // Read by what waits for the queries of the server; the queries themselves are answered by the fixture.
+  app.use(VueQueryPlugin, { queryClient: new QueryClient() })
   const registry: Record<string, Vue.Component> = { ...gated.stubs }
   // Every component the template names without importing it is a marker too.
   app._context.components = new Proxy(registry, {

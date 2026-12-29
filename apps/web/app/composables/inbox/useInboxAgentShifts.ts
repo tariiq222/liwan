@@ -1,29 +1,41 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import type { MaybeRefOrGetter } from 'vue'
 import { InboxAgentShiftsSchema, type InboxAgentShifts } from '@liwan/contracts'
+import { emptyHoursDraft, hoursToDraft, type HoursDraft } from './inboxAutomation'
 import { inboxKeys } from './useInbox'
 
 const shiftsKey = (userId: number) => [...inboxKeys.agents, 'shifts', userId] as const
 
 /** An agent's weekly shift ranges (inbox.settings.manage); no ranges means the agent is always in shift. */
-export function useInboxAgentShifts(userId: MaybeRefOrGetter<number>) {
+export function useInboxAgentShifts(userId: MaybeRefOrGetter<number | null>) {
   const { $api } = useApi()
   return useQuery({
-    queryKey: computed(() => shiftsKey(toValue(userId))),
+    queryKey: computed(() => shiftsKey(toValue(userId) ?? 0)),
+    enabled: computed(() => !!toValue(userId)),
     retry: false,
     queryFn: ({ signal }) => $api(`/api/v1/inbox/agents/${toValue(userId)}/shifts`, { signal, schema: InboxAgentShiftsSchema }),
   })
 }
 
-export function useSaveInboxAgentShifts(userId: MaybeRefOrGetter<number>) {
+export function useSaveInboxAgentShifts() {
   const { $api } = useApi()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (body: InboxAgentShifts) => $api(`/api/v1/inbox/agents/${toValue(userId)}/shifts`, { method: 'PUT', body, schema: InboxAgentShiftsSchema }),
-    onSuccess: async (shifts) => {
+    mutationFn: ({ userId, body }: { userId: number; body: InboxAgentShifts }) => $api(`/api/v1/inbox/agents/${userId}/shifts`, { method: 'PUT', body, schema: InboxAgentShiftsSchema }),
+    onSuccess: async (shifts, { userId }) => {
       // A new shift changes who is in shift now, so the agent list is read again.
       await qc.invalidateQueries({ queryKey: inboxKeys.agents })
-      qc.setQueryData(shiftsKey(toValue(userId)), shifts)
+      qc.setQueryData(shiftsKey(userId), shifts)
     },
   })
 }
+
+/** An agent's weekly shift while it is edited, beside the stored one it started from. */
+export interface AgentShiftDraft { hours: HoursDraft; stored: string }
+
+export function agentShiftDraft(shifts: InboxAgentShifts): AgentShiftDraft {
+  // A shift has no timezone and no holidays of its own.
+  const hours = hoursToDraft({ timezone: emptyHoursDraft().timezone, days: shifts.ranges, holidays: [] })
+  return { hours, stored: JSON.stringify(hours) }
+}
+export const agentShiftEdited = ({ hours, stored }: AgentShiftDraft) => JSON.stringify(hours) !== stored

@@ -55,6 +55,20 @@ describe('the units of the message journey', () => {
     expect(find(units, 'hours').stops).toEqual(['hours'])
   })
 
+  it('names the end step after the channel\'s team, and after the general inbox without one or with teams off', () => {
+    const channel = { ...WHATSAPP, department: { id: 4, name: 'Reception' } }
+    const end = (options?: Parameters<typeof context>[0]) => find(draw(options), 'general')
+    expect(end({ channel })).toMatchObject({ label: 'Reception', condition: 'inboxBoard.general.teamCondition' })
+    for (const options of [{}, { channel: { ...WHATSAPP, department: null } }, { channel, off: ['inbox.team'] }]) expect(end(options).label).toBe('inboxBoard.units.general.title')
+  })
+
+  it('changes nothing that had a settings page for a demo tenant', () => {
+    const units = draw({ demo: true })
+    for (const id of ['start', 'hours', 'distribution', 'general', 'survey']) expect(find(units, id).state, id).toBe('readonly')
+    expect(find(units, 'rule-1').state).toBe('open')
+    expect(find(units, 'general').stops).toEqual(['general', 'department-4'])
+  })
+
   it('hides a rule bound to another channel and keeps channel-less rules', () => {
     const rules = [rule(1, { channel: { id: 2, name: 'Shop' } }), rule(2), rule(3, { channel: { id: 1, name: 'Support' } })]
     expect(ids(draw({ rules })).filter(id => id.startsWith('rule'))).toEqual(['rule-2', 'rule-3'])
@@ -143,7 +157,7 @@ describe('the units of the message journey', () => {
 describe('the words on the board', () => {
   it.each([['ar', { ...arCommon, ...arInbox, ...arBoard }], ['en', { ...enCommon, ...enInbox, ...enBoard }]] as const)('asks only for messages the %s locale has', (_locale, messages) => {
     const asked = new Set<string>()
-    const ctx = context({ channel: TIKTOK, draftAfter: 1, t: (key) => { asked.add(key); return key } })
+    const ctx = context({ channel: { ...TIKTOK, department: { id: 4, name: 'Reception' } }, draftAfter: 1, t: (key) => { asked.add(key); return key } })
     boardEdges(boardUnits(ctx), ctx)
     boardUnits({ ...ctx, can: () => false })
     const has = (key: string) => typeof key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], messages) === 'string'

@@ -1,16 +1,16 @@
 import type { InboxChannelKind } from '@liwan/contracts'
-import type { InboxBoardChannel, InboxBoardContext } from './inboxBoardNodes'
+import type { InboxBoardChannel, InboxBoardGate } from './inboxBoardNodes'
 import { boardChannelSource, inboxModuleOpen } from './inboxBoardNodes'
 import { CHANNEL_KIND_FEATURE } from './inboxChannelKind'
 import { useInboxAutomationChannels } from './useInboxAutomation'
 import { useInboxChannels, useInboxChannelWork } from './useInboxSettings'
 
 /** The channels the board can show: the ones of a kind whose module is on. */
-export const openChannels = <C extends { kind: InboxChannelKind }>(features: InboxBoardContext['features'], channels: readonly C[]) =>
+export const openChannels = <C extends { kind: InboxChannelKind }>(features: InboxBoardGate['features'], channels: readonly C[]) =>
   channels.filter(({ kind }) => inboxModuleOpen(features, CHANNEL_KIND_FEATURE[kind]))
 
 /** The channels the board's picker offers: the first list the user may read, without the kinds whose module is off. */
-export function useInboxBoardChannels(gate: Pick<InboxBoardContext, 'features' | 'can'>) {
+export function useInboxBoardChannels(gate: InboxBoardGate) {
   const source = computed(() => boardChannelSource(gate))
   const lists = {
     work: useInboxChannelWork(() => source.value === 'work'),

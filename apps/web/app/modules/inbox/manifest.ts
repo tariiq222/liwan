@@ -1,7 +1,7 @@
 import { CHANNEL_KIND_FEATURE } from '../../composables/inbox/inboxChannelKind'
 import type { AppManifest } from '../types'
 import { inboxAppCard } from './appCard'
-import { INBOX_HOURS_STEP } from '../../utils/inboxBoardLinks'
+import { INBOX_HOURS_STEP, INBOX_TEAMS_STEP } from '../../utils/inboxBoardLinks'
 import { INBOX_COMPANY_HOURS_FEATURES } from './companyHours'
 import { inboxSidebar } from './sidebar'
 
@@ -37,7 +37,7 @@ const manifest: AppManifest = {
     parts: [
       { id: 'policy', labelKey: 'inbox.settings.policy.title', icon: 'i-lucide-shield-check', capability: 'inbox.settings.manage' },
       { id: 'presets', labelKey: 'inbox.settings.presets.title', icon: 'i-lucide-wand-sparkles', capability: 'inbox.settings.manage' },
-      { id: 'departments', labelKey: 'inbox.settings.departments.title', icon: 'i-lucide-network', capability: 'inbox.settings.manage', feature: 'inbox.team', within: '/settings/apps/inbox/departments', navTo: '/settings/apps/inbox?tab=basics#departments' },
+      { id: 'departments', labelKey: 'inbox.settings.departments.title', icon: 'i-lucide-network', capability: 'inbox.settings.manage', feature: 'inbox.team', to: INBOX_TEAMS_STEP },
       { id: 'agents', labelKey: 'inbox.settings.agents.title', icon: 'i-lucide-user-round-check', capability: 'inbox.settings.manage', anyCapabilities: ['inbox.conversations.assign'], feature: 'inbox.team' },
       { id: 'tags', labelKey: 'inbox.settings.tags.title', icon: 'i-lucide-tags', capability: 'inbox.settings.manage' },
       // Both are steps of the auto-reply board. Company hours open while any module that reads them is on (the route rule of
@@ -49,7 +49,7 @@ const manifest: AppManifest = {
       // manager may work on; those roles never receive channel administration.
       { id: 'channels', labelKey: 'inbox.settings.channels.title', icon: 'i-lucide-plug-zap', capability: 'inbox.channels.manage', anyCapabilities: ['inbox.templates.manage', 'inbox.flows.manage', 'inbox.automation.manage'], within: '/settings/apps/inbox/channels', navTo: '/settings/apps/inbox?tab=channels#channels' },
     ],
-    // The page's tabs; the presets sit above them, and the replies tab links out to the board.
+    // The page's tabs; the presets sit above them. The departments and the automatic replies link out to the board.
     groups: [
       { id: 'basics', labelKey: 'inbox.settings.groups.basics', parts: ['policy', 'departments', 'agents', 'tags'] },
       { id: 'replies', labelKey: 'inbox.settings.groups.replies', parts: ['working-hours', 'auto-messages', 'campaigns'] },
@@ -109,7 +109,6 @@ const manifest: AppManifest = {
     // The auto-reply board holds steps of several modules, so the page needs none: each step follows its own.
     { pattern: /^\/inbox\/rules$/, capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage', 'inbox.channels.manage'], match: 'any', capabilityFeature: 'inbox.enabled' },
     { pattern: /^\/inbox(?:\/|$)/, capability: 'inbox.conversations.read' },
-    { pattern: /^\/settings\/apps\/inbox\/departments(?:\/|$)/, capability: 'inbox.settings.manage', feature: 'inbox.team' },
     // The pages of one channel kind follow its module: the TikTok ones, then the WhatsApp ones.
     { pattern: /^\/settings\/apps\/inbox\/channels\/[^/]+\/(?:shortcuts|import)$/, capability: 'inbox.channels.manage', feature: 'inbox.tiktok' },
     { pattern: /^\/settings\/apps\/inbox\/channels\/[^/]+\/(?:health|profile)$/, capability: 'inbox.channels.manage', feature: 'inbox.whatsapp' },

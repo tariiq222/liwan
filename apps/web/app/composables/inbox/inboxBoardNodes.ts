@@ -13,7 +13,8 @@ import { ruleCondition } from './inboxAutomation'
  * its modules, so it sees the same steps and changes none (as `useInboxModuleOff` has it). The server gates every route.
  */
 
-export type InboxBoardChannel = Pick<InboxChannelWork, 'id' | 'name' | 'kind'>
+/** `department`: the team its conversations start with; not said by the channel list of a campaigns manager. */
+export type InboxBoardChannel = Pick<InboxChannelWork, 'id' | 'name' | 'kind'> & Partial<Pick<InboxChannelWork, 'department'>>
 
 export interface InboxBoardContext {
   t: (key: string, values?: Record<string, unknown>) => string
@@ -54,22 +55,24 @@ const SETTINGS = 'inbox.settings.manage'
 const CHANNELS = 'inbox.channels.manage'
 /** The stop of a rule that is not saved yet. */
 export const DRAFT_STOP = 'new'
+/** The stop of a team that is not saved yet. */
+export const NEW_TEAM_STOP = 'department-new'
 /** The parts of a rule group, in the order they are drawn. */
 export const RULE_PARTS = ['when', 'then', 'after'] as const
 
-type Gate = Pick<InboxBoardContext, 'features' | 'can'>
+export type InboxBoardGate = Pick<InboxBoardContext, 'features' | 'can'>
 
-export const inboxModuleOpen = (features: Gate['features'], key: string) => features(key) && (features(key, true) || !features('inbox.enabled', true))
+export const inboxModuleOpen = (features: InboxBoardGate['features'], key: string) => features(key) && (features(key, true) || !features('inbox.enabled', true))
 
-function stateOf(ctx: Gate, readable: boolean, modules: readonly string[] = ['inbox.enabled']): InboxBoardState {
+function stateOf(ctx: InboxBoardGate, readable: boolean, modules: readonly string[] = ['inbox.enabled']): InboxBoardState {
   if (!readable) return 'locked'
   return ctx.features('inbox.enabled', true) && modules.some(key => ctx.features(key, true)) ? 'open' : 'readonly'
 }
 
-/** The hours, the messages and the survey had settings pages, which a demo tenant may not change (`demoPageRestricted`). */
+/** What was edited on a settings page, which a demo tenant may not change (`demoPageRestricted`). */
 const formerSettings = (ctx: Pick<InboxBoardContext, 'demo'>, state: InboxBoardState): InboxBoardState => (ctx.demo && state === 'open' ? 'readonly' : state)
 
-const ruleState = (ctx: Gate) => stateOf(ctx, ctx.can(AUTOMATION), ['inbox.automation'])
+const ruleState = (ctx: InboxBoardGate) => stateOf(ctx, ctx.can(AUTOMATION), ['inbox.automation'])
 
 /** Who may read each channel list: a capability counts while its module is readable, as the server scopes the lists. */
 const CHANNEL_LISTS = {
@@ -82,11 +85,17 @@ const CHANNEL_LISTS = {
 } as const
 
 /** The first channel list this user may read; null when there is none, and then no channel step is drawn. */
-export function boardChannelSource(ctx: Gate): keyof typeof CHANNEL_LISTS | null {
+export function boardChannelSource(ctx: InboxBoardGate): keyof typeof CHANNEL_LISTS | null {
   const readable = (list: keyof typeof CHANNEL_LISTS) => CHANNEL_LISTS[list].some(([capability, feature]) => ctx.can(capability) && ctx.features(feature))
   return (['work', 'channels', 'automation'] as const).find(readable) ?? null
 }
 
+/** Whether the server names the members of a team to this user; a channel manager only gets its name. */
+export const readsTeamMembers = ({ can }: Pick<InboxBoardGate, 'can'>) => ['inbox.conversations.read', SETTINGS, AUTOMATION].some(can)
+
+export const teamStop = (teamId: number) => `department-${teamId}`
+/** Null for a new team. */
+export const teamIdOfStop = (stop: string) => parsePositiveId(stop.slice('department-'.length))
 export const ruleUnitId = (ruleId: number) => `rule-${ruleId}`
 export const ruleIdOfUnit = (unitId: string) => (unitId.startsWith('rule-') ? parsePositiveId(unitId.slice('rule-'.length)) : null)
 
@@ -142,11 +151,12 @@ function ruleUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
 }
 
 function generalUnit(ctx: InboxBoardContext, teams: boolean): InboxBoardUnit {
-  const state = stateOf(ctx, true)
-  const manageable = ctx.can(SETTINGS) && state === 'open'
+  const manageable = ctx.can(SETTINGS) && formerSettings(ctx, stateOf(ctx, true)) === 'open'
+  const landing = teams ? ctx.channel?.department : null
   return unit(ctx, {
-    id: 'general', icon: 'i-lucide-inbox', component: 'General', state: manageable ? 'open' : 'readonly',
-    stops: ['general', ...(teams ? ctx.teams.map(team => `department-${team.id}`) : []), ...(teams && manageable ? ['department-new'] : [])],
+    id: 'general', icon: landing ? 'i-lucide-users' : 'i-lucide-inbox', component: 'General', state: manageable ? 'open' : 'readonly',
+    ...(landing && { label: landing.name, condition: ctx.t('inboxBoard.general.teamCondition') }),
+    stops: ['general', ...(teams ? ctx.teams.map(team => teamStop(team.id)) : []), ...(teams && manageable ? [NEW_TEAM_STOP] : [])],
   })
 }
 
@@ -157,7 +167,7 @@ export function boardUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
   const settings = ctx.can(SETTINGS)
   const units: InboxBoardUnit[] = []
 
-  const start = stateOf(ctx, boardChannelSource(ctx) !== null)
+  const start = formerSettings(ctx, stateOf(ctx, boardChannelSource(ctx) !== null))
   units.push(unit(ctx, { id: 'start', icon: 'i-lucide-message-square-plus', component: 'Start', state: start === 'open' && !ctx.can(CHANNELS) ? 'readonly' : start }))
   if (ctx.channel?.kind === 'tiktok' && inboxModuleOpen(ctx.features, 'inbox.tiktok')) {
     units.push(unit(ctx, { id: 'tiktok', icon: 'i-liwan-tiktok', component: 'Tiktok', state: stateOf(ctx, ctx.can(CHANNELS), ['inbox.tiktok']) }))
@@ -167,7 +177,7 @@ export function boardUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
   }
   if (INBOX_COMPANY_HOURS_FEATURES.some(key => inboxModuleOpen(ctx.features, key))) units.push(hoursUnit(ctx))
   if (automation) units.push(...ruleUnits(ctx))
-  if (teams) units.push(unit(ctx, { id: 'distribution', icon: 'i-lucide-shuffle', component: 'Distribution', state: stateOf(ctx, settings, ['inbox.team']) }))
+  if (teams) units.push(unit(ctx, { id: 'distribution', icon: 'i-lucide-shuffle', component: 'Distribution', state: formerSettings(ctx, stateOf(ctx, settings, ['inbox.team'])) }))
   units.push(generalUnit(ctx, teams))
   // A rule dropped on the first step after the rules becomes the last one.
   if (automation) units.find(({ id }) => id === (teams ? 'distribution' : 'general'))!.target = ruleState(ctx) === 'open'

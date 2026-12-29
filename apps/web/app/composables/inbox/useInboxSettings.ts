@@ -1,5 +1,5 @@
 import type { MaybeRefOrGetter } from 'vue'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/vue-query'
 import {
   InboxCannedReplyListSchema,
   InboxCannedReplySchema,
@@ -19,6 +19,7 @@ import {
   InboxTagSchema,
   InboxTemplateListSchema,
   InboxTemplateSchema,
+  type InboxAssignmentPolicy,
   type InboxCannedReplyWrite,
   type InboxChannelCreate,
   type InboxChannelKind,
@@ -32,6 +33,7 @@ import {
 } from '@liwan/contracts'
 import { fileToBase64 } from '../../utils/attachmentFile'
 import { inboxKeys } from './useInbox'
+import { inboxAutomationKeys } from './useInboxAutomation'
 import { useInboxTeamEnabled } from './inboxFeatures'
 
 // Same 'inbox' root as the staff keys, so the bus invalidation of ['inbox'] refreshes the settings too.
@@ -46,6 +48,9 @@ export const inboxSettingsKeys = {
   channelEvents: (id: number) => ['inbox', 'channel-events', id] as const,
   presetPreview: (key: InboxPresetKey) => ['inbox', 'preset-preview', key] as const,
 }
+
+/** Who a conversation without an assignee goes to; the first one leaves it to the agents. */
+export const ASSIGNMENT_POLICIES: readonly InboxAssignmentPolicy[] = ['manual', 'round_robin', 'least_open']
 
 export function useInboxSettings(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
@@ -98,6 +103,11 @@ export function useInboxDepartments(enabled: MaybeRefOrGetter<boolean> = true) {
   })
 }
 
+/** The channels and the rules carry the name of their department, and lose a deleted one. */
+const refreshDepartments = (qc: QueryClient) => Promise.all(
+  [inboxSettingsKeys.departments, inboxSettingsKeys.channels, inboxAutomationKeys.rules].map(queryKey => qc.invalidateQueries({ queryKey })),
+)
+
 export function useSaveInboxDepartment() {
   const { $api } = useApi()
   const qc = useQueryClient()
@@ -105,16 +115,20 @@ export function useSaveInboxDepartment() {
     mutationFn: ({ id, body }: { id?: number; body: InboxDepartmentWrite | Partial<InboxDepartmentWrite> }) => id
       ? $api(`/api/v1/inbox/departments/${id}`, { method: 'PATCH', body, schema: InboxDepartmentSchema })
       : $api('/api/v1/inbox/departments', { method: 'POST', body, schema: InboxDepartmentSchema }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: inboxSettingsKeys.departments }),
+    onSuccess: () => refreshDepartments(qc),
   })
 }
 
-export function useDeleteInboxDepartment() {
+/** `accepted` runs before the lists change on the screen, so that a form stops guarding its draft first. */
+export function useDeleteInboxDepartment(accepted: () => void) {
   const { $api } = useApi()
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: number) => $api(`/api/v1/inbox/departments/${id}`, { method: 'DELETE' }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: inboxSettingsKeys.departments }),
+    onSuccess: () => {
+      accepted()
+      return refreshDepartments(qc)
+    },
   })
 }
 

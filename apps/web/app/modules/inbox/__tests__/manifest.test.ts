@@ -241,10 +241,8 @@ describe('inbox agents settings part', () => {
   })
 })
 
-describe('inbox departments and canned replies routes', () => {
+describe('inbox canned replies routes', () => {
   const ROUTES = [
-    '/settings/apps/inbox/departments/new',
-    '/settings/apps/inbox/departments/4/edit',
     '/inbox/canned-replies',
     '/inbox/canned-replies/new',
     '/inbox/canned-replies/9/edit',
@@ -310,7 +308,7 @@ const SETTINGS_PAGES = [
 const WRITE_PAGES = [
     '/inbox/campaigns/new', '/inbox/campaigns/audiences/new', `${TEMPLATES}/new`, '/inbox/flows/channels/4/new', '/inbox/canned-replies/new',
     '/inbox/canned-replies/3/edit', '/inbox/catalog/new', '/inbox/catalog/2/items/new',
-    '/settings/apps/inbox/channels/new', '/settings/apps/inbox/departments/new', '/settings/apps/inbox/departments/3/edit',
+    '/settings/apps/inbox/channels/new',
 ]
 
 describe.each([false, true])('a tenant that can only read the inbox (demo %s)', (is_demo) => {
