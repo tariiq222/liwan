@@ -10,10 +10,16 @@ import en from '../../i18n/locales/en/common.json'
 export const MAX_DEMO_BODY = 256 * 1024
 
 type Refusal = 'administration' | 'identity' | 'external' | 'transfer' | 'sharing' | 'upload'
-// Process-local budgets supplement edge/session admission. Keys are authenticated bindings, never browser-supplied IDs.
-const refusalBudget = createKeyedBudget({ capacity: 10, refillPerSecond: 1 / 6, maxKeys: 5000 })
-const auditBudget = createKeyedBudget({ capacity: 1, refillPerSecond: 1 / 60, maxKeys: 5000 })
-const mutationBudget = createKeyedBudget({ capacity: 60, refillPerSecond: 1, maxKeys: 5000 })
+// Ordinary server starts allocate no demo state. Verified demo work shares one process-local set across requests.
+function createDemoBudgets() {
+  return {
+    refusal: createKeyedBudget({ capacity: 10, refillPerSecond: 1 / 6, maxKeys: 5000 }),
+    audit: createKeyedBudget({ capacity: 1, refillPerSecond: 1 / 60, maxKeys: 5000 }),
+    mutation: createKeyedBudget({ capacity: 60, refillPerSecond: 1, maxKeys: 5000 }),
+  }
+}
+let budgets: ReturnType<typeof createDemoBudgets> | undefined
+function demoBudgets() { return budgets ??= createDemoBudgets() }
 
 type DemoBinding = { host?: string; tenantId?: string; database?: string; filestore?: string }
 
@@ -26,9 +32,9 @@ function refuse(event: H3Event, tenant: DemoBinding, category: Refusal): never {
   const code = category === 'upload' ? 'demo_upload_disabled' : 'demo_action_disabled'
   const messages = uiLocaleHeaders(event)[UI_LOCALE_HEADER] === 'en' ? en : ar
   // No path, query, body, user identity or credentials enter this event.
-  if (auditBudget.charge(`${tenant.tenantId}:${category}`)) console.warn('[liwan.demo.refused]', { category, tenantId: tenant.tenantId })
+  if (demoBudgets().audit.charge(`${tenant.tenantId}:${category}`)) console.warn('[liwan.demo.refused]', { category, tenantId: tenant.tenantId })
   setResponseHeader(event, 'connection', 'close')
-  if (!refusalBudget.charge(tenant.tenantId!)) rateLimited(event)
+  if (!demoBudgets().refusal.charge(tenant.tenantId!)) rateLimited(event)
   throw createError({ statusCode: 403, data: { code, message: messages.errors.codes[code] } })
 }
 
@@ -70,5 +76,5 @@ export function assertDemoRequestAllowed(event: H3Event, tenant: DemoBinding | n
   if (write && /\/(?:settings|configuration|config)(?:\/|$)/.test(classified)) refuse(event, tenant, 'administration')
   if (write && ((event.method === 'POST' && classified.endsWith('/files')) || /\/(?:attachments?|uploads?|media|avatar|logo)(?:\/|$)/.test(classified) ||
     (getHeader(event, 'content-type') && getHeader(event, 'content-type')!.split(';', 1)[0]!.trim().toLowerCase() !== 'application/json'))) refuse(event, tenant, 'upload')
-  if (write && !mutationBudget.charge(tenant.tenantId!)) rateLimited(event)
+  if (write && !demoBudgets().mutation.charge(tenant.tenantId!)) rateLimited(event)
 }

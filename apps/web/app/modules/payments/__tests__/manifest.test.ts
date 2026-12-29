@@ -27,14 +27,21 @@ describe('payments manifest', () => {
     expect(canReachPath({ ...admin, platform: { readable_features: ['hr.enabled'], writable_features: [] } }, '/settings/apps/payments')).toBe(false)
   })
 
-  it.each([false, true])('opens the page read-only to a tenant that can only read the feature (demo %s)', (is_demo) => {
-    const readOnly = { ...admin, platform: { readable_features: ['payments.enabled'], writable_features: [], is_demo } }
+  it('opens the page read-only to an ordinary tenant that can only read the feature', () => {
+    const readOnly = { ...admin, platform: { readable_features: ['payments.enabled'], writable_features: [], is_demo: false } }
     expect(canReachPath(readOnly, '/settings/apps/payments')).toBe(true)
     expect(planDenialCode(readOnly, '/settings/apps/payments')).toBeNull()
     expect(visibleSettingsPages(readOnly).map(({ page }) => page.id)).toContain('payments')
     expect(canView(readOnly, MANAGE)).toBe(true)
     // Connecting and saving a gateway still need the feature writable.
     expect(canReach(readOnly, MANAGE)).toBe(false)
+  })
+
+  it.each([{ writable: [] }, { writable: open.writable_features }])('refuses demo gateway settings even with stale management grants and writable features $writable', ({ writable }) => {
+    const demo = { ...admin, capabilities: [MANAGE, 'payments.settings.manage'], platform: { ...open, writable_features: writable, is_demo: true } }
+    expect(canReachPath(demo, '/settings/apps/payments')).toBe(false)
+    expect(visibleSettingsPages(demo).map(({ page }) => page.id)).not.toContain('payments')
+    expect(canReach(demo, MANAGE, '/settings/apps/payments')).toBe(false)
   })
 
   it('offers a writer both changes: connecting a gateway and saving the order settings', () => {
