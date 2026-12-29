@@ -50,7 +50,8 @@ const typeItems = computed(() => (types.data.value?.items ?? []).map(type => ({ 
 const noTypes = computed(() => !types.isLoading.value && !types.error.value && Boolean(types.data.value) && typeItems.value.length === 0)
 
 // The wire form the server validates: whole seconds, no `.000` (utils/appointmentTime).
-const start = computed(() => bookingTimestamp(day.value, time.value))
+const typeZone = computed(() => types.data.value?.items.find(type => String(type.id) === typeId.value)?.timezone)
+const start = computed(() => bookingTimestamp(day.value, time.value, typeZone.value))
 const typeError = computed(() => !typeId.value ? t('appointments.form.typeRequired') : undefined)
 const nameError = computed(() => !requesterName.value.trim() ? t('appointments.form.nameRequired') : undefined)
 const dayError = computed(() => !walkIn.value && !day.value ? t('appointments.form.dayRequired') : undefined)

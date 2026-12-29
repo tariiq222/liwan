@@ -69,6 +69,8 @@ class TestAppointmentBookings(LiwanAppointmentsCase):
         body = result.json()
         self.assertEqual(set(body), DETAIL_KEYS)
         self.assertEqual((body['state'], body['start'], body['stop'], body['combination_id']), ('pending', None, None, None))
+        # A pending booking is scheduled from its own record, so it names the zone its time is typed in.
+        self.assertEqual(body['timezone'], self.booking_type.resource_calendar_id.tz)
         self.assertEqual(body['requester']['name'], 'Sara Ali')
         self.assertEqual((body['requester']['phone'], body['requester']['email']), ('+966500000001', 'sara@example.com'))
         self.assertEqual((body['notes'], body['national_id']), ('First visit', None))

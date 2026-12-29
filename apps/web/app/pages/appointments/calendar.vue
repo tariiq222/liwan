@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { AppointmentBookingRow, AppointmentBookingState } from '@liwan/contracts'
 import { formatCalendarDate } from '@liwan/ui/app/composables/calendarDate'
-import { formatTime, localIsoDay } from '@liwan/ui/app/utils/formatDate'
+import { localIsoDay } from '@liwan/ui/app/utils/formatDate'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import { useAppointmentBookings } from '@/composables/appointments/useAppointments'
 import { useAppointmentTypes } from '@/composables/appointments/useAppointmentTypes'
 import { appointmentStateTone } from '@/utils/appointmentKpis'
+import { bookingTime } from '@/utils/appointmentTime'
 import { appointmentListQuery } from '@/utils/appointmentList'
 
 type CalendarScale = 'month' | 'week' | 'day'
@@ -186,7 +187,7 @@ function setScale(next: string) {
 // A booking's time is read in the zone its `day` is, so the two never disagree.
 function localTime(row: AppointmentBookingRow) {
   if (!row.start) return t('appointments.list.unscheduled')
-  return hydrated.value ? formatTime(row.start, row.timezone!) : ''
+  return hydrated.value ? bookingTime(row.start, row.timezone) : ''
 }
 
 const STATE_DOT: Record<string, string> = {

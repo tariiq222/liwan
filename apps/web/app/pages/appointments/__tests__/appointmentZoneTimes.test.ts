@@ -10,6 +10,7 @@ import * as safeReturnTo from '@liwan/ui/app/utils/safeReturnTo'
 import * as appointmentKpis from '../../../utils/appointmentKpis'
 import * as appointmentList from '../../../utils/appointmentList'
 import * as routeQuery from '../../../utils/routeQuery'
+import * as appointmentTime from '../../../utils/appointmentTime'
 
 // 03:00 UTC on 28 December is 06:00 on the 28th in the type's zone and 22:00 on the 27th in the viewer's.
 const booking = { id: 1, reference: 'APT-1', state: 'confirmed', type_name: 'استشارة', requester_name: 'سارة', day: '2026-12-28', timezone: 'Asia/Riyadh', start: '2026-12-28T03:00:00Z' }
@@ -39,6 +40,7 @@ const render = (file: string) => renderShared(resolve(import.meta.dirname, file)
     '@liwan/ui/app/utils/safeReturnTo': safeReturnTo,
     '@/utils/appointmentKpis': appointmentKpis,
     '@/utils/appointmentList': appointmentList,
+    '@/utils/appointmentTime': appointmentTime,
     '@/utils/routeQuery': routeQuery,
     '@/composables/appointments/useAppointmentTypes': { useAppointmentTypes: () => ({ data: Vue.ref({ items: [], total: 0 }) }) },
     '@/composables/appointments/useAppointments': {

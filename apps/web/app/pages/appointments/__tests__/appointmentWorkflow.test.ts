@@ -5,7 +5,7 @@ import ts from 'typescript'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { AppointmentBookingCreateSchema } from '@liwan/contracts'
-import { bookingTimestamp } from '../../../utils/appointmentTime'
+import { bookingDateTime, bookingParts, bookingTimestamp } from '../../../utils/appointmentTime'
 import { useCustomerConflict } from '../../../composables/customers/useCustomerConflict'
 import { ApiError } from '../../../composables/useApi'
 import manifest from '../../../modules/appointments/manifest'
@@ -24,7 +24,7 @@ function setup(relative: string, extra: Record<string, unknown> = {}, props = {}
     useRoute: () => ({ query: {}, params: {}, path: '/appointments/new', fullPath: '/appointments' }),
     useRouter: () => ({ replace: vi.fn() }), useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }),
     useAccess: () => ({ can: (key: string) => key !== 'appointments.bookings.manage' }), useHydrated: () => Vue.ref(true), useNow: () => Vue.ref(new Date()),
-    safeReturnTo: () => '/appointments', navigateTo: vi.fn(), bookingTimestamp, focusFormField: vi.fn(), useCustomerConflict,
+    safeReturnTo: () => '/appointments', navigateTo: vi.fn(), bookingDateTime, bookingParts, bookingTimestamp, focusFormField: vi.fn(), useCustomerConflict,
     useAppointmentTypes: () => read({ items: [{ id: 1, name: 'Consultation' }], total: 1 }),
     useAppointmentReasons: () => read({ items: [{ id: 3, name: 'Checkup' }], total: 1 }),
     useAppointmentCombinations: () => read({ items: [{ id: 5, name: 'Room', active: true }], total: 1 }),
@@ -52,6 +52,25 @@ describe('staff appointment booking contract', () => {
     const body = mutateAsync.mock.calls[0]![0].body
     expect(body).not.toHaveProperty('start')
     expect(AppointmentBookingCreateSchema.safeParse(body).success).toBe(true)
+  })
+  it('reads the typed day and time in the selected type zone', async () => {
+    const { state, mutateAsync } = setup('../new.vue', {
+      useAppointmentTypes: () => ({ data: Vue.ref({ items: [{ id: 1, name: 'Consultation', timezone: 'Asia/Riyadh' }], total: 1 }), error: Vue.ref(null), isLoading: Vue.ref(false) }),
+    })
+    fill(state)
+    await state.save()
+    expect(mutateAsync.mock.calls[0]![0].body.start).toBe('2027-01-04T07:00:00Z')
+  })
+  it('round-trips the edit inputs in the booking zone', async () => {
+    const record = Vue.ref({ id: 12, start: '2026-12-28T03:00:00Z', timezone: 'Asia/Riyadh', requester_name: 'Sara' })
+    const { state, mutateAsync } = setup('../[id]/edit.vue', {
+      useRoute: () => ({ params: { id: '12' }, query: {}, path: '/appointments/12/edit' }),
+      useAppointmentBooking: () => ({ data: record, error: Vue.ref(null), isLoading: Vue.ref(false) }),
+    })
+    expect([state.day, state.time, state.dirty]).toEqual(['2026-12-28', '06:00', false])
+    state.time = '07:30'
+    await state.save()
+    expect(mutateAsync.mock.calls[0]![0].body).toEqual({ start: '2026-12-28T04:30:00Z' })
   })
   it('keeps scheduled booking timestamps and uses write capability', async () => {
     const { state, mutateAsync } = setup('../new.vue')

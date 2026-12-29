@@ -23,7 +23,7 @@ const mutation = useAppointmentBookingMutation()
 
 const pageError = computed(() => booking.error.value ?? (id.value === null ? new ApiError(404, 'not_found', t('appointments.record.notFound')) : null))
 
-// The local day and time the record holds, split for the two inputs; a booking with no time starts empty.
+// The day and time the record holds in its own zone, split for the two inputs; a booking with no time starts empty.
 const day = ref('')
 const time = ref('')
 let initialisedId: number | null = null
@@ -36,12 +36,12 @@ watch(() => booking.data.value, (record) => {
     time.value = ''
     return
   }
-  const parts = bookingParts(record.start)
+  const parts = bookingParts(record.start, record.timezone)
   day.value = parts.day
   time.value = parts.time
 }, { immediate: true })
 
-const start = computed(() => bookingTimestamp(day.value, time.value) ?? '')
+const start = computed(() => bookingTimestamp(day.value, time.value, booking.data.value?.timezone) ?? '')
 const submitted = ref(false)
 const saved = ref(false)
 const failure = ref<string | null>(null)
@@ -64,7 +64,8 @@ const dirty = computed(() => {
   if (saved.value) return false
   const record = booking.data.value
   if (!record?.start) return Boolean(day.value || time.value)
-  return start.value !== bookingTimestamp(bookingParts(record.start).day, bookingParts(record.start).time)
+  const stored = bookingParts(record.start, record.timezone)
+  return start.value !== bookingTimestamp(stored.day, stored.time, record.timezone)
 })
 
 async function save() {

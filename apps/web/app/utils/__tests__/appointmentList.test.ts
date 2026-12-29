@@ -9,6 +9,7 @@ import * as recordNumberHeader from '@liwan/ui/app/utils/recordNumberHeader'
 import * as safeReturnTo from '@liwan/ui/app/utils/safeReturnTo'
 import * as appointmentKpis from '../appointmentKpis'
 import * as appointmentList from '../appointmentList'
+import * as appointmentTime from '../appointmentTime'
 import * as routeQuery from '../routeQuery'
 import { APPOINTMENT_PAGE_SIZE, APPOINTMENT_SEARCH_LIMIT, appointmentListQuery, paginateClientFilter } from '../appointmentList'
 
@@ -134,6 +135,7 @@ describe('Appointments list filtered pagination and lastPageOffset clamp', () =>
         '@liwan/ui/app/utils/safeReturnTo': safeReturnTo,
         '@/utils/appointmentKpis': appointmentKpis,
         '@/utils/appointmentList': appointmentList,
+        '@/utils/appointmentTime': appointmentTime,
         '@/utils/routeQuery': routeQuery,
         '@/composables/appointments/useAppointmentTypes': { useAppointmentTypes: () => ({ data: Vue.ref({ items: [], total: 0 }) }) },
         '@/composables/appointments/useAppointments': {
@@ -233,6 +235,7 @@ describe('Appointments list filtered pagination and lastPageOffset clamp', () =>
           '@liwan/ui/app/utils/recordNumberHeader': recordNumberHeader,
           '@liwan/ui/app/utils/safeReturnTo': safeReturnTo,
           '@/utils/appointmentList': appointmentList,
+        '@/utils/appointmentTime': appointmentTime,
           '@/utils/routeQuery': routeQuery,
           [target.composableModule]: {
             [target.composableKey]: () => ({ data, isLoading: Vue.ref(false), isFetching: Vue.ref(false), error: Vue.ref(null), refetch: () => {} }),

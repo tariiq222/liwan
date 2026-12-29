@@ -70,7 +70,12 @@ def type_today(booking_type, now):
 
 
 def type_timezone_name(booking_type):
-    """The IANA name of the zone ``type_day`` reads, for a client to print times in."""
+    """The IANA name of the zone ``type_day`` reads, for a client to print and collect times in.
+
+    None for a caller who may not read the type's working calendar.
+    """
+    if not booking_type.resource_calendar_id.has_access('read'):
+        return None
     return _type_timezone(booking_type).zone
 
 

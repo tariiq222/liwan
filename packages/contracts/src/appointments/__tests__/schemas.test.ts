@@ -49,6 +49,7 @@ const TYPE = {
   location: null,
   videocall_location: 'https://meet.example.com/x',
   resource_calendar_id: 3,
+  timezone: 'Asia/Riyadh',
   combination_ids: [4, 5],
   active: true,
 }

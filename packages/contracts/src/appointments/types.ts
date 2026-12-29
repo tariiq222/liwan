@@ -22,6 +22,8 @@ export const AppointmentTypeSchema = z.object({
   location: z.string().nullable(),
   videocall_location: z.string().nullable(),
   resource_calendar_id: id,
+  /** The calendar's zone, which booking days and times are read in; null for a caller who may not read the calendar. */
+  timezone: z.string().min(1).nullable(),
   combination_ids: z.array(id),
   active: z.boolean(),
 }).strict()
