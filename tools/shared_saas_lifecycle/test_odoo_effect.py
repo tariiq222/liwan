@@ -563,6 +563,30 @@ class FoundingTests(unittest.TestCase):
                 completion.write_text(json.dumps({'digest': 'b' * 64, 'attemptId': 'a', 'foundingSkipped': names}))
                 self.assertEqual(self.run_effect(root, self.request(root, action='observe'), observed)[0], {'state': 'partial'})
 
+    def test_cleaned_observation_requires_original_settlement_and_keeps_support_readiness(self):
+        root = self.state_root()
+        request = self.request(root)
+        self.run_effect(root, request, {'verified': True, 'uid': 2, 'foundingSkipped': ['logo']})
+        cleaned = {**request, 'action': 'observe'}
+        del cleaned['founding']
+        result, commands, _out = self.run_effect(root, cleaned, {'verified': True, 'uid': 2})
+        self.assertEqual((result['state'], result['verified'], result['foundingSkipped']), ('present', True, ['logo']))
+        script = next(stdin for _args, stdin in commands if 'LIWAN_SHARED_ADMIN' in stdin)
+        namespace = {}
+        exec(script.partition("\nresult = {'verified': False}\n")[0], namespace)
+        self.assertTrue(namespace['values']['founded'])
+        with self.assertRaisesRegex(odoo_effect.EffectError, 'admin_unverified'):
+            self.run_effect(root, cleaned, {'verified': False})
+        admission = root / 'founding-executions' / (self.DATABASE + '.json')
+        original = admission.read_text()
+        proof = json.loads(original)
+        proof['foundingExecution']['grant']['generation'] += 1
+        admission.write_text(json.dumps(proof))
+        self.assertEqual(self.run_effect(root, cleaned, {'verified': True, 'uid': 2})[0], {'state': 'partial'})
+        admission.write_text(original)
+        (root / 'reservations' / (self.DATABASE + '.complete')).unlink()
+        self.assertEqual(self.run_effect(root, cleaned, {'verified': True, 'uid': 2})[0], {'state': 'unknown'})
+
     def test_a_failed_commit_reports_no_success_and_writes_no_completion_file(self):
         for founded in (False, True):
             with self.subTest(founded=founded):

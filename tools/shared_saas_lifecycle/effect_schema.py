@@ -304,14 +304,15 @@ def odoo_effect(request):
         require_founding_execution(request)
         return request
     _PROVISION(request)
-    if ('founding' in request) != ('foundingSha256' in request['job']):
+    cleaned_observation = request['action'] == 'observe' and 'foundingSha256' in request['job'] and 'founding' not in request
+    if ('founding' in request) != ('foundingSha256' in request['job']) and not cleaned_observation:
         raise SchemaError
     if 'founding' in request:
         team_login = request['founding']['supportAccount']['login']
         if team_login.casefold() == request['admin']['login'].strip().casefold():
             raise SchemaError
     source_apply = request['action'] == 'apply' and 'foundingSha256' in request['job']
-    if source_apply:
+    if source_apply or cleaned_observation:
         require_founding_execution(request)
     elif 'foundingExecution' in request:
         raise SchemaError

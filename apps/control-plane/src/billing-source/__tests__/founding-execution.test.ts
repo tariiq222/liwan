@@ -105,6 +105,47 @@ function executionBinding(f: ReturnType<typeof fixture>) {
 }
 
 describe('durable founding execution admission', () => {
+  it('recovers delivered source readback after a lost delivery reply without replaying an earlier publish', async () => {
+    const f = fixture(), actions: string[] = []
+    let state: implementation.FoundingExecutionState = 'issued'
+    const source = { async foundingExecution(request: implementation.FoundingExecutionRequest) {
+      actions.push(request.action)
+      if (request.action === 'consume') state = 'consumed'
+      if (request.action === 'publish') {
+        if (state !== 'consumed' && state !== 'publishing') return { ok: false as const, reason: 'terminal' as const }
+        state = 'publishing'
+      }
+      return { ok: true as const, binding: request.binding, grant, state }
+    } }
+    const proof = (await implementation.consumeFoundingExecution(f.pool, source, claim))!
+    f.verify()
+    await implementation.publishFoundingExecution(f.pool, source, proof)
+    state = 'delivered' // The source committed delivery; its response never reached the control-plane record.
+    const recovered = await implementation.publishFoundingExecution(f.pool, source, proof)
+    expect(recovered.state).toBe('delivered')
+    expect(actions).toEqual(['issue', 'consume', 'publish', 'status'])
+    await implementation.requireFoundingExecutionPublication(f.connection, recovered, true)
+  })
+
+  it.each(['binding', 'grant', 'closing', 'cutoff'] as const)('refuses a resumed publication with changed %s status and returns no enabling permit', async change => {
+    const f = fixture()
+    const source = { async foundingExecution(request: implementation.FoundingExecutionRequest) {
+      return { ok: true as const, binding: request.binding, grant, state: (request.action === 'issue' ? 'issued' : request.action === 'consume' ? 'consumed' : 'publishing') as implementation.FoundingExecutionState }
+    } }
+    const proof = (await implementation.consumeFoundingExecution(f.pool, source, claim))!
+    f.verify()
+    await implementation.publishFoundingExecution(f.pool, source, proof)
+    const actions: string[] = []
+    await expect(implementation.publishFoundingExecution(f.pool, { async foundingExecution(request) {
+      actions.push(request.action)
+      if (change === 'cutoff') f.setNow(new Date(grant.deadline_at))
+      return { ok: true, binding: change === 'binding' ? { ...request.binding, fence: 3 } : request.binding,
+        grant: change === 'grant' ? { ...grant, generation: 2 } : grant, state: change === 'closing' ? 'closing' : 'delivered' }
+    } }, proof)).rejects.toThrow(change === 'cutoff' ? 'founding_execution_expired' : change === 'closing' ? 'founding_execution_source_changed' : 'invalid_body')
+    expect(actions).toEqual(['status'])
+    expect(f.stored?.state).toBe('closing')
+  })
+
   it('reconciles exact source success only to terminal denied knowledge, never admission or a delivery writeback', async () => {
     const f = fixture()
     const actualBinding = executionBinding(f)

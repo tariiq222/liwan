@@ -1718,6 +1718,15 @@ class FoundingSchemaTests(GateCase):
         with self.assertRaises(schema.SchemaError):
             schema.validate('odoo_effect', request)
 
+    def test_cleaned_observation_requires_exact_proof_and_never_allows_apply(self):
+        request = founding_request()
+        del request['founding']
+        self.refuses(request)
+        request['action'] = 'observe'
+        schema.validate('odoo_effect', request)
+        self.refuses(at(request, ('foundingExecution',), DELETE))
+        self.refuses(at(request, ('foundingExecution', 'binding', 'attempt_id'), UUID_C))
+
     def test_every_malformed_or_oversized_value_is_refused(self):
         for path, values in FOUNDING_REFUSALS:
             for index, value in enumerate(values):

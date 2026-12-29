@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg'
+import type { SharedJob } from '@liwan/commercial-contracts/shared'
 import { transaction } from '../db.js'
 import { foundingDigest } from '../shared/founding-payload.js'
 import { bindJob, businessKey, payloadDigest } from '../shared/provisioning.js'
@@ -200,6 +201,18 @@ export async function assertFoundingExecutionCurrent(client: PoolClient, proof: 
 async function authorizePublication(pool: Pool, source: FoundingExecutionSource, proof: FoundingExecutionProof, action: 'publish' | 'deliver', workspaceUrl?: string) {
   try {
     await transaction(pool, client => assertFoundingExecutionCurrent(client, proof, action === 'publish' ? 'publish' : 'deliver'))
+    if (action === 'publish' && (await stored(pool, proof.binding.job_id))?.state === 'publishing') {
+      // Delivery may have committed at the source before its reply was lost. Never replay an earlier operation over it.
+      const status = { action: 'status' as const, ...proof }
+      const reply = validateFoundingExecutionReply(status, await source.foundingExecution(status))
+      if (!reply.ok) return refuse(reply.reason)
+      if (!['publishing', 'delivered'].includes(reply.state)) return refuse('source_changed')
+      await recordReply(pool, status, reply)
+      const recovered = permit(proof, reply.state as 'publishing' | 'delivered')
+      // Recheck the original identity, verified receipt and deadline after the remote read.
+      await transaction(pool, client => requireFoundingExecutionPublication(client, recovered, reply.state === 'delivered'))
+      return recovered
+    }
     const request: FoundingExecutionRequest = action === 'publish' ? { action, ...proof } : { action, ...proof, workspace_url: workspaceUrl! }
     if (action === 'deliver' && workspaceUrl !== `https://${proof.binding.host}`) return refuse('identity')
     const accepted = await exchange(pool, source, request)
@@ -372,6 +385,21 @@ async function confirmedReadback(client: PoolClient, proof: FoundingExecutionPro
   if (job.operation !== 'provision' || job.requestId !== proof.binding.request_id || job.foundingSha256 !== proof.binding.founding_digest
     || row.business_key !== businessKey(job) || payloadDigest(job) !== proof.binding.payload_digest || job.binding.tenantId !== target.tenant_id
     || Number(target.registry_revision) !== job.binding.registryRevision + 1) return refuse('identity')
+}
+
+/** Read-only recovery after cleanup validates the original physical generation without restoring personal data. */
+export async function requireCleanedFoundingObservation(client: PoolClient, jobId: string, job: SharedJob): Promise<FoundingExecutionProof> {
+  const current = await context(client, jobId)
+  const execution = await stored(client, jobId, true)
+  if (!current || !execution?.grant || !['delivered', 'confirmed'].includes(execution.state)
+    || current.onboarding.stage !== 'active' || current.onboarding.founding !== null
+    || job.operation !== 'provision' || job.foundingSha256 !== execution.binding.founding_digest
+    || payloadDigest(job) !== execution.binding.payload_digest
+    // A later source revision grants no new physical identity or admission.
+    || !sameExecutionBinding({ ...current.binding, source_revision: execution.binding.source_revision }, execution.binding)) return refuse('identity')
+  const proof = { binding: execution.binding, grant: execution.grant }
+  await confirmedReadback(client, proof, execution.state === 'confirmed')
+  return proof
 }
 
 /** A source-confirmed replay remains ordinary service even if its original deadline has passed; the source owns the acceptance timestamp. */

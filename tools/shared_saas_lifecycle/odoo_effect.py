@@ -266,6 +266,12 @@ def require_founding_digest(request):
     """The job names the founding payload by its digest: both are there and agree, or neither is there."""
     # tenant_drop_effect imports this module, so its canonical digest is imported only when it is needed.
     from tools.shared_saas_lifecycle.tenant_drop_effect import canonical_plan_digest
+    if request['action'] == 'observe' and 'founding' not in request and 'foundingSha256' in request['job']:
+        try:
+            require_founding_execution(request)
+        except (SchemaError, KeyError, TypeError):
+            raise EffectError('input_invalid') from None
+        return
     if ('founding' in request) != ('foundingSha256' in request['job']):
         raise EffectError('input_invalid')
     if 'founding' not in request:
@@ -357,7 +363,7 @@ class Runner:
             validate_host(request.get('host'), config['domainSuffix'])
             if request['action'] != 'close_founding':
                 require_founding_digest(request)
-        if request.get('action') == 'close_founding' or (request.get('action') == 'apply' and 'foundingSha256' in request['job']):
+        if request.get('action') == 'close_founding' or (request.get('action') in ('apply', 'observe') and 'foundingSha256' in request['job'] and (request['action'] == 'apply' or 'founding' not in request)):
             try:
                 require_founding_execution(request)
             except (SchemaError, KeyError, TypeError):
@@ -776,7 +782,7 @@ class Runner:
         values = {'database': self.database, 'name': self.request['admin']['name'], 'login': self.request['admin']['login'],
                   'companyName': self.request['companyName'], 'host': self.request['host'],
                   'controlTenantId': self.request['controlTenantId'], 'markerParameter': TENANT_MARKER_PARAMETER}
-        if 'founding' in self.request:
+        if 'foundingSha256' in self.request['job']:
             # A snapshot only learns that there is a team account to check: it carries no founding value.
             values['founded'] = True
             if not snapshot:
@@ -906,14 +912,22 @@ print('LIWAN_SHARED_ADMIN:' + json.dumps(result))
         if completed.get('digest') != self.request['payloadDigest']:
             return {'state': 'partial'}
         report = {}
-        if 'founding' in self.request:
+        if 'foundingSha256' in self.request['job']:
             # The job digest covers the founding digest, so the file of a founded workspace always holds its report.
             if not is_skipped_report(completed.get('foundingSkipped')):
                 return {'state': 'partial'}
             report = {'foundingSkipped': completed['foundingSkipped']}
+        if 'foundingSha256' in self.request['job'] and 'founding' not in self.request:
+            _, admission, stopped = self.founding_paths()
+            if (not admission.exists() or stopped.exists() or self.founding_pending_path().exists()
+                    or completed.get('attemptId') != self.founding_execution['binding']['attempt_id']
+                    or not same_json(self.founding_record(admission), self.founding_identity())):
+                return {'state': 'partial'}
         no_symlink(self.reservation)
         reservation = json.loads(self.reservation.read_text())
         if reservation.get('digest') != self.request['payloadDigest'] or reservation.get('requestId') != self.request['job']['requestId']:
+            return {'state': 'partial'}
+        if self.founding_execution is not None and reservation.get('attemptId') != self.founding_execution['binding']['attempt_id']:
             return {'state': 'partial'}
         # No evidence can activate a route while the original physical actor has
         # a running container. Lease expiry alone never grants this permission.

@@ -299,15 +299,30 @@ export async function publishTenantMove<T>(pool: Pool, path: string, actor: Regi
     return result
   }))
 }
-export async function recoverRegistry(pool: Pool, path: string, actor: RegistryActor, reason: string) {
+export async function recoverRegistry(pool: Pool, path: string, actor: RegistryActor, reason: string, confirmation?: FoundingExecutionPermit) {
   z.string().trim().min(3).max(1000).parse(reason)
   return withPublicationLock(path, () => locked(pool, async client => {
     await client.query('BEGIN')
     if (!isHostOperator(actor)) await authorize(client, actor)
+    if (confirmation) await requireFoundingExecutionPublication(client, confirmation, true)
     const beforeRevision = await lockedRevision(client)
     if (beforeRevision === undefined) throw new RegistryError('registry_state_unavailable', 503)
     let pending = await fileExists(`${path}.pending`)
-    await quarantineUnconfirmedRoutes(client, actor, undefined, async next => {
+    if (confirmation) {
+      if (!pending) throw new RegistryError('registry_publication_incomplete')
+      const marker = await open(`${path}.pending`, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      try {
+        if (!(await marker.stat()).isFile()) throw new RegistryError('registry_marker_invalid')
+        const value = z.strictObject({ snapshotRevision: revision, sourceConfirmationRequired: z.literal(true) }).parse(JSON.parse(await marker.readFile('utf8')))
+        if (value.snapshotRevision !== beforeRevision) throw new RegistryError('registry_revision_conflict')
+      } finally { await marker.close() }
+      const original = (await client.query("SELECT (payload#>>'{binding,registryRevision}')::bigint AS registry_revision FROM shared_jobs WHERE id=$1 AND payload_digest=$2 AND payload->>'operation'='provision'", [confirmation.binding.job_id, confirmation.binding.payload_digest])).rows[0]
+      const target = await lockedTarget(client, confirmation.binding.control_tenant_id)
+      if (!target?.enabled || target.retired || target.host !== confirmation.binding.host
+        || target.database !== confirmation.binding.database || target.filestore !== confirmation.binding.filestore
+        || target.registryRevision !== Number(original?.registry_revision) + 1) throw new RegistryError('founding_execution_target_mismatch')
+    }
+    await quarantineUnconfirmedRoutes(client, actor, confirmation, async next => {
       if (!pending) { await beginPublication(path, next, true); pending = true }
     })
     const activating = await client.query("SELECT o.control_tenant_id FROM shared_onboardings o JOIN shared_registry_bindings b ON b.control_tenant_id=o.control_tenant_id WHERE b.enabled=true AND o.stage<>'active' FOR SHARE OF o")
@@ -318,7 +333,7 @@ export async function recoverRegistry(pool: Pool, path: string, actor: RegistryA
     // An existing barrier is finished as it stands. Without one, only a missing file or one behind the
     // database may be published over; a file at or above the database revision is never overwritten.
     if (!await fileExists(`${path}.pending`)) await startRecoveryBarrier(path, current.snapshotRevision)
-    await finishPublication(client, path, current)
+    await finishPublication(client, path, current, confirmation)
     return current
   }))
 }
