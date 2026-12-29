@@ -270,7 +270,7 @@ describe('settings pages', () => {
     expect(page('chat').parts.map(p => [p.id, p.capability])).toEqual([['messages', 'chat.settings.manage']])
     expect(page('hr').parts.map(p => [p.id, p.capability])).toEqual([['work-week', 'hr.employees.manage'], ['leave', 'hr.leave.config'], ['payroll', 'hr.payroll.read'], ['audit', 'hr.payroll.audit.read'], ['shifts', 'hr.shifts.manage'], ['warnings', 'hr.warnings.manage'], ['insurance', 'hr.insurance.manage'], ['expenses', 'hr.expenses.config'], ['branch-access', 'hr.employees.manage']])
     expect(page('hr').groups).toEqual([
-      { id: 'leave', labelKey: 'settings.domains.hr.tabs.leave', parts: ['work-week', 'leave', 'shifts'] },
+      { id: 'leave', labelKey: 'hr.workWeek.timeTab', parts: ['work-week', 'leave', 'shifts'] },
       { id: 'payroll', labelKey: 'settings.domains.hr.tabs.payroll', parts: ['payroll', 'insurance', 'expenses'] },
       { id: 'settings', labelKey: 'settings.domains.hr.tabs.settings', parts: ['warnings', 'branch-access', 'audit'] },
     ])

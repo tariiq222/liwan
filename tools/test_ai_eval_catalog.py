@@ -80,6 +80,17 @@ class RegistryDiscoveryTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'extra: defines _liwan_ai_tool_definitions'):
             self.build({'extra.py': extension("_inherit = 'liwan.other'", "'lost'")})
 
+    def test_the_hr_read_gate_is_enabled_in_the_catalog(self):
+        source = extension("_inherit = 'liwan.ai.tool.registry'",
+                           "self.env['liwan.entitlement.service']._liwan_feature_read('hr.enabled')")
+        self.assertEqual(self.build({'extra.py': source}), (True,))
+
+    def test_an_unexpected_entitlement_read_fails_the_build(self):
+        source = extension("_inherit = 'liwan.ai.tool.registry'",
+                           "self.env['liwan.entitlement.service']._liwan_feature_read('hr.leave')")
+        with self.assertRaisesRegex(RuntimeError, 'no entitlement stub for feature: hr.leave'):
+            self.build({'extra.py': source})
+
     def test_an_unresolved_name_in_text_fails_the_build(self):
         found = self.build({'extra.py': extension("_inherit = 'liwan.ai.tool.registry'", "f'see {UNKNOWN}'")})
         with mock.patch.object(ai_eval_catalog, 'snapshot', return_value={'tools': list(found)}):

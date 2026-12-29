@@ -12,7 +12,7 @@ WORK_SCHEDULE = '/api/v1/hr/work-schedule'
 MONDAY = {'dayofweek': '0', 'day_period': 'morning', 'hour_from': 8, 'hour_to': 16, 'week_type': None}
 SUNDAY = {**MONDAY, 'dayofweek': '6'}
 MODULES = (
-    'hr.leave', 'hr.payroll', 'hr.shifts', 'hr.warnings', 'hr.expenses', 'hr.custody',
+    'hr.payroll', 'hr.shifts', 'hr.warnings', 'hr.expenses',
     'hr.assets', 'hr.recruitment', 'hr.onboarding', 'hr.offboarding', 'hr.insurance',
 )
 

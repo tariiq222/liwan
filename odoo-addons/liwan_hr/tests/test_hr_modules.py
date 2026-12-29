@@ -12,12 +12,10 @@ HR = '/api/v1/hr'
 ROOT = 'hr.enabled'
 # One read and one write route of each module.
 MODULE_ROUTES = {
-    'hr.leave': (f'{HR}/leave/types', ('PATCH', f'{HR}/leave/settings')),
     'hr.payroll': (f'{HR}/payroll/runs', ('PATCH', f'{HR}/payroll/settings')),
     'hr.shifts': (f'{HR}/shifts/schedules', ('PATCH', f'{HR}/shifts/settings')),
     'hr.warnings': (f'{HR}/warning-types', ('PATCH', f'{HR}/warnings/settings')),
     'hr.expenses': (f'{HR}/expenses/categories', ('PATCH', f'{HR}/expenses/settings')),
-    'hr.custody': (f'{HR}/expenses/custody', ('POST', f'{HR}/expenses/custody')),
     'hr.assets': (f'{HR}/assets/categories', ('POST', f'{HR}/assets/categories')),
     'hr.recruitment': (f'{HR}/recruitment/jobs', ('POST', f'{HR}/recruitment/jobs')),
     'hr.onboarding': (f'{HR}/onboarding/plans', ('POST', f'{HR}/onboarding/plans')),
@@ -26,9 +24,7 @@ MODULE_ROUTES = {
 }
 # Path prefix of each module's routes, the longer prefix first; every other route of the addon is the base.
 MODULE_PREFIXES = (
-    (f'{HR}/expenses/custody', 'hr.custody'),
     (f'{HR}/expenses', 'hr.expenses'),
-    (f'{HR}/leave', 'hr.leave'),
     (f'{HR}/payroll', 'hr.payroll'),
     (f'{HR}/shifts', 'hr.shifts'),
     (f'{HR}/warning', 'hr.warnings'),
@@ -75,7 +71,9 @@ class TestHrModules(PayrollCase):
         }])
         cls.make_employee(cls, 'Module Officer', user=cls.officer)
         cls.payroll_reader = cls.payroll_user(cls, 'mod_payroll', ['hr.payroll.read', 'hr.employees.read'])
-        cls.custodian = cls.payroll_user(cls, 'mod_custody', ['hr.custody.manage', 'hr.employees.read'])
+        cls.payroll_configurer = cls.payroll_user(cls, 'mod_payroll_config', [
+            'hr.payroll.read', 'hr.payroll.config', 'hr.employees.read',
+        ])
         cls.colleague = cls.make_employee(cls, 'Module Colleague', start=date(2023, 12, 1))
         cls.set_compensation(cls, cls.colleague, 8000, 2000)
 
@@ -101,12 +99,12 @@ class TestHrModules(PayrollCase):
     def test_the_modules_and_their_presets_load(self):
         modules = self.registry_model._liwan_feature_children(ROOT)
         self.assertEqual(set(modules), set(MODULE_ROUTES))
-        self.assertEqual(self.registry_model._liwan_feature_requires('hr.payroll'), ('hr.leave',))
-        self.assertEqual(self.registry_model._liwan_feature_requires('hr.custody'), ('hr.expenses',))
+        for key in modules:
+            self.assertEqual(self.registry_model._liwan_feature_requires(key), (), key)
         presets = {preset['id']: set(preset['features']) for preset in self.registry_model._liwan_feature_presets(ROOT)}
         self.assertEqual(list(presets), ['small', 'medium', 'large'])
-        self.assertLess(presets['small'], presets['medium'])
-        self.assertLess(presets['medium'], presets['large'])
+        self.assertEqual(presets['small'], {'hr.payroll'})
+        self.assertEqual(presets['medium'], {'hr.payroll', 'hr.shifts', 'hr.warnings', 'hr.expenses', 'hr.assets'})
         self.assertEqual(presets['large'], set(modules))
         for preset, features in presets.items():
             for key in features:
@@ -123,8 +121,7 @@ class TestHrModules(PayrollCase):
                 self.assertEqual(keys, {ROOT}, rule.rule)
                 continue
             checked.add(module)
-            self.assertLessEqual({ROOT, module}, keys, rule.rule)
-            self.assertLessEqual(keys, {ROOT, module, *self.registry_model._liwan_feature_requires(module)}, rule.rule)
+            self.assertEqual(keys, {ROOT, module}, rule.rule)
         self.assertEqual(checked, set(MODULE_ROUTES))
 
     # --- the lock of each module --------------------------------------------------------------------------
@@ -139,13 +136,50 @@ class TestHrModules(PayrollCase):
                 self._assert_reads(f'{HR}/employees')
             set_hr_feature(self, key)
 
+    def test_every_module_works_alone(self):
+        for key, (read, (method, write)) in MODULE_ROUTES.items():
+            for other in MODULE_ROUTES:
+                set_hr_feature(self, other, False)
+            set_hr_feature(self, key)
+            self._login(self.officer)
+            with self.subTest(module=key):
+                entitlement = self.env['liwan.entitlement.service']
+                self.assertTrue(entitlement._liwan_feature_write(key), key)
+                self.assertEqual(
+                    {other for other in MODULE_ROUTES if entitlement._liwan_feature_read(other)}, {key},
+                )
+                payload = {}
+                if key == 'hr.payroll':
+                    # HR management never grants sensitive payroll access, even when payroll is the only module.
+                    for denied_method, path in (('GET', read), (method, write)):
+                        refused = self.api(denied_method, path, json=None if denied_method == 'GET' else {})
+                        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'), refused.text)
+                    self._login(self.payroll_configurer)
+                    settings = self._assert_reads(write)
+                    payload = {'day_divisor': 29, 'revision': settings['revision']}
+                self._assert_reads(read)
+                response = self.api(method, write, json=payload)
+                if key == 'hr.payroll':
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json()['day_divisor'], 29)
+                    self._login(self.officer)
+                else:
+                    self.assertIn(response.status_code, (200, 201, 204, 422), f'{method} {write}: {response.text[:200]}')
+                self._assert_reads(f'{HR}/leave/types')
+
     def test_the_base_works_with_every_module_off(self):
         for key in MODULE_ROUTES:
             set_hr_feature(self, key, False)
         self._login(self.officer)
-        for path in BASE_READS:
+        for path in (*BASE_READS, *LEAVE_READS):
             with self.subTest(path=path):
                 self._assert_reads(path)
+        policy = self._assert_reads(f'{HR}/leave/settings')
+        saved = self.api('PATCH', f'{HR}/leave/settings', json={
+            'cancellation_policy': 'direct_employee', 'revision': policy['revision'],
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()['cancellation_policy'], 'direct_employee')
         created = self.api('POST', f'{HR}/employees', json={'name': 'Base Only'})
         self.assertEqual(created.status_code, 201, created.text)
         self._assert_reads(f"{HR}/employees/{created.json()['id']}")
@@ -180,8 +214,8 @@ class TestHrModules(PayrollCase):
 
     # --- retained reads -----------------------------------------------------------------------------------
 
-    def test_retained_leave_is_read_and_never_written(self):
-        set_hr_feature(self, 'hr.leave', False, retained=True)
+    def test_retained_hr_keeps_base_leave_read_and_never_written(self):
+        set_hr_feature(self, ROOT, False, retained=True)
         self._login(self.officer)
         for path in LEAVE_READS:
             with self.subTest(path=path):
@@ -192,20 +226,20 @@ class TestHrModules(PayrollCase):
 
     def test_every_other_retained_module_is_read_and_never_written(self):
         for key, (read, (method, write)) in MODULE_ROUTES.items():
-            if key in ('hr.leave', 'hr.payroll'):
+            if key == 'hr.payroll':
                 continue
             for module in MODULE_ROUTES:
                 set_hr_feature(self, module)
-            self._login(self.custodian if key == 'hr.custody' else self.officer)
+            self._login(self.officer)
             with self.subTest(module=key):
                 # With the module on, the same write gets past the capability check, so the 403 below is the lock.
                 opened = self.api(method, write, json={})
-                self.assertNotEqual(opened.status_code, 403, f'{method} {write}: {opened.text[:200]}')
+                self.assertIn(opened.status_code, (200, 201, 204, 422), f'{method} {write}: {opened.text[:200]}')
                 set_hr_feature(self, key, False, retained=True)
                 self._assert_reads(read)
                 self._assert_locked(method, write)
 
-    def test_retained_payroll_is_read_while_leave_is_fully_off(self):
+    def test_retained_payroll_is_read_with_every_other_module_off(self):
         paths = (
             f'{HR}/payroll/settings', f'{HR}/payroll/runs', f'{HR}/payroll/structures', f'{HR}/payroll/eos-cases',
             f'{HR}/payroll/eos/{self.colleague.id}/estimate?date=2026-11-30&case=resignation',
@@ -213,7 +247,11 @@ class TestHrModules(PayrollCase):
         self._login(self.payroll_reader)
         before = [self._assert_reads(path) for path in paths]
         set_hr_feature(self, 'hr.payroll', False, retained=True)
-        set_hr_feature(self, 'hr.leave', False)
-        self._assert_locked('GET', f'{HR}/leave/types')
+        for key in MODULE_ROUTES:
+            if key != 'hr.payroll':
+                set_hr_feature(self, key, False)
+        self._login(self.officer)
+        self._assert_reads(f'{HR}/leave/types')
+        self._login(self.payroll_reader)
         self.assertEqual([self._assert_reads(path) for path in paths], before)
         self._assert_locked('PATCH', f'{HR}/payroll/settings')

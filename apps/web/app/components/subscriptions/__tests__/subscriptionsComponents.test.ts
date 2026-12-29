@@ -190,7 +190,7 @@ describe('SubscriptionsLinesPanel', () => {
   it.each<[string, string[] | undefined, string]>([
     ['the whole application without a choice', undefined, 'wholeApplication'],
     ['the base only for an empty choice', [], 'baseOnly'],
-    ['the chosen module keys in LTR isolates', ['hr.leave', 'hr.payroll'], 'modules'],
+    ['the chosen module keys in LTR isolates', ['hr.expenses', 'hr.payroll'], 'modules'],
   ])('shows %s', async (_name, options, shown) => {
     const { options: _options, ...line } = activeSubscription.lines[1]!
     const html = await render('SubscriptionsLinesPanel.vue', { subscription: { ...activeSubscription, lines: [{ ...line, ...(options && { options }) }] } })

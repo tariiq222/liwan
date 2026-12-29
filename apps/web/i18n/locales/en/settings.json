@@ -835,9 +835,6 @@
         "description": "Leave, shifts, payroll, insurance, and employee policies.",
         "descriptionNeutral": "Employee settings and policies.",
         "tabs": {
-          "leave": "Leave & Shifts",
-          "leaveOnly": "Leave",
-          "shiftsOnly": "Shifts",
           "payroll": "Payroll & Benefits",
           "settings": "Settings"
         }

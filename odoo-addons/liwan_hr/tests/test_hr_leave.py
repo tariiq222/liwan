@@ -177,8 +177,8 @@ class TestHrLeave(LiwanHrCase):
         self.authenticate(denied.login, denied.login)
         self.assertEqual(self.api('GET', f'/api/v1/hr/leave/me/{leave.id}').status_code, 403)
         self._as_staff()
-        for key in ('hr.leave', 'hr.enabled'):
-            set_hr_feature(self, 'hr.leave')
+        for key in ('hr.enabled',):
+            set_hr_feature(self, 'hr.enabled')
             set_hr_feature(self, key, False)
             closed = self.api('GET', f'/api/v1/hr/leave/me/{leave.id}')
             self.assertEqual((closed.status_code, closed.json()['code']), (403, 'feature_not_included'), key)

@@ -11,7 +11,7 @@ from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTE
 def set_hr_feature(case, key, enabled=True, retained=False):
     """Switch one HR feature for the length of a test, with what must switch with it.
 
-    Opening a module opens HR and the modules it requires; closing HR or a module closes every module that needs it.
+    Opening a module opens HR; closing HR closes its modules. Every optional HR module works independently.
     The key leaves ``retained_read_features`` unless ``retained``, so switching an area off closes its reads too.
     """
     set_probe_feature(case, key, enabled=enabled, retained=retained)

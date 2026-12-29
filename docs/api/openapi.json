@@ -211250,8 +211250,7 @@
           "controller": "HrCustodyController",
           "feature_keys": [
             "hr.enabled",
-            "hr.expenses",
-            "hr.custody"
+            "hr.expenses"
           ],
           "feature_operation": "read",
           "handler": "list_custody",
@@ -211290,8 +211289,7 @@
           "controller": "HrCustodyController",
           "feature_keys": [
             "hr.enabled",
-            "hr.expenses",
-            "hr.custody"
+            "hr.expenses"
           ],
           "feature_operation": "write",
           "handler": "create_custody",
@@ -211345,8 +211343,7 @@
           "controller": "HrCustodyController",
           "feature_keys": [
             "hr.enabled",
-            "hr.expenses",
-            "hr.custody"
+            "hr.expenses"
           ],
           "feature_operation": "read",
           "handler": "get_custody",
@@ -211398,8 +211395,7 @@
           "controller": "HrCustodyController",
           "feature_keys": [
             "hr.enabled",
-            "hr.expenses",
-            "hr.custody"
+            "hr.expenses"
           ],
           "feature_operation": "write",
           "handler": "patch_custody",
@@ -211453,8 +211449,7 @@
           "controller": "HrCustodyController",
           "feature_keys": [
             "hr.enabled",
-            "hr.expenses",
-            "hr.custody"
+            "hr.expenses"
           ],
           "feature_operation": "write",
           "handler": "cancel_custody",
@@ -211509,7 +211504,6 @@
           "feature_keys": [
             "hr.enabled",
             "hr.expenses",
-            "hr.custody",
             "finance.enabled"
           ],
           "feature_operation": "write",
@@ -211565,7 +211559,6 @@
           "feature_keys": [
             "hr.enabled",
             "hr.expenses",
-            "hr.custody",
             "finance.enabled"
           ],
           "feature_operation": "write",
@@ -211621,7 +211614,6 @@
           "feature_keys": [
             "hr.enabled",
             "hr.expenses",
-            "hr.custody",
             "finance.enabled"
           ],
           "feature_operation": "write",
@@ -212802,8 +212794,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "read",
           "handler": "list_allocations",
@@ -212841,8 +212832,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "write",
           "handler": "create_allocation",
@@ -212895,8 +212885,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "read",
           "handler": "get_allocation",
@@ -212947,8 +212936,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "write",
           "handler": "update_allocation",
@@ -213001,8 +212989,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "write",
           "handler": "revoke_allocation",
@@ -213042,8 +213029,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": null,
           "handler": "archive_process",
@@ -213081,8 +213067,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "read",
           "handler": "get_approval_process",
@@ -213122,8 +213107,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": null,
           "handler": "create_default_process",
@@ -213163,8 +213147,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "read",
           "handler": "approval_editor",
@@ -213202,8 +213185,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": null,
           "handler": "save_approval_editor",
@@ -213243,8 +213225,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "read",
           "handler": "approval_edit_resolvers",
@@ -213284,8 +213265,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "read",
           "handler": "list_balances",
@@ -213338,8 +213318,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "read",
           "handler": "get_own_request",
@@ -213379,8 +213358,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "read",
           "handler": "list_requests",
@@ -213418,8 +213396,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "write",
           "handler": "create_request",
@@ -213472,8 +213449,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "read",
           "handler": "get_request",
@@ -213526,8 +213502,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "read",
           "handler": "get_approval",
@@ -213578,8 +213553,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveApprovalController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": null,
           "handler": "decide_approval",
@@ -213632,8 +213606,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "write",
           "handler": "approve_request",
@@ -213686,8 +213659,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "write",
           "handler": "cancel_request",
@@ -213740,8 +213712,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "write",
           "handler": "approve_cancellation",
@@ -213794,8 +213765,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "write",
           "handler": "refuse_cancellation",
@@ -213848,8 +213818,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "write",
           "handler": "refuse_request",
@@ -213889,8 +213858,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "read",
           "handler": "get_leave_settings",
@@ -213928,8 +213896,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "write",
           "handler": "patch_leave_settings",
@@ -213969,8 +213936,7 @@
           "contract_namespace": "hr",
           "controller": "HrLeaveController",
           "feature_keys": [
-            "hr.enabled",
-            "hr.leave"
+            "hr.enabled"
           ],
           "feature_operation": "read",
           "handler": "list_leave_types",

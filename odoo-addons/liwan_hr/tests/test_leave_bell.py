@@ -101,18 +101,18 @@ class TestLeaveBell(LiwanHrCase):
         self.assertEqual([(r['kind'], r['leave_id']) for r in rows], [('hr.leave_refused', leave_id)])
         self.assertEqual(self._rows('hr_bell_mgr'), [])
 
-    def test_the_rows_follow_the_leave_module(self):
+    def test_the_rows_follow_the_hr_base(self):
         leave_id = self._request_leave()
         self._login('hr_bell_mgr')
         kinds = [item['kind'] for item in self.api('GET', '/api/v1/notifications').json()['items']]
         self.assertIn('hr.leave_awaits_final_approval', kinds)
         self.assertEqual(self._decide(leave_id, 'refuse').status_code, 200)
-        set_hr_feature(self, 'hr.leave', False)
+        set_hr_feature(self, 'hr.enabled', False)
         self.assertEqual(self._rows('api_emp'), [])
         self._login('hr_bell_mgr')
         kinds = [item['kind'] for item in self.api('GET', '/api/v1/notifications').json()['items']]
         self.assertFalse([kind for kind in kinds if kind.startswith('hr.leave')])
-        set_hr_feature(self, 'hr.leave', False, retained=True)
+        set_hr_feature(self, 'hr.enabled', False, retained=True)
         self.assertEqual([row['leave_id'] for row in self._rows('api_emp')], [leave_id])
 
     def test_a_retried_decision_adds_no_second_row(self):
