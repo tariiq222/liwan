@@ -16,6 +16,7 @@ from odoo.addons.liwan_appointments.serializers.appointment_booking import (
 )
 from odoo.addons.liwan_appointments.serializers.appointment_slot import (
     last_bookable_date,
+    type_timezone_name,
     type_today,
 )
 
@@ -80,7 +81,7 @@ def dump_guest_booking(booking, settings, cancel_reasons, now, *, cancel_reason_
         'duration_minutes': round(booking.duration * MINUTES_PER_HOUR),
         'location': booking.location or None,
         'videocall_location': booking_type.videocall_location or None,
-        'timezone': booking_type.resource_calendar_id.tz or company.partner_id.tz or 'Asia/Riyadh',
+        'timezone': type_timezone_name(booking_type),
         'start': timestamp(booking.start),
         'stop': timestamp(booking.stop),
         'is_modifiable': is_modifiable(booking, now),

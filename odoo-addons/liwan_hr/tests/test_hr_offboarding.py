@@ -80,29 +80,36 @@ class TestHrOffboarding(LiwanHrCase):
 
     def _register(self, *, employee=None, with_plan=True, departure_date=DEPARTURE_DATE):
         payload = {
-            'employee_id': (employee or self.employee_record).id,
             'departure_date': departure_date,
             'departure_reason_id': self.reason.id,
             'description': 'استقالة شخصية',
         }
-        if with_plan:
-            payload['plan_id'] = self.plan.id
-        return self.api('POST', '/api/v1/hr/offboarding/departures', json=payload)
+        employee = employee or self.employee_record
+        response = self.api('POST', f'/api/v1/hr/employees/{employee.id}/departure', json=payload)
+        if response.status_code == 201 and with_plan:
+            launched = self.api('POST', '/api/v1/hr/offboarding/runs', json={
+                'employee_id': employee.id, 'plan_id': self.plan.id,
+            })
+            self.assertEqual(launched.status_code, 201, launched.text)
+        return response
+
+    def _departure(self):
+        return self.api('GET', f'/api/v1/hr/offboarding/departures/{self.employee_record.id}')
 
     def test_reasons_are_references_of_the_company_country(self):
         self._as_reader()
-        response = self.api('GET', '/api/v1/hr/offboarding/reasons')
+        response = self.api('GET', '/api/v1/hr/departure-reasons')
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         self.assertEqual(set(body), {'items', 'total'})
         self.assertEqual(set(body['items'][0]), {'id', 'name'})
         self.assertIn(self.reason.id, {item['id'] for item in body['items']})
 
-    def test_register_departure_writes_the_stock_fields_and_the_clearance(self):
+    def test_base_departure_then_clearance_write_the_stock_fields_and_plan(self):
         self._as_manager()
         response = self._register()
         self.assertEqual(response.status_code, 201, response.text)
-        body = response.json()
+        body = self._departure().json()
         self.assertEqual(set(body), DEPARTURE_KEYS)
         self.assertEqual(set(body['clearance']), CLEARANCE_KEYS)
         self.assertEqual(body['employee'], {'id': self.employee_record.id, 'name': self.employee_record.name})
@@ -117,7 +124,7 @@ class TestHrOffboarding(LiwanHrCase):
         self.assertEqual(str(employee.contract_date_end), DEPARTURE_DATE)
         # Registering a departure never archives the employee.
         self.assertTrue(employee.active)
-        # The clearance is an offboarding plan run of the same request.
+        # The clearance is launched separately through the offboarding plan run route.
         self.assertEqual(body['clearance']['total'], len(self.plan.template_ids))
         self.assertEqual(body['clearance']['done'], 0)
         run = self.env['liwan.hr.plan.run'].browse(body['clearance']['run_id'])
@@ -137,8 +144,8 @@ class TestHrOffboarding(LiwanHrCase):
 
     def test_clearance_step_completion_advances_the_departure(self):
         self._as_manager()
-        body = self._register().json()
-        run_id = body['clearance']['run_id']
+        self._register()
+        run_id = self._departure().json()['clearance']['run_id']
         detail = self.api('GET', f'/api/v1/hr/offboarding/runs/{run_id}')
         self.assertEqual(detail.status_code, 200, detail.text)
         self.assertEqual(set(detail.json()), RUN_KEYS | {'steps', 'can_cancel'})
@@ -157,7 +164,8 @@ class TestHrOffboarding(LiwanHrCase):
     def test_vendor_support_reads_a_clearance_and_completes_none_of_its_steps(self):
         support = live_support_user(self.env, 'hr_offboarding_support')
         self._as_manager()
-        run = self.env['liwan.hr.plan.run'].browse(self._register().json()['clearance']['run_id'])
+        self._register()
+        run = self.env['liwan.hr.plan.run'].browse(self._departure().json()['clearance']['run_id'])
         path = f'/api/v1/hr/offboarding/runs/{run.id}'
         # One step is even assigned to the support account.
         assigned, other = run.activity_ids[0], run.activity_ids[1]
@@ -177,22 +185,22 @@ class TestHrOffboarding(LiwanHrCase):
     def test_departure_patch_updates_the_record(self):
         self._as_manager()
         self._register().json()
-        response = self.api('PATCH', f'/api/v1/hr/offboarding/departures/{self.employee_record.id}', json={
+        response = self.api('PATCH', f'/api/v1/hr/employees/{self.employee_record.id}/departure', json={
             'departure_date': '2026-12-15', 'description': 'محدث',
         })
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['departure_date'], '2026-12-15')
         self.assertEqual(response.json()['description'], 'محدث')
         self.assertEqual(str(self.employee_record.departure_date), '2026-12-15')
-        unknown = self.api('PATCH', f'/api/v1/hr/offboarding/departures/{self.employee_record.id}', json={'active': False})
+        unknown = self.api('PATCH', f'/api/v1/hr/employees/{self.employee_record.id}/departure', json={'active': False})
         self.assertEqual((unknown.status_code, unknown.json()['code']), (422, 'invalid'))
-        empty = self.api('PATCH', f'/api/v1/hr/offboarding/departures/{self.employee_record.id}', json={})
+        empty = self.api('PATCH', f'/api/v1/hr/employees/{self.employee_record.id}/departure', json={})
         self.assertEqual((empty.status_code, empty.json()['code']), (422, 'invalid'))
 
     def test_departure_patch_moves_the_contract_end_the_departure_set(self):
         self._as_manager()
         self._register()
-        url = f'/api/v1/hr/offboarding/departures/{self.employee_record.id}'
+        url = f'/api/v1/hr/employees/{self.employee_record.id}/departure'
         response = self.api('PATCH', url, json={'departure_date': '2026-12-15'})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(str(self.employee_record.contract_date_end), '2026-12-15')
@@ -224,7 +232,7 @@ class TestHrOffboarding(LiwanHrCase):
         # An employee without a departure has no departure record.
         missing = self.api('GET', f'/api/v1/hr/offboarding/departures/{self.own_employee.id}')
         self.assertEqual((missing.status_code, missing.json()['code']), (404, 'not_found'))
-        missing_patch = self.api('PATCH', f'/api/v1/hr/offboarding/departures/{self.own_employee.id}', json={'description': 'x'})
+        missing_patch = self.api('PATCH', f'/api/v1/hr/employees/{self.own_employee.id}/departure', json={'description': 'x'})
         self.assertEqual((missing_patch.status_code, missing_patch.json()['code']), (404, 'not_found'))
 
     def test_a_second_departure_registration_is_refused(self):
@@ -271,7 +279,7 @@ class TestHrOffboarding(LiwanHrCase):
         response = self._register(with_plan=False)
         self.assertEqual((response.status_code, response.json()['code']), (403, 'forbidden'))
         self.assertEqual(self.api('GET', '/api/v1/hr/offboarding/departures').status_code, 200)
-        self.assertEqual(self.api('GET', '/api/v1/hr/offboarding/reasons').status_code, 200)
+        self.assertEqual(self.api('GET', '/api/v1/hr/departure-reasons').status_code, 200)
 
     def test_reader_reads_a_registered_departure(self):
         self._as_manager()
@@ -294,7 +302,7 @@ class TestHrOffboarding(LiwanHrCase):
         self.assertEqual((response.status_code, response.json()['code']), (403, 'feature_not_included'))
         set_hr_feature(self, 'hr.offboarding', True)
         set_hr_feature(self, 'hr.enabled', False)
-        response = self.api('GET', '/api/v1/hr/offboarding/reasons')
+        response = self.api('GET', '/api/v1/hr/departure-reasons')
         self.assertEqual((response.status_code, response.json()['code']), (403, 'feature_not_included'))
 
     def test_another_company_departure_is_a_404(self):
@@ -316,8 +324,8 @@ class TestHrOffboarding(LiwanHrCase):
 
     def test_a_cancelled_clearance_is_no_clearance_and_ones_own_is_refused(self):
         self._as_manager()
-        body = self._register().json()
-        run_id = body['clearance']['run_id']
+        self._register()
+        run_id = self._departure().json()['clearance']['run_id']
         cancelled = self.api('POST', f'/api/v1/hr/offboarding/runs/{run_id}/cancel', json={'reason': 'wrong plan'})
         self.assertEqual(cancelled.status_code, 200, cancelled.text)
         self.assertEqual(cancelled.json()['state'], 'cancelled')
@@ -333,8 +341,8 @@ class TestHrOffboarding(LiwanHrCase):
 
     def test_cancelling_the_latest_clearance_does_not_restore_an_older_one(self):
         self._as_manager()
-        body = self._register().json()
-        older = self.env['liwan.hr.plan.run'].browse(body['clearance']['run_id'])
+        self._register()
+        older = self.env['liwan.hr.plan.run'].browse(self._departure().json()['clearance']['run_id'])
         older.with_context(active_test=False).activity_ids.action_feedback(feedback='done')
         newer = self.env['liwan.hr.plan.run'].create({
             'employee_id': self.employee_record.id, 'plan_id': self.plan.id, 'plan_date': '2099-01-01',

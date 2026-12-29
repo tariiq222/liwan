@@ -11,7 +11,7 @@ from odoo.addons.liwan_appointments.controllers.records import slot_conflicts
 BOOKINGS = '/api/v1/appointments/bookings'
 UTC_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 ROW_KEYS = {
-    'id', 'reference', 'state', 'attendance', 'walk_in', 'type_id', 'type_name', 'combination_id', 'start', 'stop',
+    'id', 'reference', 'state', 'attendance', 'walk_in', 'type_id', 'type_name', 'combination_id', 'day', 'timezone', 'start', 'stop',
     'duration_minutes', 'requester_name',
 }
 DETAIL_KEYS = ROW_KEYS | {'requester', 'national_id', 'notes', 'visit_reason', 'cancel_reason', 'is_modifiable'}
@@ -68,7 +68,12 @@ class TestAppointmentBookings(LiwanAppointmentsCase):
         self.assertEqual(result.status_code, 200, result.text)
         body = result.json()
         self.assertEqual(set(body), DETAIL_KEYS)
-        self.assertEqual((body['state'], body['start'], body['stop'], body['combination_id']), ('pending', None, None, None))
+        self.assertEqual(
+            (body['state'], body['day'], body['start'], body['stop'], body['combination_id']),
+            ('pending', None, None, None, None),
+        )
+        # A pending booking is scheduled from its own record, so it names the zone its time is typed in.
+        self.assertEqual(body['timezone'], self.booking_type.resource_calendar_id.tz)
         self.assertEqual(body['requester']['name'], 'Sara Ali')
         self.assertEqual((body['requester']['phone'], body['requester']['email']), ('+966500000001', 'sara@example.com'))
         self.assertEqual((body['notes'], body['national_id']), ('First visit', None))

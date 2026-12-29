@@ -8,7 +8,7 @@ from odoo.addons.liwan_api.models.ai_tool_registry import read_tool
 OWNER = 'liwan_hr'
 FEATURE = 'hr.enabled'
 
-# What the agent says about leave, only while the tenant holds the leave module.
+# What the agent says about leave, while the tenant may read HR.
 LEAVE_TEXTS = {
     'description_ar': ' والإرشاد إلى صفحة الموارد البشرية للإجازات',
     'description_en': ' and directions to the HR page for leave',
@@ -63,7 +63,7 @@ class LiwanHrAiAgent(models.AbstractModel):
 
     @api.model
     def _liwan_ai_agent_definitions(self):
-        leave = self.env['liwan.entitlement.service']._liwan_leave_readable()
+        leave = self.env['liwan.entitlement.service']._liwan_feature_read('hr.enabled')
         return (*super()._liwan_ai_agent_definitions(), hr_agent(leave=leave))
 
 

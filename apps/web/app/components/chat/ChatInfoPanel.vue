@@ -132,6 +132,7 @@ async function confirmLeave() {
         class="w-full"
         :model-value="notificationChoice || undefined"
         :items="notificationItems"
+        :placeholder="t('chat.notificationsDefault')"
         :aria-label="t('chat.notifications')"
         :disabled="!hydrated || busy || !writable"
         data-testid="chat-notifications-select"

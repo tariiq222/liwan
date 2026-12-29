@@ -50,6 +50,8 @@ function loadSetupState(rel: string, router: Router) {
     useRoute: () => router.currentRoute.value, useRouter: () => router,
     useNuxtApp: () => ({ hook: hooks.hook.bind(hooks) }),
     useI18n: () => ({ t: (k: string) => k, locale: Vue.ref('ar'), localeProperties: Vue.ref({ dir: 'rtl' }) }),
+    useHrEmployeeDeparture: emptyQuery, useHrSettlement: emptyQuery, useHrEosEstimate: emptyQuery, useSaveHrSettlement: emptyQuery, useConfirmHrSettlement: emptyQuery,
+    usePayrollConflict: () => ({ failure: Vue.ref(null), conflict: Vue.ref(false), reloading: Vue.ref(false), reloadFailure: Vue.ref(null), reload: () => undefined }),
     useHydrated: () => Vue.ref(true),
     useAccess: () => ({ can: () => true }),
     useMe: () => ({ me: Vue.ref({ capabilities: [] }) }),

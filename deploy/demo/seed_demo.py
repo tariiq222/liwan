@@ -107,7 +107,6 @@ DEMO_FEATURES = {
     'projects.max_projects': 100,
     'tasks.enabled': True,
     'hr.enabled': True,
-    'hr.leave': True,
     'hr.recruitment': True,
     'hr.shifts': True,
     'hr.onboarding': True,
@@ -117,7 +116,6 @@ DEMO_FEATURES = {
     'hr.insurance': True,
     'hr.payroll': True,
     'hr.expenses': True,
-    'hr.custody': True,
     'crm.enabled': True,
     'crm.import': True,
     'crm.export': True,
@@ -709,7 +707,7 @@ def build_profile_policy_vals(features: dict, *, current_revision: int = 0) -> d
     Never includes immutable ``commercial_mode`` or ``entitlement_source``. It marks the workspace a demo with
     no expiry: the sealed golden template stays active while seeded, and the clone sets its own expiry.
     """
-    vals = {
+    return {
         'solution': 'platform',
         'tier': 'enterprise',
         'status': 'active',
@@ -725,7 +723,6 @@ def build_profile_policy_vals(features: dict, *, current_revision: int = 0) -> d
         'is_demo': True,
         'demo_expires_at': False,
     }
-    return vals
 
 
 def _seed_context(env, **extra):

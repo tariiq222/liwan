@@ -135,8 +135,8 @@ class TestHrVendorSupport(SupportApprovalAsserts, LeaveApprovalCase):
         self.assertEqual(self.api('GET', '/api/v1/me').status_code, 200)
 
     def register_departure(self, employee, departure_date):
-        return self.api('POST', '/api/v1/hr/offboarding/departures', json={
-            'employee_id': employee.id, 'departure_date': departure_date.isoformat(),
+        return self.api('POST', f'/api/v1/hr/employees/{employee.id}/departure', json={
+            'departure_date': departure_date.isoformat(),
             'departure_reason_id': self.env.ref('hr.departure_resigned').id, 'description': 'Resigned',
         })
 

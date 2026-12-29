@@ -157,6 +157,8 @@ async function submit() {
     error.value = importErrorMessage(cause)
   }
 }
+
+defineExpose({ isPending: pending })
 </script>
 
 <template>

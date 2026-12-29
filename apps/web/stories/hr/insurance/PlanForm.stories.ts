@@ -11,7 +11,7 @@ const meta = {
   component: PlanForm,
   parameters: {
     layout: 'fullscreen',
-    ...storyContext('apps/web/app/pages/hr/insurance/plans/new.vue:25', 'نموذج خطة التأمين: المزوّد واسم الخطة وفئتها وفترة صلاحيتها ورقم الوثيقة والقسط السنوي، وتذييل واحد `SharedFormActions`.'),
+    ...storyContext('apps/web/app/pages/hr/insurance/plans/new.vue:67', 'نموذج خطة التأمين: المزوّد واسم الخطة وفئتها وفترة صلاحيتها ورقم الوثيقة والقسط السنوي، وتذييل واحد `SharedFormActions`.'),
   },
   args: { providers: providersFixture.filter(provider => provider.active), backTo: '/hr/insurance' },
   render: args => ({

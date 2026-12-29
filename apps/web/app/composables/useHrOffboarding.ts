@@ -1,14 +1,11 @@
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { keepPreviousData, useQuery } from '@tanstack/vue-query'
 import {
   HrDepartureListSchema,
-  HrDepartureReasonListSchema,
   HrDepartureSchema,
   type HrDeparture,
-  type HrDepartureCreate,
   type HrDepartureList,
-  type HrDeparturePatch,
 } from '@liwan/contracts'
 import {
   hrLifecycleKeys,
@@ -36,7 +33,6 @@ export const hrDepartureKeys = {
   all: hrLifecycleKeys.area('offboarding'),
   departures: (params: HrDepartureListParams) => ['hr', 'offboarding', 'departures', params] as const,
   departure: (employeeId: number) => ['hr', 'offboarding', 'departure', employeeId] as const,
-  reasons: ['hr', 'offboarding', 'reasons'] as const,
 }
 
 export function hrDepartureListQuery(params: HrDepartureListParams) {
@@ -76,14 +72,6 @@ export function useCancelHrOffboardingRun() {
   return useCancelHrPlanRun('offboarding')
 }
 
-export function useHrDepartureReasons() {
-  const { $api } = useApi()
-  return useQuery({
-    queryKey: hrDepartureKeys.reasons,
-    queryFn: () => $api('/api/v1/hr/offboarding/reasons', { schema: HrDepartureReasonListSchema }),
-  })
-}
-
 export function useHrDepartures(params: MaybeRefOrGetter<HrDepartureListParams>, enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   return useQuery({
@@ -103,27 +91,5 @@ export function useHrDeparture(employeeId: MaybeRefOrGetter<number | null>) {
     queryKey: computed(() => hrDepartureKeys.departure(toValue(employeeId) ?? 0)),
     enabled: computed(() => Number.isSafeInteger(toValue(employeeId)) && (toValue(employeeId) ?? 0) > 0),
     queryFn: () => $api(`/api/v1/hr/offboarding/departures/${toValue(employeeId)}`, { schema: HrDepartureSchema }),
-  })
-}
-
-export function useRegisterHrDeparture() {
-  const qc = useQueryClient()
-  const { $api } = useApi()
-  return useMutation({
-    mutationFn: (body: HrDepartureCreate) =>
-      $api('/api/v1/hr/offboarding/departures', { method: 'POST', body, schema: HrDepartureSchema }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: hrDepartureKeys.all }),
-  })
-}
-
-export function usePatchHrDeparture() {
-  const qc = useQueryClient()
-  const { $api } = useApi()
-  return useMutation({
-    mutationFn: ({ employeeId, patch }: { employeeId: number; patch: HrDeparturePatch }) =>
-      $api(`/api/v1/hr/offboarding/departures/${employeeId}`, {
-        method: 'PATCH', body: patch, schema: HrDepartureSchema,
-      }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: hrDepartureKeys.all }),
   })
 }

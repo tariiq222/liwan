@@ -21,8 +21,8 @@ import { canReachPath } from '../../../../../utils/accessPolicy'
  * components run from their real SFCs into host nodes; every other component is a stand-in that passes its attributes
  * through.
  */
-type HostNode = { type: string; children: HostNode[]; parent: HostNode | null; props: Record<string, any>; text: string }
-const node = (type = 'root', text = ''): HostNode => ({ type, text, children: [], parent: null, props: {} })
+type HostNode = { type: string; children: HostNode[]; parent: HostNode | null; props: Record<string, any>; style: Record<string, string>; text: string }
+const node = (type = 'root', text = ''): HostNode => ({ type, text, children: [], parent: null, props: {}, style: {} })
 const renderer = Vue.createRenderer<HostNode, HostNode>({
   patchProp: (el, key, _old, value) => { el.props[key] = value },
   insert(child, parent, anchor) {
@@ -108,7 +108,9 @@ const passThrough = (tag: string) => Vue.defineComponent({
   setup(_props, { attrs, slots }) { return () => Vue.h(tag, attrs, slots.default?.()) },
 })
 
-function mount(name: string, props: Record<string, unknown>, $api: ReturnType<typeof vi.fn>, locale?: 'ar' | 'en', supportLocked = false) {
+function mount(name: string, plainProps: Record<string, unknown>, $api: ReturnType<typeof vi.fn>, locale?: 'ar' | 'en', supportLocked = false) {
+  const props = Vue.reactive(plainProps)
+  const componentRef = Vue.ref<Record<string, any> | null>(null)
   const query = fakeVueQuery()
   const i18n = createI18n({ legacy: false, locale: locale ?? 'en', messages: { ar: arTelephony, en: enTelephony } })
   const globals = {
@@ -139,7 +141,7 @@ function mount(name: string, props: Record<string, unknown>, $api: ReturnType<ty
   modules['./TelephonyDestinationField.vue'] = evaluate(compileSfc('TelephonyDestinationField')).default
   const component = evaluate(compileSfc(name)).default!
 
-  const app = renderer.createApp({ render: () => Vue.h(component, props) })
+  const app = renderer.createApp({ render: () => Vue.h(component, { ...props, ref: componentRef }) })
   const errors: unknown[] = []
   app.config.errorHandler = (error: unknown) => { errors.push(error) }
   app.component('SharedSettingsCard', Vue.defineComponent({
@@ -164,7 +166,7 @@ function mount(name: string, props: Record<string, unknown>, $api: ReturnType<ty
     byTestId(root, testId).props['onUpdate:modelValue'](value)
     await Vue.nextTick()
   }
-  return { app, root, settle, update }
+  return { app, root, props, componentRef, settle, update }
 }
 
 describe('the telephony queue surface without the queues feature', () => {
@@ -329,6 +331,100 @@ describe('the telephony queue form', () => {
       noAnswerDestination: { type: 'hangup' },
     })
     screen.app.unmount()
+  })
+
+  it('supports stepped create mode with v-show visibility, per-step validation, next interception, and server error-step mapping', async () => {
+    const onNext = vi.fn()
+    const onPrev = vi.fn()
+    const onErrorStep = vi.fn()
+    const onSaved = vi.fn()
+    const $api = vi.fn(async (path: string, options: { method?: string; body?: TelephonyQueueWrite }) => {
+      if (options.method === 'POST') {
+        return {
+          ...options.body, id: 9, companyId: 1, members: [],
+          noAnswerDestination: { type: 'hangup', extension: null, queue: null, announcement: null, number: null },
+        }
+      }
+      if (path === '/api/v1/telephony/settings') return SETTINGS
+      if (path === '/api/v1/telephony/settings/options') return OPTIONS
+      if (path === '/api/v1/telephony/extensions') return EXTENSIONS
+      if (path === '/api/v1/telephony/prompts') return { items: [{ id: 4, name: 'Consent', durationMs: 1000 }], total: 1 }
+      return { items: [], total: 0 }
+    })
+    const screen = mount('TelephonyQueueForm', {
+      backTo: '/settings/apps/telephony#queues',
+      callbackAvailable: true,
+      activeStep: 'basics',
+      onNext,
+      onPrev,
+      onErrorStep,
+      onSaved,
+    }, $api)
+    await screen.settle()
+
+    // Step 1 (basics): only basics shown, Cancel + Next rendered
+    expect(byTestId(screen.root, 'telephony-queue-step-basics').style.display).toBeFalsy()
+    expect(byTestId(screen.root, 'telephony-queue-step-members').style.display).toBe('none')
+    expect(byTestId(screen.root, 'telephony-queue-step-waiting').style.display).toBe('none')
+    expect(byTestId(screen.root, 'telephony-queue-step-fallback').style.display).toBe('none')
+    expect(byTestId(screen.root, 'telephony-queue-cancel')).toBeDefined()
+    expect(byTestId(screen.root, 'telephony-queue-prev')).toBeUndefined()
+    expect(byTestId(screen.root, 'telephony-queue-next')).toBeDefined()
+    expect(byTestId(screen.root, 'telephony-queue-submit')).toBeUndefined()
+
+    // validateStep('basics') catches empty name and invalid number
+    expect(screen.componentRef.value!.validateStep('basics')).toBe(false)
+    await screen.update('telephony-queue-name', 'الدعم')
+    expect(screen.componentRef.value!.validateStep('basics')).toBe(false)
+    await screen.update('telephony-queue-number', '6000')
+    expect(screen.componentRef.value!.validateStep('basics')).toBe(true)
+
+    // Enter / form submit on non-last step emits next instead of posting
+    byTestId(screen.root, 'telephony-queue-form').props.onSubmit({ preventDefault: vi.fn() })
+    await Vue.nextTick()
+    expect(onNext).toHaveBeenCalledTimes(1)
+    expect($api.mock.calls.some(call => call[1]?.method === 'POST')).toBe(false)
+
+    // Step 3 (waiting): callback prompt validation runs on waiting step
+    screen.props.activeStep = 'waiting'
+    await Vue.nextTick()
+    expect(byTestId(screen.root, 'telephony-queue-step-waiting').style.display).toBeFalsy()
+    expect(byTestId(screen.root, 'telephony-queue-prev')).toBeDefined()
+    byTestId(screen.root, 'telephony-queue-prev').props.onClick()
+    expect(onPrev).toHaveBeenCalledTimes(1)
+
+    await screen.update('telephony-queue-callback-enabled', true)
+    expect(screen.componentRef.value!.validateStep('waiting')).toBe(false)
+    await screen.update('telephony-queue-callback-prompt', '4')
+    expect(screen.componentRef.value!.validateStep('waiting')).toBe(true)
+
+    // Step 4 (fallback): Submit shown; server 422 on number jumps to basics
+    screen.props.activeStep = 'fallback'
+    await Vue.nextTick()
+    expect(byTestId(screen.root, 'telephony-queue-submit')).toBeDefined()
+    expect(byTestId(screen.root, 'telephony-queue-next')).toBeUndefined()
+
+    $api.mockRejectedValueOnce(new ApiError(422, 'invalid', 'Number in use', 'number'))
+    byTestId(screen.root, 'telephony-queue-form').props.onSubmit({ preventDefault: vi.fn() })
+    await screen.settle()
+    expect(onErrorStep).toHaveBeenCalledWith('basics')
+    expect(byTestId(screen.root, 'telephony-queue-form-error')).toBeDefined()
+
+    // Retrying succeeds
+    byTestId(screen.root, 'telephony-queue-form').props.onSubmit({ preventDefault: vi.fn() })
+    await screen.settle()
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 9 }))
+    screen.app.unmount()
+
+    // Non-stepped mode (no activeStep): all four blocks stay visible
+    const full = mount('TelephonyQueueForm', { backTo: '/settings/apps/telephony#queues' }, $api)
+    await full.settle()
+    for (const step of ['basics', 'members', 'waiting', 'fallback']) {
+      expect(byTestId(full.root, `telephony-queue-step-${step}`).style.display).toBeFalsy()
+    }
+    expect(byTestId(full.root, 'telephony-queue-next')).toBeUndefined()
+    expect(byTestId(full.root, 'telephony-queue-submit')).toBeDefined()
+    full.app.unmount()
   })
 })
 

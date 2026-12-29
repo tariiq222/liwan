@@ -100,6 +100,8 @@ async function submit() {
     error.value = financeErrorMessage(cause, financeErrorKey, t)
   }
 }
+
+defineExpose({ isPending: pending })
 </script>
 
 <template>

@@ -42,6 +42,7 @@ const dirty = computed(() => !saved.value && assetDraftDirty(draft, baseline))
 const errors = computed(() => validateAssetDraft(draft, analyticEnabled.value))
 const shown = computed(() => attempted.value ? errors.value : {})
 const profileItems = computed(() => (profiles.data.value?.items ?? []).map(profile => ({ value: profile.id, label: profile.name })))
+const noProfiles = computed(() => profiles.data.value?.items.length === 0)
 const profile = computed(() => profiles.data.value?.items.find(item => item.id === draft.profileId))
 const pending = computed(() => create.isPending.value || update.isPending.value)
 
@@ -77,7 +78,19 @@ async function submit() {
     <SharedFormSection panel :title="t('financeAssets.form.details')">
       <div class="grid gap-4">
         <UFormField :label="t('financeAssets.form.profile')" name="finance-asset-profile" required :help="profile ? assetMethodSummary(profile, t) : undefined" :error="shown.profile ? t('financeAssets.form.profileRequired') : undefined">
-          <USelect id="finance-asset-profile" :model-value="draft.profileId ?? undefined" class="w-full" :items="profileItems" :loading="profiles.isPending.value" :placeholder="t('financeAssets.form.profilePlaceholder')" :color="shown.profile ? 'error' : undefined" :disabled="!hydrated || pending || billLinked" @update:model-value="draft.profileId = $event" />
+          <SharedPageState
+            :error="profiles.error.value"
+            :empty="noProfiles"
+            empty-icon="i-lucide-layers"
+            :empty-text="t('financeAssets.form.noProfiles')"
+            :empty-description="t('financeAssets.form.noProfilesHint')"
+            @retry="profiles.refetch"
+          >
+            <template #emptyAction>
+              <UButton to="/settings/apps/finance/asset-profiles/new" icon="i-lucide-plus" :label="t('financeAssets.form.addProfile')" data-testid="finance-asset-add-profile" />
+            </template>
+            <USelect id="finance-asset-profile" :model-value="draft.profileId ?? undefined" class="w-full" :items="profileItems" :loading="profiles.isPending.value" :placeholder="t('financeAssets.form.profilePlaceholder')" :color="shown.profile ? 'error' : undefined" :disabled="!hydrated || pending || billLinked" @update:model-value="draft.profileId = $event" />
+          </SharedPageState>
         </UFormField>
         <div class="liwan-auto-grid gap-4">
           <UFormField :label="t('financeAssets.form.name')" name="finance-asset-name" required :error="shown.name ? t('financeAssets.form.nameRequired') : undefined">

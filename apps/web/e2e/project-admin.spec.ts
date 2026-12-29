@@ -99,10 +99,9 @@ test('creating a project from the list lands on its page with the default stage 
   const createForm = page.getByTestId('project-create-form')
   await createForm.getByTestId('project-create-name').fill(name)
 
-  // The end date is an optional detail: the form does not draw it until «إظهار التفاصيل» opens it. The field is
-  // located by the accessible name on its trigger button (the charter's «تاريخ الانتهاء» + the chosen day), which is
-  // what a reader sees, and the day picked is then checked against the date the server stored.
-  await createForm.getByRole('button', { name: 'إظهار التفاصيل' }).click()
+  // In the stepped create modal, dates sit directly on step 1 (basics). The field is located by the accessible name
+  // on its trigger button (the charter's «تاريخ الانتهاء» + the chosen day), which is what a reader sees, and the day
+  // picked is then checked against the date the server stored.
   const endDateField = createForm.getByRole('button', { name: /^تاريخ الانتهاء/ })
   await expect(endDateField).toBeVisible()
   await endDateField.click()
@@ -110,8 +109,9 @@ test('creating a project from the list lands on its page with the default stage 
   const endDate = await day.getAttribute('data-value')
   expect(endDate).toMatch(/^\d{4}-\d{2}-\d{2}$/)
   await day.click()
-  // The panel footer owns the form actions (SharedFormActions teleports them out of the <form>), so the submit
-  // button is addressed at page level.
+  // The panel footer owns the form actions (SharedFormActions teleports them out of the <form>), so navigation and
+  // submit buttons are addressed at page level.
+  await page.getByTestId('project-create-next').click()
   await page.getByTestId('project-create-submit').click()
   await expect(page).toHaveURL(/\/projects\/\d+\?returnTo=/)
   const createdUrl = new URL(page.url())

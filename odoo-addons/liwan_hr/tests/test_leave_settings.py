@@ -27,11 +27,11 @@ class TestLeaveSettings(LeaveCancellationCase):
         self.assertEqual(result.json(), {'cancellation_policy': 'direct_employee', 'approval_mode': 'manager_then_hr', 'revision': 1})
         self.assertEqual(self.api('GET', '/api/v1/hr/leave/balances').status_code, 403)
 
-    def test_a_retained_leave_module_still_reads_the_policy_and_a_cancellable_leave(self):
+    def test_retained_hr_still_reads_the_policy_and_a_cancellable_leave(self):
         """The page of a leave its employee may cancel asks whether a cancellation waits, which is a read."""
         self.env['liwan.hr.leave.settings'].with_user(self.manager).action_save('direct_employee', 0)
         leave = self._approved_leave()
-        set_hr_feature(self, 'hr.leave', False, retained=True)
+        set_hr_feature(self, 'hr.enabled', False, retained=True)
         self._as_staff()
         page = self.api('GET', f'/api/v1/hr/leave/me/{leave.id}')
         self.assertEqual((page.status_code, page.json().get('id')), (200, leave.id), page.text)

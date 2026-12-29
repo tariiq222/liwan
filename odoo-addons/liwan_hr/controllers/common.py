@@ -4,7 +4,7 @@ import functools
 
 from psycopg2.errors import UniqueViolation
 
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, MissingError
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import ApiError
@@ -82,3 +82,27 @@ def unique_conflict(message):
             yield
     except UniqueViolation as error:
         raise ApiError(409, 'conflict', message) from error
+
+
+def _employee(employee_id, *, current_company=False):
+    """An employee in the pinned company scope, optionally restricted to the current company."""
+    company_ids = [request.env.company.id] if current_company else request.env.companies.ids
+    employee = request.env['hr.employee'].with_context(active_test=False).search([
+        ('id', '=', employee_id),
+        ('company_id', 'in', company_ids),
+    ], limit=1)
+    if not employee:
+        raise MissingError(request.env._(
+            '%(model)s %(id)s does not exist', model='hr.employee', id=employee_id,
+        ))
+    return employee
+
+
+def _is_own_employee(employee):
+    """Whether EMPLOYEE is the caller's own employee record: the self-decision case."""
+    return bool(employee) and employee in request.env.user.employee_ids
+
+
+def _reject_self_decision(employee):
+    if _is_own_employee(employee):
+        raise ApiError(403, 'forbidden', 'the caller cannot decide on their own employee record')

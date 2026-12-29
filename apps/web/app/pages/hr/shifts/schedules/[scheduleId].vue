@@ -58,7 +58,7 @@ async function onSaved() {
     :keep-content="!!schedule"
     @retry="query.refetch"
   >
-    <template v-if="schedule && canManage" #actions>
+    <template v-if="schedule && canManage && !schedule.is_default" #actions>
       <UButton
         v-if="!editing"
         color="neutral"
@@ -90,6 +90,9 @@ async function onSaved() {
       />
     </template>
 
+    <UAlert v-if="schedule?.is_default" color="neutral" variant="subtle" :title="t('hr.workWeek.defaultBadge')" :description="t('hr.workWeek.hint')">
+      <template #actions><UButton v-if="can('hr.employees.manage')" color="neutral" variant="outline" to="/settings/apps/hr?tab=leave#work-week" :label="t('hr.workWeek.editDefault')" /></template>
+    </UAlert>
     <UAlert v-if="archiveError" role="alert" color="error" variant="subtle" :title="archiveError" data-testid="hr-shift-schedule-archive-error" />
     <SharedInlineConfirm
       v-if="archiving"

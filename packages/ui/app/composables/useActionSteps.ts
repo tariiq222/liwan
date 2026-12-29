@@ -1,6 +1,6 @@
 import { computed, ref, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue'
 
-export type ActionStepStatus = 'pending' | 'current' | 'complete' | 'error'
+export type ActionStepStatus = 'pending' | 'current' | 'complete' | 'error' | 'skipped'
 
 export interface ActionStep {
   id: string
@@ -9,6 +9,7 @@ export interface ActionStep {
   icon?: string
   optional?: boolean
   status?: ActionStepStatus
+  testId?: string
   validate?: () => boolean | Promise<boolean>
 }
 
