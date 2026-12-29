@@ -19,7 +19,7 @@ export const AppointmentBookingRowSchema = z.object({
   type_name: z.string(),
   combination_id: positiveId.nullable(),
   /** The day of `start` in the type's calendar timezone: the day `from`/`to` select; null while the booking has no start. */
-  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+  day: isoDate.nullable(),
   /** The type's calendar timezone: `day` is read in it, `start`/`stop` are shown and typed in it. */
   timezone: z.string().min(1),
   start: utcTimestamp.nullable(),
