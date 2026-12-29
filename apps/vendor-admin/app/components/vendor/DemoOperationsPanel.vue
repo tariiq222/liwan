@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { vendorDemoDropInputSchema, type VendorDemo, type VendorDemoList } from '@liwan/commercial-contracts'
-import { PLATFORM_READ_MAX_PAGE, PLATFORM_READ_PAGE_SIZE } from '@liwan/commercial-contracts/platform/read'
+import { VENDOR_DEMO_MAX_PAGE, VENDOR_DEMO_PAGE_SIZE, vendorDemoDropInputSchema, type VendorDemo, type VendorDemoList } from '@liwan/commercial-contracts'
 import { failureKey } from '@/composables/useStepUp'
 import { formatBusinessDateTime } from '@/utils/vendorTime'
 
@@ -12,14 +11,14 @@ const router = useRouter()
 const hydrated = useHydrated()
 const page = computed(() => {
   const value = Number(route.query.demos_page ?? 1)
-  return Number.isInteger(value) && value >= 1 && value <= PLATFORM_READ_MAX_PAGE ? value : 1
+  return Number.isInteger(value) && value >= 1 && value <= VENDOR_DEMO_MAX_PAGE ? value : 1
 })
 const { data, error, pending, refresh } = useAsyncData(
   () => `vendor:demos:${page.value}`,
   () => can('vendor.operations.run') ? request<VendorDemoList>('demos', { query: { page: page.value } }) : Promise.resolve(null),
   { watch: [page] },
 )
-const pages = computed(() => Math.max(1, Math.ceil((data.value?.total ?? 0) / (data.value?.page_size ?? PLATFORM_READ_PAGE_SIZE))))
+const pages = computed(() => Math.max(1, Math.ceil((data.value?.total ?? 0) / (data.value?.page_size ?? VENDOR_DEMO_PAGE_SIZE))))
 const target = ref<VendorDemo | null>(null)
 const reason = ref('')
 const confirmSlug = ref('')
@@ -42,7 +41,7 @@ function openStop(demo: VendorDemo) {
 }
 function closeStop() { if (!busy.value) { target.value = null; reason.value = ''; confirmSlug.value = ''; actionError.value = null } }
 function setPage(value: number) {
-  if (!hydrated.value || busy.value || dirty.value || !Number.isInteger(value) || value < 1 || value > PLATFORM_READ_MAX_PAGE) return
+  if (!hydrated.value || busy.value || dirty.value || !Number.isInteger(value) || value < 1 || value > VENDOR_DEMO_MAX_PAGE) return
   closeStop()
   void router.replace({ path: '/operations', query: { ...route.query, demos_page: value > 1 ? String(value) : undefined } })
 }
