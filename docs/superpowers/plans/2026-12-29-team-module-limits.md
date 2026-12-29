@@ -21,7 +21,7 @@ Four-check answers (every task brief carries them):
 - Architecture and clean code: one store (the line), one declaration (the registry and release), one card. A new limit or warning needs a declaration only. No parallel field, no component or condition that names an application.
 
 Fixed names and values:
-- Wire and stored key: `limits`, a map of limit key to whole number `0..1_000_000_000` (`MAX_ENTITLEMENT_LIMIT`). `0` means none allowed. At most 50 entries; a key is 1 to 64 characters with no space around it.
+- Wire and stored key: `limits`, a map of limit key to whole number `0..1_000_000_000` (`MAX_ENTITLEMENT_LIMIT`). `0` means none allowed. At most 50 entries; a key matches the dotted catalog key pattern of `capacityMapSchema` (`dotted` in `packages/commercial-contracts/src/commercial/schemas.ts`: lower-case segments joined by dots, at least one dot) and is at most 64 characters, so `seats` is refused.
 - Write contract on `lines[]`: omitted keeps the stored map; present replaces it; `{}` clears it; `null` is a bad shape (422 on `lines`).
 - Served line and snapshot leave `limits` out when the map is empty. A line without overrides serializes exactly as today, and an upgrade changes no body and no `revision`.
 - A change of `limits` always raises the revision (one bump per call) and writes one log row per line with the reason. `expected_lines` is unchanged: `expected_revision` is the review of limits.
@@ -204,7 +204,7 @@ Layer: `packages/contracts` (subscriptions). Parallel with Task 8.
 - Test: `packages/contracts/src/subscriptions/__tests__/schemas.test.ts`
 
 **Interfaces:**
-- Produces: `SUBSCRIPTION_LIMITS` gains `limitValue: 1_000_000_000` and `limits: 50`; `SubscriptionLineLimitsSchema` (record of key, same key rule as an option, to `int` `0..limitValue`, at most `limits` entries); optional `limits` on `SnapshotLineSchema`, `SubscriptionLineSchema` and `SubscriptionLineWriteSchema`. `SubscriptionReviewedLineSchema` is unchanged.
+- Produces: `SUBSCRIPTION_LIMITS` gains `limitValue: 1_000_000_000` and `limits: 50`; `SubscriptionLineLimitsSchema` (record of key, the dotted key rule of `capacityMapSchema`, max 64 characters, to `int` `0..limitValue`, at most `limits` entries); optional `limits` on `SnapshotLineSchema`, `SubscriptionLineSchema` and `SubscriptionLineWriteSchema`. `SubscriptionReviewedLineSchema` is unchanged.
 
 - [ ] Step 1: failing tests: the three schemas keep `limits: { 'inbox.channels': 2 }` and `{}` after parse and parse a line without the key; the write schema refuses `null`, `-1`, `1.5`, `1_000_000_001`, a key with a space around it and 51 entries; `expected_lines` with a `limits` key is refused (strict).
 - [ ] Step 2: run `npm -w packages/contracts run test -- src/subscriptions/__tests__/schemas.test.ts`; expected FAIL.
@@ -232,7 +232,7 @@ Layer: application `liwan_subscriptions` (rank 4). Capability: `subscriptions.ma
   - `test_a_map_is_stored_served_and_sent`: `{'inbox.channels': 2}` is stored, served and in the snapshot; revision +1; one event.
   - `test_limits_left_out_keep_the_map_and_given_replace_it`, through the route: a lines body without `limits` keeps the map with no bump; a new map replaces it; `{}` clears it, the key leaves both bodies and the revision rises once.
   - `test_zero_is_kept_apart_from_no_override`.
-  - `test_a_bad_map_is_refused_and_nothing_is_saved`: `null`, a list, `{'k': -1}`, `{'k': 1.5}`, `{'k': True}`, `{'k': 1_000_000_001}`, `{' k': 1}`, 51 entries: each 422 on `lines`, revision, events and log unchanged.
+  - `test_a_bad_map_is_refused_and_nothing_is_saved`: `null`, a list, `{'k': -1}`, `{'k': 1.5}`, `{'k': True}`, `{'k': 1_000_000_001}`, `{' k': 1}`, `{'seats': 1}` (no dot), 51 entries: each 422 on `lines`, revision, events and log unchanged.
   - `test_limits_are_refused_without_an_extension` (hook not patched): 422, nothing saved.
   - `test_a_change_of_limits_is_one_log_row_with_the_reason` and `test_a_change_of_limits_needs_a_reason`.
   - `test_an_open_first_invoice_does_not_stop_a_change_of_limits_alone`.
