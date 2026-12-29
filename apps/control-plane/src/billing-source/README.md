@@ -57,9 +57,23 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
    `catalog_feature_removed` with the number of subscriptions that have not ended and have a mapped line of that application,
    with or without `options`; the message names each application and key. The base application (`core`, not selectable) is
    included for every subscription whatever its lines, so a boolean removed from it is refused while any subscription has not
-   ended, with or without a mapping. With no mapping, any other removal answers `billing_source_mapping_missing` while such a
-   row is stored. The removal rule is evaluated first and wins when both rules apply. Applications are matched by id, so
+   ended, with or without a mapping. With no mapping, any other removed boolean answers `billing_source_mapping_missing` while such a
+   row is stored. A limit key that leaves an application (deleted, renamed, moved to another application or turned into a
+   boolean) is the third rule: 409 `catalog_limit_removed`, the code of the commercial path, with the number of subscriptions that
+   have not ended and have a mapped line of that application whose `limits` name the key; without the refusal each of them would
+   be held `compile_refused`. A line that does not set the key blocks nothing. With no mapping a removed limit answers
+   `billing_source_mapping_missing` only while a subscription that has not ended has a line whose `limits` name the key. The rules are evaluated in
+   the order removed boolean, removed limit, new module, and the first that applies wins. Applications are matched by id, so
    renaming an application and removing one of its features belong in separate releases.
+   `lines[].limits` was added the same way: this schema first, then the sender. Liwan sends it only on a line that overrides a
+   limit and raises the `revision` when it first sends the key, as on every later change of the map: at an unchanged revision it
+   is a `revision_conflict`. Absent and `{}` both mean that the line overrides nothing. A key is a dotted feature key of at most 64
+   characters, and a line carries at most 50. This schema must be served on the control plane's host before a Liwan that
+   can send the key is. One release may carry both only while the Liwan instance shares that host, where `control-api` starts
+   before tenants open (`deploy/release/README.md`, step 8). A separate Liwan host takes every release first, so there the release
+   with this schema must be served on the control host before a release with the sender reaches the Liwan host. The platform
+   read is strict in the same way (`limits` is required on each application of `module_catalog`): while the web of the Liwan host and
+   the control plane run versions on either side of that key, the vendor's modules card is unavailable.
 7. `entitlements/lifecycle.ts:7,20` says C2 adds a read-only "ended" reason in Odoo; the plan gives C2 no Odoo file.
    Resolution: an end is written in two steps (read-only `suspended/non_payment` confirmed by Odoo, then `ended`).
 8. The keep-or-delete table deletes `commercial/catalog-releases.ts`, but the compiler needs a `CatalogRelease`: D4
@@ -92,7 +106,7 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 | `snapshot-store.ts` | `applySnapshot`: lock the row, compare revisions, store, call `evaluateSubscription` |
 | `lifecycle.ts` | pure: `wantedLifecycle`, `restrictiveConfirmed` (the gate) |
 | `release-compiler.ts` | `compileRelease`: mapped lines and credits into `compileEntitlements` of `@liwan/commercial-contracts/server` |
-| `publication-gate.ts` | `assertReleaseCompatible`: refuses a release that takes a boolean away from an application a stored subscription has a line of or from the base application, or turns a base boolean into a module the stored options do not list (contradiction 6); `blockedRemovals` and `blockedModules`, the two pure rules |
+| `publication-gate.ts` | `assertReleaseCompatible`: refuses a release that takes a boolean away from an application a stored subscription has a line of or from the base application, takes away a limit a stored line sets, or turns a base boolean into a module the stored options do not list (contradiction 6); `blockedRemovals`, `blockedLimits` and `blockedModules`, the three pure rules |
 | `releases.ts` | `authorRelease` (revoke unapplied, insert, queue the delivery), `closeRefusedJobs` |
 | `evaluate.ts` | `evaluateSubscription`: the ordered steps of section 6; writes `hold`, opens and resolves issues |
 | `handlers.ts` | the four `EventHandler`s, `billingSourceHandlers(context)` |
@@ -335,7 +349,7 @@ Operator file (`LIWAN_BILLING_SOURCE_MAPPING`), strict zod, validated at start:
 - Lines to entitlement. Every line of the snapshot counts. `app` grants the application (its quantity is not read).
   `users`, `storage`, `branches` add `quantity * per_unit` to the base. Then `compileEntitlements({ release: latest
   published, apps, quantities: { users, storage_mb: base + lines + credited storage packs, extra_branches }, limits:
-  platform_limits })`; the seam entitlement is `{ modules, features, digest, compiler_version }` of the result. The
+  platform_limits + the limits of the lines })`; the seam entitlement is `{ modules, features, digest, compiler_version }` of the result. The
   compiler is not copied.
 - Modules of an application. `lines[].options` is an optional array of feature keys: the full choice of modules for the
   line's application. A module is a boolean of the catalog release that names a `parent`.
@@ -370,6 +384,16 @@ Operator file (`LIWAN_BILLING_SOURCE_MAPPING`), strict zod, validated at start:
     application), `module_choice_mixed`, `module_choice_withdrawn`.
   - The step that completes a release at sending (`entitlements/required-features.ts`) opens only keys the release does
     not name. A later catalog that makes a granted module require a closed one fails the delivery with `features_invalid`.
+- Limits of an application. `lines[].limits` is an optional map of limit key to whole number for the line's application
+  (`lineLimits`). A listed limit is delivered as that number, and `0` allows none. A limit no line lists keeps the catalog
+  value, so an absent key and `{}` are the same.
+  - Clearing is allowed, unlike `options`: a revision without the key, or without one of its limits, puts the catalog value
+    back. No hold guards it.
+  - Nothing is repaired or dropped. An override that cannot be applied is a refusal of section 6 step 5, with the code and the
+    `app` and `feature` it is about in the issue: `limit_without_app` (a line that buys no application; `feature` alone),
+    `limit_derived` (users, storage, extra branches and the AI balance and allowances, which are never set as limits),
+    `limit_of_other_app` (the platform's own limits included), `limit_unknown` (not a limit of the release) and
+    `limit_conflict` (two lines of one application with different numbers; the same number twice is accepted).
 - A pack code on a subscription line grants nothing and counts as unmapped there.
 - An unmapped code is never dropped and never granted. On a subscription: the entitlement of that snapshot is not
   authored (the tenant keeps what it runs), `hold='unmapped_code'`, issue `unmapped_code` with subject `code:<code>`.
@@ -420,7 +444,7 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
 3. The lifecycle step of section 5. Not `active` afterwards: `revokeUnapplied`, stop.
 4. `mapLines`: an unmapped code stops here (section 4).
 5. `compileRelease`: a `CommercialError` (unknown app, dependency, users cap, missing platform limit, a refused
-   choice of modules) sets `hold='compile_refused'` with its code in the issue, stop.
+   choice of modules or limit) sets `hold='compile_refused'` with its code in the issue, stop.
 6. Decide the delivery from the compiled digest:
    - it is the digest of the tenant's applied release (of this source): revoke any unapplied release, fail its queued
      jobs, clear the hold, stop;
@@ -642,7 +666,7 @@ must subscribe to every event type of the company, or other types look like gaps
 | Key | Process | Validation |
 | --- | --- | --- |
 | `LIWAN_BILLING_SOURCE_MAPPING` | control API, shared worker | absolute path; the file parses with the mapping schema; requires `LIWAN_SOURCE_URL` |
-| `LIWAN_BILLING_SOURCE_KEY` [SECRET] | shared worker only | `^liwan_sk_[A-Za-z0-9_-]{43}$` (a `liwan_pk_` key is refused); distinct from every service key and from `LIWAN_EVENTS_SECRET`; requires the mapping. Scopes on the Liwan side: `subscriptions.read`, `subscriptions.delivery.write`, `subscriptions.usage.write`, `finance.paid_invoices.read` |
+| `LIWAN_BILLING_SOURCE_KEY` [SECRET] | shared worker only | `^liwan_sk_[A-Za-z0-9_-]{43}$` (a `liwan_pk_` key is refused); distinct from every service key and from `LIWAN_EVENTS_SECRET`; requires the mapping. Scopes on the Liwan side: `subscriptions.read`, `subscriptions.delivery.write`, `subscriptions.usage.write`, `subscriptions.founding.execute`, `finance.paid_invoices.read` |
 | `LIWAN_BILLING_SOURCE_INVOICES_FROM` | control API, shared worker (the same value) | a real UTC timestamp ending in `Z`, no default. A malformed value is refused wherever the configuration loads; a missing one is refused by `requireInvoiceCutoff` in the processes that apply paid invoices (`main.ts`, the event handler factory, `shared-worker-main.ts` before it starts anything, `runner.ts`). The CLI applies none and still runs without it |
 | `LIWAN_BILLING_SOURCE_PULL_INTERVAL_SEC` | shared worker | integer 60 to 3600, default 300; both feeds |
 | `LIWAN_BILLING_SOURCE_ALERT_AFTER_MIN` | shared worker | integer 5 to 1440, default 30: how long a hold, a held credit, a failing pull or write-back waits before its issue opens |
@@ -711,6 +735,7 @@ Live tests use `CONTROL_TEST_DATABASE_URL` like `events/__tests__/receiver.live.
 | Unmapped code | a line outside the mapping: no release, a hold and one issue; after the mapping names it: a release, the issue resolved |
 | Module declared too early | with stored `options` that lack the key, the release route answers 422 `module_declaration_blocked` and creates no release, and `catalog-sync` fails with the version published and no release; once the options list the key both create it. Without a mapping it answers 409 `billing_source_mapping_missing`. An ended subscription never blocks, and publishing the version is never refused by this rule (`publication-gate.live.test.ts`) |
 | Feature removed from an application | with a stored line of the application, options or none, or any stored line when the application is `core`, the release route answers 409 `catalog_feature_removed` with `affected_count` and creates no release, and `catalog-sync` fails with the version published, no release and a `catalog.sync_failed` audit; once the subscription ended both create it (`publication-gate.live.test.ts`) |
+| Limit removed from an application | with a stored line of the application whose `limits` name the key, the release route answers 409 `catalog_limit_removed` with `affected_count` and creates no release, and `catalog-sync` fails with the version published and no release; once no line sets it, or the subscription ended, it is created. Without a mapping a stored line that sets the key answers 409 `billing_source_mapping_missing` (`publication-gate.live.test.ts`) |
 | One source per tenant | for each of the three sources: a release insert, an authorization or a status write by another writer raises `entitlement_source_refused`; a switch to `billing`, without the writer `switch`, or of an `ended` tenant is refused; `switchSource` writes its row; `handOver` refuses a tenant with a paid order or a manual suspension |
 | Skips other sources | after a switch to `manual`: events are stored with `hold='other_source'`, no seam write, no write-back sent, no retry of its jobs |
 | Delivery retry | after five refused releases the source authors no more until the revision, the mapping or the compiled entitlement changes, except one release a day (24 hours after the newest); a failing delivery is queued again at 5, 15, 60 minutes; `failed` is written back only after the third and only without an applied release; a pre-write refusal ends `failed` and a fresh revision follows; a job that ended `failed` is never replayed |
@@ -881,3 +906,35 @@ After the reservation:
 Erasing. The deletion of a workspace calls `eraseSnapshot`, which replaces the snapshot's personal values with Liwan's own mask, and the
 chosen address, and sets `erased_at`. `applySnapshot` masks whatever arrives for such a row before it compares or stores it, so the next pull
 neither restores the values nor opens `revision_conflict`.
+
+### Admission, handover and closure
+
+The shared worker needs the secret scope `subscriptions.founding.execute` for founding and for closure. Keep it available
+when new founding is switched off. A missing scope, a stale identity or loss of the authority leaves the execution held.
+The [subscription authority](../../../../odoo-addons/liwan_subscriptions/README.md#durable-founding-execution-authority-local-190170)
+owns the decision. Treat its deadline as exclusive. A retry cannot reset the continuous failure clock.
+
+Operator retry and stop previews (`--dry-run`) perform the same identity and authority checks as real requests, but change no
+job, execution, onboarding, retry marker, audit entry, deadline or workspace state, including when the preview is refused.
+A refused ordinary retry does not stop healthy work. A real request can retain the existing closure behavior only when the
+locked original execution independently shows quarantine, an expired worker lease or its original deadline has elapsed.
+Stopping a pending operator retry request changes that request alone; it does not stop an approved attempt or a live effect.
+
+1. Bind the original job, subscription revision, attempt, fence, immutable payload and physical destination before requesting
+   authority. A second worker cannot consume a different generation. An interrupted response never authorizes a new effect.
+2. Verify the physical result and proposed route. A provisional delivery permits this publication only. Read back the
+   actual enabled route and active registration under publication serialization before asking the source to confirm.
+3. Treat a lost reply as uncertain. Read the exact source state. Never reconstruct a permit from a pending registry
+   file or use the arrival time of a retry as evidence of on-time delivery.
+4. For closure, publish denial, verify the disabled route and obtain the matching stopped receipt. Verify denial again
+   before sending the receipt to the source. Without both proofs, keep the hold even after 72 hours. Record a refund
+   already performed outside the system independently of permission to request another payment.
+5. Escalate a surviving per-destination `.pending` writer record or an older runtime gate to the operator. Preserve the
+   database, filestore, journal, gate and admission records. Inspect the worker, effect units, database sessions and
+   delegated container commands. Merely waiting out the lease or stopping the client cannot establish that writing ended.
+   Do not remove the records to make a retry pass.
+
+An exact later status can prove the source had already confirmed before the deadline even when both immediate replies
+were lost. If the route was disabled in the meantime, the worker records `confirmed_held` and an audit event under
+`billing_source.founding_confirmation_reconciled`. Keep access disabled for manual reconciliation. The audit records the
+original delivery. It authorizes neither a new execution nor a refund. Do not use registry recovery to turn it back on.

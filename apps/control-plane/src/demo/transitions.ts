@@ -1,5 +1,4 @@
 import type { PoolClient } from 'pg'
-import { enqueueOutbox } from '../commercial/outbox.js'
 
 // The shared steps of a demo's life. Every function runs inside a caller's transaction and takes its rows in the engine's one lock order:
 // allocation lock, demo_registry_state, demo_codes, demo_sessions, demo_handoffs, demo_claims, demo_requests, commercial_outbox.
@@ -19,17 +18,14 @@ export async function lockAllocation(client: Db): Promise<void> {
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('demo-allocation', 0))")
 }
 
-/** What the lead is to be told now. The sender reads the state from the row, so a queued row never carries an old one. */
+/** Local lifecycle bookkeeping only: no state, link or behavior leaves the disposable demo. */
 export async function setReference(client: Db, requestId: string, state: ReferenceState): Promise<void> {
-  const { rows } = await client.query<{ since: string }>(
-    `UPDATE demo_requests SET reference_state=$2, reference_at=clock_timestamp() WHERE id=$1 AND lead_id IS NOT NULL
-     RETURNING to_char(reference_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS since`, [requestId, state])
-  if (!rows[0]) return
-  await enqueueOutbox(client, { kind: DEMO_REFERENCE_KIND, aggregate_id: requestId, dedupe_key: `${state}:${rows[0].since}`, payload: { request_id: requestId } })
+  await client.query(
+    'UPDATE demo_requests SET reference_state=$2, reference_at=clock_timestamp() WHERE id=$1 AND lead_id IS NOT NULL', [requestId, state])
 }
 
 /**
- * The end of a demo is news for its lead unless another request of that lead says something newer than this demo: with a demo made after this
+ * The local end state is recorded unless another request of that lead says something newer than this demo: with a demo made after this
  * one, or, without a demo, with a state from after this one was made. The age of a form says nothing, because an older form can get the newer
  * demo. What this demo itself reported later is on the lead now, so only a newer demo that is still running outweighs that.
  */
@@ -85,7 +81,7 @@ export async function failSession(client: Db, session: { id: string; requestId: 
   return true
 }
 
-/** Removes what the visitor typed. The HMAC of the address, the lead id and the times stay. */
+/** Removes what the visitor typed, including historical quote text. Contact digests, the lead id and times stay. */
 export async function clearVisitor(client: Db, requestIds: readonly string[]): Promise<void> {
   await client.query('DELETE FROM demo_codes WHERE request_id = ANY($1::uuid[])', [requestIds])
   await client.query(

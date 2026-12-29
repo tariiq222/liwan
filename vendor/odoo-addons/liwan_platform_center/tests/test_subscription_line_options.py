@@ -46,7 +46,7 @@ class TestVendorSubscriptionLineOptions(SubscriptionEventsCase):
         return [{**first, **crm}, second]
 
     def set_lines(self, **crm):
-        return self.subscription.with_user(self.manager)._liwan_set_lines(self.specs(**crm), 'modules')
+        return self.subscription.with_user(self.manager)._liwan_set_lines(self.specs(**crm), 'modules', expected_revision=self.subscription.with_user(self.manager).revision, expected_lines=self.subscription.with_user(self.manager)._liwan_reviewed_lines())
 
     def state(self):
         """What a refused change leaves alone."""
@@ -77,7 +77,7 @@ class TestVendorSubscriptionLineOptions(SubscriptionEventsCase):
         """The lines route answers 422 with ``reason`` for ``lines``, and nothing is written."""
         before = self.state()
         url = f'{SUBSCRIPTIONS}/{self.subscription.id}/lines'
-        body = self.call(self.manager, 'PUT', url, {'reason': 'modules', 'lines': lines}, expect=422)
+        body = self.call(self.manager, 'PUT', url, {**self.lines_review(self.subscription), 'reason': 'modules', 'lines': lines}, expect=422)
         self.assertEqual((body['code'], body['field'], body['details']['reason']), ('invalid', 'lines', reason))
         self.assertEqual(self.state(), before)
 
@@ -110,7 +110,7 @@ class TestVendorSubscriptionLineOptions(SubscriptionEventsCase):
             {'product_id': self.crm.id, 'quantity': 5, 'options': [STAFF, PAY]},
             {'product_id': self.desk.id, 'quantity': 5},
         ]
-        updated = self.call(self.manager, 'PUT', url, {'reason': 'modules', 'lines': lines})
+        updated = self.call(self.manager, 'PUT', url, {**self.lines_review(self.subscription), 'reason': 'modules', 'lines': lines})
         created = self.call(self.manager, 'POST', SUBSCRIPTIONS, {
             'customer_id': self.new_party().id, 'admin_name': 'Sara', 'admin_login': 'sara@rowad.example.sa', 'lines': lines,
         })

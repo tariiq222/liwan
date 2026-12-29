@@ -220,7 +220,7 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
             with self.subTest(options=options):
                 for method, path, body in (
                     ('POST', SUBSCRIPTIONS, {**self.create_body(), 'lines': lines}),
-                    ('PUT', f'{self.base}/lines', {'reason': 'modules', 'lines': lines}),
+                    ('PUT', f'{self.base}/lines', {**self.lines_review(self.subscription), 'reason': 'modules', 'lines': lines}),
                 ):
                     answer = self.call(self.manager, method, path, body, expect=422)
                     self.assertEqual((answer['code'], answer['field']), ('invalid', 'lines'))
@@ -239,7 +239,7 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
         patched = self.call(self.manager, 'PATCH', self.base, {'reason': 'typo', 'admin_name': 'Mona', 'expected_revision': self.subscription.revision})
         self.assertEqual((patched['admin']['name'], patched['revision']), ('Mona', 2))
         lines = self.call(self.manager, 'PUT', f'{self.base}/lines', {
-            'reason': 'more', 'lines': [{'product_id': self.crm.id, 'quantity': 8, 'unit_price': 90.0}],
+            **self.lines_review(self.subscription), 'reason': 'more', 'lines': [{'product_id': self.crm.id, 'quantity': 8, 'unit_price': 90.0}],
         })
         self.assertEqual([(line['quantity'], line['unit_price']) for line in lines['lines']], [(8, 90.0)])
         cycle = self.call(self.manager, 'POST', f'{self.base}/cycle', {
@@ -272,7 +272,7 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
         self.assertEqual((body['code'], body['details']['reason']), ('conflict', 'founding_not_ended'))
         for path, payload in (
             (f'{self.base}/end', {}), (f'{self.base}/end', {'reason': 'x', 'extra': 1}), (f'{self.base}/founding-end', {'reason': 'x', 'founding_ends_on': 'x'}),
-            (f'{self.base}/cycle', {'reason': 'x', 'cycle': 'yearly', 'prices': 'no'}), (f'{self.base}/lines', {'reason': 'x', 'lines': 'no'}),
+            (f'{self.base}/cycle', {'reason': 'x', 'cycle': 'yearly', 'prices': 'no'}), (f'{self.base}/lines', {**self.lines_review(self.subscription), 'reason': 'x', 'lines': 'no'}),
         ):
             self.assertEqual(self.call(self.manager, 'POST' if 'lines' not in path else 'PUT', path, payload, expect=422)['code'], 'invalid')
         patch = self.call(self.manager, 'PATCH', self.base, {'reason': 'x', 'customer_id': 1}, expect=409)
@@ -283,7 +283,7 @@ class TestSubscriptionWrites(LiwanSubscriptionsCase):
         write_routes = (
             ('POST', SUBSCRIPTIONS, self.create_body(), MANAGE),
             ('PATCH', self.base, {'reason': 'r', 'admin_name': 'N', 'expected_revision': self.subscription.revision}, MANAGE),
-            ('PUT', f'{self.base}/lines', {'reason': 'r', 'lines': [{'product_id': self.crm.id, 'quantity': 1}]}, MANAGE),
+            ('PUT', f'{self.base}/lines', {**self.lines_review(self.subscription), 'reason': 'r', 'lines': [{'product_id': self.crm.id, 'quantity': 1}]}, MANAGE),
             ('POST', f'{self.base}/cycle', {'reason': 'r', 'cycle': 'yearly', 'prices': []}, MANAGE),
             ('POST', f'{self.base}/founding-end', {'reason': 'r', 'founding_ends_on': self.day(30).isoformat()}, MANAGE),
             ('POST', f'{self.base}/renewal/stop', {'reason': 'r'}, MANAGE),

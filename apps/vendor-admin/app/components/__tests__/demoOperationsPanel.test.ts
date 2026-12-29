@@ -3,8 +3,7 @@ import { resolve } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import * as Vue from 'vue'
 import { loadSfc } from './sfc'
-import { vendorDemoDropInputSchema } from '@liwan/commercial-contracts'
-import { PLATFORM_READ_MAX_PAGE, PLATFORM_READ_PAGE_SIZE } from '@liwan/commercial-contracts/platform/read'
+import { VENDOR_DEMO_MAX_PAGE, VENDOR_DEMO_PAGE_SIZE, vendorDemoDropInputSchema } from '@liwan/commercial-contracts'
 import { failureKey, StepUpCancelled } from '../../composables/useStepUp'
 import { formatBusinessDateTime } from '../../utils/vendorTime'
 
@@ -22,7 +21,7 @@ function panel(options: { allowed?: boolean; hydrated?: boolean; lang?: 'ar' | '
   const messages = JSON.parse(readFileSync(resolve(import.meta.dirname, `../../../i18n/locales/${options.lang ?? 'en'}/vendor.json`), 'utf8'))
   const t = (key: string, params: Record<string, unknown> = {}) => String(key.split('.').reduce((obj: any, part) => obj?.[part], messages) ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]))
   const fixture = loadSfc('components/vendor/DemoOperationsPanel.vue', {
-    vendorDemoDropInputSchema, PLATFORM_READ_MAX_PAGE, PLATFORM_READ_PAGE_SIZE, failureKey, formatBusinessDateTime,
+    vendorDemoDropInputSchema, VENDOR_DEMO_MAX_PAGE, VENDOR_DEMO_PAGE_SIZE, failureKey, formatBusinessDateTime,
     useI18n: () => ({ t }), useVendorApi: () => ({ request }), useVendorContext: () => ({ can: () => allowed.value }), useHydrated: () => hydrated,
     useRoute: () => route, useRouter: () => ({ replace }),
     useAsyncData: (_key: unknown, fn: () => Promise<unknown>) => { load = fn; return { data, error, pending, refresh } },

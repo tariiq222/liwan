@@ -29,9 +29,11 @@ An environment with both ``LIWAN_RELEASE_REQUIRE_PROOF_URL`` and ``LIWAN_RELEASE
 only with the staging proof that another environment served it (``deploy/release/proof.py``): the proof is fetched before
 the document image is pulled and checked before the run records its first phase, and nothing skips it. An environment
 with ``LIWAN_RELEASE_PROOF_KEY_FILE`` signs the release it serves, at the commit step, into ``LIWAN_RELEASE_PROOF_DIR``.
-A pool on the customer image set (the default) also applies a candidate only with the upstream proof the Liwan host signed
+A pool on the customer image set (the default) also applies a candidate only with the upstream proof the Liwan host signed,
+except for the protected ``LIWAN_RELEASE_STAGING_ROOT=1`` role, which lets customer-image x86 staging sign first without
+incoming proofs and is bound to the verified run. Ordinary pools use the upstream pair
 (``LIWAN_RELEASE_UPSTREAM_PROOF_URL`` and ``LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY``); the Liwan host is the pool on the
-vendor image set (``LIWAN_RELEASE_POOL_IMAGE_SETS``), which waits for nobody and must sign.
+vendor image set (``LIWAN_RELEASE_POOL_IMAGE_SETS``), which skips its own upstream gate and must sign.
 
 The environment name selects the root-only config ``/etc/liwan-release/<name>.env`` (mode 0600). Every phase is written
 to ``run.json`` before it acts, so a killed run resumes from real state: forward up to ``snapshotted``, rollback from
@@ -158,6 +160,8 @@ WORKER_WORKSPACE = 'apps/control-plane'
 # (control and console edge) as external, so both start before it; the console waits for the API's health itself.
 CONTROL_SERVICES = ('control-api', 'vendor-console')
 WORKER_DRAIN_SECONDS = 310  # the unit allows 300 seconds for SIGTERM; leave time to verify its result
+FOUNDING_ADMISSION_SECONDS = 30
+FOUNDING_ADMISSION_VERSION = 1
 UNPROVEN_DRAIN_WAIT_SECONDS = 90  # above the 60 seconds the effect gate gives a killed effect to clean up (effect_gate.KILL_GRACE)
 UNPROVEN_DRAIN_POLL_SECONDS = 5
 RUNNING_UNIT_STATES = ('active', 'activating', 'deactivating', 'reloading')
@@ -261,9 +265,12 @@ CONTROL_DB_PORT = ('LIWAN_CONTROL_DB_HOST_PORT', '15432')
 # `highest` (staging) may sign without verifying and says so in the log.
 PROOF_URL_KEY, PROOF_PUBLIC_KEY_KEY = 'LIWAN_RELEASE_REQUIRE_PROOF_URL', 'LIWAN_RELEASE_PROOF_PUBLIC_KEY'
 PROOF_KEY_FILE_KEY, PROOF_DIR_KEY = 'LIWAN_RELEASE_PROOF_KEY_FILE', 'LIWAN_RELEASE_PROOF_DIR'
-# The upstream proof: the Liwan host (the pool on the vendor image set) takes every release before any customer pool and signs
+# Protected release config only: the x86 customer-image staging host may root the proof chain before the company host.
+STAGING_ROOT_KEY = 'LIWAN_RELEASE_STAGING_ROOT'
+# The upstream proof: the Liwan host (the pool on the vendor image set) takes every release before ordinary customer pools and signs
 # it like any signing environment; a pool on the customer image set verifies that signature in the same way, and without the
-# pair it is refused rather than released ungated. Both proofs apply when both pairs are configured.
+# pair it is refused rather than released ungated, except for the explicit staging root above. Both proofs apply when both
+# pairs are configured on an ordinary environment.
 UPSTREAM_PROOF_URL_KEY = 'LIWAN_RELEASE_UPSTREAM_PROOF_URL'
 UPSTREAM_PROOF_PUBLIC_KEY_KEY = 'LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY'
 # After a commit the pre-upgrade snapshots stay for this many hours, so a release that proves bad after customers wrote to it can
@@ -461,6 +468,85 @@ def platform_allowlist_problem(environment: dict[str, str | None]) -> str | None
     return None
 
 
+def founding_upgrade_rows_sql(tracked: bool) -> str:
+    """Read only attempt identities, never founding/customer values, credentials or complete job payloads."""
+    def fields(alias, names):
+        return 'jsonb_build_object(' + ','.join(f"'{name}',{alias}.{name}" for name in names.split()) + ')'
+
+    onboarding = fields('o', 'request_id control_tenant_id database_name host job_id job_digest stage founding_sha256')
+    binding = fields('r', 'control_tenant_id tenant_id database_name filestore host registry_revision')
+    execution = ('CASE WHEN e.job_id IS NULL THEN NULL ELSE '
+                 + fields('e', 'job_id request_id control_tenant_id attempt_id fence payload_digest founding_digest database_name filestore host state')
+                 + ' END') if tracked else 'NULL'
+    join = 'LEFT JOIN public.billing_source_founding_executions e ON e.job_id=o.job_id' if tracked else ''
+    return f"""-- FOUNDING_UPGRADE_ROWS
+SELECT COALESCE(jsonb_agg(jsonb_build_object('onboarding', {onboarding}, 'binding', {binding}, 'execution', {execution},
+ 'job', CASE WHEN j.id IS NULL THEN NULL ELSE jsonb_build_object(
+ 'id',j.id,'control_tenant_id',j.control_tenant_id,'state',j.state,'attempt_id',j.attempt_id,'fence',j.fence,
+ 'payload_digest',j.payload_digest,'journal_present',j.journal IS NOT NULL,
+ 'receipt',CASE WHEN j.receipt IS NULL THEN NULL ELSE jsonb_build_object('status',j.receipt->'status',
+ 'payloadDigest',j.receipt->'payloadDigest','attemptId',j.receipt->'attemptId') END,
+ 'payload',jsonb_build_object('operation',j.payload->'operation','requestId',j.payload->'requestId',
+ 'foundingSha256',j.payload->'foundingSha256','binding',j.payload->'binding')) END)), '[]'::jsonb)
+FROM public.shared_onboardings o LEFT JOIN public.shared_jobs j ON j.id=o.job_id
+LEFT JOIN public.shared_registry_bindings r ON r.control_tenant_id=o.control_tenant_id {join}
+WHERE o.founding_sha256 IS NOT NULL;"""
+
+
+def founding_upgrade_targets(rows: object) -> tuple[list[str], list[str]]:
+    """Return all founding targets and those requiring positive absence. Unresolved legacy history is a hold.
+
+    A label like queued/active alone is no evidence. Untouched means no physical attempt ever claimed the job;
+    delivered means the original verified receipt and binding agree. Tracked executions already enforce closure.
+    """
+    if not isinstance(rows, list):
+        raise ValueError('unknown founding attempts')
+    targets, untouched = set(), set()
+    for row in rows:
+        o, job, binding, execution = (row[key] for key in ('onboarding', 'job', 'binding', 'execution'))
+        database = o['database_name']
+        if (not isinstance(database, str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,62}', database)
+                or not isinstance(o['founding_sha256'], str) or not re.fullmatch(r'[a-f0-9]{64}', o['founding_sha256'])):
+            raise ValueError('unknown founding identity')
+        targets.add(database)
+        target_matches = (binding['control_tenant_id'] == o['control_tenant_id'] and binding['database_name'] == database
+                          and binding['filestore'] == database and binding['host'] == o['host'])
+        if not target_matches:
+            raise ReleaseError('founding_upgrade_unresolved', EXIT_REFUSED)
+        if job is None and o['job_id'] is None and o['stage'] == 'reserved' and execution is None:
+            untouched.add(database)
+            continue
+        if not isinstance(job, dict):
+            raise ReleaseError('founding_upgrade_unresolved', EXIT_REFUSED)
+        payload, receipt = job['payload'], job['receipt']
+        original = (job['id'] == o['job_id'] and job['control_tenant_id'] == o['control_tenant_id']
+                    and job['payload_digest'] == o['job_digest'] and payload['operation'] == 'provision'
+                    and payload['requestId'] == o['request_id'] and payload['foundingSha256'] == o['founding_sha256']
+                    and payload['binding']['tenantId'] == binding['tenant_id']
+                    and payload['binding']['database'] == database and payload['binding']['filestore'] == database)
+        if not original:
+            raise ReleaseError('founding_upgrade_unresolved', EXIT_REFUSED)
+        if (o['stage'] in ('reserved', 'queued') and job['state'] == 'queued' and job['fence'] == 0
+                and job['attempt_id'] is None and job['journal_present'] is False and receipt is None and execution is None):
+            untouched.add(database)
+            continue
+        if (o['stage'] == 'active' and job['state'] == 'verified' and job['attempt_id'] is not None and job['fence'] > 0
+                and isinstance(receipt, dict) and receipt == {'status': 'verified', 'payloadDigest': job['payload_digest'],
+                                                             'attemptId': job['attempt_id']}
+                and binding['registry_revision'] > payload['binding']['registryRevision']):
+            continue
+        if job['attempt_id'] is not None and job['fence'] > 0 and isinstance(execution, dict) and execution == {
+                'job_id': job['id'], 'request_id': o['request_id'], 'control_tenant_id': o['control_tenant_id'],
+                'attempt_id': job['attempt_id'], 'fence': job['fence'], 'payload_digest': job['payload_digest'],
+                'founding_digest': o['founding_sha256'], 'database_name': database, 'filestore': database, 'host': o['host'],
+                'state': execution['state']} and execution['state'] in (
+                    'issuing', 'issued', 'consumed', 'publishing', 'delivered', 'confirmed', 'confirmed_held', 'closing', 'closed'):
+            continue
+        raise ReleaseError('founding_upgrade_unresolved', EXIT_REFUSED,
+                           'an untracked founding attempt has no verified delivery or untouched proof; reconcile it before upgrading')
+    return sorted(targets), sorted(untouched)
+
+
 class Releaser:
     def __init__(self, environment: str, config: dict[str, str], paths: Paths, runner, log, environ: dict, machine: str,
                  tag: str | None = None, plan: pools.Plan | None = None, pool: pools.PoolPaths | None = None):
@@ -640,6 +726,7 @@ class Releaser:
         tag = explicit_tag(self.shared_env().get(TAG_POLICY_KEY), self.tag)
         credential = Credential.from_environment(self.environ)
         self.set_platform()
+        self.staging_root()  # reject an inconsistent root role before any command or candidate activity
         # Refused before any command, unless a run is unfinished: a pool whose set changed under it must still reach `resume`,
         # which ends or rolls back that run.
         if not self.file('run.json').exists():
@@ -699,6 +786,7 @@ class Releaser:
         and upstream proofs verified before the document image is pulled, and the document itself. The record names the
         image set the candidate was verified for, and ``prepare`` pulls that set, so a config changed after the checks
         cannot pull images the checks did not cover."""
+        staging_root = self.staging_root()
         self.source.fetch(candidate['commit'])
         self.source.refuse_older(candidate, served)
         self.source.require_on_main(candidate)
@@ -710,9 +798,45 @@ class Releaser:
         for gate, raw in fetched:
             self.require_proof(candidate, digest, gate, raw)
         return {**candidate, 'document': document, 'releaseDocumentDigest': digest, 'imageSet': image_set,
+                'stagingRoot': staging_root,
                 'previous': served, 'previousReleaseEnv': self.current_release_env(), 'startedAt': now()}
 
     # --- the proofs ---------------------------------------------------------------------------------------
+    def staging_root(self) -> bool:
+        """The sole customer pool allowed to sign first is explicitly configured x86 staging, never production.
+
+        Only the private release config selects this role. Incoming proof keys contradict it even if half-set; a root
+        cannot quietly change which chain it establishes. Ordinary configurations keep their existing proof rules.
+        """
+        if STAGING_ROOT_KEY not in self.config:
+            return False
+        if self.config[STAGING_ROOT_KEY] != '1':
+            raise ReleaseError('invalid_config', EXIT_REFUSED, f'{STAGING_ROOT_KEY} must be exactly 1 when set')
+        if (self.environment != 'staging' or self.platform != 'linux/amd64'
+                or self.plan.image_set(self.pool.id) != pools.CUSTOMER_SET
+                or self.shared_env().get(TAG_POLICY_KEY) != 'highest'):
+            raise ReleaseError('invalid_config', EXIT_REFUSED,
+                               f'{STAGING_ROOT_KEY}=1 requires environment staging, linux/amd64, '
+                               f'the customer image set and {TAG_POLICY_KEY}=highest')
+        if any(key in self.config for key in (PROOF_URL_KEY, PROOF_PUBLIC_KEY_KEY,
+                                              UPSTREAM_PROOF_URL_KEY, UPSTREAM_PROOF_PUBLIC_KEY_KEY)):
+            raise ReleaseError('invalid_config', EXIT_REFUSED,
+                               f'{STAGING_ROOT_KEY}=1 cannot name staging or upstream proof inputs')
+        if not all(self.config.get(key, '').strip() for key in (PROOF_KEY_FILE_KEY, PROOF_DIR_KEY)):
+            raise ReleaseError('invalid_config', EXIT_REFUSED,
+                               f'{STAGING_ROOT_KEY}=1 requires {PROOF_KEY_FILE_KEY} and {PROOF_DIR_KEY}')
+        return True
+
+    def require_verified_staging_root(self, run: dict) -> None:
+        """A durable verified run cannot acquire or lose permission to root the chain during resume or rebuild."""
+        if run.get('stagingRoot', False) is not self.staging_root():
+            recovery = ('restore its original release config before resuming; this run has opened and cannot roll back'
+                        if run['phase'] in POST_OPEN_PHASES else
+                        'restore its original release config or use rollback to abandon it')
+            raise ReleaseError('staging_root_changed', EXIT_REFUSED,
+                               f'the run of {run["commit"]} was verified with another staging root role; '
+                               f'{recovery}')
+
     def proof_pair(self, gate: ProofGate) -> tuple[str, str] | None:
         """The proof URL and pinned public key a gate names, validated, or None when neither key is set."""
         url, public_key = self.config.get(gate.url_key, ''), self.config.get(gate.public_key_key, '')
@@ -746,8 +870,10 @@ class Releaser:
 
     def upstream_proof_config(self, image_set: str) -> tuple[str, str] | None:
         """The upstream proof pair of a pool that must verify one, or None for the Liwan host. A pool on the customer image set
-        is refused without the pair, so no customer pool takes a commit the Liwan host has not served. The pool on the vendor
-        image set is that host: it never waits for its own proof, and it must be able to sign the release it serves."""
+        is refused without the pair unless it is the strictly validated staging root. The pool on the vendor image set
+        never waits for its own proof, and it must be able to sign the release it serves."""
+        if self.staging_root():
+            return None
         pair = self.proof_pair(UPSTREAM_GATE)
         if image_set == pools.CUSTOMER_SET:
             if pair is None:
@@ -856,6 +982,12 @@ class Releaser:
             except ReleaseError as error:
                 self.log(error.detail or error.reason)
                 return self.fail(run, run['phase'], error.reason, error.exit_code)
+        if run['phase'] not in (*ROLLBACK_PHASES, 'rolled_back') and not run.get('emergency'):
+            try:
+                self.require_verified_staging_root(run)
+            except ReleaseError as error:
+                self.log(error.detail or error.reason)
+                return self.fail(run, run['phase'], error.reason, error.exit_code)
         self.require_bound(run)
         if run['phase'] in (*ROLLBACK_PHASES, 'rolled_back'):
             return self.roll_back(run, run.get('failure', 'interrupted'))
@@ -894,11 +1026,23 @@ class Releaser:
                 if name == initial and name in ('captured', 'stopping', 'snapshotted', 'opening'):
                     self.fence_worker()
                     self.drain_worker()
+                    if name == 'snapshotted' and (run['previous'] is not None or rebuilding(run)):
+                        # A resumed process owns no backup hold. A contested snapshot resume must halt before
+                        # even the read-only admission SQL; snapshot() keeps this hold when it resumes below.
+                        self.take_hold(run)
+                    self.require_founding_admission(run)
                     if name == 'opening':
                         checkout = self.checkout(run['commit'])
                         self.stop_proxy(self.compose(checkout))
                         self.start_private(checkout, run)
                 if name == initial and name in POST_OPEN_PHASES:
+                    # An old driver's post-open journal never passed the admission boundary. Fence it before
+                    # reopening or granting a permit; a current driver's ordinary post-open recovery stays ordinary.
+                    if run.get('foundingAdmissionVersion') != FOUNDING_ADMISSION_VERSION:
+                        self.enter_maintenance()
+                        self.fence_worker()
+                        self.drain_worker()
+                        self.require_founding_admission(run)
                     self.verify_opened(run)
                     if name == 'cleanup':  # a previous ingress failure may have revoked the committed permit
                         self.permit_worker(run['commit'], 'committed')
@@ -921,7 +1065,8 @@ class Releaser:
     def fail(self, run: dict, phase: str, reason: str, code: int) -> int:
         if phase in PRE_SNAPSHOT_PHASES:  # nothing but the worker was stopped, and the served release never moved
             return self.cancel_pending(run, reason, code)
-        if phase in POST_OPEN_PHASES or reason in ('worker_drain_uncertain', 'worker_drain_timed_out'):
+        if phase in POST_OPEN_PHASES or reason in ('worker_drain_uncertain', 'worker_drain_timed_out',
+                                                  'founding_upgrade_unproven', 'founding_upgrade_unresolved'):
             self.alert('deploy_failed', run['commit'], phase, reason)
             return self.finish(EXIT_FAILED, f'incomplete {run["commit"]} {reason}')
         return self.roll_back(run, reason)
@@ -956,6 +1101,7 @@ class Releaser:
     def prepare(self, run: dict) -> None:
         """Checkout with the worker's dependencies, every image by digest, and the disk checks; nothing running changes."""
         self.require_verified_image_set(run)  # the proofs of the record cover one set; no other set is pulled
+        self.require_verified_staging_root(run)
         self.require_plain_runs()  # the end of the run removes a plain dump below it
         self.require_platform()  # a resumed run skipped the gate of `run`: nothing is pulled for a disallowed platform
         self.snapshot_grace_hours()  # a malformed value is refused here, not at the cleanup after customers wrote
@@ -1155,6 +1301,7 @@ class Releaser:
         no demo made past the snapshot, so no later phase of the run finds one."""
         self.fence_worker()
         self.drain_worker()
+        self.require_founding_admission(run)
         if run['previous'] is not None:  # nothing of the stack ran before a first deploy; a rebuild dropped them when its database started
             self.drop_ephemeral_demos(run, self.pool.current.resolve())
         run['tenants'] = self.tenants(self.checkout(run['commit']))
@@ -1904,6 +2051,101 @@ class Releaser:
         if code != 0:
             raise ReleaseError('worker_not_ready')
 
+    def require_founding_admission(self, run: dict) -> None:
+        """Prove old untracked provisioning cannot outlive this upgrade. This never kills or reconciles an attempt.
+
+        Systemd and the new runtime gate cannot account for a legacy orphan ``compose exec``. Docker must positively
+        describe every container in the two owned projects with no ExecIDs. Durable legacy attempts must then be
+        delivered or provably untouched; the latter also require an absent physical target. Recheck on pre-open resumes,
+        even when a previous invocation passed. The journal version only identifies post-open runs already admitted.
+        """
+        deadline = time.monotonic() + FOUNDING_ADMISSION_SECONDS
+
+        def remaining():
+            seconds = deadline - time.monotonic()
+            if seconds <= 0:
+                raise ReleaseError('founding_upgrade_unproven', EXIT_REFUSED)
+            return seconds
+
+        def query(sql, *, control=False):
+            command = self.psql_command(checkout, control=control, database=CONTROL_DB if control else 'postgres')
+            return self.run_command(command + ['-q'], stdin='BEGIN READ ONLY;\n' + sql + '\nCOMMIT;\n',
+                                    timeout=remaining())[1].strip()
+
+        checkout = self.pool.current.resolve() if run['previous'] is not None else self.checkout(run['commit'])
+        try:
+            # A first deploy has no control DB until upgrade creates it. Its worker has never had a permit;
+            # a rebuild and a post-open old journal must inspect their restored/existing control database.
+            fresh = run['previous'] is None and not rebuilding(run) and run['phase'] in (*PRE_SNAPSHOT_PHASES, 'upgrading')
+            if not fresh:
+                schema = query("""-- FOUNDING_UPGRADE_SCHEMA
+SELECT CASE WHEN NOT EXISTS (
+ SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid=to_regclass('public.shared_onboardings')
+ AND attname='founding_sha256' AND NOT attisdropped
+) THEN 'absent' WHEN to_regclass('public.billing_source_founding_executions') IS NULL
+ THEN 'legacy' ELSE 'tracked' END;""", control=True)
+                if schema not in ('absent', 'legacy', 'tracked'):
+                    raise ValueError('unknown founding schema')
+                if schema != 'absent':
+                    targets, untouched = founding_upgrade_targets(json.loads(query(founding_upgrade_rows_sql(schema == 'tracked'), control=True)))
+                    if targets:
+                        names = ','.join(databases.literal(name) for name in targets)
+                        absent = ','.join(databases.literal(name) for name in untouched)
+                        target_statement = databases.literal('(^|[^a-z0-9_])(' + '|'.join(targets) + ')([^a-z0-9_]|$)')
+                        # Normal Odoo runtime sessions are expected. Only administrative writers on founding targets,
+                        # or statements naming those exact targets on postgres, belong to this check; other databases do not.
+                        physical = json.loads(query(f"""-- FOUNDING_UPGRADE_DATABASES
+SELECT json_build_object('existing', ARRAY(SELECT datname FROM pg_catalog.pg_database
+ WHERE datname IN ({absent or 'NULL'})), 'writers', EXISTS (
+ SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid<>pg_backend_pid() AND usename={databases.literal(POSTGRES_ADMIN_ROLE)}
+ AND backend_type='client backend' AND (datname IN ({names}) OR
+ (datname='postgres' AND query ~ {target_statement}))));"""))
+                        if (not isinstance(physical, dict) or set(physical) != {'existing', 'writers'}
+                                or not isinstance(physical['existing'], list) or type(physical['writers']) is not bool):
+                            raise ValueError('unknown physical state')
+                        if physical['writers']:
+                            raise ReleaseError('founding_upgrade_unproven', EXIT_REFUSED)
+                        if physical['existing']:
+                            raise ReleaseError('founding_upgrade_unresolved', EXIT_REFUSED)
+                        if untouched:
+                            filestores = Path(self.config['LIWAN_RELEASE_ODOO_DATA_DIR']) / 'filestore'
+                            if not filestores.is_dir():
+                                raise ValueError('unknown filestore root')
+                            for database in untouched:
+                                try:
+                                    (filestores / database).lstat()
+                                except FileNotFoundError:
+                                    continue
+                                raise ReleaseError('founding_upgrade_unresolved', EXIT_REFUSED)
+            # Inspect after our own read-only psql execs have exited. Never scan unrelated projects or assume an
+            # absent/malformed inspect field means empty. A nonempty ExecIDs is uncertain even if its caller is gone.
+            for project in dict.fromkeys((self.config['LIWAN_RELEASE_PROJECT'], CONTROL_PROJECT)):
+                _, output = self.run_command(['docker', 'ps', '--all', '--no-trunc', '--filter',
+                                             'label=com.docker.compose.project=' + project, '--format', '{{.ID}}'], timeout=remaining())
+                ids = output.splitlines()
+                if len(set(ids)) != len(ids) or any(not re.fullmatch(r'[a-f0-9]{64}', item) for item in ids):
+                    raise ValueError('unknown project containers')
+                if not ids:
+                    continue
+                _, output = self.run_command(['docker', 'inspect', '--type=container', *ids], timeout=remaining())
+                containers = json.loads(output)
+                if not isinstance(containers, list) or len(containers) != len(ids):
+                    raise ValueError('unknown project containers')
+                seen = []
+                for container in containers:
+                    if (not isinstance(container, dict) or container.get('Id') not in ids
+                            or container.get('Config', {}).get('Labels', {}).get('com.docker.compose.project') != project
+                            or 'ExecIDs' not in container or container['ExecIDs'] not in (None, [])):
+                        raise ValueError('unproven project execs')
+                    seen.append(container['Id'])
+                if set(seen) != set(ids):
+                    raise ValueError('unknown project containers')
+        except (CommandFailed, OSError, ValueError, TypeError, AttributeError, KeyError) as error:
+            raise ReleaseError('founding_upgrade_unproven', EXIT_REFUSED,
+                               'legacy founding quiescence could not be proved; inspect the project execs and reconcile durable attempts') from error
+        run['foundingAdmissionVersion'] = FOUNDING_ADMISSION_VERSION
+        self.save_run(run)
+
     # --- the 24-hour demos ---------------------------------------------------------------------------------
     def drop_ephemeral_demos(self, run: dict, checkout: Path) -> None:
         """Drop every live demo and half-built demo template, with their files; call it only while the worker is stopped.
@@ -2111,6 +2353,13 @@ class Releaser:
         the other tenants are closed first and wait: the canary and the control plane are upgraded, the candidate starts
         privately and is probed, and only a passing probe lets the rest of the tenants be upgraded. A failing step, the probe
         included, takes the ordinary rollback; the closed tenants are untouched and the swap reopens them."""
+        try:
+            self.require_founding_admission(run)
+        except ReleaseError:
+            # No activation or schema change began. Keep a resumable admission hold rather than an ``upgrading``
+            # journal, whose ordinary crash recovery would automatically swap databases on the next invocation.
+            self.set_phase(run, 'snapshotted')
+            raise
         self.activate(run['commit'], run['document']['release']['odooCommit'])
         checkout = self.checkout(run['commit'])
         modules = ','.join(run['document']['release']['upgradeModules'])
@@ -3153,6 +3402,7 @@ class Releaser:
         approvals = rebuild_recovery.load_plan(restore_plan, self.environment, tag) if restore_plan is not None else None
         credential = Credential.from_environment(self.environ)
         self.set_platform()
+        self.staging_root()
         self.require_platform()
         self.require_worker_fence()
         pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
@@ -3182,6 +3432,7 @@ class Releaser:
             self.open_source(tag, credential)
             return self.resume(unfinished)
         self.require_verified_image_set(unfinished)  # the proofs cover one set: refuse before any restore or check, nothing changed
+        self.require_verified_staging_root(unfinished)
         if automatic is not None:
             try:
                 waiting = rebuild_recovery.Recovery(self, unfinished, ROOT).restore(

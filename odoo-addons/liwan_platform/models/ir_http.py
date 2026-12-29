@@ -1,8 +1,16 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import logging
 import re
+from functools import partial
+from time import monotonic
 
-from werkzeug.exceptions import Forbidden, NotFound, RequestEntityTooLarge, Unauthorized
+from werkzeug.exceptions import (
+    Forbidden,
+    NotFound,
+    RequestEntityTooLarge,
+    Unauthorized,
+    abort,
+)
 
 from odoo import models
 from odoo.exceptions import AccessDenied
@@ -14,8 +22,7 @@ from .demo_policy import (
     request_allowed,
     route_feature_gate,
 )
-
-_logger = logging.getLogger(__name__)
+from .support_broker_client import TIMEOUT
 
 # Nobody uses Odoo's web client or its generic RPC: the Nuxt app talks to /api/v1
 # and to the few stock routes listed below. Stock endpoints such as
@@ -62,6 +69,7 @@ FAVICON_PATH = re.compile(r'^/web/image/res\.company/[1-9][0-9]{0,9}/logo/32x32$
 # the server text of one /api/v1 request. Only these two values are honoured; the stored user language
 # and the session are never written.
 UI_LOCALE_HEADER = 'X-Liwan-Ui-Locale'
+SUPPORT_VISIT_KEY = 'liwan_support_visit'
 UI_LOCALES = {'ar': 'ar_001', 'en': 'en_US'}
 # The favicon version is the 12-hex content hash of the logo (``_logo_version`` in liwan_api), never a write time.
 VERSION_VALUE = re.compile(r'^[a-f0-9]{12}$')
@@ -69,6 +77,7 @@ BEARER_HEADER = re.compile(r'^bearer\s+(.+)$', re.IGNORECASE)
 # Attachments are never served by Odoo's /web/content: each owning application streams
 # its own files from /api/v1/.../attachments/<id>/download after its capability check.
 LOGO_QUERY_KEYS = frozenset({'company', 'v'})
+_logger = logging.getLogger(__name__)
 
 
 # A bearer token authenticates a request on no route by default: an application that has a machine caller registers its
@@ -100,8 +109,27 @@ def _guard_closes(httprequest):
     return httprequest.path.startswith(RPC_PREFIXES) or not _may_reach(httprequest)
 
 
+def _support_logout_readonly(original, controller, rule, args):
+    # Marked support sessions need durable logout bookkeeping on the primary.
+    # Ordinary sessions retain the owning route's bool or dynamic callback.
+    if request and request.session.get(SUPPORT_VISIT_KEY):
+        return False
+    return original(controller, rule, args) if callable(original) else original
+
+
 class LiwanPlatformIrHttp(models.AbstractModel):
     _inherit = 'ir.http'
+
+    def _generate_routing_rules(self, modules, converters):
+        # Stock destroy is readonly, but a support logout commits its visit end.
+        # Use a copy: stock aliases can share the original routing dictionary.
+        for url, endpoint in super()._generate_routing_rules(modules, converters):
+            if url == '/web/session/destroy':
+                endpoint.routing = {
+                    **endpoint.routing,
+                    'readonly': partial(_support_logout_readonly, endpoint.routing.get('readonly', False)),
+                }
+            yield url, endpoint
 
     @classmethod
     def _liwan_bearer_routes(cls):
@@ -175,10 +203,66 @@ class LiwanPlatformIrHttp(models.AbstractModel):
         """
         if request and _guard_closes(request.httprequest):
             raise NotFound()
+        if request and request.session.get(SUPPORT_VISIT_KEY):
+            # Before routing reads from the request's possibly replicated RO
+            # cursor, settle support authority on an independent primary cursor.
+            cls._liwan_check_support_session()
         return super()._match(path_info)
 
     @classmethod
+    def _liwan_check_support_session(cls):
+        """Revalidate before dispatch, including stock and readonly endpoints."""
+        if getattr(request, '_liwan_support_checked', False):
+            return
+        request._liwan_support_checked = True
+        request._liwan_support_audit = None
+        entry_id = request.session.get(SUPPORT_VISIT_KEY)
+        visits = request.env['liwan.support.visit']._liwan_operator_visits()
+        if not entry_id:
+            worker = visits.env.ref('liwan_platform.support_account', raise_if_not_found=False)
+            is_worker = bool(worker and request.session.uid == worker.id)
+            # A configured broker must have no password/session fallback for its
+            # shared worker account. Ordinary customer and unconfigured flows stay native.
+            try:
+                configured_worker = is_worker and bool(visits._liwan_broker_config())
+            except ValueError:
+                configured_worker = is_worker
+            if not configured_worker:
+                return
+        request._liwan_support_entry = entry_id
+        request._liwan_support_deadline = monotonic() + TIMEOUT
+        try:
+            allowed = bool(entry_id) and visits._liwan_session_visit(entry_id, request.session.uid, bind_audit=True, deadline=request._liwan_support_deadline)
+        except Exception:  # noqa: BLE001 -- failure at the private gate grants no request and reveals no provider data.
+            _logger.warning('support_session_check_unavailable')
+            allowed = False
+        if allowed:
+            return
+        request.session.logout(keep_db=True)
+        request.update_env(user=None, su=False)
+        response = request.make_json_response({'code': 'session_required', 'message': 'A valid session is required.'}, status=401)
+        # A response abort is handled by _serve_db with post_dispatch, saving
+        # the hard-rotated logged-out cookie even when refusal precedes routing.
+        abort(response)
+
+    @classmethod
+    def _post_logout(cls):
+        entry_id = getattr(request, '_liwan_support_entry', None)
+        request._liwan_support_entry = None
+        request._liwan_support_audit = None
+        if entry_id:
+            # logout clears the native session before calling this hook, so the
+            # authenticated request records the id before stock authentication.
+            visits = request.env['liwan.support.visit']._liwan_operator_visits()
+            try:
+                visits._liwan_session_visit(entry_id, None, close=True, deadline=getattr(request, '_liwan_support_deadline', monotonic()))
+            except Exception:  # noqa: BLE001 -- native logout must still rotate/delete the session when its database is unavailable.
+                _logger.warning('support_session_termination_unavailable')
+        return super()._post_logout()
+
+    @classmethod
     def _authenticate_explicit(cls, auth):
+        cls._liwan_check_support_session()
         # Bearer: exact match only (no prefix, no trailing slash, no other case). A foreign path never reaches the key check.
         if auth == 'bearer' and request.httprequest.path not in cls._liwan_bearer_routes():
             raise NotFound()
@@ -205,6 +289,7 @@ class LiwanPlatformIrHttp(models.AbstractModel):
         """
         if _guard_closes(request.httprequest):
             return None
+        cls._liwan_check_support_session()
         response = super()._serve_fallback()
         if response is None and request.httprequest.path.startswith(API_PREFIXES):
             return request.make_json_response({'code': 'not_found', 'message': 'Record does not exist'}, status=404)

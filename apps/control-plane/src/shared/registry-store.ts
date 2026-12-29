@@ -7,6 +7,8 @@ import { lstat, open, readFile } from 'node:fs/promises'
 import { withPublicationLock, beginPublication, completePublication } from './registry-publisher.js'
 import { prepareCommercialRestorePublication, revalidateCommercialRestorePublication, type CommercialRestoreRunner } from './shared-backup.js'
 import { actorHolds, actorLabel } from '../admin-auth/grants.js'
+import { markFoundingExecutionClosing, readTenantFoundingExecution, requireFoundingExecutionPublication, requireFoundingRegistryPublication, type FoundingExecutionBinding, type FoundingExecutionGrant, type FoundingExecutionPermit } from '../billing-source/founding-execution.js'
+import { sameExecutionBinding, sameExecutionGrant } from '../billing-source/founding-execution-wire.js'
 import { maintenanceOpenSql } from './workspace-maintenance-read.js'
 
 const revision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1)
@@ -134,43 +136,128 @@ async function writeTarget(client: PoolClient, { controlTenantId, previous, targ
   await client.query('UPDATE shared_registry_state SET revision=$1 WHERE singleton=true', [snapshotRevision])
   await client.query('INSERT INTO shared_registry_audit(snapshot_revision,control_tenant_id,actor_uid,issuer,reason,before_target,after_target) VALUES($1,$2,$3,$4,$5,$6,$7)', [snapshotRevision,controlTenantId,actor.actorUid,actor.issuer,reason,previous,target])
 }
-export async function publishRegistryMutation(pool: Pool, path: string, actor: RegistryActor, value: unknown, options: { runner?: CommercialRestoreRunner } = {}) {
+export type FoundingRegistryConfirmation = { permit: FoundingExecutionPermit; confirm: () => Promise<FoundingExecutionPermit>; onPublished: () => Promise<void> }
+
+async function validateMutation(client: PoolClient, actor: RegistryActor, input: z.infer<typeof registryMutationSchema>, commercial: Parameters<typeof revalidateCommercialRestorePublication>[2], confirmation?: FoundingExecutionPermit) {
+  await authorizeFor(client, actor, input)
+  // Acquire source/onboarding/job/execution authority before the registry binding's write lock.
+  if (input.target.enabled) {
+    if (confirmation) await requireFoundingExecutionPublication(client, confirmation, confirmation.state === 'delivered')
+    else await requireFoundingRegistryPublication(client, input.controlTenantId)
+  }
+  if (await lockedRevision(client) !== input.expectedSnapshotRevision) throw new RegistryError('registry_revision_conflict')
+  const owner = await client.query("SELECT hosting_model FROM tenants WHERE id=$1 AND commercial_mode='saas' FOR SHARE", [input.controlTenantId])
+  if (!owner.rowCount) throw new RegistryError('tenant_binding_unavailable', 404)
+  if (owner.rows[0].hosting_model !== 'shared_managed') throw new RegistryError('tenant_hosted_elsewhere')
+  const previous = await lockedTarget(client, input.controlTenantId)
+  const target = input.target
+  await requireNotRetiring(client, actor, input.controlTenantId, previous, target)
+  if ((await client.query(`SELECT 1 WHERE ${maintenanceOpenSql('$1')}`, [input.controlTenantId])).rowCount) throw new RegistryError('workspace_maintenance_open')
+  if (target.enabled) await requireOnboardingPublicationAuthority(client, input.controlTenantId, actor)
+  if (previous && (previous.tenantId !== target.tenantId || previous.database !== target.database || previous.filestore !== target.filestore)) throw new RegistryError('tenant_binding_immutable')
+  if (confirmation && (!target.enabled || !previous || previous.enabled || target.retired
+    || confirmation.binding.control_tenant_id !== input.controlTenantId || confirmation.binding.host !== target.host
+    || confirmation.binding.database !== target.database || confirmation.binding.filestore !== target.filestore)) throw new RegistryError('founding_execution_target_mismatch')
+  if (target.registryRevision !== (previous?.registryRevision ?? 0) + 1) throw new RegistryError('registry_revision_conflict')
+  const reserved = await client.query('SELECT control_tenant_id FROM shared_registry_hosts WHERE host=$1', [target.host])
+  if (reserved.rowCount && reserved.rows[0].control_tenant_id !== input.controlTenantId) throw new RegistryError('registry_host_reserved')
+  if (!await revalidateCommercialRestorePublication(client, input.controlTenantId, commercial)) throw new RegistryError('commercial_reconciliation_pending')
+  return previous
+}
+/** A publication for another tenant must never replay an unresolved founding enable. Denial is persisted with its own registry revision. */
+async function quarantineUnconfirmedRoutes(client: PoolClient, actor: RegistryActor, confirmation?: FoundingExecutionPermit, beforeChange?: (revision: number) => Promise<void>) {
+  const enabled = await client.query('SELECT control_tenant_id FROM shared_registry_bindings WHERE enabled=true ORDER BY control_tenant_id')
+  for (const row of enabled.rows) {
+    try { await requireFoundingRegistryPublication(client, row.control_tenant_id, confirmation?.binding.control_tenant_id === row.control_tenant_id ? confirmation : undefined) }
+    catch (error) {
+      if (!(error instanceof Error) || !error.message.startsWith('founding_execution_')) throw error
+      const previous = await lockedTarget(client, row.control_tenant_id)
+      if (previous?.enabled) {
+        const revision = await lockedRevision(client)
+        if (revision === undefined) throw new RegistryError('registry_state_unavailable', 503)
+        const next = revisionAfter(revision)
+        await beforeChange?.(next)
+        await writeTarget(client, { controlTenantId: row.control_tenant_id, previous,
+          target: { ...previous, enabled: false, registryRevision: revisionAfter(previous.registryRevision) }, snapshotRevision: next, actor, reason: 'Hold unconfirmed founding route' })
+      }
+    }
+  }
+}
+async function assertSnapshotPublication(client: PoolClient, confirmation?: FoundingExecutionPermit) {
+  const enabled = await client.query('SELECT control_tenant_id FROM shared_registry_bindings WHERE enabled=true ORDER BY control_tenant_id')
+  for (const row of enabled.rows) await requireFoundingRegistryPublication(client, row.control_tenant_id, confirmation?.binding.control_tenant_id === row.control_tenant_id ? confirmation : undefined)
+}
+/** Keep authority locks until the barrier is cleared. Only filesystem I/O occurs inside this final transaction. */
+async function finishPublication(client: PoolClient, path: string, current: Awaited<ReturnType<typeof snapshot>>, confirmation?: FoundingExecutionPermit) {
+  await client.query('BEGIN')
+  await assertSnapshotPublication(client, confirmation)
+  await completePublication(path, current, () => assertSnapshotPublication(client, confirmation))
+  await client.query('COMMIT')
+}
+/** A failed provisional activation establishes reader denial first, then safely removes every unresolved enable. */
+async function denyUnconfirmedPublication(client: PoolClient, path: string) {
+  const published = await readCompletedRegistry(path)
+  if (!await fileExists(`${path}.pending`)) {
+    if (!published || published.snapshotRevision < 1) throw new RegistryError('founding_execution_route_unconfirmed')
+    await beginPublication(path, published.snapshotRevision, true)
+  }
+  await client.query('BEGIN')
+  await quarantineUnconfirmedRoutes(client, hostOperatorActor())
+  const denied = await snapshot(client)
+  if (published && published.snapshotRevision > denied.snapshotRevision) throw new RegistryError('registry_ahead_of_database')
+  await client.query('COMMIT')
+  await finishPublication(client, path, denied)
+}
+export async function publishRegistryMutation(pool: Pool, path: string, actor: RegistryActor, value: unknown, options: { runner?: CommercialRestoreRunner; founding?: FoundingRegistryConfirmation } = {}) {
   const input = registryMutationSchema.parse(value)
   return withPublicationLock(path, () => locked(pool, async client => {
-    // Authorize before external observation/enqueue. This preflight deliberately
-    // precedes BEGIN: rejecting publication must not roll back its repair job.
     await authorizeFor(client, actor, input)
     if(isCommercialEnrollmentActor(actor))await requireCommercialEnrollmentAuthority(client,actor,input.controlTenantId)
     const commercial = input.target.enabled
       ? await prepareCommercialRestorePublication(pool, client, input.controlTenantId, input.target, options.runner)
       : { ready: true, snapshot: null }
     if (!commercial.ready) throw new RegistryError('commercial_reconciliation_pending')
+    let confirmation = options.founding?.permit
+    if (options.founding) {
+      await client.query('BEGIN')
+      await validateMutation(client, actor, input, commercial.snapshot, confirmation)
+      await client.query('ROLLBACK')
+      // The target is still disabled; this source round trip has no database row transaction.
+      confirmation = await options.founding.confirm()
+      if (confirmation.state !== 'delivered') throw new RegistryError('founding_execution_unconfirmed')
+      const initial = options.founding.permit
+      if (!sameExecutionBinding(confirmation.binding, initial.binding) || !sameExecutionGrant(confirmation.grant, initial.grant)) throw new RegistryError('founding_execution_identity')
+    }
     await client.query('BEGIN')
-    await authorizeFor(client, actor, input)
-    if (await lockedRevision(client) !== input.expectedSnapshotRevision) throw new RegistryError('registry_revision_conflict')
+    const previous = await validateMutation(client, actor, input, commercial.snapshot, confirmation)
     const next = revisionAfter(input.expectedSnapshotRevision)
-    const owner = await client.query("SELECT hosting_model FROM tenants WHERE id=$1 AND commercial_mode='saas' FOR SHARE", [input.controlTenantId])
-    if (!owner.rowCount) throw new RegistryError('tenant_binding_unavailable', 404)
-    // Enabling the target of a moved workspace would bring its old copy back beside the live one: only `tenant-hosting` returns it.
-    if (owner.rows[0].hosting_model !== 'shared_managed') throw new RegistryError('tenant_hosted_elsewhere')
-    const previous = await lockedTarget(client, input.controlTenantId)
-    const target = input.target
-    await requireNotRetiring(client, actor, input.controlTenantId, previous, target)
-    // A workspace closed for maintenance is published by `workspace-maintenance` alone, whoever asks: its database may be half switched.
-    if ((await client.query(`SELECT 1 WHERE ${maintenanceOpenSql('$1')}`, [input.controlTenantId])).rowCount) throw new RegistryError('workspace_maintenance_open')
-    if (target.enabled) await requireOnboardingPublicationAuthority(client, input.controlTenantId, actor)
-    if (previous && (previous.tenantId !== target.tenantId || previous.database !== target.database || previous.filestore !== target.filestore)) throw new RegistryError('tenant_binding_immutable')
-    if (target.registryRevision !== (previous?.registryRevision ?? 0) + 1) throw new RegistryError('registry_revision_conflict')
-    const reserved = await client.query('SELECT control_tenant_id FROM shared_registry_hosts WHERE host=$1', [target.host])
-    if (reserved.rowCount && reserved.rows[0].control_tenant_id !== input.controlTenantId) throw new RegistryError('registry_host_reserved')
-    if (!await revalidateCommercialRestorePublication(client, input.controlTenantId, commercial.snapshot)) throw new RegistryError('commercial_reconciliation_pending')
-    // Barrier precedes SQL writes/commit and names the snapshot revision it will publish, so offline
-    // recovery can tell a registry file that already carries it from one that predates the commit.
-    await beginPublication(path, next)
-    await writeTarget(client, { controlTenantId: input.controlTenantId, previous, target, snapshotRevision: next, actor, reason: input.reason })
+    await beginPublication(path, next, !!confirmation)
+    await writeTarget(client, { controlTenantId: input.controlTenantId, previous, target: input.target, snapshotRevision: next, actor, reason: input.reason })
+    await quarantineUnconfirmedRoutes(client, actor, confirmation)
     await client.query('COMMIT')
     const current = await snapshot(client)
-    await completePublication(path, current)
+    await finishPublication(client, path, current, confirmation)
+    if (options.founding && confirmation) {
+      try {
+        // Local active finalization and source confirmation share this publication's serialization; no transaction crosses the callback.
+        await options.founding.onPublished()
+        await client.query('BEGIN')
+        await requireFoundingRegistryPublication(client, input.controlTenantId)
+        const final = await snapshot(client)
+        const published = await readCompletedRegistry(path)
+        if (!published || JSON.stringify(final) !== JSON.stringify(current) || JSON.stringify(published) !== JSON.stringify(current)) throw new RegistryError('founding_execution_route_unconfirmed')
+        await client.query('COMMIT')
+      } catch (error) {
+        await client.query('ROLLBACK')
+        try {
+          // Establish reader denial before any separate connection can wait for authority locks.
+          if (!await fileExists(`${path}.pending`)) await beginPublication(path, current.snapshotRevision, true)
+          await markFoundingExecutionClosing(pool, confirmation, { preserveConfirmed: true })
+          await denyUnconfirmedPublication(client, path)
+        } catch (denialError) { throw new AggregateError([error, denialError], 'founding_execution_publication_held') }
+        throw error
+      }
+    }
     return current
   }))
 }
@@ -196,7 +283,9 @@ export async function publishTenantMove<T>(pool: Pool, path: string, actor: Regi
       return result
     }
     const next = revisionAfter(revision)
+    if (change.target.enabled) await requireFoundingRegistryPublication(client, change.controlTenantId)
     await writeTarget(client, { ...change, previous: await lockedTarget(client, change.controlTenantId), snapshotRevision: next, actor, reason: input.reason })
+    await quarantineUnconfirmedRoutes(client, actor)
     const current = await snapshot(client)
     // Readers refuse a file above revision zero without targets, which would close every host of the shared edge.
     if (!current.targets.length) throw new RegistryError('registry_would_be_empty')
@@ -206,15 +295,36 @@ export async function publishTenantMove<T>(pool: Pool, path: string, actor: Regi
     }
     await beginPublication(path, next)
     await client.query('COMMIT')
-    await completePublication(path, current)
+    await finishPublication(client, path, current)
     return result
   }))
 }
-export async function recoverRegistry(pool: Pool, path: string, actor: RegistryActor, reason: string) {
+export async function recoverRegistry(pool: Pool, path: string, actor: RegistryActor, reason: string, confirmation?: FoundingExecutionPermit) {
   z.string().trim().min(3).max(1000).parse(reason)
   return withPublicationLock(path, () => locked(pool, async client => {
     await client.query('BEGIN')
     if (!isHostOperator(actor)) await authorize(client, actor)
+    if (confirmation) await requireFoundingExecutionPublication(client, confirmation, true)
+    const beforeRevision = await lockedRevision(client)
+    if (beforeRevision === undefined) throw new RegistryError('registry_state_unavailable', 503)
+    let pending = await fileExists(`${path}.pending`)
+    if (confirmation) {
+      if (!pending) throw new RegistryError('registry_publication_incomplete')
+      const marker = await open(`${path}.pending`, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      try {
+        if (!(await marker.stat()).isFile()) throw new RegistryError('registry_marker_invalid')
+        const value = z.strictObject({ snapshotRevision: revision, sourceConfirmationRequired: z.literal(true) }).parse(JSON.parse(await marker.readFile('utf8')))
+        if (value.snapshotRevision !== beforeRevision) throw new RegistryError('registry_revision_conflict')
+      } finally { await marker.close() }
+      const original = (await client.query("SELECT (payload#>>'{binding,registryRevision}')::bigint AS registry_revision FROM shared_jobs WHERE id=$1 AND payload_digest=$2 AND payload->>'operation'='provision'", [confirmation.binding.job_id, confirmation.binding.payload_digest])).rows[0]
+      const target = await lockedTarget(client, confirmation.binding.control_tenant_id)
+      if (!target?.enabled || target.retired || target.host !== confirmation.binding.host
+        || target.database !== confirmation.binding.database || target.filestore !== confirmation.binding.filestore
+        || target.registryRevision !== Number(original?.registry_revision) + 1) throw new RegistryError('founding_execution_target_mismatch')
+    }
+    await quarantineUnconfirmedRoutes(client, actor, confirmation, async next => {
+      if (!pending) { await beginPublication(path, next, true); pending = true }
+    })
     const activating = await client.query("SELECT o.control_tenant_id FROM shared_onboardings o JOIN shared_registry_bindings b ON b.control_tenant_id=o.control_tenant_id WHERE b.enabled=true AND o.stage<>'active' FOR SHARE OF o")
     for (const row of activating.rows) await requireOnboardingPublicationAuthority(client, row.control_tenant_id, actor)
     const current = await snapshot(client)
@@ -223,7 +333,7 @@ export async function recoverRegistry(pool: Pool, path: string, actor: RegistryA
     // An existing barrier is finished as it stands. Without one, only a missing file or one behind the
     // database may be published over; a file at or above the database revision is never overwritten.
     if (!await fileExists(`${path}.pending`)) await startRecoveryBarrier(path, current.snapshotRevision)
-    await completePublication(path, current)
+    await finishPublication(client, path, current, confirmation)
     return current
   }))
 }
@@ -285,4 +395,71 @@ async function startRecoveryBarrier(path: string, databaseRevision: number) {
   if (published !== null && published > databaseRevision) throw new RegistryError('registry_ahead_of_database')
   if (published === databaseRevision || databaseRevision < 1) throw new RegistryError('registry_recovery_not_needed')
   await beginPublication(path, databaseRevision)
+}
+
+/** The closure service alone owns this transition: an immutable closing execution, never an operator flag, authorizes the exact disabled route. */
+export async function withFoundingExecutionDisabledRoute<T>(pool: Pool, path: string,
+  identity: { binding: FoundingExecutionBinding; grant?: FoundingExecutionGrant }, action: () => Promise<T>): Promise<T> {
+  return withPublicationLock(path, () => locked(pool, async client => {
+    const inspect = async () => {
+      const execution = await readTenantFoundingExecution(client, identity.binding.control_tenant_id, true)
+      if (!execution || !['closing','closed'].includes(execution.state) || !sameExecutionBinding(execution.binding, identity.binding)
+        || (identity.grant && (!execution.grant || !sameExecutionGrant(execution.grant, identity.grant)))) throw new RegistryError('founding_execution_identity')
+      const target = await lockedTarget(client, identity.binding.control_tenant_id)
+      if (!target || target.host !== identity.binding.host || target.database !== identity.binding.database || target.filestore !== identity.binding.filestore) throw new RegistryError('founding_execution_target_mismatch')
+      return target
+    }
+    await client.query('BEGIN')
+    const target = await inspect()
+    const revision = await lockedRevision(client)
+    if (revision === undefined) throw new RegistryError('registry_state_unavailable', 503)
+    const actor = hostOperatorActor()
+    let pending = await fileExists(`${path}.pending`)
+    const ensureBarrier = async (next: number) => {
+      if (!pending) { await beginPublication(path, next, true); pending = true }
+    }
+    if (target.enabled) {
+      const next = revisionAfter(revision)
+      await ensureBarrier(next)
+      await writeTarget(client, { controlTenantId: identity.binding.control_tenant_id, previous: target,
+        target: { ...target, enabled: false, registryRevision: revisionAfter(target.registryRevision) }, snapshotRevision: next, actor, reason: 'Disable closing founding execution' })
+    }
+    await quarantineUnconfirmedRoutes(client, actor, undefined, ensureBarrier)
+    const current = await snapshot(client)
+    await client.query('COMMIT')
+    if (!pending) {
+      const completed = await readCompletedRegistry(path)
+      if (!completed || JSON.stringify(completed) !== JSON.stringify(current)) {
+        const fileRevision = await publishedRevision(path)
+        if (fileRevision !== null && fileRevision > current.snapshotRevision) throw new RegistryError('registry_ahead_of_database')
+        await ensureBarrier(current.snapshotRevision)
+        await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES(gen_random_uuid(),$1,$2,$3,$4,$5)',
+          ['operator','registry.closure_recovery_requested',identity.binding.control_tenant_id,'Repair closing route denial',{ snapshotRevision: current.snapshotRevision }])
+      }
+    }
+    if (pending) await finishPublication(client, path, current)
+    await client.query('BEGIN')
+    const disabled = await inspect()
+    if (disabled.enabled) throw new RegistryError('founding_execution_route_enabled')
+    const published = await readCompletedRegistry(path)
+    const fileTarget = published?.targets.find(row => row.tenantId === disabled.tenantId)
+    if (!published || published.snapshotRevision !== current.snapshotRevision || !fileTarget || fileTarget.enabled
+      || fileTarget.host !== disabled.host || fileTarget.database !== disabled.database || fileTarget.filestore !== disabled.filestore
+      || fileTarget.registryRevision !== disabled.registryRevision) throw new RegistryError('founding_execution_route_unconfirmed')
+    await client.query('COMMIT')
+    // No row transaction spans the source close. The registry and filesystem locks serialize all publishers.
+    return action()
+  }))
+}
+
+/** Source activation recovery uses the same publication serialization while it verifies the existing route and confirms delivery. No row transaction spans action. */
+export async function withFoundingPublicationLock<T>(pool: Pool, path: string, action: () => Promise<T>): Promise<T> {
+  return withPublicationLock(path, () => locked(pool, async client => {
+    try { return await action() }
+    catch (error) {
+      try { await denyUnconfirmedPublication(client, path) }
+      catch (denialError) { throw new AggregateError([error, denialError], 'founding_execution_publication_held') }
+      throw error
+    }
+  }))
 }

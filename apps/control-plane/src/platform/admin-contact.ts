@@ -1,3 +1,4 @@
+import { platformActorLabel } from './actors.js'
 import {
   platformAdminLoginChangeInputSchema, platformAdminLoginChangeSchema, platformAdminLoginPreviewInputSchema, platformAdminLoginPreviewSchema,
   platformInvitationResendInputSchema, platformInvitationResendSchema,
@@ -26,8 +27,8 @@ const changeLogin: PlatformRoute<PlatformAdminLoginChangeInput> = {
   capability: 'workspaces.admin_contact.manage',
   input: platformAdminLoginChangeInputSchema,
   target: match => match[1]!,
-  handler: async ({ pool, actor_user_id, match, input }) => recordAnswer(platformAdminLoginChangeSchema,
-    await changeAdminLogin(pool, { customer_id: match[1]!, admin_login: input.admin_login, reason: input.reason, actor: `platform:${actor_user_id}`, client_address: null })),
+  handler: async ({ pool, actor, match, input }) => recordAnswer(platformAdminLoginChangeSchema,
+    await changeAdminLogin(pool, { customer_id: match[1]!, admin_login: input.admin_login, reason: input.reason, actor: platformActorLabel(actor), client_address: null })),
 }
 
 const resend: PlatformRoute<PlatformInvitationResendInput> = {
@@ -37,9 +38,9 @@ const resend: PlatformRoute<PlatformInvitationResendInput> = {
   capability: 'workspaces.admin_contact.manage',
   input: platformInvitationResendInputSchema,
   target: match => match[1]!,
-  async handler({ pool, actor_user_id, match, input }) {
+  async handler({ pool, actor, match, input }) {
     const invitation = await resendInvitation(pool, { customer_id: match[1]!, ttl_seconds: DEFAULT_INVITATION_TTL_SECONDS,
-      audit: { actor: `platform:${actor_user_id}`, reason: input.reason, metadata: { source: 'platform' } } })
+      audit: { actor: platformActorLabel(actor), reason: input.reason, metadata: { source: 'platform' } } })
     return { status: 202, data: platformInvitationResendSchema.parse({ invitation_id: invitation.id, expires_at: instantOf(invitation.expires_at), delivery_status: 'queued' }) }
   },
 }

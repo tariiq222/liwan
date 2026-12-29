@@ -78,9 +78,10 @@ describe('a provision', () => {
     return { requests: vi.mocked(openEffectChannel).mock.calls.map(([input]) => input.request), errors }
   }
 
-  it('sends the stored payload, the same one, with observe and apply', async () => {
-    const { requests } = await sent(jobOf(foundingDigest(founding)), founding)
-    expect(requests).toMatchObject([{ action: 'observe', founding }, { action: 'apply', founding }])
+  it('observes a founding payload without admission but refuses physical apply with stripped execution proof', async () => {
+    const { requests, errors } = await sent(jobOf(foundingDigest(founding)), founding)
+    expect(requests).toMatchObject([{ action: 'observe', founding }])
+    expect(errors.at(-1)).toEqual(Error('founding_execution_unconfirmed'))
   })
 
   it('without a payload sends the bytes it sent before founding existed', async () => {
@@ -94,6 +95,24 @@ describe('a provision', () => {
     const { requests, errors } = await sent(jobOf(digest), stored)
     expect(requests).toEqual([])
     expect(errors).toEqual([Error('shared_job_identity_corrupt'), Error('shared_job_identity_corrupt')])
+  })
+
+  it.each(['valid','wrong-grant','missing-receipt','nonzero-exit'])('requires an exact stopped receipt over the original private channel: %s', async outcome => {
+    const job=jobOf(foundingDigest(founding))
+    const binding={subscription_id:41,source_revision:3,job_id:id,request_id:id,control_tenant_id:id,attempt_id:id,fence:2,payload_digest:payloadDigest(job),founding_digest:foundingDigest(founding),database:'db_a',filestore:'db_a',host:'a.local.test'}
+    const grant={execution_id:'44444444-4444-4444-8444-444444444444',generation:1,deadline_at:'2020-01-01T00:00:00Z'}
+    const proof={binding,grant}
+    const stored={...binding,database_name:binding.database,execution_id:grant.execution_id,generation:grant.generation,deadline_at:new Date(grant.deadline_at),state:'closing'}
+    const row={id,control_tenant_id:id,payload:job,payload_digest:payloadDigest(job),business_key:businessKey(job),attempt_id:id,fence:2,host:binding.host}
+    const pool={query:async(sql:string)=>({rowCount:1,rows:[sql.includes('billing_source_founding_executions')?stored:row]})} as unknown as Pool
+    const adapter=createOdooAdapter(pool,{sharedRuntimeConfigPath:join(root,'config.json'),tenantRegistryPath:join(root,'registry.json')} as Parameters<typeof createOdooAdapter>[1],new AbortController().signal)
+    const closed=adapter.closeFounding!(proof).catch((error:Error)=>error.message)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(channel.request).toEqual({action:'close_founding',job,businessKey:businessKey(job),payloadDigest:payloadDigest(job),controlTenantId:id,host:'a.local.test',attemptId:id,fence:2,foundingExecution:proof})
+    const receipt={closed:true,receipt_id:'55555555-5555-4555-8555-555555555555',foundingExecution:outcome==='wrong-grant'?{binding,grant:{...grant,generation:2}}:proof}
+    channel.onLine(JSON.stringify({result:outcome==='missing-receipt'?{closed:true,foundingExecution:proof}:receipt}))
+    channel.onClose(outcome==='nonzero-exit'?1:0)
+    expect(await closed).toEqual(outcome==='valid'?receipt:'founding_execution_close_unverified')
   })
 })
 

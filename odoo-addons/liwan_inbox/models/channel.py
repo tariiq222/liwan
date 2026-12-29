@@ -449,7 +449,9 @@ class LiwanInboxChannel(models.Model):
         if self.kind == 'tiktok':
             self._liwan_tiktok_test_connection()
         else:
-            self._liwan_refresh_health()
+            if self._liwan_is_twilio():
+                self._liwan_require_destination_writer(self.owner_company_id)
+            self._liwan_refresh_health(register_webhook=self._liwan_is_twilio())
 
     # webhook identity: it holds no capability in any company, so the account lookups and the webhook secrets come from
     # the integrations service's elevated webhook accessors; the channels are read through the hook group's own rows.

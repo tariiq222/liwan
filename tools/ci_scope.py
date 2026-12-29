@@ -82,6 +82,7 @@ RELEASE_INSTALL_STAGES = (*ODOO_STAGES, 'upgrade', 'restore-drill', 'image', 'e2
 # addons alone, not of the addons that depend on them. The API recorder of `liwan_api` also opens the contract
 # fixtures, but only in the contract-fixtures jobs, which run on main and in a full dispatch.
 ODOO_TEST_INPUTS = (
+    ('packages/commercial-contracts/fixtures/support-entry.json', ('liwan_platform',)),
     ('packages/contracts/fixtures/events/*', ('liwan_finance', 'liwan_integrations_sa', 'liwan_subscriptions')),
     ('packages/contracts/src/hr/__tests__/payroll-audit-actions.golden.json', ('liwan_hr',)),
     ('packages/contracts/src/pmo/__tests__/task-summary.golden.json', ('liwan_pmo',)),
@@ -198,7 +199,9 @@ RULES = (
     # The vendor addon's tests run in the odoo stage beside every release module; the Odoo image copies the folder.
     ('vendor/odoo-addons/*', (*ODOO_STAGES, 'image')),
     ('vendor/web-layer/*', ('image',)),      # the vendor stage of apps/web/Dockerfile
-    *((pattern, (*CONTRACT_STAGES, *ODOO_STAGES)) for pattern, _modules in ODOO_TEST_INPUTS if pattern.startswith('packages/')),
+    # Preserve each package's existing stages when adding the addon tests that read its fixtures.
+    *((pattern, (*CONTRACT_STAGES, *ODOO_STAGES)) for pattern, _modules in ODOO_TEST_INPUTS if pattern.startswith('packages/contracts/')),
+    *((pattern, (*SHARED_PACKAGE_STAGES, *ODOO_STAGES)) for pattern, _modules in ODOO_TEST_INPUTS if pattern.startswith('packages/commercial-contracts/')),
     ('packages/contracts/*', CONTRACT_STAGES),
     ('package.json', STAGES),
     ('package-lock.json', STAGES),

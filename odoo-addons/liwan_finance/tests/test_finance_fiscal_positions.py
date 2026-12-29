@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import importlib.util
+from pathlib import Path
 from unittest.mock import patch
 
 from odoo import Command
@@ -8,6 +10,7 @@ from odoo.tests import new_test_user, tagged
 from .common import MANAGER_LOGIN, MANAGER_PASSWORD
 from .write_common import INVOICES, PARTNERS, PASSWORD, LiwanFinanceWriteCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_finance.hooks import post_init_hook
 from odoo.addons.liwan_finance.models.fiscal_position import (
     SA_FPOS_GCC,
     SA_FPOS_KSA,
@@ -16,6 +19,7 @@ from odoo.addons.liwan_finance.models.fiscal_position import (
     SA_TAX_IMPORT_VAT,
     SA_TAX_RCP_15,
     SA_TAX_SALES_15,
+    compute_revision,
     resolve_template_record,
 )
 
@@ -23,6 +27,8 @@ FPOS = '/api/v1/finance/fiscal-positions'
 TAXES = '/api/v1/finance/taxes'
 LIST_KEYS = {'id', 'name', 'active', 'company', 'auto_apply', 'protected', 'revision'}
 DETAIL_KEYS = LIST_KEYS | {'mappings', 'member_taxes'}
+MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.33.0' / 'post-fiscal-position-arabic-names.py'
+ARABIC_NAMES = ['المملكة العربية السعودية', 'خارج المملكة العربية السعودية']
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -40,6 +46,78 @@ class TestFinanceFiscalPositions(LiwanFinanceWriteCase):
         cls.sa_rcp_15 = resolve_template_record(cls.env, cls.company, SA_TAX_RCP_15)
         cls.sa_import_base = resolve_template_record(cls.env, cls.company, SA_TAX_IMPORT_BASE)
         cls.sa_import_vat = resolve_template_record(cls.env, cls.company, SA_TAX_IMPORT_VAT)
+
+    def _names(self, lang):
+        return [position.with_context(lang=lang).name for position in (self.ksa, self.gcc)]
+
+    def _without_arabic_names(self):
+        """The chart as a version before 19.0.1.33.0 loaded it: the Saudi positions have no Arabic name."""
+        self.env['res.lang']._activate_lang('ar_001')
+        for position in (self.ksa, self.gcc):
+            position.update_field_translations('name', {'ar_001': False})
+        self.assertEqual(self._names('ar_001'), self._names('en_US'))
+
+    def _migrate(self, version='19.0.1.32.0'):
+        spec = importlib.util.spec_from_file_location('post_fiscal_position_arabic_names', MIGRATION)
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        self.env.flush_all()
+        migration.migrate(self.env.cr, version)
+        self.env.invalidate_all()
+
+    def test_the_saudi_positions_are_named_in_arabic(self):
+        self._without_arabic_names()
+        self.env['account.chart.template']._load_translations(langs=['ar_001'], companies=self.company)
+        self.assertEqual(self._names('ar_001'), ARABIC_NAMES)
+
+    def test_the_migration_names_the_saudi_positions_of_a_loaded_chart_in_arabic(self):
+        self._without_arabic_names()
+        english = self._names('en_US')
+        self._migrate(version=None)
+        self.assertEqual(self._names('ar_001'), english)
+        self._migrate()
+        self.assertEqual((self._names('ar_001'), self._names('en_US')), (ARABIC_NAMES, english))
+        # A second run changes nothing.
+        self._migrate()
+        self.assertEqual((self._names('ar_001'), self._names('en_US')), (ARABIC_NAMES, english))
+
+    def test_the_migration_keeps_an_arabic_name_an_administrator_wrote(self):
+        self._without_arabic_names()
+        self.ksa.with_context(lang='ar_001').name = 'داخل المملكة'
+        for _run in range(2):
+            self._migrate()
+            self.assertEqual(self._names('ar_001'), ['داخل المملكة', ARABIC_NAMES[1]])
+
+    def test_the_install_names_the_saudi_positions_of_an_earlier_chart_in_arabic(self):
+        self._without_arabic_names()
+        post_init_hook(self.env)
+        self.env.invalidate_all()
+        self.assertEqual(self._names('ar_001'), ARABIC_NAMES)
+
+    def test_the_revision_is_the_same_in_every_language(self):
+        self._without_arabic_names()
+        self._migrate()
+        revisions = {compute_revision(self.ksa.with_context(lang=lang)) for lang in ('ar_001', 'en_US', None)}
+        self.assertEqual(len(revisions), 1)
+
+        created = self._create_fpos('Export Special', [])
+        position = self.env['account.fiscal.position'].browse(created['id'])
+        position.with_context(lang='ar_001').name = 'تصدير خاص'
+        path = f'{FPOS}/{position.id}'
+
+        def in_language(locale, method, **kwargs):
+            return self.url_open(path, method=method, headers={'X-Liwan-Ui-Locale': locale}, **kwargs)
+
+        read = in_language('ar', 'GET').json()
+        self.assertEqual(read['name'], 'تصدير خاص')
+        # The user switched the interface to English between the read and the save.
+        saved = in_language('en', 'PATCH', json={'revision': read['revision'], 'name': 'Export'})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        # A rename typed in Arabic still makes the revision read before it stale.
+        renamed = in_language('ar', 'PATCH', json={'revision': saved.json()['revision'], 'name': 'تصدير'})
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        stale = in_language('ar', 'PATCH', json={'revision': saved.json()['revision'], 'name': 'تصدير آخر'})
+        self.assertRefused(stale, 409, 'conflict')
 
     def _vat_account(self, company=None):
         company = company or self.company

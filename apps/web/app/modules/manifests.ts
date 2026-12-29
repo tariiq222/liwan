@@ -17,15 +17,51 @@ interface RouteIndex {
   settings: Map<string, SettingsOwner>
 }
 
-// Discovered route ownership declarations are static for this module lifetime. Access
-// decisions are deliberately absent: callers still read live capabilities and grants.
-const discoveredRoutes = buildRouteIndex(appManifests)
+// Route ownership changes only when a layer registers a manifest, so the index is rebuilt there and never on a
+// lookup. Access decisions are deliberately absent: callers still read live capabilities and grants.
+let routesInForce = buildRouteIndex(appManifests)
+// One array until the next registration: destination caches are keyed by its identity.
+let manifestsInForce: readonly AppManifest[] = appManifests
 let override: readonly AppManifest[] | null = null
 let overrideRoutes: RouteIndex | null = null
+const registrationListeners: Array<(manifest: AppManifest) => void> = []
 
-/** Manifests in force: the discovered ones, or the list a test installed with `withManifests`. */
+/** The discovered manifests plus the ones a layer registered, in rail order. */
+export function allManifests(): readonly AppManifest[] {
+  return manifestsInForce
+}
+
+/**
+ * Seam for a Nuxt layer that adds an application to this build: the layer's plugin registers its manifest once, before the
+ * first navigation; registering the same id again does nothing. An id or rail id an application already declares, or a route
+ * prefix that is, contains or sits inside a claimed one, throws, so a layer can never shadow an application.
+ */
+export function registerAppManifest(manifest: AppManifest): void {
+  const taken = new Set(appManifests.flatMap(item => [item.id, ...item.rail.map(entry => entry.id)]))
+  if (!taken.has(manifest.id) && manifestsInForce.some(item => item.id === manifest.id)) return
+  const claimed = manifestsInForce.flatMap(item => item.routePrefixes)
+  const clash = [manifest.id, ...manifest.rail.map(entry => entry.id)].find(id => taken.has(id))
+    ?? manifest.routePrefixes.find(prefix => claimed.some(other => owns(prefix, other) || owns(other, prefix)))
+  if (clash) throw new Error(`registerAppManifest: ${clash} is already declared by an application`)
+  manifestsInForce = byRail([...manifestsInForce, manifest])
+  routesInForce = buildRouteIndex(manifestsInForce)
+  for (const listener of registrationListeners) listener(manifest)
+}
+
+/** Subscribes to every manifest registered from now on; the registry keeps its derived maps in step with it. */
+export function onAppManifestRegistered(listener: (manifest: AppManifest) => void): void {
+  registrationListeners.push(listener)
+}
+
+/** Test seam: forget the registered manifests (and nothing else). */
+export function resetRegisteredManifestsForTests(): void {
+  manifestsInForce = appManifests
+  routesInForce = buildRouteIndex(appManifests)
+}
+
+/** Manifests in force: the discovered and registered ones, or the list a test installed with `withManifests`. */
 export function activeManifests(): readonly AppManifest[] {
-  return override ?? appManifests
+  return override ?? allManifests()
 }
 
 /** One declaration of bell kinds: the application's feature gates it (null for the platform), `capabilities` open the bell. */
@@ -71,7 +107,7 @@ function claims(manifest: AppManifest, path: string): boolean {
 /** The manifest whose route prefixes claim `path`, or null for foundation paths. */
 export function manifestForPath(path: string): AppManifest | null {
   const pathname = path.split(/[?#]/, 1)[0] ?? path
-  const index = override ? overrideRoutes : discoveredRoutes
+  const index = override ? overrideRoutes : routesInForce
   if (index) {
     let match: { manifest: AppManifest; order: number } | undefined
     walkScopes(pathname, scope => {
@@ -134,7 +170,7 @@ function walkScopes(pathname: string, visit: (scope: string) => void): void {
  */
 export function settingsPartForPath(path: string): SettingsOwner | null {
   const pathname = path.split(/[?#]/, 1)[0] ?? path
-  const index = override ? overrideRoutes : discoveredRoutes
+  const index = override ? overrideRoutes : routesInForce
   if (index) {
     let match: SettingsOwner | undefined
     walkScopes(pathname, scope => { match ??= index.settings.get(scope) })

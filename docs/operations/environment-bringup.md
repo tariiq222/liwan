@@ -536,6 +536,15 @@ the company workspace into a second co-located CP. The earlier “second staging
 the existing Jeddah x86 staging host is on-demand isolated test/acceptance only. The public demo is planned alongside the website at OVH in isolated services, under separate placement gates; no new resource or deployment is authorized.
 The older plan remains historical context, not an executable instruction for the new topology.
 
+### Order of acceptance and activation
+
+The managed staging host tests the ordinary customer images first and signs what it actually served. Record acceptance
+separately. The public demo can then take that same approved release for new trials. The ARM company and customer
+production deployments each require their own authorization. Customer production retains both proof gates. Use the
+[image-set transition](../../deploy/release/README.md#first-rollout-of-the-image-sets-one-time) before registering
+private builds. A host still on a predecessor command cannot use the staging-root option in an incoming release.
+Do not repurpose a shared staging host as a company host or replace any proof with an unchecked assertion.
+
 ### E0. Blockers before an operational window
 
 | Gate | Required evidence | Stop condition |
@@ -597,7 +606,7 @@ Use this inventory to identify existing consumers before changing any route. Pre
 | `LIWAN_SOURCE_URL` | https base URL of the Liwan instance, used for the pull and write-back | control plane | the control plane env file on the control host (`deploy/control-plane/env.production.example:138`; validated `apps/control-plane/src/config.ts:93-112`) | main |
 | `LIWAN_EVENTS_SECRET` | `whsec_` secret of the outbound endpoint | control plane verifies signatures (`events/receiver.ts:14`, route `/v1/liwan/events`) | same file (`env.production.example:137`). A new endpoint means a new secret | main |
 | Outbound event endpoint (P1b) | destination `<control host>/v1/liwan/events`, signing secret, delivery log | the Liwan Odoo sender (file and settings page not located; read them in the P1b branch before the day) | a record in the Liwan DB. It travels with the restored database unchanged; re-check it, change it only if the control plane's URL or secret changes | P1b (`origin/api-outbound-events`) |
-| `LIWAN_BILLING_SOURCE_KEY` | `liwan_sk_` key with scopes `subscriptions.read`, `subscriptions.delivery.write`, `subscriptions.usage.write`, `finance.paid_invoices.read` | the control plane's shared worker, as a bearer key on the Liwan integration API | the shared worker env file (`deploy/control-plane/shared-worker.env.example`); the key row is in the Liwan DB and travels with the restore | C2 (`origin/control-cli-break-glass`) |
+| `LIWAN_BILLING_SOURCE_KEY` | `liwan_sk_` key with scopes `subscriptions.read`, `subscriptions.delivery.write`, `subscriptions.usage.write`, `subscriptions.founding.execute`, `finance.paid_invoices.read` | the control plane's shared worker, as a bearer key on the Liwan integration API | the shared worker env file (`deploy/control-plane/shared-worker.env.example`); the key row is in the Liwan DB and travels with the restore | C2 (`origin/control-cli-break-glass`) |
 | `LIWAN_BILLING_SOURCE_MAPPING`, `_INVOICES_FROM`, `_PULL_INTERVAL_SEC`, `_ALERT_AFTER_MIN` | product-code mapping file, the instant from which a paid invoice credits a pack by itself (required with the mapping), and tuning | control API and worker | `env.production.example`, `shared-worker.env.example`, example `deploy/control-plane/billing-source-mapping.example.json` | C2 |
 | `PLATFORM_SERVICE_ISSUER`, `PLATFORM_SERVICE_KEY` | the service identity the Liwan platform center signs `/v1/platform/*` calls with; both sides hold the same value | control plane verifies; Liwan platform center signs | control plane env (`env.production.example:74-77`) and the Liwan instance's env on the new host | W1 |
 | `PLATFORM_API_ALLOWED_ADDRESSES`, `LIWAN_PLATFORM_ALLOW` | Trusted edge and upstream peers of the designated control environment only | control service and edge | Control and shared env of the designated host. Resolve addresses from verified private inventory. Do not copy the old customer host range. | A4 and platform API admission |

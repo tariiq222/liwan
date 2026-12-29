@@ -90,7 +90,7 @@ candidate commit on every run and removes the image afterwards.
 | `LIWAN_RELEASE_TAG_POLICY=highest` (staging) | the commit of the highest `release/19.0.X.Y.Z` tag (compared by version, not by text) |
 | `LIWAN_RELEASE_TAG_POLICY=explicit` (production) | the commit of the one tag given with `--tag release/19.0.X.Y.Z`; it never picks the highest tag itself |
 
-Every environment in the current implementation shares every rule below; its name and its tag policy come from its config file and shared env file, not from code. Staging and every customer pool run on x86_64 (owner decision 2026-12-17); the dedicated company and primary-CP host is ARM in the approved target (owner decision 2026-12-29).
+The tag policy comes from the shared environment. Only a protected staging-root configuration for the exact staging environment may sign first while using ordinary images. Staging and every customer pool run on x86_64 (owner decision 2026-12-17); the dedicated company and primary-CP host is ARM in the approved target (owner decision 2026-12-29).
 
 The production job command is `release.py run --environment production --tag <tag>`. Without `--tag` an `explicit` environment refuses
 with `RESULT: refused tag_required`; a tag that does not match `release/19.0.X.Y.Z` is refused as
@@ -125,20 +125,20 @@ host today. The compose stack runs `liwan-odoo:<commit>` and `liwan-web:<commit>
 registry image `prepare` pulls and retags to those names. The `customer` set pulls every build whose reference does not end in `-vendor`; the
 `vendor` set pulls the same list with `liwan-odoo` and `liwan-web` replaced by their vendor builds, and its record
 `releases/<commit>.json` names those registry images. A document with no vendor build at all gives a vendor pool the customer
-images under the same names (it still signs and still skips the upstream gate), so the Liwan host can root the chain before the
-first vendor build exists. With any vendor build the set is exactly the two it maps, never a partial one: otherwise the pool
+images under the same names. That historical fallback ends when vendor builds are registered. It is not a safe
+long-term configuration for a staging host with multiple workspaces. With any vendor build the set is exactly the two it maps, never a partial one: otherwise the pool
 refuses the document (`document_images_mismatch`), a vendor build with no twin to replace included. A customer pool never pulls, tags or
 records a vendor image. The document must still list exactly every published build, vendor ones included
 (`document_images_mismatch` otherwise), and the digest the proof signs covers all of them, so a changed vendor digest voids
 the signed proof. The vendor images sit in the document's top-level `images` and `platforms` like the proxy and the egress image;
 the release manifest inside it keeps its four image keys.
 
-The Liwan host is the host whose pool runs the `vendor` set. It takes every release before any customer pool and signs it
-like any signing environment (`LIWAN_RELEASE_PROOF_KEY_FILE`, `LIWAN_RELEASE_PROOF_DIR`). A pool on the `customer` set must
+The Liwan host is the host whose pool runs the `vendor` set. After staging acceptance, it takes the release before customer production and signs it
+like any signing environment (`LIWAN_RELEASE_PROOF_KEY_FILE`, `LIWAN_RELEASE_PROOF_DIR`). A production pool on the `customer` set must
 hold the pair `LIWAN_RELEASE_UPSTREAM_PROOF_URL` and `LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY` for that host and fetches its
 proof of the candidate beside the staging proof, before the document image is pulled; both proofs apply when both pairs are
 configured, and each must sign exactly the candidate's tag, commit and document digest. Without the pair the pool is refused
-`RESULT: refused upstream_proof_not_configured`, so no customer pool takes a commit the Liwan host has not served. The
+`RESULT: refused upstream_proof_not_configured`, so customer production cannot take a commit the Liwan host has not served. The
 vendor pool never waits for itself: it skips the gate, is refused `liwan_host_not_signing` unless it can sign, and is refused
 `invalid_config` when it also names the upstream pair. The run record names the image set it was verified for
 (`imageSet`); every phase before the upgrade (`verified` to `snapshotted`, and the wait of a `rebuild`) refuses `image_set_changed`
@@ -220,7 +220,7 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    deactivating, reloading or in maintenance, no `*-effect-*` container of the project and no
    `<LIWAN_CONTROL_STATE_DIR>/runtime-gate`, all within 310 seconds (the unit
    allows 300 for its stop). `worker_drain_timed_out` or `worker_drain_uncertain` refuses the release before anything else is
-   stopped ("Refusals of the fence"). Then drop the 24-hour demos of the served release ("24-hour demos"; one query and nothing
+   stopped ("Refusals of the fence"). Then prove legacy founding admission (below). Then drop the 24-hour demos of the served release ("24-hour demos"; one query and nothing
    else on a host that has none). Then read the tenant list with `deploy/shared/backup-binding.mjs --list` and every bound database, retired tenants included, with `--databases`. With two or
    more tenants the canary is resolved from it ("The canary tenant"); a missing or unknown one is refused here.
 4. Capture: first the database role check (below), then an encrypted `python3 -B -m deploy.backup capture` of every tenant and the control plane. The
@@ -240,7 +240,9 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    run's marker until step 8 starts the candidate `proxy`, and visitors get the missing listener for that window instead.
    From the next release on the running proxy carries the gate and answers the 503 from the moment the marker is persisted.
 6. Snapshot every database (`CREATE DATABASE ... TEMPLATE`) and hard-link every filestore.
-7. Upgrade every tenant database with `-u base -i <upgradeModules>`: `-u base` is Odoo's own "every installed module", so
+7. Recheck legacy founding admission before activation; a failed check leaves the journal at `snapshotted`, so the next
+   invocation repeats admission instead of automatically swapping databases. Then upgrade every tenant database with
+   `-u base -i <upgradeModules>`: `-u base` is Odoo's own "every installed module", so
    stock and OCA modules are raised with the LiwanOS ones (a module left behind would make the cron schema gate
    skip the tenant), and `-i` installs the release modules the tenant lacks. Every installed module is reloaded per
    tenant, so this step, and with it the maintenance window, is longer than an upgrade of the release modules alone
@@ -267,8 +269,9 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    carry no options are granted the whole application and need nothing sent. A release whose catalog removes a feature
    from an application that a subscription that has not ended has a line of, or from `core` while any subscription
    has not ended, is refused here too (`catalog_feature_removed`, with the keys in the message), with or without
-   options. There is no override for either refusal: publish a new version that keeps the key in its application,
-   or wait until the subscriptions the message counts have ended. Both rules are in item 6 of the
+   options. So is one that removes a limit such a subscription's line sets (`catalog_limit_removed`), until the line
+   no longer sets it. There is no override for these refusals: publish a new version that keeps the key in its application,
+   or wait until the subscriptions the message counts have ended. The rules are in item 6 of the
    [billing-source contradictions](../../apps/control-plane/src/billing-source/README.md#contradictions).
 8. Bring `db` up alone and run the database role check again (a first deploy included), so no application connects with a bad role. Then start `control-api` and `vendor-console` first (their project creates the networks the shared stack joins as external:
    the control ingress, the edge's own control network and the console's `admin_edge`, so a fresh host needs this
@@ -977,6 +980,7 @@ The last log line of every run starts with `RESULT:`.
 | `RESULT: refused upstream_proof_missing` | 2 | the Liwan host's proof of the candidate could not be fetched (not served yet, 404, DNS, TLS, redirect, timeout, 5xx); nothing changed |
 | `RESULT: refused upstream_proof_invalid` | 2 | the Liwan host's proof arrived but does not sign this tag, commit and document digest (a changed vendor digest is one); nothing changed |
 | `RESULT: refused liwan_host_not_signing` | 2 | a pool of the `vendor` image set lacks `LIWAN_RELEASE_PROOF_KEY_FILE` or `LIWAN_RELEASE_PROOF_DIR`; nothing changed |
+| `staging_root_changed` | phase dependent | The protected role no longer matches the verified run. Restore the exact verified config before retrying. Before the stop the run refuses. With snapshots the normal rollback applies. After opening, forward work remains incomplete. A rebuild waiting on restores refuses a changed role before touching them. Never edit the journal to force a match. |
 | `RESULT: refused image_set_changed` | 2 | the pool's image set changed (or the run record names none) since the candidate was verified, in `verified`, `quiescing` or `captured`; nothing was stopped. In `verified` the run ends and the next one verifies the candidate for the new set. In `quiescing` and `captured` it also leaves a failed record, so the next run says `nothing to do: <commit> failed before (image_set_changed)` until `rollback` clears it. In the wait of a `rebuild` nothing is recorded and the run stays: set the pool back and repeat the call, or `rollback` |
 | `RESULT: rolled back image_set_changed` | 4 | the same change found at `stopping` or `snapshotted` of a run that has a served release: the previous release is served again and a failed record is left (clear it with `rollback`) |
 | `RESULT: halted image_set_changed` | 4 | the same change found at `stopping` or `snapshotted` of a first deploy (no previous release): the halt record is written; run `rollback` to clear it |
@@ -1007,6 +1011,7 @@ is started again.
 | `run_journal_unsupported` | `halted`, 3 | Before anything is pulled or stopped, in `run` and in `rollback`: the unfinished `run.json` was written by the previous driver and holds snapshot entries without the identities this driver swaps back by. A halt record is written and a `deploy_failed` alert sent (once per commit); the journal is left as it is. | Operator recovery. The supported path is the driver that wrote the journal, the served checkout's own: as root, `python3 -B /opt/liwan/releases/<commit>/deploy/release/release.py rollback --environment <env>`, where `<commit>` is the `commit` of the pool's `served.json` (its release folder under `/opt/liwan/releases/`, "Bootstrap"); a run of the previous driver that already reached `opened` is refused by its `rollback` and resumed by its `run` instead. This command can neither resume nor swap that journal, and its `rollback` answers the same refusal before it clears any record, so the halt stays until the old driver has finished the run. The `status` check of "First rollout of the fence" step 1 is the guard that finds such a run before the new driver does. |
 | `worker_drain_timed_out` | `refused`, 2 | In `quiesce`, or on a resume in `captured`, before the backup, the stop and the snapshots. The candidate is recorded in `failed.json`. | The worker did not exit within 310 seconds, usually because a backup, restore or provision was still running. Read `journalctl -u liwan-shared-worker` and wait for it to end, then run `rollback` (nothing is unfinished, so it only clears the record) and start the job again. |
 | `worker_drain_uncertain` | `refused`, 2 | The same place. The candidate is recorded in `failed.json`. | The unit is not `inactive` with `Result=success`, an effect is still running, or `<LIWAN_CONTROL_STATE_DIR>/runtime-gate` exists. Only the gate's owner clears it: find out why (`journalctl -u 'liwan-effect@*' -u 'liwan-effect-network@*' -u 'liwan-tenant-backup-now@*'`, and the interrupted-backup paragraph of the bring-up guide), let the effect finish or clear the gate, then run `rollback` and start the job again. |
+| `founding_upgrade_unproven`, `founding_upgrade_unresolved` | `refused`, 2, before the stop; `incomplete`, 4, after it | Quiesce, immediately before activation, resumed pre-open phases, or an older post-open journal without founding admission. No candidate activation starts on a failed final check; that journal stays `snapshotted`. | Physical work is unknown, or a legacy founding attempt lacks matching delivery/tracking or untouched proof. Follow "Legacy founding admission"; resolve the original evidence and retry. No override exists. |
 | `incomplete <commit> worker_drain_timed_out` or `... worker_drain_uncertain` | `incomplete`, 4 | A resumed run in `stopping`, `snapshotted` or `opening`. The marker stays, no permit is written and `run.json` stays at that phase. The same drain failure at a resumed rollback ending is `halted <reason>`, 5, with the marker on and the `proxy` stopped | Same cause as the two rows above. `status` names the phase; the next run repeats the drain and resumes from there, and `rollback` does so for a halted ending. |
 | `backup_in_progress` | `refused`, 2 | The start of `captured`, before its own captures and before the stop. The candidate is recorded in `failed.json`; the worker is started again. | A capture of a tenant or of `liwan_control`, or a `deploy.restore` `prepare`, `upgrade` or `discard` of any tenant, was still running after 600 seconds. Find it (`systemctl status liwan-tenant-backup 'liwan-tenant-backup-now@*'`, or the control-plane backup's scheduler; for a restore command, `python3 -B -m deploy.restore status --runtime-config <config dir>/shared-runtime.json` shows a copy that is `preparing`, `upgrading` or `removing`, also when its run was killed and holds nothing), let it end, then run `rollback` (it only clears the record) and start the job again. On a resumed run in `snapshotted` or a rollback the result is `halted backup_in_progress`, 5, with the marker on and nothing run against a database; the same recovery, then `rollback`. |
 | `backup_hold_lost` | `rolled back`, 4 (`halted`, 5, in a rollback) | Just before a statement that terminates the sessions of a database, in the snapshot or the rollback swap. | The `<db>.hold` file in the lock directory was deleted or replaced while the release held it, so a capture could be running; no session was terminated. Find who removed it (an operator clearing the directory), then run `rollback` if the run halted. |
@@ -1156,6 +1161,43 @@ whose bootstrap user is still `odoo`, so A4.4a is part of it. `<c>` is the serve
 
 Manual rollback (the first deploy failed or you stop before step 11 has committed): `systemctl stop liwan-shared-worker.service`. When `<state>/release.env` does not exist (`ls <state>/release.env`), the run stopped before `activate` wrote it, so nothing of the new stack started and the control database was not migrated: skip the next sentence and go to the state restore. Otherwise stop what the new stack started (`docker compose --project-directory /opt/liwan/current/deploy -p <project> -f <state>/stack/<n>/compose.yml --env-file <state>/stack/<n>/sizing.env --env-file <shared.env> --env-file <state>/release.env down`, without `-v`), then pause the control project, whose database the run migrated and whose services it may have reopened on the candidate's images: `docker compose -p liwan-control -f /opt/liwan/current/deploy/control-plane/compose.production.yml -f /opt/liwan/current/deploy/control-plane/compose.host-link.yml --env-file <shared.env> --env-file <state>/release.env stop control-api vendor-console`, and restore the control dump of step 3, because the old control API does not run on a schema migrated past it: `PGPASSFILE=/etc/liwan-release/pgpass psql -h 127.0.0.1 -p 15432 -U liwan_control -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE liwan_control' -c 'CREATE DATABASE liwan_control'`, then `PGPASSFILE=/etc/liwan-release/pgpass psql -h 127.0.0.1 -p 15432 -U liwan_control -d liwan_control -v ON_ERROR_STOP=1 -f /root/liwan_control.pre-stack.dump`. Restore the state: `rm -f <state>/run.json <state>/halted.json <state>/failed.json <state>/maintenance/active`, `mv <state>/pre-cutover/served.json <state>/`, `cp -p <state>/release.env.pre-stack <state>/release.env`; restore the files: `cp -p <LIWAN_SHARED_ODOO_CONFIG>.pre-stack <LIWAN_SHARED_ODOO_CONFIG>` and `cp -p <LIWAN_SHARED_COMPOSE_FILE>.pre-stack <LIWAN_SHARED_COMPOSE_FILE>` (the old `composeFile` of `shared-runtime.json`); put the folder back, `mv /opt/liwan/pre-stack-<c> /opt/liwan/releases/<c>` and `ln -sfn /opt/liwan/releases/<c> /opt/liwan/current`; start the old stack with its five files and `up -d --wait` (same files and env files as step 5); the old stack starts on empty volumes (step 5 deleted them), so when the upgrade phase ran or you need the data, restore the dumps of step 3 into it before the worker starts; start the control project again with the old release's own control files, `docker compose -p liwan-control -f /opt/liwan/releases/<c>/deploy/control-plane/compose.production.yml -f /opt/liwan/releases/<c>/deploy/control-plane/compose.host-link.yml --env-file <shared.env> --env-file <state>/release.env up -d --wait --no-build --pull never control-api vendor-console` (the restored `release.env` puts the old `LIWAN_IMAGE_TAG` back, so this starts the old images and pulls nothing); then `systemctl start liwan-shared-worker.service`, which on a unit that carries the fence does nothing while `/var/lib/liwan-release/worker-permit` does not exist and still exits 0: check `systemctl is-active liwan-shared-worker` and `ls -l /var/lib/liwan-release/worker-permit` instead of the exit code. Only the release command writes a permit, and its own rollback ending does so only after it has verified the previous ingress (`200` at `/favicon.ico`), so after this manual rollback the worker comes back with the next release run. After the first deploy has committed, the normal rollback applies instead.
 
+## Legacy founding admission
+
+The founding execution/refund boundary cannot adopt an old physical attempt merely because systemd stopped or the new
+runtime gate is absent. The release therefore makes a read-only admission check after the worker drains, and again immediately
+before activation. Its commands share a 30-second deadline; a failed command, missing field or unknown response is a refusal.
+It does not kill an exec, terminate a database session, clear a gate or modify an attempt.
+
+The check reads only durable attempt identities from the control database, without customer founding values or credentials.
+An original active onboarding passes when its verified receipt and binding agree, including a tenant subsequently suspended
+or retired through ordinary lifecycle. An exact execution record identifies a generation protected by the new closure
+boundary. Otherwise only a reserved onboarding with no job, or a queued original job with fence zero, no attempt, no journal
+and no receipt, can pass: its target database **and** filestore must be absent. A started, interrupted, inconsistent or
+unresolved old generation remains a hold even when every process has disappeared. A pre-founding control schema and a
+pristine first deploy require no attempt reconciliation; a rebuild must inspect the restored control database.
+
+The shared database read refuses administrative client sessions on those founding targets or statements naming those exact
+targets on `postgres`. It allows ordinary Odoo runtime connections and does not inspect unrelated database names. Docker
+lists every container, including stopped or paused ones, only in `LIWAN_RELEASE_PROJECT` and `liwan-control`, then validates
+each returned identity and project label. Every container must explicitly report `ExecIDs` as null or empty. A nonempty,
+missing or malformed value is unknown physical work and blocks admission, regardless of the container's name. Other Docker
+projects are neither inspected nor stopped.
+
+A resumed `captured`, `stopping`, `snapshotted` or `opening` run repeats admission. Passing writes
+`foundingAdmissionVersion` in the journal; this records that the release crossed this boundary, and never replaces a fresh
+pre-upgrade check. An older journal already at `opened`, `committed` or `cleanup` without that version first enters
+maintenance, fences and drains the worker, and proves admission before reopening or writing a permit. Current admitted
+post-open runs keep their ordinary recovery behavior. Rollback does not require founding admission.
+
+`founding_upgrade_unproven` means physical quiescence or its readback is unknown; inspect the two projects' container execs,
+the worker/effect unit journals and the relevant database sessions. `founding_upgrade_unresolved` means a durable legacy
+attempt or a supposedly untouched target needs reconciliation. Use that original attempt's job, journal, receipt and exact
+registry identity to establish delivery or resolve the uncertain physical work through the owning recovery procedure before
+retrying. Do not erase its row, lower a fence, remove a runtime gate or insert a fabricated execution/receipt to pass admission.
+If the original history cannot be resolved, leave the upgrade held. Before the stop, the existing cancellation path restores
+the previous release's worker permit; after the stop, the journal and maintenance fence stay in place. Operator rollback
+remains available under its normal contract; there is no admission bypass or override.
+
 ## First rollout of the fence (one time)
 
 For a host that already serves a release and has run a pool-aware release (its state is under
@@ -1201,36 +1243,41 @@ driver resumes the run at `committed`, writes the permit and starts the worker. 
 
 ## First rollout of the image sets (one time)
 
-A host applies a candidate with the release command of the release it already serves, so a candidate whose document the
-served command cannot read must not exist. This change therefore ships every mechanism (the image sets, the upstream proof,
-the `target` of a build, the vendor stages of the two Dockerfiles, the twin rules of `deploy/image_pins.py`) and none of the
-vendor artifacts: `deploy/production-images.json` has no vendor entry or vendor build, the release document lists no vendor
-image, and the publish workflow builds no vendor image. Every pool pulls what it pulled before.
+A host applies a candidate using its **served** release command. A new flag in a candidate does not change the
+driver that installs it. The approved order for the managed service is staging first. The existing proof gates
+still apply to every production operation. There is no production authorization in the staging path.
 
-1. Land this change. Its release is applied by the command each host already serves; the document is the one the old command
-   reads. After that release every host runs the new command.
-2. Before that release is applied, configure every host for the new command, whose config the old command ignores:
-   - the Liwan host is a vendor-set pool at once: `LIWAN_RELEASE_POOL_IMAGE_SETS=<its pool id>:vendor`, its signing pair
-     (`LIWAN_RELEASE_PROOF_KEY_FILE`, `LIWAN_RELEASE_PROOF_DIR`) and no upstream pair. A document with no vendor build runs the
-     customer images on it, so it roots the proof chain from the first release that carries this command, before the vendor
-     images exist;
-   - an existing Liwan host that holds `LIWAN_RELEASE_TAG_POLICY=explicit` changes the policy to `highest` in the same edit that removes its staging pair, or the old command refuses it as `invalid_config`;
-   - every other host (staging and every customer pool) gets the upstream pair `LIWAN_RELEASE_UPSTREAM_PROOF_URL` and
-     `LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY`, because the new command refuses a customer pool without it.
-3. A separate follow-up change (V4b) activates the artifacts, after one release has carried the new command and after the
-   vendor layer exists: two entries in `deploy/production-images.json` (`odoo-vendor` and `web-vendor`) and two builds
-   (`liwan-odoo-vendor` and `liwan-web-vendor`, each the twin of its customer build with `"target": "vendor"`). Create the private GHCR
-   packages `liwan-odoo-vendor` and `liwan-web-vendor` by hand first: `deploy/ci/publish.sh packages` fails until they exist.
-   The release that carries V4b is applied by the already-upgraded command. The vendor builds join the same uniform document:
-   the publish job builds them on both legs, so their arm64 digests exist for an Arm Liwan host (see
-   [arm64 vendor host](#arm64-vendor-host-owner-decision-2026-12-22)).
+1. **Staging.** Only the isolated x86 test host named `staging` may opt into `LIWAN_RELEASE_STAGING_ROOT=1` in
+   its protected release configuration. Use `customer` images, the `highest` tag policy and the staging signing
+   key and proof directory. Configure neither incoming proof pair. Never use this role for real customers,
+   the company or a demo host. Omission leaves the previous gate policy in force.
+2. **Demo.** After a successful staging acceptance for the exact served release, the separate demo operator can
+   use that approved version for new trials. A signed serving proof alone does not assert acceptance or authorize a
+   deployment. Preserve existing sessions until expiry and cleanup.
+3. **Company.** With separate owner authorization, use the dedicated ARM host and `vendor` images. Under the
+   approved sequence configure the `explicit` policy with the staging proof pair, the company's own signing pair
+   and no self-referencing upstream pair. Verify the exact release before customers can take it.
+4. **Customer production.** With its own approval use `explicit` and `customer` images. Require both staging
+   and company proofs for the same tag, commit and release document. Do not remove either gate or reuse a
+   signing key as its own verification key.
 
-Ordering across hosts is an owner decision to confirm. A customer-set pool waits for the Liwan host's proof, and staging is a
-customer-set pool, so staging waits for the Liwan host and the chain is Liwan host, then staging, then every customer pool.
-The Liwan host therefore must not require a staging proof itself: it is on the `vendor` set, sits first in the chain and takes
-no staging key pair, or the two gates would wait for each other. That also means it cannot hold
-`LIWAN_RELEASE_TAG_POLICY=explicit`, which needs a staging pair to name its tag: it must be `highest`. This is an owner decision
-to confirm.
+### Transition from an earlier driver
+
+- Inventory the **served** code, the actual image set, receipt and signing configurations, release journal and active
+  sessions before creating a tag. A historical staging host may say `vendor` because releases with no vendor builds
+  fell back to ordinary images. Once a release includes vendor twins, that setting would install private code on
+  every workspace on the host. Refuse that combination before the hook can run.
+- If the installed driver does not support the staging role, deliver the role-aware driver first in a release with
+  **no vendor twins**, using the existing verified gates. Do not change a live pool's config mid-run. If its existing
+  gates cannot accept a customer-only intermediate release, stop for a reviewed bootstrap and rollback plan.
+- After the intermediate release commits, with no open run or recovery, verify both the driver and the signature.
+  Prepare the protected staging configuration as one operation with the customer image set and the staging role
+  together. Confirm effective configuration, permissions and signing capability before considering the image builds.
+  Keep a protected copy of the preceding configuration, never credentials in source. A rollback to an older driver
+  must also restore the configuration that driver understands, before any new operation.
+- Register private `liwan-odoo-vendor` and `liwan-web-vendor` builds only after the staging transition is proved.
+  Check both architectures, private package permissions and exact platform digests. An image built for the company
+  does not authorize enabling the center on a shared host. Preserve the old console through its role and operating-day gates.
 
 ## arm64 vendor host (owner decision 2026-12-22)
 
@@ -1256,15 +1303,15 @@ The implementation allows the Liwan vendor pool to run `linux/arm64` or `linux/a
   leg took 21 to 28 minutes. QEMU emulation was rejected: it is 4 to 10 times slower and would build the arm64 binaries
   under emulation.
 
-What "Liwan first" proves on the Liwan host, whatever its architecture: the commit, the exact document bytes (the proof signs
+What the company proof establishes for customer production: the commit, the exact document bytes (the proof signs
 their `sha256`), the module upgrade and the data migration on real Liwan data, and the arm64 builds, because the host runs
 them. It does not prove the amd64 binaries that customers pull. Those are first run by the publish job's checks (`image.sh`
 smoke tests and scan on the amd64 runner) and by staging, which is an amd64 customer-set pool. On an Arm Liwan host the proof
 chain therefore tests the code and the data path, not the amd64 images themselves.
 
-What the owner does on the Arm host later: install Docker and configure its pool as a vendor pool, as in step 2 of
+After separate approval, configure the company ARM host as a vendor pool as in step 3 of
 [First rollout of the image sets](#first-rollout-of-the-image-sets-one-time): `LIWAN_RELEASE_POOL_IMAGE_SETS=<its pool id>:vendor`,
-the signing pair `LIWAN_RELEASE_PROOF_KEY_FILE` and `LIWAN_RELEASE_PROOF_DIR`, and no upstream pair. The images arrive by
+the staging proof pair, `explicit` tag policy, its own signing pair `LIWAN_RELEASE_PROOF_KEY_FILE` and `LIWAN_RELEASE_PROOF_DIR`, and no upstream pair. The images arrive by
 digest from the document, and the host takes the `linux/arm64` one.
 
 ## Config
@@ -1317,20 +1364,20 @@ for at that deadline, so a server that drips its headers cannot hold the run and
 (`staging_proof_invalid`). The tests of the signer, the transport and every accepted outcome are in
 `deploy/release/test_proof.py`.
 
-The image sets and the upstream proof add three keys to the same file. `LIWAN_RELEASE_POOL_IMAGE_SETS` is a comma list of
+The image set and upstream proof belong in the protected release file. `LIWAN_RELEASE_POOL_IMAGE_SETS` is a comma list of
 `<pool>:<customer|vendor>`: a pool it does not name runs `customer`, and an unknown set, a pool the environment does not
 declare, a duplicate or a malformed entry is `RESULT: refused invalid_pools` before anything stops. `LIWAN_RELEASE_UPSTREAM_PROOF_URL`
 and `LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY` are a pair with the same format and checks as the staging pair (an HTTPS base URL
 ending in `/_liwan/release-proof/`, pinned public key files, never this environment's own signing key), naming where the Liwan host
-publishes its proof and the key that signs it. A pool on the `customer` set needs the pair; a pool on the `vendor` set must not
+publishes its proof and the key that signs it. Except for the explicit staging root, a pool on the `customer` set needs the pair; a pool on the `vendor` set must not
 have it and needs the signing pair `LIWAN_RELEASE_PROOF_KEY_FILE` and `LIWAN_RELEASE_PROOF_DIR` instead.
 
-**Operator step before the first release that carries this change:** every existing host config of a customer pool needs the
-two upstream keys, because the new command refuses a customer pool without them as `upstream_proof_not_configured`. Add them
-to `/etc/liwan-release/<env>.env` (mode 0600) before that release is applied; the command a host runs at that moment is the one
-of the release it already serves, which does not need the keys, and the next run is made by the new command, which does. The
-Liwan host's own config sets `LIWAN_RELEASE_POOL_IMAGE_SETS=default:vendor` (its pool id) at once, keeps its signing pair and has no
-upstream keys ("First rollout of the image sets").
+Set `LIWAN_RELEASE_STAGING_ROOT=1` only in the protected `staging.env` of a role-aware driver. Leave it absent
+everywhere else. Follow the [verified order and transition](#first-rollout-of-the-image-sets-one-time).
+The verified run stores `stagingRoot` as a boolean. Runs without the field predate this role and are treated as non-root.
+Never switch roles during an unfinished journal. The role must be absent outside this one staging configuration.
+Wrong environment, policy, image set or architecture, incomplete signing credentials and incoming proof settings are
+configuration errors. Rollback remains a separate recovery action under its existing rules.
 
 The first deploy of a host skips the backup, so a host can pass its first release and fail its second on any of the items
 below. Each one ends the run with `RESULT: rolled back backup_failed`; the job log carries the symptom line.

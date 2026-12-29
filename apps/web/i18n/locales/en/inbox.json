@@ -636,7 +636,7 @@
             "phoneHint": "Use the number registered in Twilio, with + and the country code.",
             "webhookTitle": "Twilio WhatsApp webhook",
             "webhookUnavailable": "Set the public HTTPS address of this workspace before configuring the Twilio webhook.",
-          "webhookHint": "In the Twilio console, open this WhatsApp sender and paste this URL into the incoming message webhook. Choose HTTP POST and save.",
+          "webhookHint": "Choosing Test connection or Enable channel automatically configures this number’s incoming-message webhook in Twilio. Saving a draft alone does not configure it.",
             "healthHint": "Twilio manages this sender. Meta number administration is available on channels that send through Meta.",
             "metaRequired": "Link a Meta account for this number in channel settings to manage its forms and catalog.",
             "pictureHint": "Link this number in Meta to manage its profile picture.",

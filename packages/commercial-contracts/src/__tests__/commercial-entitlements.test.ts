@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { catalogApplicationsFromSolution, catalogDigest } from '../commercial/catalog.js'
-import { CommercialError } from '../commercial/entitlements.js'
+import { CommercialError, LimitChoiceError } from '../commercial/entitlements.js'
 import { compilePlanEntitlements } from '../commercial/plan-entitlements.js'
 import { admitsRequiredAdmin, bundleCreateSchema, customerTermsRevisionSchema, INT4_MAX, MAX_ENTITLEMENT_LIMIT, planCreateSchema, planEditSchema, planRevisionSchema } from '../commercial/schemas.js'
 import type { BundleRevision, CatalogRelease, PlanRevision } from '../commercial/types.js'
@@ -218,5 +218,13 @@ describe('entitlement metered limits', () => {
     input.plan.platform_limits = { 'users.limit': 10 }
     expect(() => compilePlanEntitlements({ ...input, quantities: { users: 10, storage_mb: 20480 } }))
       .toThrowError(expect.objectContaining({ code: 'platform_limit_derived', field: 'platform_limits' }))
+  })
+})
+
+describe('limit refusals', () => {
+  it('names the code, the field and what is at fault', () => {
+    const refusal = new LimitChoiceError('limit_derived', { app: 'inbox', feature: 'users.limit' })
+    expect(refusal).toBeInstanceOf(CommercialError)
+    expect(refusal).toMatchObject({ name: 'LimitChoiceError', code: 'limit_derived', field: 'limits', fault: { app: 'inbox', feature: 'users.limit' } })
   })
 })

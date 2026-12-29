@@ -9,7 +9,7 @@
 export const TOOL_VERSION = '1'
 export const ARCHIVE_FORMAT = 'liwan-billing-archive/1'
 /** The newest migration this registry was written against. A database on another version aborts the run. */
-export const SCHEMA_VERSION = 109
+export const SCHEMA_VERSION = 112
 
 /** Why a row is left out of an archive table. A row matching none of its table's exclusions is archived. */
 export type Exclusion = { reason: string; where: string; listIds?: boolean }
@@ -110,7 +110,7 @@ const OUTBOX_PAYLOAD: Tree = {
 const SOURCE_SNAPSHOT: Tree = {
   id: true, revision: true, external_ref: true, customer: { id: true, external_ref: true },
   company_profile: { name: true, legal_name: true, tax_number: true, commercial_registration: true },
-  lines: { product_code: true, quantity: true, free_until: true, options: true }, cycle: true, status: true, founding_ends_on: true, renewal_date: true, covered_until: true,
+  lines: { product_code: true, quantity: true, free_until: true, options: true, limits: true }, cycle: true, status: true, founding_ends_on: true, renewal_date: true, covered_until: true,
   delivery_state: true, workspace_slug: true, updated_at: true,
 }
 /** The detail of a billing-source issue (billing-source/issues.ts): codes, counts, dates, names of changed fields and fixed error classes, so `code`, `error` and `to` are named here past the deny list. */
@@ -130,6 +130,11 @@ export const AUDIT_METADATA_KEYS = ['attempt_id', 'event_id', 'refunded_minor', 
 /** The two actions whose metadata is the whole before/after of a settings row. */
 const SETTINGS_ACTIONS = ['billing.settings_updated', 'ai_billing.settings_updated']
 const sqlList = (values: string[]): string => values.map(value => `'${value.replace(/'/g, "''")}'`).join(', ')
+/** These exact audit subjects name host jobs, not billing records. Their actor and reason keep the usual audit policy. */
+const FOUNDING_JOB_ACTIONS = ['subscription.billing_source_founding_retry_requested', 'subscription.billing_source_founding_retry_stopped',
+  'subscription.billing_source_founding_retry_approved', 'subscription.billing_source_founding_retry_refused', 'billing_source.founding_confirmation_reconciled']
+const FOUNDING_JOB_SUBJECT_WHERE = `action IN (${sqlList(FOUNDING_JOB_ACTIONS)})`
+export const AUDIT_JOB_SUBJECT_DROPPED_SQL = `SELECT count(*)::text AS count FROM audit_events WHERE %WHERE% AND ${FOUNDING_JOB_SUBJECT_WHERE} AND subject IS NOT NULL`
 /** The metadata an archived audit row keeps, built in SQL so the dropped keys never leave the database. */
 const AUDIT_METADATA_SQL = `(SELECT coalesce(jsonb_object_agg(e.key, e.value), '{}'::jsonb) FROM jsonb_each(metadata) e
   WHERE e.key IN (${sqlList(AUDIT_METADATA_KEYS)}) OR (action IN (${sqlList(SETTINGS_ACTIONS)}) AND e.key IN ('before', 'after')))::text`
@@ -151,10 +156,11 @@ export const DENIED_KEYS = new Set(['client_address', 'to', 'email', 'recipient'
 /** The families of audit action that belong to billing. An action in a family that the list below does not know aborts the run. */
 export const BILLING_ACTION_PREFIXES = ['payment.', 'payment_method.', 'payment_token.', 'invoice.', 'invoices.', 'transfer.', 'receipt.', 'order.', 'ai_topup.', 'ai_billing.',
   'billing.', 'customer_terms.', 'subscription.', 'trial.', 'auto_renew.', 'free_base_lock.', 'plan.', 'bundle.',
-  'entitlement.', 'tenant.billing_source_', 'tenant.vendor_']
+  'entitlement.', 'tenant.billing_source_', 'tenant.vendor_', 'billing_source.founding_confirmation_']
 /** Every billing action the control plane writes (packages/commercial-contracts audit.ts AUDIT_ACTIONS, the billing families). A test keeps the two lists equal. */
 export const BILLING_ACTIONS = [
   'ai_billing.settings_updated', 'ai_topup.refunded', 'auto_renew.disabled', 'auto_renew.enabled', 'auto_renew.not_enabled', 'billing.settings_updated', 'customer_terms.created',
+  ...FOUNDING_JOB_ACTIONS,
   'bundle.created', 'bundle.deleted', 'bundle.edit', 'bundle.publish', 'bundle.restore', 'bundle.revision_created', 'bundle.validate', 'bundle.withdraw',
   'plan.created', 'plan.deleted', 'plan.edit', 'plan.publish', 'plan.restore', 'plan.revision_created', 'plan.validate', 'plan.withdraw', 'plan.withdrawn_by_publish',
   'entitlement.manual_granted', 'free_base_lock.failed', 'invoice.credit_pending', 'invoice.credit_refunded', 'invoice.refund_requested', 'invoice.replaced', 'invoice.voided', 'invoices.exported',
@@ -363,6 +369,19 @@ export const TABLES: TableSpec[] = [
   { name: 'billing_source_activations', tier: 'B', key: ['id'],
     columns: cols('id:uuid subscription_id:bigint kind:text actor:text reason:text revision:int valid_until:date created_at:ts ended_at:ts end_cause:text ended_by:text'),
     withheld: [], refs: [{ column: 'subscription_id', to: ['billing_source_subscriptions.subscription_id'] }] },
+  { name: 'billing_source_founding_retries', tier: 'B', key: ['subscription_id'],
+    columns: cols('subscription_id:bigint source_revision:bigint retry_before:ts requested_at:ts state:text completed_at:ts'),
+    withheld: [...withheld(INFRA, 'job_id'), ...withheld(OPERATIONAL, 'request_id', 'queued_fence', 'issuer', 'actor_uid'),
+      ...withheld('operator identity and free-form request or failure detail: personal or operational, not delivery evidence', 'operator', 'reason', 'error')],
+    refs: [{ column: 'subscription_id', to: ['billing_source_subscriptions.subscription_id'] }],
+    note: 'The latest retry decision and source-owned deadline per subscription; the unique subscription id is the archive key instead of the host job id.' },
+  { name: 'billing_source_founding_executions', tier: 'B', key: ['subscription_id'],
+    columns: cols('subscription_id:bigint source_revision:bigint request_id:uuid control_tenant_id:uuid deadline_at:ts state:text created_at:ts updated_at:ts'),
+    withheld: [...withheld(INFRA, 'job_id', 'attempt_id', 'fence', 'database_name', 'filestore', 'host', 'execution_id', 'generation', 'closure_receipt_id'),
+      ...withheld('digests of the physical payload and personal founding data: operational, not billing evidence', 'payload_digest', 'founding_digest')],
+    refs: [{ column: 'subscription_id', to: ['billing_source_subscriptions.subscription_id'] }, { column: 'request_id', to: ['shared_onboardings.request_id'] },
+      { column: 'control_tenant_id', to: ['tenants.id'] }],
+    note: 'Delivery or closure state and deadline of the original founding; the unique subscription id replaces the host job id as archive key. No physical execution grant or personal payload is archived.' },
   { name: 'billing_source_pack_credits', tier: 'B', key: ['invoice_id', 'line_no'],
     columns: cols('invoice_id:bigint line_no:int customer_ref:text product_code:text quantity:numeric state:text cause:text kind:text amount:bigint control_tenant_id:uuid created_at:ts credited_at:ts'),
     withheld: [], refs: [{ column: 'control_tenant_id', to: ['tenants.id'] }],
@@ -386,11 +405,14 @@ export const TABLES: TableSpec[] = [
     exclusions: [{ reason: 'outbox_kind_not_billing', where: "kind NOT IN ('reconcile.refund', 'payment.intervention')" }],
     note: 'Only reconcile.refund and payment.intervention rows are archived: the money that was left to reconcile.' },
   { name: 'audit_events', tier: 'B', key: ['id'],
-    columns: [...cols('id:uuid actor:text action:text step:text subject:text reason:text created_at:ts customer_id:uuid invoice_id:uuid receipt_id:uuid'), json('changes', CHANGES),
+    columns: [...cols('id:uuid actor:text action:text step:text'),
+      { name: 'subject', type: 'text', sql: `CASE WHEN ${FOUNDING_JOB_SUBJECT_WHERE} THEN NULL ELSE subject END` },
+      ...cols('reason:text created_at:ts customer_id:uuid invoice_id:uuid receipt_id:uuid'), json('changes', CHANGES),
       { name: 'metadata', type: 'json', json: { tree: AUDIT_METADATA }, sql: AUDIT_METADATA_SQL }],
     withheld: [{ column: 'metadata.*', reason: 'operator-only detail beyond the allow-listed keys: dropped and counted in manifest.redactions' }],
     exclusions: [{ reason: 'not_billing_action', where: `NOT (action IN (${sqlList(BILLING_ACTIONS)}) OR customer_id IS NOT NULL OR invoice_id IS NOT NULL OR receipt_id IS NOT NULL)` }],
-    refs: [{ column: 'customer_id', to: ['customers.id'] }, { column: 'invoice_id', to: ['invoices.id'] }, { column: 'receipt_id', to: ['payment_receipts.id'] }] },
+    refs: [{ column: 'customer_id', to: ['customers.id'] }, { column: 'invoice_id', to: ['invoices.id'] }, { column: 'receipt_id', to: ['payment_receipts.id'] }],
+    note: `subject is NULL for these actions because it names a physical host job; redactions count the removed values: ${FOUNDING_JOB_ACTIONS.join(', ')}.` },
   { name: 'workspace_slugs', tier: 'B', key: ['slug'], columns: cols('slug:text customer_id:uuid state:text retired_at:ts created_at:ts'), withheld: [],
     refs: [{ column: 'customer_id', to: ['customers.id'] }] },
   { name: 'shared_onboardings', tier: 'B', key: ['request_id'], columns: cols('request_id:uuid control_tenant_id:uuid tenant_slug:text stage:text created_at:ts'),

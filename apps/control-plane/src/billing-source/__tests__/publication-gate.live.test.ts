@@ -27,6 +27,7 @@ const REFUSED = {
 }
 
 const REMOVED = { code: 'catalog_feature_removed', message: 'catalog_feature_removed: hr.former of people is used by 1 subscription(s)', affected_count: 1 }
+const LIMIT_REMOVED = { code: 'catalog_limit_removed', message: 'catalog_limit_removed: hr.former_limit of people is set on the lines of 1 subscription(s)', affected_count: 1 }
 
 // A database of its own: the releases created here become the newest one, which every other suite compiles against.
 suite('a catalog release and the stored lines it would close a capability for', () => {
@@ -84,9 +85,9 @@ suite('a catalog release and the stored lines it would close a capability for', 
     await addEntry(version, 'published', Buffer.from(JSON.stringify(solution)))
     await createRelease(pool, { issuer: 'module-gate-test', actorUid: 7 }, { catalog_version: version, reason: 'module gate tests' }, NO_PRODUCTS)
   }
-  async function store(options: string[] | undefined, status: 'active' | 'suspended' | 'ended' = 'active') {
+  async function store(options: string[] | undefined, status: 'active' | 'suspended' | 'ended' = 'active', limits?: Record<string, number>) {
     await pool.query('DELETE FROM billing_source_subscriptions WHERE subscription_id=$1', [SUBSCRIPTION])
-    await seedSubscription(pool, { id: SUBSCRIPTION, status, lines: [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null, ...(options ? { options } : {}) }] })
+    await seedSubscription(pool, { id: SUBSCRIPTION, status, lines: [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null, ...(options ? { options } : {}), ...(limits ? { limits } : {}) }] })
   }
   const releasesOf = async (version: string) => (await pool.query('SELECT 1 FROM catalog_releases WHERE catalog_version=$1', [version])).rowCount
   async function post(base: string, path: string, input: Record<string, string>) {
@@ -198,6 +199,43 @@ suite('a catalog release and the stored lines it would close a capability for', 
       await store(undefined)
       const published = await expectSyncRefused(version, `${REMOVED.message}\n`, { code: 'catalog_feature_removed', affected_count: 1 })
       await store(undefined, 'ended')
+      await expectSynced(version, published)
+    }, 120_000)
+  })
+
+  // The newest release has one more limit in people than the publishable catalog.
+  describe('a limit the release removes from an application', () => {
+    const former = { 'hr.former_limit': 3 }
+    beforeEach(() => releaseEarlier(people => { people.features.push('limit:hr.former_limit') }))
+
+    it('the release route refuses while a subscription that has not ended sets it', async () => {
+      const version = `limit-removed-${randomUUID()}`
+      await addEntry(version, 'published')
+      for (const status of ['active', 'suspended'] as const) {
+        await store(undefined, status, former)
+        expect(await release(origin, version)).toEqual({ status: 409, body: LIMIT_REMOVED })
+        expect(await releasesOf(version)).toBe(0)
+      }
+      await store(undefined, 'ended', former)
+      expect(await release(origin, version)).toMatchObject({ status: 201, body: { version } })
+      expect(await releasesOf(version)).toBe(1)
+    }, 60_000)
+
+    it('the release route names the missing mapping only while a line sets the limit', async () => {
+      const version = `limit-unmapped-${randomUUID()}`
+      await addEntry(version, 'published')
+      await store(undefined, 'active', former)
+      expect(await release(unmappedOrigin, version)).toEqual({ status: 409, body: { code: 'billing_source_mapping_missing', message: 'billing_source_mapping_missing' } })
+      expect(await releasesOf(version)).toBe(0)
+      await store(undefined, 'active', { 'hr.other_limit': 3 })
+      expect((await release(unmappedOrigin, version)).status).toBe(201)
+    }, 60_000)
+
+    it('catalog-sync leaves a refused version published without a release, and a rerun creates it once no line sets the limit', async () => {
+      const version = `sync-limit-${randomUUID()}`
+      await store(undefined, 'active', former)
+      const published = await expectSyncRefused(version, `${LIMIT_REMOVED.message}\n`, { code: 'catalog_limit_removed', affected_count: 1 })
+      await store(undefined)
       await expectSynced(version, published)
     }, 120_000)
   })

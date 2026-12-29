@@ -31,10 +31,18 @@ which hides what the role cannot access): a table or column that is not declared
 exist or sits on another type, a schema version other than the registry's `SCHEMA_VERSION`, a table outside the archive with a foreign key into an
 archived one (customers and tenants are anchors and exempt), or a column the role cannot read aborts the run.
 
+The current registry targets schema **112**. Schema 110 adds the founding retry and execution ledgers below;
+111 and 112 change staff identity and capability tables, which remain `not_billing`.
+
 | Tier | Tables |
 | --- | --- |
 | A, the financial record | invoices, invoice_lines, invoice_adjustments, invoice_due_extensions, payment_attempts, payment_events, payment_methods, payment_receipts, bank_transfer_claims, orders, customers, tenants, billing_settings |
 | B, what it points at and the process around it | subscriptions, subscription_revisions, commercial_quotes, renewals, ai_topups, free_base_locks, customer_terms_revisions, pricing_policy_revisions, plan_revisions, bundle_revisions, commercial_plans, commercial_bundles, revision_references, catalog_releases, fulfillment_effects, commercial_branches, branch_quote_requests, ai_billing_settings, tenant_deletion_steps, tenant_deletion_requests, entitlement_releases, entitlement_state, entitlement_source_switches, billing_source_subscriptions, billing_source_activations, billing_source_pack_credits, billing_source_writebacks (kind delivery), billing_source_issues, commercial_outbox (kinds reconcile.refund and payment.intervention), audit_events, workspace_slugs, shared_onboardings, schema_migrations, invoice_number_seq (state: last_value, is_called) |
+
+Tier B also includes `billing_source_founding_retries` (subscription, source revision, decision, request/completion dates and
+source-owned retry deadline) and `billing_source_founding_executions` (subscription, source revision, onboarding request,
+tenant, delivery/closure state and dates). Both use their unique `subscription_id` as the archive key, keeping physical
+job identifiers out. Execution references resolve to the archived source subscription, onboarding and tenant.
 
 Every other table is declared `not_billing` with a reason (operator accounts, platform API grants and call log, AI
 router, shared hosting registry, telemetry, site leads, deduplication ledgers, the cursor of the billing-source pull, id sequences of those).
@@ -67,9 +75,18 @@ Each is listed with its reason in `manifest.json` (`tables.<t>.columns_excluded`
 | entitlement_state | status_pushed, suspension_reason_pushed, status_failures, status_next_at, status_pending_since | retry bookkeeping |
 | billing_source_subscriptions.snapshot | customer_portal_url, admin, company_profile address, phone, email and logo_url | the link carries the customer's portal token; the rest is personal or contact data. The company's names, tax number and commercial registration (who was billed) are kept |
 | billing_source_subscriptions | evaluated_at, delivery_attempts, delivery_attempts_key | worker bookkeeping, rewritten on every pass |
+| billing_source_founding_retries | job_id, request_id, queued_fence, issuer, actor_uid, operator, reason, error | physical job and operator-intent identifiers, actor identity and free-form operational detail |
+| billing_source_founding_executions | job_id, attempt_id, fence, payload_digest, founding_digest, database_name, filestore, host, execution_id, generation, closure_receipt_id | physical execution identity, grants and infrastructure; digests of operational or personal founding data |
 | billing_source_writebacks | body.workspace_url, attempts, next_attempt_at, last_error | infrastructure and retry bookkeeping |
 | commercial_outbox.payload | error, token | free text of failures and sealed card tokens; `had_error` is kept |
 | audit_events.metadata | every key outside the allow-list (`AUDIT_METADATA_KEYS`) | operator-only detail; dropped and counted in `manifest.redactions`. `billing.settings_updated` and `ai_billing.settings_updated` keep `before` and `after` whole |
+
+The four `subscription.billing_source_founding_retry_{requested,stopped,approved,refused}` actions and
+`billing_source.founding_confirmation_reconciled` are archived explicitly. For these exact actions only, `subject`
+is replaced with NULL because it names the host job; the number removed is recorded as `audit_events.subject.host_job_id`
+in `manifest.redactions`. Their actor/reason follow the existing audit policy. The metadata allow-list stays unchanged:
+physical binding/grant objects, source revision, fence and operator detail are removed and counted. Only the narrow
+`billing_source.founding_confirmation_` family is added to the unknown-action check, not all billing-source actions.
 
 JSON columns carry a key allow-list tree in the registry. An unknown key aborts naming table, column and key path
 (never the value); `client_address` and the personal keys of a closed deletion record are denied in every JSON column
@@ -116,6 +133,9 @@ on `payment_receipts`, `SELECT (restored_at)` on `control_plane_state` and `SELE
 (`seller_resolved`, `seller_source`, `file`) and every withheld column (the card token included) get no grant. The
 list comes from the registry, and the tests build their role from exactly this output. `CREATE ROLE` and `GRANT CONNECT` are not
 printed: they are in the runbook. `has_column_privilege` is checked before the first row is read, so a missing grant stops the run naming `table.column`.
+
+Regenerate the role SQL with `billing-archive grants --role <name>` for this registry before exporting schema 112;
+an older role lacks the selected founding-ledger columns. Use only this generated column list, never a table-wide grant.
 
 The role can read four JSON columns whole, because the strip happens in the export's SQL and not in a grant: `commercial_outbox.payload`,
 `audit_events.metadata`, `billing_source_writebacks.body` and `billing_source_subscriptions.snapshot`, which holds the customers' portal links with their tokens. The outbox payload of a `payment_token.delete` row (a kind the tool never selects) may carry a sealed token box; the key

@@ -55,25 +55,27 @@ export async function withPublicationLockInExistingDirectory<T>(path: string, ac
  * The barrier records `{"snapshotRevision":N}`, the revision the publication will make durable.
  * `deploy/shared/registry-recover.mjs` reads it: a registry file below N may predate a committed
  * change, so that tool must refuse to clear the barrier. */
-export async function beginPublication(path: string, snapshotRevision: number): Promise<void> {
+export async function beginPublication(path: string, snapshotRevision: number, sourceConfirmationRequired = false): Promise<void> {
   if (!isAbsolute(path)) throw new Error('registry_path_invalid')
   if (!Number.isSafeInteger(snapshotRevision) || snapshotRevision < 1) throw new Error('registry_revision_invalid')
   const marker = await open(`${path}.pending`, 'wx', 0o600)
-  try { await marker.writeFile(JSON.stringify({ snapshotRevision })); await marker.sync() }
+  try { await marker.writeFile(JSON.stringify({ snapshotRevision, ...(sourceConfirmationRequired ? { sourceConfirmationRequired: true } : {}) })); await marker.sync() }
   finally { await marker.close() }
   await syncDirectory(path)
 }
 /** Caller holds both withPublicationLock and registry session lock; authority already committed. Errors
  * deliberately leave the pending marker and any temp evidence, never restore old data. */
-export async function completePublication(path: string, snapshot: unknown): Promise<void> {
+export async function completePublication(path: string, snapshot: unknown, beforeVisible?: () => Promise<void>): Promise<void> {
   const marker = await lstat(`${path}.pending`)
   if (!marker.isFile() || marker.isSymbolicLink()) throw new Error('registry_marker_invalid')
   const bytes = JSON.stringify(snapshot)
   const temporary = `${path}.${randomUUID()}.tmp`
   const file = await open(temporary, 'wx', REGISTRY_FILE_MODE)
   try { await file.chmod(REGISTRY_FILE_MODE); await file.writeFile(bytes); await file.sync() } finally { await file.close() }
+  await beforeVisible?.()
   await rename(temporary, path)
   await syncDirectory(path)
+  await beforeVisible?.()
   await unlink(`${path}.pending`)
   await syncDirectory(path)
 }

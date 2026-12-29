@@ -1,9 +1,9 @@
+import { identityOf, call, freshUser, signed } from '../../__tests__/helpers.js'
 import { randomUUID } from 'node:crypto'
 import { expect } from 'vitest'
 import type { Pool } from 'pg'
 import type { PlatformCapability } from '@liwan/commercial-contracts/platform'
 import { grantPlatformActor } from '../../actors.js'
-import { call, freshUser, signed } from '../../__tests__/helpers.js'
 
 export const marker = (label: string) => `SECRET-MARKER-${label}-${randomUUID()}`
 /** A marker for a column that only accepts lowercase letters, digits and underscores. */
@@ -12,7 +12,7 @@ export const iso = (offsetSeconds: number) => new Date(Date.UTC(2026, 0, 1) + of
 
 export async function grantedActor(pool: Pool, capability: PlatformCapability = 'workspaces.read') {
   const user = freshUser()
-  await grantPlatformActor(pool, { user_id: user, capability, by: 'test:operator', reason: 'Live test grant' })
+  await grantPlatformActor(pool, { ...identityOf(user), capability, by: 'test:operator', reason: 'Live test grant' })
   return user
 }
 

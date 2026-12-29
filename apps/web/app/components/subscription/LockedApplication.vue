@@ -3,7 +3,7 @@ import type { LockedAudience, LockedCause } from '@/utils/lockedApplication'
 
 // The page a closed application shows in place of its content. It states the cause as far as the data tells, gives a
 // subscription manager one way forward, and keeps the user's existing data reachable while the application is readable.
-// A member and a `non_saas` company never see a plan or payment link; a demo visitor gets the quote request instead,
+// A member and a `non_saas` company never see a plan or payment link; a demo visitor gets the call request instead,
 // and vendor support in a demo gets neither.
 // An application outside the plan can also be asked for as a trial from the Liwan team.
 const props = withDefaults(defineProps<{
@@ -23,7 +23,7 @@ const app = computed(() => props.application ?? t('subscription.locked.thisAppli
 const titleKey = computed(() => props.cause === 'not_in_plan' ? 'notInPlan' : props.cause === 'not_enabled' ? 'notEnabled' : 'readOnly')
 const causeKey = computed(() => ({ demo: 'demo', not_in_plan: 'notInPlan', payment_suspended: 'paymentSuspended', read_only: 'readOnly', not_enabled: 'notEnabled' })[props.cause])
 const demo = computed(() => props.cause === 'demo')
-const asksQuote = computed(() => demo.value && !props.vendorSupport)
+const asksCall = computed(() => demo.value && !props.vendorSupport)
 const manages = computed(() => !demo.value && props.audience === 'manager')
 const pays = computed(() => props.cause === 'payment_suspended')
 const headingEl = useTemplateRef<HTMLElement>('headingEl')
@@ -39,8 +39,8 @@ onMounted(() => headingEl.value?.focus())
     <SubscriptionSupportNotice v-if="!demo && vendorSupport && audience !== 'non_saas'" class="text-start" />
     <p v-else-if="!demo && audience === 'member'" class="text-sm text-muted" data-testid="locked-ask-admin">{{ t(pays ? 'subscription.locked.askSubscriptionManager' : 'subscription.locked.askAdmin') }}</p>
     <p v-else-if="!demo && audience === 'non_saas'" class="text-sm text-muted" data-testid="locked-ask-admin">{{ t('subscription.locked.askAdmin') }}</p>
-    <div v-if="asksQuote || manages || dataPath" class="mt-2 flex flex-wrap justify-center gap-2">
-      <UButton v-if="asksQuote" to="/demo/quote" icon="i-lucide-send" :label="t('subscription.locked.actions.quote')" />
+    <div v-if="asksCall || manages || dataPath" class="mt-2 flex flex-wrap justify-center gap-2">
+      <UButton v-if="asksCall" to="/demo/quote" icon="i-lucide-phone" :label="t('subscription.locked.actions.call')" />
       <UButton
         v-if="manages"
         :to="pays ? '/subscription' : '/subscription/change'"
@@ -53,7 +53,7 @@ onMounted(() => headingEl.value?.focus())
         :to="dataPath"
         icon="i-lucide-eye"
         color="neutral"
-        :variant="asksQuote || manages ? 'outline' : 'solid'"
+        :variant="asksCall || manages ? 'outline' : 'solid'"
         :label="t('subscription.locked.actions.openData')"
         :aria-label="t('subscription.locked.actions.openDataLabel', { app })"
       />

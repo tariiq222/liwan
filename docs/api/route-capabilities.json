@@ -6648,6 +6648,18 @@
       "handler": "pull_subscriptions",
       "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the subscription snapshots the control plane repairs dropped events with."
     },
+    "GET /api/v1/integration/subscriptions/{subscription_id}/founding-retry-eligibility": {
+      "addon": "liwan_subscriptions",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "read_founding_retry_eligibility",
+      "no_capability_reason": "Machine read under /api/v1/integration (owner decision F): subscriptions.read integration key, dedicated machine ACLs and company rules, subscriptions.enabled, no sudo or session capability, and the single 404 on authentication or visibility refusal. It reads one subscription's current failed-delivery retry deadline and refund decision without changing its clock or executing a workspace effect."
+    },
     "GET /api/v1/integration/subscriptions/{subscription_id}/logo": {
       "addon": "liwan_subscriptions",
       "auth": "integration_key",
@@ -12871,6 +12883,16 @@
       "handler": "remember_device",
       "no_capability_reason": "The second step of a sign-in runs with no session (auth='public'): the password step named the account and the session holds only pre_uid, so no capability and no application feature applies. Every answer is limited to that one pending account's own channels, send and code."
     },
+    "POST /api/v1/auth/support/enter": {
+      "addon": "liwan_api",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [],
+      "handler": "enter_support",
+      "no_capability_reason": "The server-to-server support entry starts without an authenticated employee in this workspace. The tenant validates a one-use signed ticket for this workspace, checks its support switch and resolves both original live grants through the private support broker before opening a rotated session. Customer capabilities are evaluated after admission."
+    },
     "POST /api/v1/auth/verify": {
       "addon": "liwan_api",
       "auth": "public",
@@ -17512,6 +17534,18 @@
       ],
       "handler": "create_ticket",
       "no_capability_reason": "The tenant's ticket intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `helpdesk.tickets.create`, the key's company, the bound intake and the feature before the handler runs, and the machine identity holds a create-only ACL on tickets; no user capability applies. Every refusal is the same 404."
+    },
+    "POST /api/v1/integration/subscriptions/{subscription_id}/founding-execution": {
+      "addon": "liwan_subscriptions",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "write_founding_execution",
+      "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): the unbound subscriptions.founding.execute scope, company rules, dedicated machine ACLs and subscriptions.enabled guard one durable activation or verified closure. No session capability or sudo is accepted. Authentication and record access refusals share one 404."
     },
     "POST /api/v1/integrations/connections": {
       "addon": "liwan_integrations_sa",

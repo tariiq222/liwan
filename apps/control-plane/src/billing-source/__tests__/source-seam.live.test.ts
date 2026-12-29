@@ -2,8 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
+import { platformOperationSchema } from '@liwan/commercial-contracts/platform/read'
 import { setup, url } from '../../__tests__/commercial-helpers.js'
 import { transaction } from '../../db.js'
+import { allOperations } from '../../operation-feed.js'
+import { operationItem } from '../../platform/read/operations.js'
 import { assertReleaseAuthority } from '../../entitlements/authority.js'
 import { recoverCommercialSystemJobs } from '../../shared/commercial-recovery.js'
 import { fakeObserveRunner, reconcileAfterRestore } from '../../shared/subscription-reconcile.js'
@@ -375,11 +378,15 @@ suite('entitlement source guards (schema_100)', () => {
         await pool.query('UPDATE entitlement_state SET coverage_revision=2 WHERE control_tenant_id=$1', [tenant])
         const addPolicy = (orderId: string, expiry: string | null, coverage: number) => pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state)
           VALUES($1::uuid,$2,$1::text,$3,repeat('a',64),'test',1,'restore lifecycle fixture','verified')`, [randomUUID(), tenant,
-          { operation: 'reconfigure', authority: { order_id: orderId, target_revision_id: applied.revisionId, commercial_valid_until: expiry, commercial_valid_until_revision: coverage, trial_ends_at: null } }])
+          { operation: 'reconfigure', requestId: randomUUID(), authority: { order_id: orderId, target_revision_id: applied.revisionId, commercial_valid_until: expiry, commercial_valid_until_revision: coverage, trial_ends_at: null } }])
         await addPolicy(randomUUID(), '2025-01-01', 2)
         expect(await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(applied.revisionId) })).toEqual({ ready: false, reason: 'commercial_lifecycle_authority_unavailable' })
         await addPolicy(applied.id, null, 1)
         expect(await reconcileAfterRestore(pool, { tenant_id: tenant, runner: observation(applied.revisionId, { trial_ends_at: null }) })).toEqual({ ready: true })
+        // These permanent rows also reach the staff operation feed after this restore finishes.
+        const feed = await allOperations(pool, tenant, 1, null)
+        expect(feed.total).toBe(2)
+        expect(feed.items.map(row => platformOperationSchema.parse(operationItem(row)))).toHaveLength(2)
       })
       it('replaces a restored trial policy with the source policy even when the revision matches', async () => {
         const { tenant, applied } = await appliedTenant('manual')
