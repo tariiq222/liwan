@@ -100,8 +100,8 @@ written by a caller). Each bump stamps `revised_at` (UTC, to the second) in the 
 
 - on the subscription: `external_ref`, `admin_name`, `admin_login`, `cycle`, `status`, `founding_ends_on`, `paid_until`,
   `renewal_stopped`, `delivery_state`, `workspace_slug` (`SNAPSHOT_FIELDS`); a write that changes nothing does not bump;
-- on its lines: a line added or removed, a changed quantity, free day or choice of modules (a price alone does not bump). One edit of
-  the lines is one bump, however many of them it changes;
+- on its lines: a line added or removed, a changed quantity, free day, choice of modules or limit (a price alone does not bump). One edit
+  of the lines is one bump, however many of them it changes;
 - on its customer: `name`, `liwan_legal_name` (where the field exists), `vat`, `company_registry`, `street`, `city`, `zip`,
   `country_id`, `phone`, `email`, `image_1920`, `ref` bump every subscription of that customer, ended ones included;
 - on a product: a change of `default_code` bumps the subscriptions that have a line on it.
@@ -114,9 +114,9 @@ receiver must see that as a newer revision.
 ## Outbound events
 
 The snapshot (`serializers/snapshot.py`, `dump_snapshot`) is the `SubscriptionSnapshot` of the integration contract, key for key
-(`packages/contracts/src/subscriptions`): the lines (`product_code`, `quantity`, `free_until`, and `options` only on a line with a
-choice of modules), `cycle`, `status`, `founding_ends_on`, `renewal_date`, `covered_until`, `delivery_state`, the administrator,
-`customer` (`id` and `external_ref` = the partner's `ref`), the
+(`packages/contracts/src/subscriptions`): the lines (`product_code`, `quantity`, `free_until`, `options` only on a line with a
+choice of modules, and `limits` only on a line that has some), `cycle`, `status`, `founding_ends_on`, `renewal_date`,
+`covered_until`, `delivery_state`, the administrator, `customer` (`id` and `external_ref` = the partner's `ref`), the
 `company_profile` read from the customer (legal name only where the partner has the field, an address object or null, `logo_url`
 below), `workspace_slug` only when an address was chosen, `revision` and `updated_at` (= `revised_at`, UTC with `Z`).
 `customer_portal_url` comes from the hook `_liwan_customer_portal_url()`, which answers `None` in this addon; the statement portal
@@ -152,6 +152,28 @@ A list holds feature keys such as `hr.payroll`: at most 50 different keys of at 
   requires, and refuses anything else with `details.reason`. The control plane, not Odoo, judges which application a module
   belongs to.
 - The upgrade to `19.0.1.6.0` changes no existing subscription: its lines have no choice, so their bodies and revisions stay as they
+  were.
+
+## The limits of a line
+
+An application has limits of its own, such as the number of channels. `limits` of a line replaces some of these numbers for one
+customer: a map of limit key to whole number, such as `{"inbox.channels": 2}`. It is null by default, and a limit it does not name
+stays the application's own. `0` means none allowed, which is not the same as no number.
+
+A map holds at most 50 limits. A key is lower-case segments joined by dots, at least one dot and at most 64 characters, and a value
+is a whole number from 0 to 1,000,000,000.
+
+- In a create or an edit of the lines, a map replaces the stored one whole and `{}` clears it. Left out, a line that exists keeps what
+  it has and a new line has none. `null`, or a value of another shape, is 422 `invalid` on `lines`, and nothing is written.
+- The served line and the snapshot carry `limits` only while the map holds something.
+- A change is logged as one `line` row with its old and new value (`key=value` pairs in order, or `default` for none) and raises the
+  revision. The same map again is no change.
+- `expected_lines` does not take `limits`: every change of them raises the revision, so `expected_revision` is their review.
+- Limits change no price and no invoice, so an edit of limits, modules or both is allowed while the first charge has a live invoice.
+- **Which limits a product has is not known here.** The hook `_liwan_check_line_limits(variant, limits)` is called before anything is
+  written, for each line that gets another map with something in it, and refuses it (422 `invalid` on `lines`). An extension turns
+  limits on by overriding it, as it does for [the modules](#the-modules-of-a-line).
+- The upgrade to `19.0.1.8.0` changes no existing subscription: its lines have no limits, so their bodies and revisions stay as they
   were.
 
 ## The workspace to be founded
@@ -547,6 +569,7 @@ All models are company scoped except the settings (one per tenant).
   With the setting on, a customer has one live subscription; the check runs after a real update of the settings row (`_liwan_fence`), so concurrent creates in the tenant (any customer) take turns and the later one is retried on fresh data.
 - `liwan.subscription.line`: product (a variant, with a code), `quantity` (>= 1), `unit_price` (per unit per cycle, tax
   exclusive), `free_until`, `options` (the modules chosen for the application, see [The modules of a line](#the-modules-of-a-line)),
+  `limits` (the numbers set for its limits, see [The limits of a line](#the-limits-of-a-line)),
   `usage_used`, `usage_limit` (numbers >= 0). One line per product.
 - `liwan.subscription.charge`: `sequence`, `period_start`, `period_end`, `due_on`, `invoice_id` (opaque), `invoiced_on`,
   `settlement`, `settled_on`, `refunded_on`, `paid_on_ended`, `autocharge_state`, `autocharge_reason`, `autocharge_tx_id` (the
@@ -593,7 +616,7 @@ Routes (`/api/v1/subscriptions`, session API, `{items, total}` lists, structured
 responsible user, `res.partner.user_id`, if they are an internal user of the company who reads subscriptions, otherwise the
 caller); GET, PATCH `/{id}`; GET `/{id}/log`; PUT `/{id}/lines` (every desired line, the reason and mandatory
 `expected_revision` and `expected_lines`; `options` as in
-[The modules of a line](#the-modules-of-a-line)); POST `/{id}/cycle`,
+[The modules of a line](#the-modules-of-a-line) and `limits` as in [The limits of a line](#the-limits-of-a-line)); POST `/{id}/cycle`,
 `/founding-end`, `/renewal/stop`, `/renewal/resume`, `/activate`, `/cover`, `/end`; GET and PUT `/settings`. The detail carries
 `today`, the day the server judges by, and `settle_period`, whose `period_start` and `period_end` the bodies of `/activate` and
 `/cover` name. `product_id` on the wire is the product service's id; `customer_id` is the customer's.

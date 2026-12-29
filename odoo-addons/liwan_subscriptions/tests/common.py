@@ -28,13 +28,18 @@ END = 'subscriptions.end'
 SETTINGS = 'subscriptions.settings.manage'
 
 
-# What ``line_options`` answers for a line without the ``options`` key.
+# What ``line_options`` and ``line_limits`` answer for a line without the key.
 ABSENT = 'absent'
 
 
 def line_options(body):
     """The ``options`` of each line of a served body or a snapshot, by product code."""
     return {line['product_code']: line.get('options', ABSENT) for line in body['lines']}
+
+
+def line_limits(body):
+    """The ``limits`` of each line of a served body or a snapshot, by product code."""
+    return {line['product_code']: line.get('limits', ABSENT) for line in body['lines']}
 
 
 def billing_period(anchor, index=0, months=1):
@@ -147,6 +152,13 @@ class LiwanSubscriptionsCase(LiwanApiCase):
         self.patch(
             type(self.env['liwan.subscription']), '_liwan_check_line_options',
             LiwanSubscriptionActions._liwan_check_line_options,
+        )
+
+    def refuse_limits(self):
+        """Pin the hook on the limits of a line to the refusal of this addon: an installed extension overrides it."""
+        self.patch(
+            type(self.env['liwan.subscription']), '_liwan_check_line_limits',
+            LiwanSubscriptionActions._liwan_check_line_limits,
         )
 
     # ---- fixtures ----

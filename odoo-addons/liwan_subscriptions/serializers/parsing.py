@@ -6,7 +6,10 @@ from datetime import date
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import parse_iso_date
 from odoo.addons.liwan_subscriptions.models.periods import CYCLE_MONTHS
-from odoo.addons.liwan_subscriptions.models.subscription_line import check_options
+from odoo.addons.liwan_subscriptions.models.subscription_line import (
+    check_limits,
+    check_options,
+)
 
 MAX_QUANTITY = 1_000_000
 MAX_PRICE = 1_000_000_000
@@ -69,12 +72,13 @@ def parse_cycle_name(value):
 
 
 def parse_line(item):
-    """One line of a subscription: ``product_id``, ``quantity`` and optionally ``unit_price``, ``free_until`` and ``options``. An
-    ``options`` left out stays out: it keeps what the line has. ``null`` is no choice (the whole application), which a line with a choice refuses, and ``[]`` the base
-    alone."""
+    """One line of a subscription: ``product_id``, ``quantity`` and optionally ``unit_price``, ``free_until``, ``options`` and
+    ``limits``. An ``options`` left out stays out: it keeps what the line has. ``null`` is no choice (the whole application), which a
+    line with a choice refuses, and ``[]`` the base alone. A ``limits`` left out keeps what the line has too, and ``{}``
+    clears it; ``null`` is a bad shape."""
     if not isinstance(item, dict):
         raise ApiError(422, 'invalid', 'a line must be an object', field='lines')
-    refuse_unknown(item, ('product_id', 'quantity', 'unit_price', 'free_until', 'options'))
+    refuse_unknown(item, ('product_id', 'quantity', 'unit_price', 'free_until', 'options', 'limits'))
     require(item, 'product_id', 'quantity')
     quantity = item['quantity']
     if not isinstance(quantity, int) or isinstance(quantity, bool) or not 1 <= quantity <= MAX_QUANTITY:
@@ -88,6 +92,9 @@ def parse_line(item):
         if item['options'] is not None:
             check_options(item['options'])
         line['options'] = item['options']
+    if 'limits' in item:
+        check_limits(item['limits'])
+        line['limits'] = item['limits']
     return line
 
 

@@ -28,6 +28,11 @@ def dump_options(line):
     return {} if line.options is False else {'options': line.options}
 
 
+def dump_limits(line):
+    """The ``limits`` key of a line, left out when none was set: every limit is the application's own."""
+    return {'limits': line.limits} if line.limits else {}
+
+
 def dump_line(line):
     template = line.product_id.product_tmpl_id
     return {
@@ -39,6 +44,7 @@ def dump_line(line):
         'unit_price': line.unit_price,
         'free_until': day(line.free_until),
         **dump_options(line),
+        **dump_limits(line),
         'usage_used': line.usage_used,
         'usage_limit': line.usage_limit,
     }

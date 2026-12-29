@@ -2,9 +2,10 @@
 """The ``SubscriptionSnapshot`` of the integration contract (spec section 7, ``packages/contracts/src/subscriptions``).
 
 One builder for the three outbound events and the pull route: every key is always present and a missing value is ``null``,
-but ``workspace_slug``, which is left out when no address was chosen, and the ``options`` of a line without a choice of modules.
+but ``workspace_slug``, which is left out when no address was chosen, the ``options`` of a line without a choice of modules, and
+the ``limits`` of a line without any.
 """
-from .subscription import day, dump_options
+from .subscription import day, dump_limits, dump_options
 from odoo.addons.liwan_api.serializers.common import iso
 
 
@@ -50,7 +51,7 @@ def dump_snapshot(subscription):
         'lines': [
             {
                 'product_code': line.product_id.default_code, 'quantity': line.quantity, 'free_until': day(line.free_until),
-                **dump_options(line),
+                **dump_options(line), **dump_limits(line),
             }
             for line in subscription.line_ids.sorted('id')
         ],
