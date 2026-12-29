@@ -139,6 +139,22 @@ class UpgradeAdmissionTest(unittest.TestCase):
                 self.assertFalse(self.case.permit.exists())
                 self.assertTrue(self.case.pool.marker.exists())
 
+    def test_resumed_snapshotted_admission_runs_after_drain_with_every_database_held(self):
+        self.case.interrupted('snapshotted')
+        self.case.assert_all_lockable()
+        answer = self.case.runner.answer
+        fences = []
+
+        def check_fence(argv, stdin):
+            if 'FOUNDING_UPGRADE_SCHEMA' in stdin:
+                fences.append((self.case.phase_record()['phase'], self.case.worker_running, self.case.permit.exists(),
+                               self.case.held_by_the_release('tenant_one'), self.case.held_by_the_release('liwan_control')))
+            return answer(argv, stdin)
+
+        self.case.runner.answer = check_fence
+        self.assertEqual(self.case.main(), release.EXIT_OK)
+        self.assertEqual(fences, [('snapshotted', False, False, True, True), ('upgrading', False, False, True, True)])
+
     def test_rollback_is_available_despite_a_legacy_unresolved_attempt(self):
         self.case.interrupted('starting')
         self.exec_ids = ['orphan']

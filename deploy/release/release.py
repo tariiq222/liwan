@@ -975,6 +975,10 @@ class Releaser:
                 if name == initial and name in ('captured', 'stopping', 'snapshotted', 'opening'):
                     self.fence_worker()
                     self.drain_worker()
+                    if name == 'snapshotted' and (run['previous'] is not None or rebuilding(run)):
+                        # A resumed process owns no backup hold. A contested snapshot resume must halt before
+                        # even the read-only admission SQL; snapshot() keeps this hold when it resumes below.
+                        self.take_hold(run)
                     self.require_founding_admission(run)
                     if name == 'opening':
                         checkout = self.checkout(run['commit'])

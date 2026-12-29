@@ -4632,9 +4632,37 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_FAILED)
         self.assertTrue(any('GRANT CONNECT ON DATABASE "tenant_one" TO "odoo"' in sql for sql in self.sql))
         self.assertFalse(any('ON SCHEMA' in sql for sql in self.sql))  # the snapshot copy already carries the schema ACL
-        psql_calls = [call for call in self.runner.calls if 'psql' in call and not call[0].endswith(release.ENSURE_ROLES_SCRIPT)]
-        self.assertTrue(psql_calls)
-        self.assertEqual({call[call.index('-d') + 1] for call in psql_calls}, {'postgres'})
+        psql_calls = [(call, stdin) for call, stdin in zip(self.runner.calls, self.runner.stdins, strict=True)
+                     if 'psql' in call and not call[0].endswith(release.ENSURE_ROLES_SCRIPT)]
+        # Founding admission must inspect the control schema in liwan_control. This exact read-only probe is
+        # its sole exception; every administrative statement, including the rollback, still targets postgres.
+        schema_probe = """BEGIN READ ONLY;
+-- FOUNDING_UPGRADE_SCHEMA
+SELECT CASE WHEN NOT EXISTS (
+ SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid=to_regclass('public.shared_onboardings')
+ AND attname='founding_sha256' AND NOT attisdropped
+) THEN 'absent' WHEN to_regclass('public.billing_source_founding_executions') IS NULL
+ THEN 'legacy' ELSE 'tracked' END;
+COMMIT;
+"""
+        checkout = (self.paths.releases / OLD).resolve()
+        probe_command = ['docker', 'compose', '-p', 'liwan-control',
+                         '-f', str(checkout / 'deploy/control-plane/compose.production.yml'),
+                         '-f', str(checkout / 'deploy/control-plane/compose.host-link.yml'),
+                         '--env-file', str(self.root / 'shared.env'), '--env-file', str(self.state / 'release.env'),
+                         'exec', '-T', 'control-db', 'psql', '-U', 'liwan_control',
+                         '-d', 'liwan_control', '-v', 'ON_ERROR_STOP=1', '-At', '-f', '-', '-q']
+        administrative, probes = [], []
+        for call, stdin in psql_calls:
+            if call[call.index('-d') + 1] == 'liwan_control':
+                self.assertEqual(call, probe_command)
+                self.assertEqual(stdin, schema_probe)
+                probes.append(call)
+            else:
+                self.assertEqual(call[call.index('-d') + 1], 'postgres')
+                administrative.append(call)
+        self.assertTrue(probes)
+        self.assertTrue(administrative)
 
     def test_the_role_assertion_runs_before_the_capture_when_a_release_is_served(self):
         self.assertEqual(self.main(), release.EXIT_OK)
