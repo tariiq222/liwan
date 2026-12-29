@@ -705,17 +705,19 @@ class OdooShellScriptTests(unittest.TestCase):
             exec(script, ns)  # noqa: S102 - module's own static script
         return captured.getvalue(), ns
 
-    def _build_env(self, *, is_demo=True, demo_expires_at=None, support_admin=False, regen=True, device_ttl_days=30):
+    def _build_env(self, *, is_demo=True, demo_expires_at=None, support_admin=False, system_visitor=False, missing_visitor=False, regen=True, device_ttl_days=30):
         events = []
         params = {'database.secret': 'tpl-secret', 'database.uuid': 'tpl-uuid'}
         channels = [{'uuid': 'tpl-chan-1'}]
         attendees = [{'access_token': 'tpl-att-1'}]
         written_profile = []
         written_admin = []
+        protected_credentials = []
         written_company = []
         origin_calls = []
         revoked = []
         issued_devices = []
+        device_domain = []
         now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
 
         class DeviceRecord:
@@ -746,6 +748,7 @@ class OdooShellScriptTests(unittest.TestCase):
                 return rec, raw
 
             def search(self, domain):
+                device_domain.extend(domain)
                 return DeviceSet([existing_device])
 
         class Company:
@@ -809,11 +812,15 @@ class OdooShellScriptTests(unittest.TestCase):
                 return True
 
             def has_group(self, group):
-                return support_admin and group == 'liwan_core.group_vendor_support'
+                return (support_admin and group == 'liwan_core.group_vendor_support') or (system_visitor and group == 'base.group_system')
 
             def with_context(self, **ctx):
                 self.ctx = ctx
                 return self
+
+            def _liwan_access_write(self, vals, capability):
+                protected_credentials.append((self.id, capability))
+                return self.write(vals)
 
             def write(self, vals):
                 written_admin.append((dict(self.ctx), dict(vals)))
@@ -823,6 +830,8 @@ class OdooShellScriptTests(unittest.TestCase):
                     self.name = vals['name']
 
         admin = Admin()
+        visitor = Admin()
+        visitor.id = 42
 
         class Parameters:
             def get_param(self, key):
@@ -860,7 +869,7 @@ class OdooShellScriptTests(unittest.TestCase):
             registry = SimpleNamespace(signal_changes=lambda: events.append('signal'))
 
             def ref(self, xmlid, **_kwargs):
-                return admin if xmlid == 'base.user_admin' else None
+                return {'base.user_admin': admin, 'liwan_platform.demo_visitor': None if missing_visitor else visitor}.get(xmlid)
 
             def flush_all(self):
                 events.append('flush')
@@ -874,12 +883,13 @@ class OdooShellScriptTests(unittest.TestCase):
         env = Env()
         profile.env = env
         admin.env = env
+        visitor.env = env
         return SimpleNamespace(
-            env=env, events=events, profile=profile, admin=admin, company=company,
+            env=env, events=events, profile=profile, admin=admin, visitor=visitor, company=company,
             channels=channels, attendees=attendees, written_profile=written_profile,
-            written_admin=written_admin, written_company=written_company,
+            written_admin=written_admin, protected_credentials=protected_credentials, written_company=written_company,
             origin_calls=origin_calls, revoked=revoked, issued_devices=issued_devices,
-            existing_device=existing_device,
+            existing_device=existing_device, device_domain=device_domain,
         )
 
     def test_scripts_import_real_operator_context_and_never_hardcode_wrong_key(self):
@@ -891,7 +901,7 @@ class OdooShellScriptTests(unittest.TestCase):
             self.assertNotIn('liwan_allow_operator_write', script)
 
     def test_clone_script_regenerates_identity_sets_demo_profile_and_caps_device(self):
-        fx = self._build_env(is_demo=False, demo_expires_at=None)
+        fx = self._build_env(is_demo=True, demo_expires_at=None)
         values = {
             'database': DEMO_DB, 'host': DEMO_HOST, 'expires_at': FUTURE_EXPIRY,
             'identity_parameters': list(tenant_template.IDENTITY_PARAMETERS),
@@ -906,7 +916,8 @@ class OdooShellScriptTests(unittest.TestCase):
         self.assertTrue(fx.written_profile[0][1]['is_demo'])
         self.assertEqual(fx.origin_calls, [({'liwan_platform.operator_policy': True}, DEMO_HOST)])
         self.assertEqual(fx.company.name, 'شركة المدار')
-        self.assertEqual(fx.revoked, [2])
+        self.assertEqual(fx.revoked, [42])
+        self.assertEqual(fx.protected_credentials, [(42, 'access.users.update')])
         self.assertEqual(fx.issued_devices[0][1], 'demo')
         self.assertEqual(fx.issued_devices[0][2].expires_at, fx.profile.demo_expires_at)
         self.assertEqual(parsed['device_token'], fx.issued_devices[0][3])
@@ -918,6 +929,9 @@ class OdooShellScriptTests(unittest.TestCase):
         for case, kwargs, code in (
             ('identity_stuck', dict(regen=False), 'demo_identity_failed'),
             ('support_admin', dict(support_admin=True), 'demo_script_failed'),
+            ('system_visitor', dict(system_visitor=True), 'demo_script_failed'),
+            ('missing_visitor', dict(missing_visitor=True), 'demo_script_failed'),
+            ('not_demo', dict(is_demo=False), 'demo_not_a_demo'),
         ):
             with self.subTest(case=case):
                 fx = self._build_env(**kwargs)
@@ -937,7 +951,8 @@ class OdooShellScriptTests(unittest.TestCase):
         stdout, ns = self._run_script(effect.build_rotate_script(), fx.env, {'database': DEMO_DB})
         parsed = effect.parse_rotate_output(stdout, DEMO_DB)
         self.assertEqual(parsed['login'], 'demo@alrawabi.sa')
-        self.assertEqual(fx.revoked, [2])
+        self.assertEqual(fx.revoked, [42])
+        self.assertEqual(fx.protected_credentials, [(42, 'access.users.update')])
         self.assertEqual(fx.issued_devices[0][2].expires_at, future_naive)
         self.assertEqual(fx.events[-2:], ['commit', 'signal'])
         self.assertIsNone(ns['password'])
@@ -961,6 +976,7 @@ class OdooShellScriptTests(unittest.TestCase):
         stdout, _ = self._run_script(effect.build_extend_script(), fx.env, {'database': DEMO_DB, 'expires_at': FUTURE_EXPIRY})
         self.assertEqual(effect.parse_extend_output(stdout, DEMO_DB, FUTURE_EXPIRY), {'database': DEMO_DB, 'expires_at': FUTURE_EXPIRY})
         self.assertEqual(fx.existing_device.expires_at, fx.profile.demo_expires_at)
+        self.assertEqual(fx.device_domain[0], ('user_id', '=', 42))
         self.assertEqual(fx.events[-2:], ['commit', 'signal'])
 
         # Past expiry refused

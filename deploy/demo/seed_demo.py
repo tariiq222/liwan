@@ -95,7 +95,7 @@ DEMO_AI_SETTINGS = {
 }
 
 DEMO_FEATURES = {
-    # Platform limits (headroom for demo visitors to create users, branches, and files).
+    # Platform limits (headroom for sample records; account administration is unavailable to visitors).
     'users.limit': 25,
     'branches.extra_limit': 5,
     'storage.limit_mb': 2048,
@@ -155,9 +155,8 @@ DEMO_FEATURES = {
     **DEMO_AI_CAPS,
 }
 
-# Extra built-in roles added to the demo admin beyond `_liwan_entitled_admin_roles()`
-# so a demo visitor can review pending operations, payroll runs, expense claims, and meetings.
-ADMIN_EXTRA_ROLES = (
+# Existing roles whose safe grants make the visitor useful across the sample applications.
+VISITOR_SOURCE_ROLES = (
     'employee',
     'operations_reviewer',
     'payroll_manager',
@@ -178,23 +177,23 @@ DEMO_DEPARTMENTS = (
 DEMO_USERS = (
     {
         'key': 'admin',
-        'is_admin': True,
+        'is_visitor': True,
         'name': 'طارق المنصور',
-        'login': f'demo-admin@{EMAIL_DOMAIN}',
+        'login': f'demo@{EMAIL_DOMAIN}',
         'mobile': '+966500000001',
         'iban': 'SA7180000010101010100001',
         'job_title': 'الرئيس التنفيذي',
         'department': 'exec',
         'manager_key': None,
         'branch_access': True,
-        'roles': (),  # Derived dynamically from entitled admin roles + ADMIN_EXTRA_ROLES.
+        'roles': (),  # Derived from the safe grants of the existing entitled roles.
         'basic_wage': 22000.0,
         'hire_days_ago': 400,
         'bank_xmlid': 'liwan_hr.bank_rajhi',
     },
     {
         'key': 'pmo_mgr',
-        'is_admin': False,
+        'is_visitor': False,
         'name': 'سارة العتيبي',
         'login': f'sara.alotaibi@{EMAIL_DOMAIN}',
         'mobile': '+966500000002',
@@ -210,7 +209,7 @@ DEMO_USERS = (
     },
     {
         'key': 'hr_mgr',
-        'is_admin': False,
+        'is_visitor': False,
         'name': 'نورة القحطاني',
         'login': f'noura.alqahtani@{EMAIL_DOMAIN}',
         'mobile': '+966500000003',
@@ -226,7 +225,7 @@ DEMO_USERS = (
     },
     {
         'key': 'fin_mgr',
-        'is_admin': False,
+        'is_visitor': False,
         'name': 'فهد الدوسري',
         'login': f'fahad.aldosari@{EMAIL_DOMAIN}',
         'mobile': '+966500000004',
@@ -242,7 +241,7 @@ DEMO_USERS = (
     },
     {
         'key': 'sales_mgr',
-        'is_admin': False,
+        'is_visitor': False,
         'name': 'خالد الشمري',
         'login': f'khalid.alshammari@{EMAIL_DOMAIN}',
         'mobile': '+966500000005',
@@ -258,7 +257,7 @@ DEMO_USERS = (
     },
     {
         'key': 'ops_lead',
-        'is_admin': False,
+        'is_visitor': False,
         'name': 'عبدالله الحربي',
         'login': f'abdullah.alharbi@{EMAIL_DOMAIN}',
         'mobile': '+966500000006',
@@ -274,7 +273,7 @@ DEMO_USERS = (
     },
     {
         'key': 'support_agent',
-        'is_admin': False,
+        'is_visitor': False,
         'name': 'ريم الزهراني',
         'login': f'reem.alzahrani@{EMAIL_DOMAIN}',
         'mobile': '+966500000007',
@@ -290,7 +289,7 @@ DEMO_USERS = (
     },
     {
         'key': 'dev_eng',
-        'is_admin': False,
+        'is_visitor': False,
         'name': 'عمر الغامدي',
         'login': f'omar.alghamdi@{EMAIL_DOMAIN}',
         'mobile': '+966500000008',
@@ -722,6 +721,7 @@ def build_profile_policy_vals(features: dict, *, current_revision: int = 0) -> d
         'policy_revision': max(int(current_revision or 0), 1),
         'is_demo': True,
         'demo_expires_at': False,
+        'support_access_enabled': False,
     }
 
 
@@ -882,65 +882,92 @@ def _assign_roles(env, user, role_keys, companies, roles_by_key):
     user._liwan_mark_access_managed()
 
 
+def _step_visitor_role(env, roles_by_key):
+    """One bounded role composed from existing application grants, never the system administrator role."""
+    from odoo import Command  # noqa: PLC0415 -- odoo exists only in odoo shell
+    from odoo.addons.liwan_platform.models.demo_policy import (  # noqa: PLC0415 -- odoo exists only in odoo shell
+        capability_allowed,
+    )
+
+    source_keys = set(env['liwan.entitlement.service']._liwan_entitled_admin_roles()) | set(VISITOR_SOURCE_ROLES)
+    permissions = env['liwan.access.permission'].browse()
+    for key in source_keys:
+        if key in roles_by_key:
+            permissions |= roles_by_key[key].permission_ids
+    permissions = permissions.filtered(lambda permission: capability_allowed(permission.key))
+    # A permission must never recover authority removed from one of its dependencies.
+    while True:
+        selected = set(permissions.ids)
+        bounded = permissions.filtered(lambda permission: set(permission.dependency_ids.ids) <= selected)
+        if bounded == permissions:
+            break
+        permissions = bounded
+    values = {
+        'name_ar': 'زائر التجربة', 'name_en': 'Demo visitor',
+        'type': 'built_in', 'protected': True, 'assignable': True,
+        'permission_ids': [Command.set(permissions.ids)],
+    }
+    role = env['liwan.access.role'].search([('key', '=', 'demo_visitor')], limit=1)
+    if role:
+        role.write(values)
+    else:
+        role = env['liwan.access.role'].create({'key': 'demo_visitor', **values})
+    roles_by_key[role.key] = role
+
+
 def _step_users(env, root, branch):
     from odoo import Command, fields  # noqa: PLC0415 -- odoo exists only in odoo shell
+    from odoo.addons.liwan_platform.models.demo_policy import (  # noqa: PLC0415 -- odoo exists only in odoo shell
+        DEMO_VISITOR_XMLID,
+    )
 
     user_lang = _preferred_lang(env)
     now_utc = fields.Datetime.now()
-    entitlement = env['liwan.entitlement.service']
     access = env['liwan.access.service']
     roles_by_key = {
         role.key: role
         for role in env['liwan.access.role'].search([('company_id', 'in', (False, root.id))])
     }
+    _step_visitor_role(env, roles_by_key)
     base_user_group = env.ref('base.group_user')
     employee_group = env.ref('liwan_core.group_employee')
-    support_group = env.ref('liwan_core.group_vendor_support', raise_if_not_found=False)
+    stock_admin = env.ref('base.user_admin')
+    # The template's administrative identity is never a sample persona or an entry credential.
+    stock_admin._liwan_access_write({'password': secrets.token_urlsafe(32)}, 'access.users.update')
+    env['liwan.login.device']._liwan_revoke_user(stock_admin)
 
     users_by_key = {}
     Users = env['res.users'].with_context(no_reset_password=True)
     for spec in DEMO_USERS:
         companies = (root | branch) if spec['branch_access'] else root
-        if spec['is_admin']:
-            user = env.ref('base.user_admin')
-            user._liwan_access_write({
-                'name': spec['name'],
-                'login': spec['login'],
-                'email': spec['login'],
-                'lang': user_lang,
-                'tz': DEMO_TIMEZONE,
-                'notification_type': 'inbox',
-                'active': True,
-                'company_id': root.id,
-                'company_ids': [Command.set(companies.ids)],
-            }, 'access.users.update')
-            role_keys = list(dict.fromkeys([*entitlement._liwan_entitled_admin_roles(), *ADMIN_EXTRA_ROLES]))
-            _assign_roles(env, user, role_keys, companies, roles_by_key)
-            if support_group and user.has_group('liwan_core.group_vendor_support'):
-                user._liwan_access_write({'group_ids': [Command.unlink(support_group.id)]}, 'access.users.assign_roles')
-            user._liwan_sync_capability_groups()
+        existing = env.ref(DEMO_VISITOR_XMLID, raise_if_not_found=False) if spec['is_visitor'] else False
+        existing = existing or Users.with_context(active_test=False).search([('login', '=', spec['login'])], limit=1)
+        if existing and existing.id in (1, stock_admin.id):
+            message = 'The demo visitor must be separate from administrative identities'
+            raise RuntimeError(message)
+        vals = {
+            'name': spec['name'], 'login': spec['login'], 'email': spec['login'],
+            'lang': user_lang, 'tz': DEMO_TIMEZONE, 'notification_type': 'inbox', 'active': True,
+            'company_id': root.id, 'company_ids': [Command.set(companies.ids)],
+            'group_ids': [Command.set([base_user_group.id, employee_group.id])],
+            'password': secrets.token_urlsafe(32),
+        }
+        if existing:
+            existing._liwan_access_write(vals, 'access.users.update')
+            user = existing
         else:
-            existing = Users.with_context(active_test=False).search([('login', '=', spec['login'])], limit=1)
-            vals = {
-                'name': spec['name'],
-                'email': spec['login'],
-                'lang': user_lang,
-                'tz': DEMO_TIMEZONE,
-                'notification_type': 'inbox',
-                'active': True,
-                'company_id': root.id,
-                'company_ids': [Command.set(companies.ids)],
-                'group_ids': [Command.set([base_user_group.id, employee_group.id])],
-                'password': secrets.token_urlsafe(24),
-            }
-            if existing:
-                existing.write(vals)
-                user = existing
-            else:
-                user = Users.create({**vals, 'login': spec['login']})
-            _assign_roles(env, user, spec['roles'], companies, roles_by_key)
-            user._liwan_sync_capability_groups()
-
+            user = Users.create(vals)
+        if spec['is_visitor']:
+            if not env.ref(DEMO_VISITOR_XMLID, raise_if_not_found=False):
+                module, name = DEMO_VISITOR_XMLID.split('.')
+                env['ir.model.data'].create({
+                    'module': module, 'name': name, 'model': 'res.users', 'res_id': user.id, 'noupdate': True,
+                })
+            role_keys = ('employee', 'demo_visitor')
+        else:
+            role_keys = spec['roles']
+        _assign_roles(env, user, role_keys, companies, roles_by_key)
+        user._liwan_sync_capability_groups()
         with access._liwan_mobile_guard():
             user._liwan_access_write({
                 'liwan_mobile': access._liwan_normalize_mobile(spec['mobile']),
@@ -1845,9 +1872,9 @@ def _step_helpdesk(env, root, customers, users):
 
 def _step_documents(env, root, admin):
     env['liwan.document']._liwan_bootstrap_libraries()
-    admin_env = _user_env(env, admin, root)
-    Document = admin_env['liwan.document']
-    Files = admin_env['liwan.document.files']
+    # Installing the shared sample files is an operator operation; visitors cannot publish or upload files.
+    Document = env['liwan.document'].with_company(root)
+    Files = env['liwan.document.files'].with_company(root)
     for spec in DEMO_DOCUMENTS:
         doc = Document.create({'name': spec['title'], 'body': spec['body']})
         doc._liwan_set_access('company', [{'user_id': admin.id, 'access': 'editor'}], doc.revision)
@@ -2260,8 +2287,8 @@ def _verify_read_only_applications(env, admin):
     assert entitlement.get('inbox.messages_out') == 0
     assert entitlement.get('inbox.campaign_recipients') == 0
 
-    admin_roles = env['liwan.access.assignment'].search([('user_id', '=', admin.id)]).role_id.mapped('key')
-    assert {'inbox_manager', 'telephony_manager'} <= set(admin_roles), f'admin roles: {sorted(set(admin_roles))}'
+    capabilities = env['liwan.access.service']._liwan_capability_keys(admin, company=admin.company_id)
+    assert {'inbox.conversations.read', 'telephony.use', 'integrations.read', 'payments.orders.read'} <= capabilities
 
     for model in ('liwan.inbox.channel', 'liwan.integration.connection'):
         assert not env[model].search_count([('state', '=', 'connected')]), f'a {model} is connected'
@@ -2283,12 +2310,16 @@ def _verify_seeded_state(env, profile, admin, *, initial_base_url=None):
     assert entitlement._liwan_effective_state() == 'active', f'unexpected state {entitlement._liwan_effective_state()!r}'
     assert profile.is_demo is True, 'profile.is_demo must be True'
     assert not profile.demo_expires_at, 'profile.demo_expires_at must be empty in golden template'
+    assert not profile.support_access_enabled, 'vendor support access must stay closed in the demo template'
     assert entitlement._liwan_external_comms_allowed() is False, 'external comms must be blocked in demo'
     assert entitlement._liwan_may_act_outward() is False, 'outward actions must be blocked in demo'
 
-    assert admin == env.ref('base.user_admin')
+    assert admin == env.ref('liwan_platform.demo_visitor')
+    assert admin.id not in (1, env.ref('base.user_admin').id)
+    for group in ('base.group_system', 'base.group_erp_manager', 'liwan_core.group_vendor_support'):
+        assert not admin.has_group(group), f'visitor must not hold {group}'
     assert admin.active and not admin.share
-    assert not admin.has_group('liwan_core.group_vendor_support'), 'admin must not hold vendor support group'
+    assert not admin.has_group('liwan_core.group_vendor_support'), 'visitor must not hold vendor support group'
     assert admin.id not in entitlement._liwan_excluded_user_ids()
     seat_count = entitlement._liwan_count_users()
     seat_limit = entitlement._liwan_limit_value('users.limit')

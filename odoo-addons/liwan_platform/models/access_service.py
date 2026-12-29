@@ -2,6 +2,7 @@
 from odoo import api, models
 from odoo.exceptions import AccessError, UserError
 
+from .demo_policy import capability_allowed
 from .entitlement_service import OPERATOR_CONTEXT
 from .res_users import GRANT, INVITEE_CONTEXT, INVITEE_TOKEN
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -75,13 +76,27 @@ class LiwanPlatformAccessService(models.AbstractModel):
     def _liwan_compute_capability_keys(self, user, company):
         if self._liwan_support_access_closed(user):
             return set()
-        return super()._liwan_compute_capability_keys(user, company)
+        keys = super()._liwan_compute_capability_keys(user, company)
+        if not user._is_superuser() and not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            keys = {key for key in keys if capability_allowed(key)}
+        return keys
 
     @api.model
     def _liwan_has_capability(self, user, key, record=None, company=None):
         """The switch also closes what a record grants its owner, which no capability key carries."""
+        if (not user._is_superuser() and not capability_allowed(key)
+                and not self.env['liwan.entitlement.service']._liwan_external_comms_allowed()):
+            return False
         return super()._liwan_has_capability(user, key, record=record, company=company) \
             and not self._liwan_support_access_closed(user)
+
+    @api.model
+    def _liwan_require_account_administrator(self):
+        if (not self.env.user._is_superuser()
+                and not self.env['liwan.entitlement.service']._liwan_external_comms_allowed()):
+            code = 'demo_operation_disabled'
+            raise LiwanAccessRule(code, status=403)
+        return super()._liwan_require_account_administrator()
 
     @api.model
     def _liwan_create_invitee(self, name, login, partner_id):

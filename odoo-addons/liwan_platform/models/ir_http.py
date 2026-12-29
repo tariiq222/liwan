@@ -1,11 +1,16 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import logging
 import re
 
-from werkzeug.exceptions import NotFound, Unauthorized
+from werkzeug.exceptions import Forbidden, NotFound, RequestEntityTooLarge, Unauthorized
 
 from odoo import models
 from odoo.exceptions import AccessDenied
 from odoo.http import SessionExpiredException, request
+
+from .demo_policy import MAX_REQUEST_BYTES, request_allowed
+
+_logger = logging.getLogger(__name__)
 
 # Nobody uses Odoo's web client or its generic RPC: the Nuxt app talks to /api/v1
 # and to the few stock routes listed below. Stock endpoints such as
@@ -204,6 +209,21 @@ class LiwanPlatformIrHttp(models.AbstractModel):
     def _pre_dispatch(cls, rule, args):
         super()._pre_dispatch(rule, args)
         httprequest = request.httprequest
+        if (httprequest.path.startswith(API_PREFIXES)
+                and not request.env['liwan.entitlement.service']._liwan_external_comms_allowed()):
+            if not request_allowed(httprequest.path, httprequest.method):
+                _logger.info('demo operation refused category=request')
+                response = request.make_json_response(
+                    {'code': 'demo_operation_disabled', 'message': request.env._('This operation is unavailable in a demo.')}, status=403,
+                )
+                raise Forbidden(response=response)
+            httprequest.max_content_length = min(httprequest.max_content_length or MAX_REQUEST_BYTES, MAX_REQUEST_BYTES)
+            if (httprequest.content_length or 0) > MAX_REQUEST_BYTES:
+                _logger.info('demo operation refused category=request_size')
+                response = request.make_json_response(
+                    {'code': 'demo_request_too_large', 'message': request.env._('The demo request is too large.')}, status=413,
+                )
+                raise RequestEntityTooLarge(response=response)
         if not httprequest.path.startswith(API_PREFIXES):
             return
         code = UI_LOCALES.get((httprequest.headers.get(UI_LOCALE_HEADER) or '').strip().lower())
