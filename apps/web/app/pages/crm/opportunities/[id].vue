@@ -17,6 +17,7 @@ import CrmOpportunitySaleForm, { type CrmSaleDraft } from '@/components/crm/oppo
 import CrmOpportunityTasks from '@/components/crm/opportunity/CrmOpportunityTasks.vue'
 import CrmSourceChip from '@/components/crm/opportunity/CrmSourceChip.vue'
 import LeadReferences from '@/components/crm/opportunity/LeadReferences.vue'
+import CrmSalesRequestDetails from '@/components/crm/opportunity/CrmSalesRequestDetails.vue'
 import { useCustomerConflict } from '@/composables/customers/useCustomerConflict'
 import { useCrmLostReasonChoices, useCrmOutcomeChoices, useCrmPackageChoices, useCrmSourceChoices, useCrmStageChoices } from '@/composables/crm/useCrmLists'
 import { useOpportunityConversationAccess, useOpportunityConversations, useCreateOpportunityMeeting, useCreateOpportunityOrder, useCreateOpportunityTask, useOpportunityMeetingAccess, useOpportunityMeetings, useOpportunityOrderAccess, useOpportunityOrders, useOpportunityTaskAccess, useOpportunityTasks } from '@/composables/crm/useOpportunityBridges'
@@ -68,6 +69,17 @@ const hydrated = useHydrated()
 useCrmOpportunityOpening(id, hydrated, computed(() => query.isSuccess.value))
 
 const pending = computed(() => record.value?.status === 'pending')
+const activeSalesRequest = computed(() => {
+  const current = record.value
+  if (!current?.sales_hot || current.status !== 'pending' || !current.active) return undefined
+  return [...current.sales_requests].sort((a, b) => b.id - a.id).find(request => request.kind === 'quote' && request.state === 'linked')
+})
+const callContact = computed(() => {
+  const request = activeSalesRequest.value
+  if (request?.contact === 'alternate') return { name: request.contact_name ?? '', phone: request.contact_mobile ?? '' }
+  if (request) return { name: request.registration_name, phone: request.registration_phone }
+  return { name: record.value?.contact_name ?? '', phone: record.value?.phone ?? '' }
+})
 // With Sales in the plan an order wins the opportunity, so the package form (and the sold outcome of a call) steps aside.
 const gate = computed(() => (record.value ? opportunityOrderGate(record.value, orderAccess.write.value) : null))
 const winByOrder = computed(() => gate.value?.winByOrder === true)
@@ -79,6 +91,7 @@ const due = computed(() => (record.value ? isCallDue(record.value, now.value) : 
 const headerTags = computed<PageHeaderTag[]>(() => {
   if (!record.value) return []
   const tags = [statusTag({ tone: record.value.status === 'won' ? 'success' : record.value.status === 'lost' ? 'destructive' : 'info', label: t(`crm.opportunities.status.${record.value.status}`) })]
+  if (activeSalesRequest.value) tags.push({ label: t('crm.salesRequest.hot'), tone: 'warning' })
   if (record.value.needs_manager) tags.push({ label: t('crm.opportunities.tag.needsManager'), tone: 'warning' })
   else if (due.value) tags.push({ label: t('crm.opportunities.tag.due'), tone: 'warning' })
   return tags
@@ -381,7 +394,9 @@ const overflowActions = computed<RowAction[]>(() => {
           <span class="inline-flex items-center gap-1.5"><UIcon name="i-lucide-user" class="size-4 shrink-0" aria-hidden="true" /><span><span class="sr-only">{{ t('crm.opportunities.record.agent') }}: </span>{{ record.user?.name ?? t('crm.opportunities.tag.pool') }}</span></span>
           <span v-if="record.source" class="inline-flex items-center gap-1.5" data-testid="crm-hero-source"><span class="sr-only">{{ t('crm.opportunities.record.source') }}: </span><CrmSourceChip :source="record.source" variant="inline" /></span>
           <span v-if="!canWork" class="inline-flex items-center gap-1.5 tabular-nums" data-testid="crm-probability"><UIcon name="i-lucide-percent" class="size-4 shrink-0" aria-hidden="true" /><span>{{ t('crm.opportunities.record.probability') }}: <bdi dir="ltr">{{ record.probability }}%</bdi></span></span>
-          <a :href="`tel:${record.phone}`" class="inline-flex items-center gap-1.5 font-medium text-primary hover:underline" data-testid="crm-phone"><UIcon name="i-lucide-phone" class="size-4 shrink-0" aria-hidden="true" /><span><span class="sr-only">{{ t('crm.opportunities.record.phone') }}: </span><bdi dir="ltr" class="tabular-nums">{{ record.phone }}</bdi></span></a>
+          <span v-if="activeSalesRequest && callContact.phone" class="text-sm font-medium text-highlighted" data-testid="crm-call-contact">{{ t('crm.salesRequest.contact') }}: {{ callContact.name }}</span>
+          <span v-if="activeSalesRequest && !callContact.phone" class="text-sm text-warning">{{ t('crm.salesRequest.contactUnavailable') }}</span>
+          <a v-if="callContact.phone" :href="`tel:${callContact.phone}`" class="inline-flex items-center gap-1.5 font-medium text-primary hover:underline" data-testid="crm-phone"><UIcon name="i-lucide-phone" class="size-4 shrink-0" aria-hidden="true" /><span><span class="sr-only">{{ t('crm.opportunities.record.phone') }}: </span><bdi dir="ltr" class="tabular-nums">{{ callContact.phone }}</bdi></span></a>
         </template>
         <SharedMetricTile
           v-if="pending"
@@ -406,6 +421,14 @@ const overflowActions = computed<RowAction[]>(() => {
       <UAlert v-if="recorded" role="status" color="success" variant="subtle" :description="recorded" data-testid="crm-recorded" />
       <SharedRecordSection v-if="record.notes" variant="panel" :title="t('crm.opportunities.record.notes')">
         <p class="whitespace-pre-line text-sm" data-testid="crm-notes">{{ record.notes }}</p>
+      </SharedRecordSection>
+      <SharedRecordSection v-if="record.sales_requests.length" variant="panel" :title="t('crm.salesRequest.history')">
+        <ul class="divide-y divide-default">
+          <li v-for="salesRequest in record.sales_requests" :key="salesRequest.id" class="grid gap-3 py-4 first:pt-0 last:pb-0">
+            <SharedStatusBadge class="justify-self-start" :tone="activeSalesRequest?.id === salesRequest.id ? 'warning' : 'neutral'" :label="t(activeSalesRequest?.id === salesRequest.id ? 'crm.salesRequest.active' : 'crm.salesRequest.past')" size="sm" />
+            <CrmSalesRequestDetails :request="salesRequest" />
+          </li>
+        </ul>
       </SharedRecordSection>
       <LeadReferences :references="record.references" />
       <UAlert v-if="gate?.cannotQuote" role="status" color="warning" variant="subtle" :description="t('crm.opportunities.orders.cannotQuote')" data-testid="crm-quote-forbidden" />

@@ -43,6 +43,8 @@ class LiwanCrmFollowup(models.AbstractModel):
             lead._liwan_close_lost(lost_reason or outcome.lost_reason_id)
         elif outcome.effect == 'follow_up':
             self._liwan_schedule(lead, now)
+        if not self.env['liwan.access.service']._liwan_is_vendor_support(self.env.user):
+            lead._liwan_clear_sales_priority()
         return self._liwan_log_call(lead, outcome, note, duration, now)
 
     @api.model
@@ -169,7 +171,7 @@ class LiwanCrmFollowup(models.AbstractModel):
         """Ring each due follow-up's agent; never vendor support, which a failed release leaves on its opportunity."""
         service = self.env['liwan.access.service']
         for lead in self._liwan_due_follow_ups(company, now).filtered(
-            lambda lead: not service._liwan_is_vendor_support(lead.user_id),
+            lambda lead: not lead.liwan_sales_hot and not service._liwan_is_vendor_support(lead.user_id),
         ):
             with self._liwan_isolated(f'bell of opportunity {lead.id}'):
                 self._liwan_ring(lead)

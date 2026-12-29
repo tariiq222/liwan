@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import CrmOpportunityList from '@/components/crm/opportunity/CrmOpportunityList.vue'
+import CrmSalesReview from '@/components/crm/opportunity/CrmSalesReview.vue'
 import { CRM_AUDIT_PATH, useCrmAuditAccess } from '@/composables/crm/useCrmAudit'
 import { useCrmExport } from '@/composables/crm/useCrmExport'
 import { useCrmOpportunityKpis } from '@/composables/crm/useCrmOpportunityKpis'
@@ -49,6 +50,7 @@ function downloadCsv() {
       >{{ t(exportCsv.isPending.value ? 'crm.opportunities.list.exporting' : 'crm.opportunities.list.export') }}</UButton>
     </template>
     <template #default="{ view }">
+      <CrmSalesReview v-if="canRead && can('crm.leads.assign')" />
       <CrmOpportunityList :view="view" :create-to="page.createTo" @update:total="listTotal = $event" />
     </template>
   </SharedListPage>

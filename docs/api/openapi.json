@@ -14854,7 +14854,9 @@
         "enum": [
           "crm.assigned",
           "crm.followup_due",
-          "crm.needs_manager"
+          "crm.needs_manager",
+          "crm.sales_request",
+          "crm.sales_review"
         ],
         "type": "string"
       },
@@ -14882,14 +14884,23 @@
             "enum": [
               "crm.assigned",
               "crm.followup_due",
-              "crm.needs_manager"
+              "crm.needs_manager",
+              "crm.sales_request",
+              "crm.sales_review"
             ],
             "type": "string"
           },
           "opportunity_id": {
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991,
-            "type": "integer"
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "term": {
             "additionalProperties": false,
@@ -15532,6 +15543,110 @@
                 },
                 "type": "array"
               },
+              "sales_hot": {
+                "type": "boolean"
+              },
+              "sales_requests": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "activity": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "company": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "contact": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "registered",
+                            "alternate"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "contact_mobile": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "contact_name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "created_at": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "enum": [
+                        "registration",
+                        "quote"
+                      ],
+                      "type": "string"
+                    },
+                    "registration_company": {
+                      "type": "string"
+                    },
+                    "registration_email": {
+                      "type": "string"
+                    },
+                    "registration_name": {
+                      "type": "string"
+                    },
+                    "registration_phone": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "linked",
+                        "review",
+                        "reviewed"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "request_id",
+                    "kind",
+                    "state",
+                    "registration_name",
+                    "registration_email",
+                    "registration_phone",
+                    "registration_company",
+                    "company",
+                    "activity",
+                    "contact",
+                    "contact_name",
+                    "contact_mobile",
+                    "created_at"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "source": {
                 "anyOf": [
                   {
@@ -15678,6 +15793,8 @@
               "cycle",
               "recycle_at",
               "needs_manager",
+              "sales_hot",
+              "sales_requests",
               "active",
               "created_at",
               "won_at",
@@ -16974,6 +17091,10 @@
             "default": true,
             "type": "boolean"
           },
+          "allow_sales_requests": {
+            "default": false,
+            "type": "boolean"
+          },
           "business_email_only": {
             "default": false,
             "type": "boolean"
@@ -17071,6 +17192,7 @@
           "tag_ids",
           "dedup",
           "business_email_only",
+          "allow_sales_requests",
           "human_check",
           "rate_limit_per_minute",
           "per_client_limit_per_minute"
@@ -17103,6 +17225,9 @@
               "additionalProperties": false,
               "properties": {
                 "active": {
+                  "type": "boolean"
+                },
+                "allow_sales_requests": {
                   "type": "boolean"
                 },
                 "business_email_only": {
@@ -17260,6 +17385,7 @@
                 "tags",
                 "dedup",
                 "business_email_only",
+                "allow_sales_requests",
                 "human_check",
                 "human_check_available",
                 "turnstile_site_key",
@@ -17296,6 +17422,9 @@
         "additionalProperties": false,
         "properties": {
           "active": {
+            "type": "boolean"
+          },
+          "allow_sales_requests": {
             "type": "boolean"
           },
           "business_email_only": {
@@ -17384,6 +17513,9 @@
         "additionalProperties": false,
         "properties": {
           "active": {
+            "type": "boolean"
+          },
+          "allow_sales_requests": {
             "type": "boolean"
           },
           "business_email_only": {
@@ -17541,6 +17673,7 @@
           "tags",
           "dedup",
           "business_email_only",
+          "allow_sales_requests",
           "human_check",
           "human_check_available",
           "turnstile_site_key",
@@ -17585,6 +17718,83 @@
           "phone": {
             "maxLength": 32,
             "type": "string"
+          },
+          "sales_request": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "activity": {
+                    "maxLength": 120,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "company": {
+                    "maxLength": 120,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "contact": {
+                    "const": "registered",
+                    "type": "string"
+                  },
+                  "id": {
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "company",
+                  "activity",
+                  "contact"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "activity": {
+                    "maxLength": 120,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "company": {
+                    "maxLength": 120,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "contact": {
+                    "const": "alternate",
+                    "type": "string"
+                  },
+                  "contact_mobile": {
+                    "pattern": "^\\+[1-9][0-9]{7,14}$",
+                    "type": "string"
+                  },
+                  "contact_name": {
+                    "maxLength": 120,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "id": {
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "company",
+                  "activity",
+                  "contact",
+                  "contact_name",
+                  "contact_mobile"
+                ],
+                "type": "object"
+              }
+            ]
           }
         },
         "required": [
@@ -17619,6 +17829,19 @@
             "properties": {
               "status": {
                 "const": "received",
+                "type": "string"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "const": "review",
                 "type": "string"
               }
             },
@@ -18461,6 +18684,110 @@
                   },
                   "type": "array"
                 },
+                "sales_hot": {
+                  "type": "boolean"
+                },
+                "sales_requests": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "activity": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "company": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "contact": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "registered",
+                              "alternate"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "contact_mobile": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "contact_name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "created_at": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "kind": {
+                        "enum": [
+                          "registration",
+                          "quote"
+                        ],
+                        "type": "string"
+                      },
+                      "registration_company": {
+                        "type": "string"
+                      },
+                      "registration_email": {
+                        "type": "string"
+                      },
+                      "registration_name": {
+                        "type": "string"
+                      },
+                      "registration_phone": {
+                        "type": "string"
+                      },
+                      "request_id": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "enum": [
+                          "linked",
+                          "review",
+                          "reviewed"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "request_id",
+                      "kind",
+                      "state",
+                      "registration_name",
+                      "registration_email",
+                      "registration_phone",
+                      "registration_company",
+                      "company",
+                      "activity",
+                      "contact",
+                      "contact_name",
+                      "contact_mobile",
+                      "created_at"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "source": {
                   "anyOf": [
                     {
@@ -18607,6 +18934,8 @@
                 "cycle",
                 "recycle_at",
                 "needs_manager",
+                "sales_hot",
+                "sales_requests",
                 "active",
                 "created_at",
                 "won_at",
@@ -19150,6 +19479,110 @@
             },
             "type": "array"
           },
+          "sales_hot": {
+            "type": "boolean"
+          },
+          "sales_requests": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "activity": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "company": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "contact": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "registered",
+                        "alternate"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "contact_mobile": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "contact_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "kind": {
+                  "enum": [
+                    "registration",
+                    "quote"
+                  ],
+                  "type": "string"
+                },
+                "registration_company": {
+                  "type": "string"
+                },
+                "registration_email": {
+                  "type": "string"
+                },
+                "registration_name": {
+                  "type": "string"
+                },
+                "registration_phone": {
+                  "type": "string"
+                },
+                "request_id": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "linked",
+                    "review",
+                    "reviewed"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "request_id",
+                "kind",
+                "state",
+                "registration_name",
+                "registration_email",
+                "registration_phone",
+                "registration_company",
+                "company",
+                "activity",
+                "contact",
+                "contact_name",
+                "contact_mobile",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "source": {
             "anyOf": [
               {
@@ -19296,6 +19729,8 @@
           "cycle",
           "recycle_at",
           "needs_manager",
+          "sales_hot",
+          "sales_requests",
           "active",
           "created_at",
           "won_at",
@@ -19634,6 +20069,300 @@
         "required": [
           "package_id",
           "final_price"
+        ],
+        "type": "object"
+      },
+      "CrmSalesRequestBodySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "activity": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "company": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "contact": {
+                "const": "registered",
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "company",
+              "activity",
+              "contact"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "activity": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "company": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "contact": {
+                "const": "alternate",
+                "type": "string"
+              },
+              "contact_mobile": {
+                "pattern": "^\\+[1-9][0-9]{7,14}$",
+                "type": "string"
+              },
+              "contact_name": {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "company",
+              "activity",
+              "contact",
+              "contact_name",
+              "contact_mobile"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CrmSalesRequestListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "activity": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "company": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "contact": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "registered",
+                        "alternate"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "contact_mobile": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "contact_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "kind": {
+                  "enum": [
+                    "registration",
+                    "quote"
+                  ],
+                  "type": "string"
+                },
+                "registration_company": {
+                  "type": "string"
+                },
+                "registration_email": {
+                  "type": "string"
+                },
+                "registration_name": {
+                  "type": "string"
+                },
+                "registration_phone": {
+                  "type": "string"
+                },
+                "request_id": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "linked",
+                    "review",
+                    "reviewed"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "request_id",
+                "kind",
+                "state",
+                "registration_name",
+                "registration_email",
+                "registration_phone",
+                "registration_company",
+                "company",
+                "activity",
+                "contact",
+                "contact_name",
+                "contact_mobile",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "CrmSalesRequestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "activity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "company": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contact": {
+            "anyOf": [
+              {
+                "enum": [
+                  "registered",
+                  "alternate"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contact_mobile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contact_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "registration",
+              "quote"
+            ],
+            "type": "string"
+          },
+          "registration_company": {
+            "type": "string"
+          },
+          "registration_email": {
+            "type": "string"
+          },
+          "registration_name": {
+            "type": "string"
+          },
+          "registration_phone": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "linked",
+              "review",
+              "reviewed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "request_id",
+          "kind",
+          "state",
+          "registration_name",
+          "registration_email",
+          "registration_phone",
+          "registration_company",
+          "company",
+          "activity",
+          "contact",
+          "contact_name",
+          "contact_mobile",
+          "created_at"
         ],
         "type": "object"
       },
@@ -191846,6 +192575,99 @@
           ],
           "feature_operation": "write",
           "handler": "remove_package",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/crm/sales-requests": {
+      "get": {
+        "operationId": "liwan_crm.LiwanCrmSalesRequestsController.list_sales_requests.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_sales_requests",
+        "tags": [
+          "liwan_crm"
+        ],
+        "x-liwan": {
+          "addon": "liwan_crm",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "crm",
+          "controller": "LiwanCrmSalesRequestsController",
+          "feature_keys": [
+            "crm.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_sales_requests",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/crm/sales-requests/{request_id}/review": {
+      "post": {
+        "operationId": "liwan_crm.LiwanCrmSalesRequestsController.review_sales_request.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "review_sales_request",
+        "tags": [
+          "liwan_crm"
+        ],
+        "x-liwan": {
+          "addon": "liwan_crm",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "crm",
+          "controller": "LiwanCrmSalesRequestsController",
+          "feature_keys": [
+            "crm.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "review_sales_request",
           "readonly": false,
           "route_type": "json2"
         }

@@ -237,7 +237,8 @@ class CrmLeadFlow(models.Model):
         self._liwan_require_assigner(user)
         self._liwan_require_open()
         self.env['liwan.crm.distribution']._liwan_assign(self, mode='on_import', agent=agent)
-        self.write({'liwan_attempt_count': 0, **CLEARED_FOLLOW_UP})
+        cleared = {**CLEARED_FOLLOW_UP, **({'liwan_next_call_at': self.liwan_next_call_at} if self.liwan_sales_hot else {})}
+        self.write({'liwan_attempt_count': 0, **cleared})
 
     def _liwan_notify_assigned(self):
         """Tell each agent about the opportunities given to them, unless they did it themselves.

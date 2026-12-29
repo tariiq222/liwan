@@ -23,7 +23,7 @@ from odoo.addons.liwan_crm.serializers.opportunity import (
 )
 from odoo.addons.liwan_customers.serializers.link import parse_customer_choice
 
-ORDER = 'create_date desc, id desc'
+ORDER = 'liwan_sales_hot desc, create_date desc, id desc'
 
 MAX_AGENTS = 50
 HISTORY_FIELDS = ('stage_id', 'user_id')
@@ -250,7 +250,7 @@ class CrmOpportunitiesController(http.Controller):
         customers = request.env['liwan.customers.service']._liwan_visible_parties(leads.partner_id)
         win = Lead._liwan_win_shape()
         return {
-            'items': [dump_opportunity(lead, customers, win) for lead in leads],
+            'items': [dump_opportunity(lead, customers, win, include_sales_requests=False) for lead in leads],
             'total': Lead.search_count(domain),
         }
 

@@ -121,7 +121,7 @@ const statusTone = (item: CrmOpportunity) => (item.status === 'won' ? 'success' 
         <template #contact-cell="{ row }">
           <div class="min-w-0">
             <span class="flex min-w-0 items-center gap-2">
-              <NuxtLink :to="recordTo(row.original)" class="min-w-0 truncate text-base font-semibold text-highlighted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" @click.stop>{{ row.original.contact_name }}</NuxtLink>
+              <NuxtLink :to="recordTo(row.original)" class="min-w-0 truncate text-base font-semibold text-highlighted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" @click.stop>{{ row.original.contact_name }}</NuxtLink><SharedStatusBadge v-if="row.original.sales_hot" tone="warning" :label="t('crm.salesRequest.hot')" size="sm" />
               <SharedStatusBadge v-if="row.original.status !== 'pending'" :tone="statusTone(row.original)" :label="statusLabel(row.original)" size="sm" />
               <SharedStatusBadge v-else-if="row.original.needs_manager" tone="warning" :label="t('crm.opportunities.tag.needsManager')" size="sm" />
             </span>
@@ -144,7 +144,7 @@ const statusTone = (item: CrmOpportunity) => (item.status === 'won' ? 'success' 
         <template #mobile-row="{ row }">
           <div class="flex items-center gap-3">
             <NuxtLink :to="recordTo(row)" class="flex min-w-0 flex-1 flex-col gap-1">
-              <span class="flex min-w-0 items-center gap-2"><span class="min-w-0 truncate font-semibold text-highlighted">{{ row.contact_name }}</span><SharedStatusBadge v-if="row.status !== 'pending'" :tone="statusTone(row)" :label="statusLabel(row)" size="sm" /></span>
+              <span class="flex min-w-0 items-center gap-2"><span class="min-w-0 truncate font-semibold text-highlighted">{{ row.contact_name }}</span><SharedStatusBadge v-if="row.sales_hot" tone="warning" :label="t('crm.salesRequest.hot')" size="sm" /><SharedStatusBadge v-if="row.status !== 'pending'" :tone="statusTone(row)" :label="statusLabel(row)" size="sm" /></span>
               <span class="truncate text-sm text-muted"><bdi dir="ltr" class="tabular-nums">{{ row.phone }}</bdi></span>
               <span class="truncate text-sm text-muted tabular-nums">{{ row.stage?.name }} · {{ row.probability }}% · {{ row.user?.name ?? t('crm.opportunities.tag.pool') }}</span>
               <CrmSourceChip v-if="row.source" :source="row.source" class="self-start" />
