@@ -26,7 +26,8 @@ RELAY = {'LIWAN_TIKTOK_RELAY_URL': 'http://tiktok-relay:8090', 'LIWAN_TIKTOK_REL
 @tagged('post_install', '-at_install', 'liwan')
 class TestTikTokModuleGate(CampaignCase):
 
-    def off(self, key, retained=False):
+    def off(self, key, retained=True):
+        """Switch KEY off as an operator does: it stays in the retained-read list."""
         set_probe_feature(self, key=key, enabled=False, retained=retained)
 
     def test_tiktok_off_closes_its_doors_and_keeps_history(self):
@@ -35,14 +36,17 @@ class TestTikTokModuleGate(CampaignCase):
         self.off(TIKTOK_FEATURE)
         self.authenticate(self.manager.login, PASSWORD)
         base = f'/api/v1/inbox/channels/{tiktok_channel.id}'
+        reads = [f'{base}/tiktok/shortcuts', f'{base}/tiktok/sync']
         for method, path in (
-            ('GET', f'{base}/tiktok/shortcuts'), ('POST', f'{base}/tiktok/shortcuts'),
-            ('PATCH', f'{base}/tiktok/shortcuts/1'), ('DELETE', f'{base}/tiktok/shortcuts/1'),
-            ('POST', f'{base}/tiktok/shortcuts/enable'),
-            ('GET', f'{base}/tiktok/sync'), ('POST', f'{base}/tiktok/sync'),
+            ('POST', f'{base}/tiktok/shortcuts'), ('PATCH', f'{base}/tiktok/shortcuts/1'), ('DELETE', f'{base}/tiktok/shortcuts/1'),
+            ('POST', f'{base}/tiktok/shortcuts/enable'), ('POST', f'{base}/tiktok/sync'),
         ):
-            response = self.api(method, path, json=None if method == 'GET' else {})
-            self.assertEqual((response.status_code, response.json()['code']), (403, 'feature_not_included'), path)
+            self.assertError(self.api(method, path, {}), 403, 'feature_not_included')
+        for path in reads:
+            self.assertEqual(self.get(path).status_code, 200, path)  # a key kept for reading still shows the stored settings
+        self.off(TIKTOK_FEATURE, retained=False)
+        for path in reads:
+            self.assertError(self.get(path), 403, 'feature_not_included')
         self.assertEqual(self.api('GET', base).status_code, 200)
         self.assertEqual(self.api('GET', f'/api/v1/inbox/conversations/{conversation.id}').status_code, 200)
 
@@ -90,8 +94,7 @@ class TestTikTokModuleGate(CampaignCase):
         self.make_contact()
         campaign = self.launched(scheduled_at=fields.Datetime.now() + timedelta(hours=1))
         campaign.scheduled_at = fields.Datetime.now() - timedelta(minutes=1)
-        # The state of a real switch-off: the key stays readable, so only the crons' own check stops a Meta call.
-        self.off(WHATSAPP_FEATURE, retained=True)
+        self.off(WHATSAPP_FEATURE)
         self.assertTrue(self.env['liwan.entitlement.service']._liwan_feature_write(CAMPAIGNS_FEATURE))
         channels = self.env['liwan.inbox.channel']
         with patch.object(requests, 'request') as request:

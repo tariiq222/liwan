@@ -197,11 +197,19 @@ class LiwanInboxChannel(models.Model):
     # automation
 
     def write(self, vals):
-        """Switch the account's own welcome off at TikTok when the welcome is disabled here (D10)."""
+        """Switch the account's own welcome off at TikTok when the welcome is disabled here (D10).
+
+        Only a real change of the switch counts: the automation form sends the stored value back with every save. While the
+        TikTok module is off a real change is refused, because TikTok would not follow it.
+        """
+        switched = self.browse()
+        if 'welcome_enabled' in vals:
+            switched = self.filtered(lambda channel: channel.kind == 'tiktok' and channel.welcome_enabled != vals['welcome_enabled'])
+        if switched and self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            self._liwan_require_kind('tiktok')
         result = super().write(vals)
-        if 'welcome_enabled' in vals and not vals['welcome_enabled']:
-            for channel in self.filtered(lambda channel: channel.kind == 'tiktok'):
-                channel._liwan_tiktok_push_welcome()
+        for channel in switched.filtered(lambda channel: not channel.welcome_enabled):
+            channel._liwan_tiktok_push_welcome()
         return result
 
     def _liwan_set_auto_message(self, purpose, content):
@@ -209,16 +217,20 @@ class LiwanInboxChannel(models.Model):
 
         A disabled welcome keeps the stored content but reaches TikTok only when it is enabled again: the
         account's own item stays disabled (or does not exist yet), so there is nothing to create or update.
+        While the TikTok module is off, sending the stored welcome back changes nothing and calls nobody; a new text is refused.
         """
+        stored = self._liwan_auto_message(purpose).body
         super()._liwan_set_auto_message(purpose, content)
-        if self.kind == 'tiktok' and purpose == 'welcome' and self.welcome_enabled:
-            self._liwan_tiktok_push_welcome()
+        if self.kind != 'tiktok' or purpose != 'welcome' or not self.welcome_enabled:
+            return
+        if self.kind not in self._liwan_open_kinds() and self._liwan_auto_message(purpose).body == stored:
+            return
+        self._liwan_tiktok_push_welcome()
 
     def _liwan_tiktok_push_welcome(self):
         """Push the welcome record to TikTok's own WELCOME_MESSAGE (D10); LiwanOS never sends that message itself.
 
-        While the TikTok module is off the credentials are refused, and the change with them: TikTok would keep sending a
-        welcome that LiwanOS shows as switched off.
+        While the TikTok module is off the credentials are refused, and the change with them: TikTok would keep the old one.
         """
         self.ensure_one()
         if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():

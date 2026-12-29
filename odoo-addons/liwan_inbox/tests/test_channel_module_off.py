@@ -288,15 +288,71 @@ class TestChannelModuleOutbound(ChannelModuleCase):
         self.assertEqual((first.delivery_state, second.delivery_state), ('sent', 'queued'))
         self.assertEqual((second.attempts, second.error, second.send_token), (0, False, False))
 
-    def test_queued_campaign_messages_wait_for_both_modules(self):
+    def test_a_module_switched_off_between_two_signals_holds_the_second(self):
+        """A reaction (WhatsApp only) and a read receipt caught in the same batch as the switch-off wait like a message."""
+        signals = [
+            ('whatsapp', {'agent_reaction': '\N{THUMBS UP SIGN}', 'agent_reaction_pending': True}, 'reaction_attempts'),
+            *((kind, {'read_receipt': 'pending'}, 'receipt_attempts') for kind in CHANNEL_FEATURES),
+        ]
+        for kind, signal, attempts in signals:
+            with self.subTest(kind=kind, signal=attempts):
+                key, state = CHANNEL_FEATURES[kind], next(reversed(signal))
+                other = self.make_conversation(channel=self.channels[kind], provider_conversation_id=kind == 'tiktok' and 'conv+2')
+                other.message_ids.provider_message_id = f'{kind}-{attempts}'
+                rows = self.conversations[kind].message_ids.filtered(lambda row: row.direction == 'in') | other.message_ids
+                rows.write(signal)
+                calls = []
+
+                def send_then_switch_off(*_args, **_kwargs):
+                    calls.append(kind)
+                    self.switch_off(key)
+                    return meta({'success': True})
+
+                with patch.object(requests, 'request', side_effect=send_then_switch_off), \
+                        patch.object(tiktok, 'send_action', side_effect=send_then_switch_off):
+                    self.env['liwan.inbox.message']._liwan_run_outbox()
+                self.env.invalidate_all()
+                self.assertEqual(len(calls), 1)
+                held = rows.filtered(lambda row: row[state] == signal[state])
+                self.assertEqual(len(held), 1)
+                self.assertEqual({name: held[name] for name in signal}, signal)
+                self.assertEqual(held[attempts], 0)
+                self.switch_on(key)
+                self.assertEqual(len(self.run_queue()), 1)
+                self.assertNotEqual(held[state], signal[state])
+
+    def queued_campaign(self):
+        """A running campaign whose two recipients are queued and not sent."""
         audience = self.env['liwan.inbox.audience'].create({'name': 'Customers', 'tag_ids': [(6, 0, self.other_tag.ids)]})
         self.make_contact(tags=self.other_tag)
         self.make_contact(tags=self.other_tag)
         campaign = self.launched(audience=audience)
         self.run_campaigns(2)
+        self.assertEqual(campaign.recipient_ids.mapped('state'), ['queued', 'queued'])
+        return campaign
+
+    def test_campaigns_switched_off_during_a_run_hold_the_rest_of_the_batch(self):
+        campaign = self.queued_campaign()
+
+        def send_then_switch_off(*_args, **_kwargs):
+            self.switch_off(CAMPAIGNS_FEATURE)
+            return meta({'messages': [{'id': f'wamid.OUT{next(SENT_IDS)}'}]})
+
+        with patch.object(requests, 'request', side_effect=send_then_switch_off) as request:
+            self.env['liwan.inbox.message']._liwan_run_outbox()
+        self.env.invalidate_all()
+        self.assertEqual(request.call_count, 1)
+        self.assertEqual(sorted(campaign.recipient_ids.mapped('state')), ['queued', 'sent'])
+        held = campaign.recipient_ids.message_id.filtered(lambda row: row.delivery_state == 'queued')
+        self.assertEqual((held.attempts, held.error, held.send_token), (0, False, False))
+        self.switch_on(CAMPAIGNS_FEATURE)
+        self.assertEqual(self.run_queue(), [('whatsapp', 'template')])
+        self.assertEqual(held.delivery_state, 'sent')
+
+    def test_queued_campaign_messages_wait_for_both_modules(self):
+        campaign = self.queued_campaign()
         recipients = campaign.recipient_ids
         messages = recipients.message_id
-        self.assertEqual(recipients.mapped('state'), ['queued', 'queued'])
         for key in (WHATSAPP_FEATURE, CAMPAIGNS_FEATURE):
             with self.subTest(key=key):
                 self.switch_off(key)
@@ -395,12 +451,58 @@ class TestChannelModuleAutomation(ChannelModuleCase):
         status.assert_called_once()
         self.assertFalse(self.reload(channel).welcome_enabled)
 
-    def test_a_welcome_tiktok_never_held_is_saved_while_the_module_is_off(self):
+    def test_a_save_that_leaves_the_welcome_as_stored_keeps_the_rest_of_the_form(self):
         channel = self.channels['tiktok']
+        channel._liwan_set_auto_message('welcome', {'body': 'Welcome'})
         self.switch_off(TIKTOK_FEATURE)
         self.login(self.manager)
-        response = self.api('PATCH', f'{BASE}/channels/{channel.id}/automation', {
-            'welcome': {'enabled': False}, 'away': {'enabled': False, 'content': {'body': 'We are closed'}},
-        })
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(channel._liwan_auto_message('away').body, 'We are closed')
+        # (enabled, TikTok's own item): switched off but still held by TikTok, live, and never sent to TikTok.
+        for enabled, held in ((False, 'am-welcome'), (True, 'am-welcome'), (False, False)):
+            with self.subTest(enabled=enabled, held=held):
+                self.env.cr.execute(
+                    'UPDATE liwan_inbox_channel SET welcome_enabled = %s, tiktok_welcome_id = %s WHERE id = %s',
+                    [enabled, held or None, channel.id],
+                )
+                self.env.invalidate_all()
+                away = f'We are closed ({enabled}, {held})'
+                with patch.object(requests, 'request') as request:
+                    response = self.api('PATCH', f'{BASE}/channels/{channel.id}/automation', {
+                        'welcome': {'enabled': enabled, 'content': {'body': 'Welcome'}},
+                        'away': {'enabled': True, 'content': {'body': away}},
+                    })
+                self.assertEqual(response.status_code, 200, response.text)
+                request.assert_not_called()
+                self.reload(channel)
+                self.assertEqual((channel.welcome_enabled, channel._liwan_auto_message('away').body), (enabled, away))
+
+    def test_a_real_change_of_a_tiktok_welcome_is_refused_and_stores_nothing(self):
+        channel = self.channels['tiktok']
+        channel._liwan_set_auto_message('welcome', {'body': 'Welcome'})
+        self.switch_off(TIKTOK_FEATURE)
+        self.login(self.manager)
+        away = {'enabled': False, 'content': {'body': 'We are closed'}}
+        for enabled, change in (
+            (True, {'enabled': False}), (True, {'enabled': True, 'content': {'body': 'Another welcome'}}),
+            (False, {'enabled': True}), (False, {'enabled': True, 'content': {'body': 'Welcome'}}),
+        ):
+            with self.subTest(enabled=enabled, change=change):
+                self.env.cr.execute(
+                    "UPDATE liwan_inbox_channel SET welcome_enabled = %s, tiktok_welcome_id = 'am-welcome' WHERE id = %s",
+                    [enabled, channel.id],
+                )
+                self.env.invalidate_all()
+                with patch.object(requests, 'request') as request:
+                    response = self.api('PATCH', f'{BASE}/channels/{channel.id}/automation', {'welcome': change, 'away': away})
+                self.assertNotIncluded(response, TIKTOK_FEATURE)
+                request.assert_not_called()
+                self.env.invalidate_all()
+                self.assertEqual((channel.welcome_enabled, channel._liwan_auto_message('welcome').body), (enabled, 'Welcome'))
+                self.assertFalse(channel._liwan_auto_message('away'))
+
+    def test_a_sector_preset_fills_a_switched_off_welcome(self):
+        channel = self.channels['tiktok']
+        self.switch_off(TIKTOK_FEATURE)
+        with patch.object(requests, 'request') as request:
+            channel._liwan_fill_automation({'body': 'Welcome'}, None)
+        request.assert_not_called()
+        self.assertEqual(channel._liwan_auto_message('welcome').body, 'Welcome')

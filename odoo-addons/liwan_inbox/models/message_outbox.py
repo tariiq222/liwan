@@ -180,13 +180,22 @@ class LiwanInboxMessageOutbox(models.Model):
             retryable=False, unconfirmed=True,
         )
 
+    def _liwan_channel_closed(self):
+        """Whether the module of this message's channel is off. A batch is read once, so each row asks again before it calls
+        the provider: when the module is switched off during the run, the rest of the batch waits instead of failing."""
+        channel = self.conversation_id.channel_id
+        return channel.kind not in channel._liwan_open_kinds()
+
+    def _liwan_campaign_held(self):
+        """Whether this is a campaign message that may not leave now: the campaigns module is off, or its claim is refused."""
+        return bool(self.campaign_recipient_ids) and not (
+            self.env['liwan.entitlement.service']._liwan_feature_included(CAMPAIGNS_FEATURE) and self._liwan_claim_campaign_send()
+        )
+
     def _liwan_deliver(self, answered=None):
         if not self.exists():
             return
-        channel = self.conversation_id.channel_id
-        # The module can be switched off while a batch runs: the rest of the batch waits, it does not fail.
-        held = channel.kind not in channel._liwan_open_kinds()
-        if held or (self.campaign_recipient_ids and not self._liwan_claim_campaign_send()):
+        if self._liwan_channel_closed() or self._liwan_campaign_held():
             # Nothing is sent, so the prepared marker must not read as an interrupted send on the next run.
             self._liwan_clear_send_marker()
             return
@@ -371,6 +380,8 @@ class LiwanInboxMessageOutbox(models.Model):
 
     def _liwan_send_reaction(self):
         self.ensure_one()
+        if self._liwan_channel_closed():
+            return
         channel = self.conversation_id.channel_id
         if channel.kind == 'whatsapp' and (channel._liwan_is_twilio() or not channel._liwan_route().send):
             self._liwan_reaction_failed(retryable=False)
@@ -396,6 +407,8 @@ class LiwanInboxMessageOutbox(models.Model):
 
     def _liwan_send_read_receipt(self):
         self.ensure_one()
+        if self._liwan_channel_closed():
+            return
         conversation = self.conversation_id
         channel = conversation.channel_id
         if channel.kind == 'whatsapp' and (channel._liwan_is_twilio() or not channel._liwan_route().send):
