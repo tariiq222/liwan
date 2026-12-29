@@ -12,7 +12,7 @@ import { readPlatformSession } from './session'
 const BROWSER_PREFIX = '/api/platform-center'
 const MAX_BODY = 4 * 1024
 /** Keys that name who acts or what signs. The acting user is the signed-in session's, derived here and nowhere else, so a client that sends one is refused. */
-const FORGED_KEYS = new Set(['actor_user_id', 'actoruserid', 'actor_id', 'actorid', 'issuer', 'service_key', 'servicekey'])
+const FORGED_KEYS = new Set(['actor_user_id', 'actoruserid', 'actor_id', 'actorid', 'actor_subject', 'actorsubject', 'issuer', 'service_key', 'servicekey'])
 
 function assertNoForgedFields(value: unknown, depth = 0): void {
   if (depth > 8 || value === null || typeof value !== 'object') return
@@ -53,10 +53,10 @@ async function inputFromBody(event: H3Event): Promise<Record<string, unknown>> {
  * In this order, each step before any control-plane call:
  * the configuration (unset: 404), the route (unknown: 404), a write's same-site JSON check, the session cookie (401), the
  * client's query fields (an identity field: 400), a write's query string (422), request session admission, a write's body,
- * the acting user and the capabilities read from
+ * the account id, permanent subject and capabilities read from
  * the visitor's own Odoo session, a write by a read-only tenant or account (403), the route's capability (403), a write's rate
  * limit, the route's input (422). Only then is the control plane called, signed by this instance, carrying the id from
- * `/api/v1/me`. The answer is parsed with the route's schema.
+ * `/api/v1/me` and its bound subject from the capabilities response. The answer is parsed with the route's schema.
  */
 async function answer(event: H3Event, runtime: PlatformCenterRuntimeConfig): Promise<unknown> {
   const config = platformCenterConfig(runtime)
@@ -76,11 +76,11 @@ async function answer(event: H3Event, runtime: PlatformCenterRuntimeConfig): Pro
   const body = write ? await inputFromBody(event) : null
   const session = await readPlatformSession(event, config.odooUrl)
   if (write && session.writeRefusal) return fail(403, session.writeRefusal, 'This account has read-only access')
-  if (!session.capabilities.has(route.capability)) return forbidden()
+  if (!session.actorSubject || !session.capabilities.has(route.capability)) return forbidden()
   if (write && !allowPlatformWrite(session.userId)) return fail(429, 'rate_limited', 'Too many requests, try again shortly')
   const parsed = route.input.safeParse(body ?? inputFromQuery(route, query))
   if (!parsed.success) return invalid(String(parsed.error.issues[0]?.path[0] ?? 'body'))
-  return callControlPlane(config, { path: route.upstream(match), actorUserId: session.userId, input: parsed.data as Record<string, unknown>, response: route.response })
+  return callControlPlane(config, { path: route.upstream(match), actorUserId: session.userId, actorSubject: session.actorSubject, input: parsed.data as Record<string, unknown>, response: route.response })
 }
 
 /** The platform centre's one entry: every answer, a refusal included, is sent uncached. */

@@ -7,6 +7,7 @@ platform list order. It reads nothing else and calls no control plane.
 from odoo import http
 from odoo.http import request
 
+from .cache import no_store
 from odoo.addons.liwan_api.controllers.common import (
     api_handler,
     requires_capability,
@@ -24,6 +25,7 @@ from odoo.addons.liwan_platform_center.models.feature_registry import (
 class PlatformCenterCapabilitiesController(http.Controller):
 
     @http.route('/api/v1/platform-center/capabilities', type='json2', auth='user', methods=['GET'], readonly=True)
+    @no_store
     @api_handler
     @requires_feature(PLATFORM_CENTER_FEATURE, operation='read')
     @requires_capability(*PLATFORM_CAPABILITY_KEYS, match='any')

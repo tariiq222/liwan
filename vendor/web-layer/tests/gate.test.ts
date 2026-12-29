@@ -4,7 +4,7 @@ import * as transport from '~~/server/utils/tenantTransport'
 import * as tenancy from '~~/server/utils/tenantRequest'
 import { PLATFORM_CENTER_ROUTES } from '../server/utils/platformCenter/routes'
 import { resetPlatformWriteLimitForTests } from '../server/utils/platformCenter/rateLimit'
-import { ALL_CAPABILITIES, ISSUER, KEY, ME, SESSION_COOKIE, startCentre, WORKSPACE } from './helpers'
+import { ALL_CAPABILITIES, capabilityAnswer, ISSUER, KEY, ME, SESSION_COOKIE, SUBJECT, startCentre, WORKSPACE } from './helpers'
 
 const admission = vi.hoisted(() => vi.fn(async (_event: H3Event) => {}))
 vi.mock('~~/server/utils/apiSessionAdmission', () => ({ requireRequestSession: admission }))
@@ -22,7 +22,7 @@ beforeEach(() => {
   centre.controlSeen.length = 0
   Object.assign(centre.runtime, baseRuntime)
   centre.state.me = { status: 200, body: ME }
-  centre.state.capabilities = { status: 200, body: { capabilities: ALL_CAPABILITIES } }
+  centre.state.capabilities = { status: 200, body: capabilityAnswer() }
   centre.state.control = { status: 200, body: { items: [], total: 0, page: 1, page_size: 25 } }
   resetPlatformWriteLimitForTests()
   logged = []
@@ -31,7 +31,7 @@ beforeEach(() => {
 })
 afterEach(() => { vi.restoreAllMocks() })
 
-const withOnly = (...names: string[]) => { centre.state.capabilities = { status: 200, body: { capabilities: names } } }
+const withOnly = (...names: string[]) => { centre.state.capabilities = { status: 200, body: capabilityAnswer(names, (centre.state.me.body as typeof ME).id) } }
 
 describe('the route table', () => {
   it('lists exactly the 14 reads and the withdrawal, and nothing that starts a deletion or restores', () => {
@@ -144,6 +144,31 @@ describe('the session and the capability gate', () => {
     expect((await centre.get('/health')).status).toBe(403)
   })
 
+  it.each([undefined, null, '', 'not-a-subject', 42])('refuses a malformed or missing staff subject %s before any control-plane call', async subject => {
+    centre.state.capabilities = { status: 200, body: { ...capabilityAnswer(), actor_subject: subject } }
+    expect((await centre.get('/workspaces')).status).toBe(503)
+    expect(centre.controlSeen).toHaveLength(0)
+  })
+
+  it('refuses an identity change between the account and capability reads', async () => {
+    centre.state.capabilities = { status: 200, body: capabilityAnswer(ALL_CAPABILITIES, 73) }
+    expect((await centre.get('/workspaces')).status).toBe(401)
+    expect(centre.controlSeen).toHaveLength(0)
+  })
+
+  it('reads subject and grant revocation afresh for every request', async () => {
+    expect((await centre.get('/workspaces')).status).toBe(200)
+    const nextSubject = '55555555-5555-4555-8555-555555555555'
+    centre.state.capabilities = { status: 200, body: capabilityAnswer(ALL_CAPABILITIES, ME.id, nextSubject) }
+    expect((await centre.get('/workspaces')).status).toBe(200)
+    expect(centre.verified(0)?.envelope.actor_subject).toBe(SUBJECT)
+    expect(centre.verified(1)?.envelope.actor_subject).toBe(nextSubject)
+    withOnly()
+    expect((await centre.get('/workspaces')).status).toBe(403)
+    expect(centre.controlSeen).toHaveLength(2)
+    expect(centre.odooSeen).toHaveLength(6)
+  })
+
   it('reads the session with the visitor\'s own cookie, for this request only', async () => {
     await centre.get('/workspaces')
     expect(centre.odooSeen.map(seen => seen.url)).toEqual(['/api/v1/me', '/api/v1/platform-center/capabilities'])
@@ -247,7 +272,7 @@ describe('request session admission', () => {
     admission.mockImplementationOnce(async event => { event.context.companyId = 12 })
     const bound = vi.spyOn(transport, 'tenantTransport').mockImplementation(async (event, _url, route) => {
       expect(event.context.companyId).toBe(12)
-      return Response.json(route === '/api/v1/me' ? ME : { capabilities: ALL_CAPABILITIES })
+      return Response.json(route === '/api/v1/me' ? ME : capabilityAnswer())
     })
     const slots = vi.spyOn(transport, 'withUpstreamSlot')
     try {
@@ -273,7 +298,7 @@ function sample(name: string): string {
 }
 
 describe('the signed call', () => {
-  it('signs {actor_user_id, input} with the id from /api/v1/me and the configured issuer and key', async () => {
+  it('signs the current Odoo subject and account id with the configured issuer and key', async () => {
     const answer = await centre.get('/workspaces?page=2&q=acme&mode=saas')
     expect(answer.status).toBe(200)
     expect(answer.headers.get('cache-control')).toBe('no-store')
@@ -283,7 +308,7 @@ describe('the signed call', () => {
     expect(seen.url).toBe('/v1/platform/workspaces')
     const verified = centre.verified()
     expect(verified?.issuer).toBe(ISSUER)
-    expect(verified?.envelope).toEqual({ actor_user_id: 42, input: { page: 2, q: 'acme', mode: 'saas' } })
+    expect(verified?.envelope).toEqual({ actor_user_id: 42, actor_subject: SUBJECT, input: { page: 2, q: 'acme', mode: 'saas' } })
   })
 
   it('forwards no cookie, authorization or browser header to the control plane', async () => {
@@ -327,7 +352,7 @@ describe('the signed call', () => {
 
   it('takes the filter of the call log as user_id: it is a filter, the signed actor stays the session\'s', async () => {
     await centre.get('/audit/platform-calls?user_id=7')
-    expect(centre.verified()?.envelope).toEqual({ actor_user_id: 42, input: { page: 1, actor_user_id: 7 } })
+    expect(centre.verified()?.envelope).toEqual({ actor_user_id: 42, actor_subject: SUBJECT, input: { page: 1, actor_user_id: 7 } })
   })
 })
 
@@ -342,7 +367,7 @@ describe('input', () => {
     expect(centre.controlSeen).toHaveLength(0)
   })
 
-  it.each(['actor_user_id', 'ACTOR_USER_ID', 'actorUserId', 'actor_id', 'issuer'])('refuses a client-supplied %s in the query with 400 and calls nothing', async (key) => {
+  it.each(['actor_user_id', 'ACTOR_USER_ID', 'actorUserId', 'actor_id', 'actor_subject', 'actorSubject', 'ACTOR_SUBJECT', 'issuer'])('refuses a client-supplied %s in the query with 400 and calls nothing', async (key) => {
     const answer = await centre.get(`/workspaces?${key}=1`)
     expect(answer.status).toBe(400)
     expect(JSON.parse(answer.text).data.code).toBe('forbidden_field')
@@ -351,7 +376,7 @@ describe('input', () => {
   })
 
   it('refuses a client-supplied actor_user_id in the withdrawal body, at any depth', async () => {
-    for (const body of [{ reason: 'a good reason', actor_user_id: 9 }, { reason: 'a good reason', nested: { actor_user_id: 9 } }, { reason: 'a good reason', list: [{ actorUserId: 9 }] }]) {
+    for (const body of [{ reason: 'a good reason', actor_user_id: 9 }, { reason: 'a good reason', nested: { actor_user_id: 9 } }, { reason: 'a good reason', list: [{ actorUserId: 9 }] }, { reason: 'a good reason', nested: { actor_subject: SUBJECT } }, { reason: 'a good reason', list: [{ actorSubject: SUBJECT }] }]) {
       expect((await centre.post(`/workspaces/${WORKSPACE}/deletion/withdraw`, body)).status).toBe(400)
     }
     expect(centre.controlSeen).toHaveLength(0)
@@ -373,7 +398,7 @@ describe('the withdrawal', () => {
     expect(JSON.parse(answer.text)).toEqual({ deletion })
     expect(answer.headers.get('cache-control')).toBe('no-store')
     expect(centre.controlSeen[0]!.url).toBe(`/v1/platform${path}`)
-    expect(centre.verified()?.envelope).toEqual({ actor_user_id: 42, input: { reason: 'asked to stop' } })
+    expect(centre.verified()?.envelope).toEqual({ actor_user_id: 42, actor_subject: SUBJECT, input: { reason: 'asked to stop' } })
   })
 
   it('needs a JSON body from the same site', async () => {

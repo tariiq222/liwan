@@ -11,14 +11,14 @@ const MAX_ANSWER_BYTES = 8 * 1024 * 1024
 const CODE = /^[a-z][a-z0-9_]{0,63}$/
 
 /**
- * One signed call to the control plane. The body is `{actor_user_id, input}` and nothing else rides along: no cookie, no
+ * One signed call to the control plane. The body is `{actor_user_id, actor_subject, input}` and nothing else rides along: no cookie, no
  * browser header. The service key signs and is never put in a header, a log line or an error. The answer is parsed with the
  * route's schema; whatever does not match is an outage, never passed through.
  */
-export async function callControlPlane<T>(config: PlatformCenterConfig, call: { path: string; actorUserId: number; input: Record<string, unknown>; response: ZodType<T> }): Promise<T> {
+export async function callControlPlane<T>(config: PlatformCenterConfig, call: { path: string; actorUserId: number; actorSubject: string; input: Record<string, unknown>; response: ZodType<T> }): Promise<T> {
   const target = new URL(call.path, config.control)
   const signed = signPlatformRequest({
-    method: 'POST', path: `${target.pathname}${target.search}`, envelope: { actor_user_id: call.actorUserId, input: call.input }, issuer: config.issuer, key: config.key,
+    method: 'POST', path: `${target.pathname}${target.search}`, envelope: { actor_user_id: call.actorUserId, actor_subject: call.actorSubject, input: call.input }, issuer: config.issuer, key: config.key,
   })
   let reply: EgressReply
   try {

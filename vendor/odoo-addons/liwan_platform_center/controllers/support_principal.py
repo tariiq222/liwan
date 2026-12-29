@@ -1,9 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from functools import wraps
-
 from odoo import http
 from odoo.http import request
 
+from .cache import no_store
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
@@ -15,18 +14,10 @@ from odoo.addons.liwan_platform_center.models.feature_registry import (
 )
 
 
-def _no_store(func):
-    @wraps(func)
-    def wrapper(*args, **kwargs):
-        request.future_response.headers['Cache-Control'] = 'no-store'
-        return func(*args, **kwargs)
-    return wrapper
-
-
 class PlatformCenterSupportPrincipalController(http.Controller):
 
     @http.route('/api/v1/platform-center/support-principal', type='json2', auth='user', methods=['GET'], readonly=False)
-    @_no_store
+    @no_store
     @api_handler
     @requires_feature(PLATFORM_CENTER_FEATURE)
     @requires_capability('platform_center.workspaces.support.enter', 'platform_center.workspaces.read')

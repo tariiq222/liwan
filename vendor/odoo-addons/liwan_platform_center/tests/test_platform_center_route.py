@@ -84,6 +84,16 @@ class TestPlatformCenterRoute(PlatformCenterCase):
         self.assertEqual(response.json()['actor_subject'], self.partial_holder.liwan_platform_actor_subject)
         self.assertEqual(response.json()['actor_user_id'], self.partial_holder.id)
 
+    def test_capability_identity_and_refusals_are_never_cached(self):
+        switch_center_feature(self, True)
+        for person in (self.center_admin, self.no_grant):
+            response = self.read_as(person)
+            self.assertIn('no-store', response.headers.get('Cache-Control', ''))
+        switch_center_feature(self, False)
+        response = self.read_as(self.center_admin)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('no-store', response.headers.get('Cache-Control', ''))
+
     def test_a_user_with_no_grant_is_refused(self):
         switch_center_feature(self, True)
         response = self.read_as(self.no_grant)

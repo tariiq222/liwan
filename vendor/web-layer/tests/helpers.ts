@@ -7,11 +7,13 @@ import type { PlatformCenterRuntimeConfig } from '../server/utils/platformCenter
 export const KEY = 'platform-service-key-0123456789abcdef-secret'
 export const ISSUER = 'liwan-platform-center'
 export const SESSION_COOKIE = 'session_id=abc123'
+export const SUBJECT = '44444444-4444-4444-8444-444444444444'
 export const WORKSPACE = '11111111-2222-4333-8444-555555555555'
-export const ALL_CAPABILITIES = ['workspaces.read', 'workspaces.suspend', 'workspaces.deletion.withdraw', 'operations.manage', 'releases.read', 'backups.read', 'health.read', 'ai_provider.manage', 'audit.read']
+export const ALL_CAPABILITIES = ['workspaces.read', 'workspaces.suspend', 'workspaces.deletion.withdraw', 'workspaces.admin_contact.manage', 'workspaces.support.enter', 'operations.manage', 'releases.read', 'backups.read', 'backups.start', 'health.read', 'ai_provider.manage', 'audit.read']
 
 /** `/api/v1/me` of an account that may write. */
 export const ME = { id: 42, name: 'Staff', read_only: false, platform: { read_only: false } }
+export const capabilityAnswer = (capabilities: string[] = ALL_CAPABILITIES, actorUserId = ME.id, actorSubject = SUBJECT) => ({ capabilities, actor_user_id: actorUserId, actor_subject: actorSubject })
 
 export type Answer = { status: number; body?: unknown }
 export type Seen = { url: string; method: string; headers: http.IncomingHttpHeaders; raw: string }
@@ -36,7 +38,7 @@ export async function startCentre() {
   const controlSeen: Seen[] = []
   const state = {
     me: { status: 200, body: ME } as Answer,
-    capabilities: { status: 200, body: { capabilities: ALL_CAPABILITIES } } as Answer,
+    capabilities: { status: 200, body: capabilityAnswer() } as Answer,
     control: { status: 200, body: { items: [], total: 0, page: 1, page_size: 25 } } as Answer,
   }
   const send = (res: http.ServerResponse, answer: Answer) => { res.writeHead(answer.status, { 'content-type': 'application/json' }); res.end(JSON.stringify(answer.body ?? {})) }
