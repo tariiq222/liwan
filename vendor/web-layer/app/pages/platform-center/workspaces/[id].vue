@@ -6,6 +6,7 @@ import WorkspaceBackups from '../../../components/platform-center/workspaces/Wor
 import WorkspaceOperations from '../../../components/platform-center/workspaces/WorkspaceOperations.vue'
 import WorkspacePolicy from '../../../components/platform-center/workspaces/WorkspacePolicy.vue'
 import WorkspaceWithdraw from '../../../components/platform-center/workspaces/WorkspaceWithdraw.vue'
+import SupportVisitAction from '../../../components/platform-center/support/SupportVisitAction.vue'
 import { customerAuditTo } from '../../../components/platform-center/audit/auditView'
 import { operationTo } from '../../../components/platform-center/operations/operationView'
 import { WORKSPACES_PATH, WORKSPACE_STATUS_TONES } from '../../../components/platform-center/workspaces/workspaces'
@@ -32,8 +33,9 @@ function provisioningText(group: 'stages' | 'status', value: string) {
 <template>
   <SharedRecordPage :title="title" :back-to="backTo" :loading="loading" :error="error" :keep-content="Boolean(data)" aside-first @retry="refresh">
     <template v-if="data" #tags><SharedStatusBadge :tone="WORKSPACE_STATUS_TONES[data.status]" :label="t(`platformCenterWorkspaces.status.${data.status}`)" /></template>
-    <template v-if="auditTo" #actions>
-      <UButton :to="auditTo" color="neutral" variant="outline" icon="i-lucide-scroll-text" :label="t('platformCenterWorkspaces.auditLink')" />
+    <template #actions>
+      <SupportVisitAction :workspace="data ?? null" :expected-workspace-id="id" :current="status === 'success' && !error" />
+      <UButton v-if="auditTo" :to="auditTo" color="neutral" variant="outline" icon="i-lucide-scroll-text" :label="t('platformCenterWorkspaces.auditLink')" />
     </template>
     <template v-if="data" #aside>
       <SharedPropertiesPanel :title="t('platformCenterWorkspaces.properties.title')">

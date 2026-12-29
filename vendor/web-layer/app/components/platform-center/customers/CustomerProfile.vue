@@ -7,6 +7,8 @@ import CustomerInvoices from './CustomerInvoices.vue'
 import CustomerJourney from './CustomerJourney.vue'
 import CustomerModules from './CustomerModules.vue'
 import CustomerOwner from './CustomerOwner.vue'
+import SupportVisitAction from '../support/SupportVisitAction.vue'
+import { customerSupportWorkspace } from '../../../utils/supportNavigation'
 import { profileDeliveryConfirmed, profileMetrics, profileSourceStatus } from './profile'
 import { profileAuthorizationError, profileAwaitDelivery, profileInvoiceCatchup, profileInvoiceQueryKey, profileReadBatches, profileReadPages, type ProfileSource } from './profileData'
 
@@ -95,6 +97,10 @@ const since = computed(() => customer.value && 'created_at' in customer.value &&
 // The read API's host is the shared registry's customer hostname, not inventory_target (infrastructure).
 const workspaceAddresses = computed(() => [...new Set(states.value.map(state => state.workspace?.host).filter((host): host is string => Boolean(host)))])
 const title = computed(() => customer.value ? customer.value.erased ? t('platformCenterCustomers.erased') : customer.value.name : t('platformCenterCustomers.record'))
+const supportCurrent = computed(() => customerQuery.status.value === 'success' && !customerQuery.isFetching.value
+  && subscriptionsComplete.value && !subscriptionQuery.isFetching.value
+  && stateQuery.status.value === 'success' && !stateQuery.isFetching.value)
+function supportWorkspace(subscription: Subscription) { return customer.value ? customerSupportWorkspace(customer.value, subscription, stateFor(subscription)) : null }
 function stateFor(subscription: Subscription) { return states.value.find(state => state.subscription_id === subscription.id && state.revision === subscription.revision) ?? null }
 async function refreshSubscriptions() { await subscriptionQuery.refetch(); return stateQuery.refetch() }
 let invoiceCatchup: AbortController | null = null
@@ -143,7 +149,7 @@ async function savedSubscription() {
             <UAlert v-if="stateQuery.isFetching.value" color="info" variant="soft" :title="t('platformCenterCustomers.deliveryPending')" />
             <UAlert v-if="sourcesPartial" color="warning" variant="soft" :title="t('platformCenterCustomers.partial')" :description="t('platformCenterCustomers.partialDescription')"><template #actions><UButton color="neutral" variant="outline" :label="t('platformCenterCustomers.refresh')" :loading="subscriptionQuery.isFetching.value || stateQuery.isFetching.value" :disabled="!hydrated" @click="refreshSubscriptions" /></template></UAlert>
             <div v-for="subscription in subscriptions" :key="subscription.id" class="space-y-3">
-              <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-semibold text-highlighted"><bdi>{{ subscription.reference }}</bdi></h3></div>
+              <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-semibold text-highlighted"><bdi>{{ subscription.reference }}</bdi></h3><SupportVisitAction :workspace="supportWorkspace(subscription)" :current="supportCurrent" /></div>
               <SharedPropertiesPanel :title="t('platformCenterCustomers.subscriptionDetails')"><SharedPropertyRow :label="t('platformCenterCustomers.cycle')" :value="t(`platformCenterCustomers.cycles.${subscription.cycle}`)" /><SharedPropertyRow :label="t('platformCenterCustomers.workspace')"><bdi class="break-all">{{ subscription.workspace_url ?? stateFor(subscription)?.workspace?.host ?? unknown }}</bdi></SharedPropertyRow><SharedPropertyRow :label="t('platformCenterCustomers.renewal')" :value="subscription.renewal_date ? formatLiwanDate(subscription.renewal_date) : null" /></SharedPropertiesPanel>
               <CustomerModules :subscription="subscription" :state="stateFor(subscription)" :pending="stateQuery.isFetching.value" @saved="savedSubscription" />
             </div>

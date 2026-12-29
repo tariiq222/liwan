@@ -10,6 +10,17 @@
     "action": "Start support visit",
     "transferring": "Opening the customer's workspace…",
     "denied": "This workspace link is invalid or you do not have permission to read and enter it for support.",
-    "failed": "The support visit could not be started. Check your access and the workspace support setting, then try again."
+    "failed": "The support visit could not be started. Check your access and the workspace support setting, then try again.",
+    "openVisit": "Visit workspace for support",
+    "back": {
+      "customer": "Back to the customer file",
+      "customers": "Back to customers",
+      "workspace": "Back to the workspace file",
+      "workspaces": "Back to workspaces"
+    },
+    "navigation": {
+      "permission": "Reading workspaces and entering them for support both require an explicit grant.",
+      "unavailable": "Support visits are unavailable until the active workspace binding and readiness are verified."
+    }
   }
 }

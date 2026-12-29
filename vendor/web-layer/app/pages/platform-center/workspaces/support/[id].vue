@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import { useHydrated } from '@liwan/ui/app/composables/useHydrated'
 import ar from '../../../../../i18n/locales/ar/platformCenterSupport.json'
 import en from '../../../../../i18n/locales/en/platformCenterSupport.json'
@@ -9,10 +10,18 @@ const { t } = useI18n({ useScope: 'local', inheritLocale: true, messages: { ar, 
 useHead(() => ({ title: t('platformCenterSupport.title') }))
 const route = useRoute()
 const { can } = useAccess()
+const { me } = useMe()
+const backTo = computed(() => safeReturnTo(route.query.returnTo, '/platform-center/workspaces', ['/platform-center/workspaces', '/platform-center/customers']))
+const backLabel = computed(() => {
+  const path = backTo.value.split(/[?#]/, 1)[0]!
+  const key = path.startsWith('/platform-center/customers/') ? 'customer' : path === '/platform-center/customers' ? 'customers' : path.startsWith('/platform-center/workspaces/') ? 'workspace' : 'workspaces'
+  return t(`platformCenterSupport.back.${key}`)
+})
 const hydrated = useHydrated()
 const reason = ref('')
 const phase = ref<SupportLaunchPhase>('idle')
 const context = computed(() => ({
+  ownerKey: JSON.stringify([me.value?.id, me.value?.company.id]),
   workspaceId: typeof route.params.id === 'string' ? route.params.id : '',
   hydrated: hydrated.value,
   canRead: can('platform_center.workspaces.read'),
@@ -31,7 +40,7 @@ onBeforeUnmount(() => launch.dispose())
 </script>
 
 <template>
-  <SharedRecordPage :title="t('platformCenterSupport.title')">
+  <SharedRecordPage :title="t('platformCenterSupport.title')" :back-to="backTo" :back-label="backLabel">
     <UAlert v-if="!permitted" color="error" variant="subtle" role="alert" :title="t('platformCenterSupport.denied')" />
     <SharedRecordSection v-else :title="t('platformCenterSupport.details')" :description="t('platformCenterSupport.description')" variant="panel">
       <form class="space-y-4" @submit.prevent="launch.start(reason)">

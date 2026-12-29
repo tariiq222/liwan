@@ -36,6 +36,9 @@
         },
         "admin_contact": {
           "manage": "Manage the workspace admin contact"
+        },
+        "support": {
+          "enter": "Enter a workspace for support"
         }
       },
       "operations": {

@@ -2,7 +2,12 @@
 
 A Nuxt layer that adds the platform center to the vendor's own build of `apps/web`. The customer build never contains it:
 only the `vendor-build` stage of `apps/web/Dockerfile` runs `npm -w apps/web run build -- --extends ../../vendor/web-layer`.
-`apps/web/nuxt.config.ts` names nothing of it. This layer is the only code outside the control plane that imports
+`apps/web/nuxt.config.ts` names nothing of it. Build from the repository root with
+`npm -w apps/web run build -- --extends ../../vendor/web-layer`; the Docker equivalent is
+`docker build --target vendor -f apps/web/Dockerfile .`. A Docker build without a target produces the customer image.
+Set the existing `LIWAN_TENANCY_MODE` build argument to `shared` when building for the shared runtime, as in the
+[environment bring-up guide](../../docs/operations/environment-bringup.md); extending the layer alone does not activate support access.
+This layer is the only code outside the control plane that imports
 `@liwan/commercial-contracts/platform`.
 
 Pages are written by the page packages (workspaces, operations and backups, health, releases and audit); this file is the
@@ -20,15 +25,19 @@ and route availability (404), requires same-site JSON on writes (415/403) and ch
 It rejects identity fields in the query (400) and any query on a write (422). The shared session admission check runs
 before reading the request body or loading the acting user. Dedicated Odoo reads use the upstream request budget.
 After parsing any write body, the server reads the acting ID and read-only flags from `/api/v1/me` and permissions
-from `/api/v1/platform-center/capabilities` using the visitor's own session. Only an explicit `false` on both read-only
+from `/api/v1/platform-center/capabilities` using the visitor's own session. That response must include
+`actor_user_id` matching `/api/v1/me.id` and the account's permanent `actor_subject`; a mismatched ID answers 401,
+and a malformed successful capability response (including a missing subject) answers 503. No browser-supplied identity is used. Only an explicit `false` on both read-only
 flags permits a write. A read-only tenant returns 403 `tenant_read_only` and a read-only user returns 403 `user_read_only`.
 The server checks the route capability (403), applies the write limit (10 per minute per user, 429) and validates
-the route input (422). Then it signs `{actor_user_id, input}` with the service key and POSTs it to the control plane. No cookie or browser header
+the route input (422). Then it signs `{actor_user_id, actor_subject, input}` with the service key and POSTs it to the control plane. No cookie or browser header
 goes along. The answer is parsed with the route's schema again; a control-plane 401, 5xx, timeout or mismatch is 503. Every
 response is `Cache-Control: no-store`; a 404 is answered by the gate itself, because Nitro's error handler would rewrite a
 thrown one to `no-cache`. Errors are `{statusCode, data: {code, message}}`.
 
-A query or body key `actor_user_id` (any case, any depth) is refused with 400. The call log filter is therefore `user_id`.
+Client query or body fields naming an actor, subject, issuer or signing key are refused with 400 (case-insensitive,
+including nested identity fields). The call log filter is therefore `user_id`. The issuer and signing key come only
+from server configuration; the actor ID and permanent subject come only from the bound session reads.
 
 | Browser route | Capability | Query keys (input) | Answer schema (`@liwan/commercial-contracts/platform/read`) |
 | --- | --- | --- | --- |
@@ -79,6 +88,7 @@ The client capability keys are the Odoo keys, `platform_center.<name>`.
 | Service health (the index) | `/platform-center` | `platform_center.health.read` or `platform_center.workspaces.read` (health and the attention list each need their own) |
 | Customer files | `/platform-center/customers`, `/platform-center/customers/[id]` | `platform_center.workspaces.read` and `customers.read` |
 | Workspaces | `/platform-center/workspaces`, `/platform-center/workspaces/[id]` | `platform_center.workspaces.read` |
+| Support visit (record action) | `/platform-center/workspaces/support/[id]` | `platform_center.workspaces.read` and `platform_center.workspaces.support.enter` |
 | Operations | `/platform-center/operations`, `/platform-center/operations/[id]` | `platform_center.workspaces.read` |
 | Backups | `/platform-center/backups` | `platform_center.backups.read` |
 | Releases | `/platform-center/releases` | `platform_center.releases.read` |
@@ -87,6 +97,28 @@ The client capability keys are the Odoo keys, `platform_center.<name>`.
 A page that needs `workspaces.deletion.withdraw` (the withdraw form on `/platform-center/workspaces/[id]`) checks it with
 `useAccess()` like any page and shows the form only to a holder. Pages live in `app/pages/platform-center/**`, components in
 `app/components/platform-center/<family>/`.
+
+### Activating and opening a support visit
+
+The vendor build must install and enable `liwan_platform_center` for the Liwan company and grant the employee both
+workspace read and explicit support entry capabilities. The control plane must grant the same permanent subject the
+corresponding capabilities under the configured service issuer. Build inclusion and a visible link do not grant authority.
+For control-service setup see [its README](../../apps/control-plane/README.md); for broker process activation, trusted origins,
+source modes, socket ownership and fail-closed operational behavior use the [private support broker runbook](SUPPORT_BROKER.md).
+
+The customer file offers **Visit workspace for support** beside each subscription. It takes the workspace UUID from that
+subscription's current control-plane state, matched by customer, subscription ID and revision; it never derives a target
+from a subscription URL or the product-code mapping. The workspace record offers the same action for its verified current
+UUID. Both require the observable active/SaaS/shared-managed/operations-enabled state and the two local capabilities.
+Missing grants and unavailable current binding evidence are displayed separately. The broker rechecks the live staff grants,
+registered employee, control-plane grants and target binding when entry is issued and during the visit. The target workspace
+enforces its current support-consent setting and validates the visit on each request.
+
+The existing support page collects the required reason, then sends only `{workspace_id, reason}` to
+`POST /api/platform-center/support/issue`. It transfers the returned ticket in a same-window POST to the server-verified
+workspace host; it does not put the ticket in a URL, persistent storage or an application query cache. A changed user, company,
+workspace or permission invalidates an in-flight browser hand-off. The sanitized return path preserves the originating
+customer or workspace file. With no configured broker the issue route returns 404; any issue refusal is a generic 403.
 
 ## Locale files
 
@@ -104,6 +136,9 @@ A page that needs `workspaces.deletion.withdraw` (the withdraw form on `/platfor
 | `platformCenterModules.json` | subscription modules | `platformCenterModules` |
 | `platformCenterJourney.json` | journey and history | `platformCenterJourney` |
 | `platformCenterAudit.json` | health, releases and audit package | `platformCenterAudit` |
+
+The support page and support action import `platformCenterSupport.json` directly with local i18n scope, preserving
+the host app's global messages. It is vendor-owned and is not added to the global locale file list.
 
 ar and en carry the same keys (tests check it). Arabic is the default and the UI is RTL-first, so pages use logical Tailwind
 properties and the shared components from `packages/ui`.

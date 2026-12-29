@@ -36,6 +36,9 @@
         },
         "admin_contact": {
           "manage": "إدارة عنوان مدير المساحة"
+        },
+        "support": {
+          "enter": "دخول مساحة العمل للدعم"
         }
       },
       "operations": {

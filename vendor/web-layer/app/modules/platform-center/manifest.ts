@@ -45,6 +45,7 @@ const manifest: AppManifest = {
   ],
   routeCapabilities: [
     { pattern: /^\/platform-center\/customers(?:\/|$)/, capability: CUSTOMERS.capability, requiredCapabilities: ['customers.read'] },
+    { pattern: /^\/platform-center\/workspaces\/support(?:\/|$)/, capability: cap('workspaces.read'), requiredCapabilities: [cap('workspaces.support.enter')] },
     { pattern: /^\/platform-center\/workspaces(?:\/|$)/, capability: cap('workspaces.read') },
     { pattern: /^\/platform-center\/operations(?:\/|$)/, capability: cap('workspaces.read') },
     { pattern: /^\/platform-center\/backups(?:\/|$)/, capability: cap('backups.read') },

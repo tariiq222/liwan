@@ -22,7 +22,7 @@ export default defineNuxtConfig({
   // The app's icon scan reads its own sources; the layer names the icons its manifest and pages use.
   icon: {
     clientBundle: {
-      icons: ['server-cog', 'contact-round', 'activity', 'building-2', 'workflow', 'database-backup', 'rocket', 'scroll-text'].map(name => `lucide:${name}`),
+      icons: ['server-cog', 'contact-round', 'headset', 'activity', 'building-2', 'workflow', 'database-backup', 'rocket', 'scroll-text'].map(name => `lucide:${name}`),
     },
   },
 })
