@@ -41,7 +41,9 @@ Fixed names and values:
 | C | `subscriptions-line-limits` | 7, 8, 9 | A merged | Liwan can send the key only after the receiver accepts it. C never merges before A. |
 | D | `web-customer-module-limits` | 10 | A, B, C merged | The card needs the platform read (A), the warning fields (B) and the write contract (C). |
 
-A and C may ship in one release (inside a release `control-api` starts before tenants open, `deploy/release/README.md` step 8). If they ship in separate releases, A's release is served first. Nothing sends `limits` until D is used, and D is last.
+A and C may ship in one release only when the Liwan instance shares the control plane's host (inside a release `control-api` starts before tenants open, `deploy/release/README.md` step 8). A separate Liwan host takes every release before any other pool (`deploy/release/README.md`, "Image sets and the upstream proof"), so there a release that contains A, and not C, must be served on the control host before a release that contains C reaches the Liwan host. Nothing sends `limits` until D is used, and D is last.
+
+The platform read is strict (`limits` is required on each application, Task 1), so the vendor card is unavailable while the web of the Liwan host and the control plane run versions on either side of A. On a separate Liwan host that lasts from A's release there until the control host serves it. This is accepted: no optional key and no compatibility path.
 
 Inside a PR: tasks 1 and 2 in parallel, then 3 and 4 in parallel (3 needs 1 and 2; 4 needs 1). Task 6 after 5. Tasks 7 and 8 in parallel, 9 after 8. `docs/api/openapi.json` is generated: the orchestrator regenerates it once at the end of PR B and of PR C (`python3 tools/api_surface.py`), no worker edits it.
 
