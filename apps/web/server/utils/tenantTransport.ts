@@ -332,12 +332,13 @@ function carriesIntegrationKey(path: string, integration: boolean | undefined): 
 export async function tenantTransport(event: H3Event, configuredUpstream: string, path: string, options: { method?: string; body?: string | Buffer; headers?: Record<string, string>; authorization?: string; signal?: AbortSignal; ignoreClientClose?: boolean; heavy?: HeavyBudget; integration?: boolean; supportEntry?: boolean } = {}): Promise<Response> {
   const binding = tenantUpstreamHeaders(event)
   if (!binding.host) throw failure()
+  // Refuse service credentials on the raw target before any path canonicalization.
+  if (options.authorization !== undefined && (!isServiceAuthorizedRequest(options.method, path) || !BEARER_KEY.test(options.authorization))) throw failure()
   // Only the handoff BFF selects this operation. Its route, method and isolation are inseparable;
   // browser-provided headers never select it or enter the authentication exchange.
   const supportEntry = options.supportEntry === true
   if (supportEntry ? (process.env.LIWAN_TENANCY_MODE !== 'shared' || path !== SUPPORT_ENTRY_PATH || options.method !== 'POST'
       || options.authorization !== undefined || options.integration || options.heavy) : isSupportEntryPath(path)) throw failure()
-  if (options.authorization !== undefined && (!isServiceAuthorizedRequest(options.method, path) || !BEARER_KEY.test(options.authorization))) throw failure()
   const base = operatorUpstream(configuredUpstream, path)
   const body = options.body
   if (body && Buffer.byteLength(body) > MAX_REQUEST) throw payloadTooLarge()
