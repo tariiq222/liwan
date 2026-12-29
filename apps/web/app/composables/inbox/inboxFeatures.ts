@@ -22,7 +22,6 @@ export const useInboxWhatsAppWritable = () => useInboxFeature('inbox.whatsapp', 
 export const useInboxTikTokWritable = () => useInboxFeature('inbox.tiktok', true)
 export const useInboxTeamWritable = () => useInboxFeature('inbox.team', true)
 export const useInboxFlowsEnabled = () => useInboxFeature('inbox.flows')
-export const useInboxAutomationEnabled = () => useInboxFeature('inbox.automation')
 
 /** Whether the tenant may still send on a channel of this kind; false while the kind is not known. */
 export function useInboxChannelKindWritable(kind: () => InboxChannelKind | undefined) {

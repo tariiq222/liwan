@@ -324,6 +324,7 @@ describe('the Meta account of a Twilio channel while WhatsApp is off', () => {
       useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }), useInboxDepartments: () => ({ data: Vue.ref({ items: [] }) }),
       usePatchInboxChannel: idle, useTestInboxChannel: idle, useSyncInboxTemplates: idle, useDeleteInboxChannel: idle,
       useInboxChannelAccounts: () => ({ data: Vue.ref(undefined) }), useInboxTeamWritable: () => Vue.ref(false), useInboxTeamEnabled: () => Vue.ref(false),
+      useInboxBoardGate: () => ({ features: () => true }), openChannels: () => [],
       useInboxChannelKindWritable: () => Vue.ref(false),
       useInboxCatalogEnabled: () => Vue.ref(false), useInboxWhatsAppEnabled: () => Vue.ref(false), useInboxFlowsEnabled: () => Vue.ref(false),
     }, {})

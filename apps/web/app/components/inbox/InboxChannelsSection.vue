@@ -2,11 +2,11 @@
 import type { InboxChannelWork } from '@liwan/contracts'
 import { channelCanManageMeta } from '@/composables/inbox/inboxChannelConnection'
 import { CHANNEL_KIND_ICON, channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
+import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
 import { useInboxAnyKindWritable, useInboxFlowsEnabled, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 import { CHANNEL_STATE_TONE } from '@/composables/inbox/inboxPresentation'
 import { openChannels } from '@/composables/inbox/useInboxBoardChannels'
 import { useInboxChannels, useInboxChannelWork } from '@/composables/inbox/useInboxSettings'
-import { hasFeature } from '@/modules/registry'
 
 // The channels, one row each by kind: a WhatsApp number or a TikTok account. A channel opens its own page (status, name,
 // department); adding one, of either kind, is the route-backed create panel at /settings/apps/inbox/channels/new on an
@@ -15,9 +15,9 @@ import { hasFeature } from '@/modules/registry'
 // may work on and the entry to their own section, never the channel page, its secrets or its connect buttons.
 const { t } = useI18n()
 const hydrated = useHydrated()
-const { me } = useMe()
+const { features } = useInboxBoardGate()
 /** The auto-reply board, where a channel's automatic messages are, offers no channel of an off kind. */
-const onBoard = (channel: InboxChannelWork) => openChannels((key, write) => hasFeature(me.value, key, write), [channel]).length > 0
+const onBoard = (channel: InboxChannelWork) => openChannels(features, [channel]).length > 0
 const { can, canView } = useAccess()
 const administers = computed(() => canView('inbox.channels.manage'))
 const whatsappOn = useInboxWhatsAppEnabled()

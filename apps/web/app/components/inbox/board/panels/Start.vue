@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import InboxBoardPanelFrame from '@/components/inbox/board/InboxBoardPanelFrame.vue'
 import { inboxModuleOpen, type InboxBoardChannel } from '@/composables/inbox/inboxBoardNodes'
-import { useInboxBoardDraft } from '@/composables/inbox/useInboxBoardDraft'
+import { useInboxBoardDraft, useInboxBoardSettle } from '@/composables/inbox/useInboxBoardDraft'
 import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
 import { useInboxDepartments, usePatchInboxChannel } from '@/composables/inbox/useInboxSettings'
 
@@ -11,7 +11,6 @@ const props = defineProps<{ channel: InboxBoardChannel | null; readonly: boolean
 const emit = defineEmits<{ 'update:dirty': [dirty: boolean]; 'close': [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
-const toast = useToast()
 const { features } = useInboxBoardGate()
 const NONE = 'none'
 
@@ -25,6 +24,7 @@ const { mutate: save, isPending } = usePatchInboxChannel(() => props.channel!.id
 const { draft, dirty, reset } = useInboxBoardDraft(
   () => props.channel ?? undefined, ({ department }: Pick<InboxBoardChannel, 'department'>) => ({ department_id: department?.id ?? null }), () => readonly.value, value => emit('update:dirty', value),
 )
+const { answer, cancel } = useInboxBoardSettle(reset, () => emit('close'))
 const items = computed(() => {
   const listed = teams.data.value?.items ?? []
   const stored = props.channel?.department
@@ -35,17 +35,7 @@ const items = computed(() => {
 
 function submit() {
   if (!hydrated.value || !dirty.value || isPending.value) return
-  save(draft.value!, {
-    onSuccess: (saved) => {
-      reset(saved)
-      toast.add({ title: t('inbox.settings.saved'), color: 'success' })
-    },
-    onError: e => toast.add({ title: e instanceof Error ? e.message : t('errors.generic'), color: 'error' }),
-  })
-}
-function cancel() {
-  reset()
-  emit('close')
+  save(draft.value!, answer)
 }
 </script>
 

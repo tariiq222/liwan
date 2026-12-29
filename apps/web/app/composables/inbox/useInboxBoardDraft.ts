@@ -27,6 +27,35 @@ export function useInboxBoardDraft<S, D>(stored: () => S | undefined, toDraft: (
 }
 
 /**
+ * What the answer to a panel's Save and its Cancel do with the draft: it starts again from what was saved, which the
+ * reader is told, or from what is stored, and Cancel closes the panel. `errorKey` names a refusal that has its own words.
+ */
+export function useInboxBoardSettle<S>(
+  reset: (value?: S) => void,
+  close: () => void,
+  { savedKey = 'inbox.settings.saved', errorKey }: { savedKey?: string; errorKey?: (error: unknown) => string | null | undefined } = {},
+) {
+  const { t } = useI18n()
+  const toast = useToast()
+  return {
+    answer: {
+      onSuccess: (saved: S) => {
+        reset(saved)
+        toast.add({ title: t(savedKey), color: 'success' })
+      },
+      onError: (error: unknown) => {
+        const key = errorKey?.(error)
+        toast.add({ title: key ? t(key) : error instanceof Error ? error.message : t('errors.generic'), color: 'error' })
+      },
+    },
+    cancel: () => {
+      reset()
+      close()
+    },
+  }
+}
+
+/**
  * One Save that needs several requests. They run in order and stop at the first refusal: the ones before it stay saved,
  * and `failure` says whether there were any. Each request settles its own part of the draft.
  */

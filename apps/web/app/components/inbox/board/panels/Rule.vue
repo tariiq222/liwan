@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import InboxBoardPanelFrame from '@/components/inbox/board/InboxBoardPanelFrame.vue'
+import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
 import InboxBoardRuleAfter from '@/components/inbox/board/InboxBoardRuleAfter.vue'
 import InboxBoardRuleThen from '@/components/inbox/board/InboxBoardRuleThen.vue'
 import InboxBoardRuleWhen from '@/components/inbox/board/InboxBoardRuleWhen.vue'
@@ -9,7 +10,6 @@ import { stepOrder } from '@/composables/inbox/inboxBoardOrder'
 import { openChannels } from '@/composables/inbox/useInboxBoardChannels'
 import { useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
 import { useAddInboxRule, useDeleteInboxRule, useInboxAutomationChannels, useInboxRules, useReorderInboxRules, useSaveInboxRule } from '@/composables/inbox/useInboxAutomation'
-import { hasFeature } from '@/modules/registry'
 
 /*
  * A rule as one draft and one Save, whichever of its three parts is open: when it runs, what it does and what comes
@@ -31,7 +31,7 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
 const route = useRoute()
-const { me } = useMe()
+const { features } = useInboxBoardGate()
 
 const rules = useInboxRules()
 const listed = computed(() => rules.data.value?.items ?? [])
@@ -86,7 +86,7 @@ watch(() => rule.value && JSON.stringify(ruleToDraft(rule.value)), (stored) => {
 const ANY = 'any'
 const channelItems = computed(() => {
   // A rule on any other channel would be saved out of the board's reach.
-  const offered = openChannels((key, write = false) => hasFeature(me.value, key, write), channels.data.value?.items ?? [])
+  const offered = openChannels(features, channels.data.value?.items ?? [])
   const stored = rule.value?.channel
   // The stored channel stays the choice of its rule when it is not offered.
   const unlisted = stored && !offered.some(({ id }) => id === stored.id) ? [stored] : []

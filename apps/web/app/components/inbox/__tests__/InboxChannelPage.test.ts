@@ -36,7 +36,7 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
     modules: {
       '@liwan/contracts': { InboxChannelPatchSchema },
       '@/composables/inbox/useInboxBoardChannels': { openChannels },
-      '@/modules/registry': { hasFeature },
+      '@/composables/inbox/useInboxBoardGate': { useInboxBoardGate: () => ({ features: (key: string, write?: boolean) => hasFeature({ platform: { readable_features: FEATURES, writable_features: FEATURES } } as never, key, write) }) },
       '@/composables/settings/useApprovalSettingsLock': { useApprovalSettingsLock: () => ({ locked: Vue.ref(locked), reason: Vue.ref(locked ? 'locked-reason' : undefined) }) },
       '@liwan/ui/app/utils/pageHeaderTag': { statusTag },
       '@/components/inbox/InboxChannelFailedDeliveries.vue': empty,

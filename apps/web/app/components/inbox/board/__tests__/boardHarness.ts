@@ -261,6 +261,9 @@ export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE,
   prepare?.(server)
 
   const toast = vi.fn()
+  // A composable of the board calls these as auto-imports, outside the compiled parts.
+  vi.stubGlobal('useToast', () => ({ add: toast }))
+  vi.stubGlobal('useHydrated', () => Vue.ref(true))
   const board: { props: Record<string, any>; emit: (name: string, ...values: unknown[]) => void } = { props: {}, emit: () => {} }
   const start = vi.fn()
   const SharedFlowBoard = Vue.defineComponent({

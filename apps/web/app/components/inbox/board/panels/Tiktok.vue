@@ -7,7 +7,7 @@ import { TIKTOK_WELCOME_MAX, automationBlockWrite, automationToDraft, type AutoC
 import { inboxModuleOpen } from '@/composables/inbox/inboxBoardNodes'
 import { inboxTikTokErrorKey } from '@/composables/inbox/inboxTikTok'
 import { useInboxChannelAutomation, useSaveInboxChannelAutomation } from '@/composables/inbox/useInboxAutomation'
-import { useInboxBoardDraft } from '@/composables/inbox/useInboxBoardDraft'
+import { useInboxBoardDraft, useInboxBoardSettle } from '@/composables/inbox/useInboxBoardDraft'
 import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
 import { useInboxChannel } from '@/composables/inbox/useInboxSettings'
 
@@ -19,7 +19,6 @@ const props = defineProps<{ channelId: number | null; readonly: boolean }>()
 const emit = defineEmits<{ 'update:dirty': [dirty: boolean]; 'close': [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
-const toast = useToast()
 const { features, can } = useInboxBoardGate()
 
 const messages = computed(() => inboxModuleOpen(features, 'inbox.automation'))
@@ -30,6 +29,7 @@ const { mutate: save, isPending } = useSaveInboxChannelAutomation(() => props.ch
 const { draft, dirty, reset } = useInboxBoardDraft(
   () => automation.data.value, (stored: InboxChannelAutomation) => automationToDraft(stored), () => welcomeReadonly.value,
 )
+const { answer, cancel } = useInboxBoardSettle(reset, () => emit('close'), { errorKey: inboxTikTokErrorKey })
 const write = computed(() => (draft.value ? automationBlockWrite(draft.value, 'welcome', 'tiktok') : null))
 const TEXT_ONLY: readonly AutoContentMode[] = ['text']
 const off = computed(() => !hydrated.value || isPending.value || welcomeReadonly.value)
@@ -42,20 +42,7 @@ watch(() => dirty.value || typing.value, value => emit('update:dirty', value), {
 
 function submit() {
   if (off.value || !dirty.value || !write.value) return
-  save(write.value, {
-    onSuccess: (saved) => {
-      reset(saved)
-      toast.add({ title: t('inbox.settings.saved'), color: 'success' })
-    },
-    onError: (e) => {
-      const key = inboxTikTokErrorKey(e)
-      toast.add({ title: key ? t(key) : e instanceof Error ? e.message : t('errors.generic'), color: 'error' })
-    },
-  })
-}
-function cancel() {
-  reset()
-  emit('close')
+  save(write.value, answer)
 }
 </script>
 

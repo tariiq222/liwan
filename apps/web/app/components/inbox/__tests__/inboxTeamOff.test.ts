@@ -146,6 +146,7 @@ describe('team fields while the team module is off', () => {
         usePatchInboxChannel: idle, useTestInboxChannel: idle, useSyncInboxTemplates: idle, useDeleteInboxChannel: idle,
         useInboxChannelAccounts: () => ({ data: Vue.ref(empty) }), useInboxTeamWritable: () => Vue.ref(teamOn), useInboxTeamEnabled: () => Vue.ref(teamOn),
         useInboxChannelKindWritable: () => Vue.ref(true),
+        useInboxBoardGate: () => ({ features: () => true }), openChannels: () => [],
         useInboxCatalogEnabled: () => Vue.ref(false), useInboxWhatsAppEnabled: () => Vue.ref(true), useInboxFlowsEnabled: () => Vue.ref(false),
       }, {})
       state.name = 'New name'

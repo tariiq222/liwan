@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { openChannels } from '@/composables/inbox/useInboxBoardChannels'
-import { hasFeature } from '@/modules/registry'
+import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
 import { useInboxProviderError } from '@/composables/inbox/inboxProviderError'
 import { InboxChannelPatchSchema } from '@liwan/contracts'
 import { statusTag } from '@liwan/ui/app/utils/pageHeaderTag'
@@ -52,8 +52,8 @@ const flowsOn = useInboxFlowsEnabled()
 // A kind whose module is off takes no connection test, so it is neither tested nor enabled; disabling stays.
 const kindWritable = useInboxChannelKindWritable(() => channel.value?.kind)
 // The auto-reply board, where the automatic messages are, offers no channel of an off kind.
-const { me } = useMe()
-const onBoard = computed(() => !!channel.value && openChannels((key, write) => hasFeature(me.value, key, write), [channel.value]).length > 0)
+const { features } = useInboxBoardGate()
+const onBoard = computed(() => !!channel.value && openChannels(features, [channel.value]).length > 0)
 const manageTemplates = computed(() => can('inbox.templates.manage'))
 const isTikTok = computed(() => channel.value?.kind === 'tiktok')
 const isTwilio = computed(() => channel.value?.connection.provider === 'twilio')

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { InboxSettingsPatchSchema, type InboxSettings } from '@liwan/contracts'
 import InboxBoardPanelFrame from '@/components/inbox/board/InboxBoardPanelFrame.vue'
-import { useInboxBoardDraft } from '@/composables/inbox/useInboxBoardDraft'
+import { useInboxBoardDraft, useInboxBoardSettle } from '@/composables/inbox/useInboxBoardDraft'
 import { useInboxSettings, useUpdateInboxSettings } from '@/composables/inbox/useInboxSettings'
 
 // The panel of a step that is one number of the inbox settings, where 0 switches the step off. It sends that number alone.
@@ -17,7 +17,6 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:dirty': [dirty: boolean]; 'close': [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
-const toast = useToast()
 const query = useInboxSettings()
 const { mutate: save, isPending } = useUpdateInboxSettings()
 const { draft, dirty, reset } = useInboxBoardDraft(
@@ -26,6 +25,7 @@ const { draft, dirty, reset } = useInboxBoardDraft(
   () => props.readonly,
   value => emit('update:dirty', value),
 )
+const { answer, cancel } = useInboxBoardSettle(reset, () => emit('close'))
 const off = computed(() => !hydrated.value || isPending.value || props.readonly)
 /** The body a save sends, or null while the number is empty or out of range. */
 const write = computed(() => {
@@ -37,17 +37,7 @@ const write = computed(() => {
 
 function submit() {
   if (off.value || !dirty.value || !write.value) return
-  save(write.value, {
-    onSuccess: (saved) => {
-      reset(saved)
-      toast.add({ title: t('inbox.settings.saved'), color: 'success' })
-    },
-    onError: e => toast.add({ title: e instanceof Error ? e.message : t('errors.generic'), color: 'error' }),
-  })
-}
-function cancel() {
-  reset()
-  emit('close')
+  save(write.value, answer)
 }
 </script>
 
