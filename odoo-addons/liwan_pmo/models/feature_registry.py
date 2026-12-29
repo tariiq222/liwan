@@ -46,6 +46,8 @@ class LiwanPmoFeatureRegistry(models.AbstractModel):
                 'type': 'limit',
                 'owner': 'liwan_pmo',
                 'module': 'liwan_pmo',
+                'label_ar': 'عدد المشاريع',
+                'label_en': 'Projects',
             },
         )
 
