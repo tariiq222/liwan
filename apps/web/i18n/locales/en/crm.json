@@ -9,7 +9,9 @@
         "f": "{count} {term} assigned to you, first: {name}"
       },
       "followupDue": "Follow-up call due: {name}",
-      "needsManager": "Needs a manager decision: {name}"
+      "needsManager": "Needs a manager decision: {name}",
+      "salesRequest": "New quote request: {name}",
+      "salesReview": "Registration identity needs review: {name}"
     },
     "nav": {
       "dashboard": "Dashboard",
@@ -242,7 +244,9 @@
           "rateLimit": "Requests per minute for the intake",
           "rateLimitHint": "From 1 to 600. Above it a request is refused for a moment.",
           "perClientLimit": "Requests per minute for one visitor",
-          "perClientLimitHint": "From 1 to 60. Protects the form from a visitor who keeps sending."
+          "perClientLimitHint": "From 1 to 60. Protects the form from a visitor who keeps sending.",
+          "allowSalesRequests": "Receive sales requests",
+          "allowSalesRequestsHint": "Trusted server intake only. An explicit quote request raises priority and adds a follow-up and internal alert. Conflicting phone and email matches go to manual review without merging customers. Enabling this leaves existing opportunities unchanged."
         },
         "keys": {
           "title": "Keys",
@@ -704,6 +708,30 @@
       },
       "empty": "No views have been recorded yet",
       "footer": "Showing {shown} of {total}"
+    },
+    "salesRequest": {
+      "hot": "Hot lead",
+      "registration": "Original registration details",
+      "registrationCompany": "Organization at registration",
+      "name": "Name",
+      "email": "Email",
+      "mobile": "Mobile",
+      "quote": "Quote request",
+      "company": "Company for the quote",
+      "activity": "Business activity",
+      "contact": "Request contact",
+      "registered": "Registered mobile",
+      "alternate": "Another person",
+      "alternateHint": "The alternate contact is for this request only. Their number is unverified and does not change the customer identity.",
+      "review": "Requests needing identity review",
+      "reviewHint": "The phone and email do not identify the same opportunity. Review the details and contact the customer before linking anything. Completing review does not link the request.",
+      "reviewed": "Conflict handled",
+      "reviewFailed": "Could not save the review. Try again.",
+      "history": "Quote requests",
+      "active": "Awaiting follow-up",
+      "past": "Past request",
+      "contactUnavailable": "This request contact is no longer available. Review the customer details before calling.",
+      "openContact": "Open request contact"
     }
   },
   "errors": {

@@ -4,6 +4,7 @@ import { CustomerLinkRefSchema } from '../customers'
 import { CustomFieldValuesSchema, CustomFieldWithValueSchema } from '../common/customFields'
 import { TrackingHistoryPageSchema } from '../common/trackingHistory'
 import { CrmLeadReferenceSchema } from './reference'
+import { CrmSalesRequestSchema } from './salesRequest'
 
 const NAME_MAX = 200
 const EMAIL_MAX = 254
@@ -51,6 +52,8 @@ export const CrmOpportunitySchema = z.strictObject({
   cycle: z.number().int().min(0),
   recycle_at: IsoDateTimeSchema.nullable(),
   needs_manager: z.boolean(),
+  sales_hot: z.boolean(),
+  sales_requests: z.array(CrmSalesRequestSchema),
   active: z.boolean(),
   created_at: IsoDateTimeSchema,
   // When the opportunity was won; null unless it is won.

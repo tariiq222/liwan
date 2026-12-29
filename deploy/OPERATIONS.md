@@ -9,8 +9,8 @@ three Saudi host roles require encrypted off-host backups in existing Riyadh sto
 The wrappers below do not implement this split or prove storage readiness. The one-stack/local-network descriptions apply
 to the current co-located implementation. Do not turn them into a remote CP/Docker connection or place vendor payload in
 customer images. Keep sessions in their original destination, including protected staging trials, until expiry/cleanup; no drain or idle
-stop before clearance. One destination admits new visitors. Stable scoped API delivery into ARM CRM carries registration
-email/mobile and demo source only; current broader intake/lifecycle behavior is not this target. Never clone/migrate demo
+stop before clearance. One destination admits new visitors. See the [Saudi CRM rules](../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Never clone/migrate demo
 DBs or fall back into customers. Paid conversion creates a clean new Saudi workspace with no demo content. Company,
 commercial, customer and primary-CP data and permanent backups stay Saudi-only.
 

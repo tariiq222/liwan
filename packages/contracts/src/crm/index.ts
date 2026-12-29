@@ -10,6 +10,7 @@ export * from './notification'
 export * from './opportunity'
 export * from './reference'
 export * from './settings'
+export * from './salesRequest'
 
 export const CrmCapabilityKeySchema = z.enum([
   'crm.leads.read',

@@ -11,5 +11,6 @@ from . import (
     lists,
     opportunities,
     sale,
+    sales_requests,
     settings,
 )

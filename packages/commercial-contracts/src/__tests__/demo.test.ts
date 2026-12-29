@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AUDIT_ACTIONS, auditSubjectKindSchema, demoEmailSchema, demoMobileSchema, demoQuoteSchema, demoSignedBody, demoStartSchema, demoStatusAnswerSchema, demoVerifySchema, demoResendSchema, demoVerifyAnswerSchema } from '../index'
+import { AUDIT_ACTIONS, auditSubjectKindSchema, demoEmailSchema, demoMobileSchema, demoQuoteAnswerSchema, demoQuoteSchema, demoSignedBody, demoStartSchema, demoStatusAnswerSchema, demoVerifySchema, demoResendSchema, demoVerifyAnswerSchema } from '../index'
 
 const id = '00000000-0000-4000-8000-000000000001'
 const start = { name: 'Sara', company: 'Example Co', email: 'sara@company.example.com', mobile: '+966500000001', turnstile_token: 'token' }
@@ -42,14 +42,21 @@ describe('demo contracts', () => {
     expect(demoStatusAnswerSchema.safeParse({ status: 'preparing' }).success).toBe(true)
     expect(demoStatusAnswerSchema.safeParse({ status: 'failed', enter_url: 'https://demo-0123456789ab.example.com' }).success).toBe(false)
   })
-  it('accepts only an empty callback request, with no visitor text, contact, metadata or forged state', () => {
-    expect(demoQuoteSchema.parse({})).toEqual({})
+  it('takes the explicit sales form and only the selected contact fields', () => {
+    expect(demoQuoteSchema.parse({ company: '  New Co  ', activity: '  Retail  ', contact: 'registered' })).toEqual({ company: 'New Co', activity: 'Retail', contact: 'registered' })
+    expect(demoQuoteSchema.parse({ company: 'Co', activity: 'Retail', contact: 'alternate', contact_name: ' Sara ', contact_mobile: '+٩٦٦٥٠٠٠٠٠٠٩٩' })).toEqual({ company: 'Co', activity: 'Retail', contact: 'alternate', contact_name: 'Sara', contact_mobile: '+966500000099' })
+    const form = { company: 'Co', activity: 'Retail', contact: 'registered' }
     for (const value of [
-      { message: '' }, { message: 'Call me' }, { message: null },
-      { phone: '+966500000099' }, { mobile: '+966500000099' }, { email: 'other@example.test' },
-      { name: 'Other visitor' }, { metadata: {} }, { status: 'received' }, { tenant_id: 'other' }, { extra: true },
+      {}, { ...form, company: '' }, { ...form, activity: ' ' }, { ...form, activity: 'x'.repeat(121) }, { ...form, company: 'a\nb' },
+      { ...form, contact: 'alternate' }, { ...form, contact: 'alternate', contact_name: 'Sara', contact_mobile: '0500000099' },
+      { ...form, contact_name: 'Sara', contact_mobile: '+966500000099' }, { ...form, contact: 'other' },
+      ...['message', 'phone', 'mobile', 'email', 'name', 'metadata', 'status', 'tenant_id', 'extra'].map(key => ({ ...form, [key]: 'forged' })),
       [], null, '',
     ]) expect(demoQuoteSchema.safeParse(value).success, JSON.stringify(value)).toBe(false)
+  })
+  it('distinguishes first acceptance from a receipt for details already submitted', () => {
+    expect(demoQuoteAnswerSchema.parse({ status: 'already_received' })).toEqual({ status: 'already_received' })
+    expect(demoQuoteAnswerSchema.safeParse({ status: 'delivered' }).success).toBe(false)
   })
   it('takes and refuses in a text exactly what the lead intake does, before it trims', () => {
     const takes = {

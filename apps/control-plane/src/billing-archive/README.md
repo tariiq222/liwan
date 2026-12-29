@@ -31,8 +31,9 @@ which hides what the role cannot access): a table or column that is not declared
 exist or sits on another type, a schema version other than the registry's `SCHEMA_VERSION`, a table outside the archive with a foreign key into an
 archived one (customers and tenants are anchors and exempt), or a column the role cannot read aborts the run.
 
-The current registry targets schema **112**. Schema 110 adds the founding retry and execution ledgers below;
-111 and 112 change staff identity and capability tables, which remain `not_billing`.
+The current registry targets schema **113**. Schema 110 adds the founding retry and execution ledgers below;
+111 and 112 change staff identity and capability tables, which remain `not_billing`. Schema 113 replaces disposable demo
+quote text with structured sales-request fields; all demo tables and their registration/contact details remain `not_billing`.
 
 | Tier | Tables |
 | --- | --- |
@@ -134,8 +135,9 @@ on `payment_receipts`, `SELECT (restored_at)` on `control_plane_state` and `SELE
 list comes from the registry, and the tests build their role from exactly this output. `CREATE ROLE` and `GRANT CONNECT` are not
 printed: they are in the runbook. `has_column_privilege` is checked before the first row is read, so a missing grant stops the run naming `table.column`.
 
-Regenerate the role SQL with `billing-archive grants --role <name>` for this registry before exporting schema 112;
-an older role lacks the selected founding-ledger columns. Use only this generated column list, never a table-wide grant.
+Generate the role SQL with `billing-archive grants --role <name>` from the active registry before exporting schema 113;
+it includes the selected founding-ledger columns that older roles lack. Demo tables remain excluded and receive no grants.
+Use only this generated column list, never a table-wide grant.
 
 The role can read four JSON columns whole, because the strip happens in the export's SQL and not in a grant: `commercial_outbox.payload`,
 `audit_events.metadata`, `billing_source_writebacks.body` and `billing_source_subscriptions.snapshot`, which holds the customers' portal links with their tokens. The outbox payload of a `payment_token.delete` row (a kind the tool never selects) may carry a sealed token box; the key

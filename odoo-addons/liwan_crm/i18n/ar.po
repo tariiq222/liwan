@@ -86,3 +86,18 @@ msgid ""
 "The customer belongs to another branch and cannot be linked to this "
 "opportunity."
 msgstr "العميل تابع لفرع آخر ولا يمكن ربطه بهذه الفرصة."
+
+#. module: liwan_crm
+#: code:addons/liwan_crm/models/sales_request.py:0
+msgid "Sales request details cannot be edited."
+msgstr "لا يمكن تعديل تفاصيل طلب المبيعات."
+
+#. module: liwan_crm
+#: code:addons/liwan_crm/models/sales_request.py:0
+msgid "CRM assignment permission is required."
+msgstr "يلزم تصريح توزيع فرص إدارة العملاء."
+
+#. module: liwan_crm
+#: code:addons/liwan_crm/models/sales_request.py:0
+msgid "Customer erasure permission is required."
+msgstr "يلزم تصريح محو بيانات العميل."

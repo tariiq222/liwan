@@ -152,12 +152,14 @@ class CrmLeadIntakeController(http.Controller):
         if intake.mode != MODE_OF_KIND[key.kind]:
             raise IntegrationRefused()
         submission = parse_lead_body(body)
+        if submission.get('sales_request') and (key.kind != 'secret' or not intake.allow_sales_requests):
+            raise IntegrationRefused()
         _check_email(intake, submission)
         token = submission.pop('human_check_token')
         submission['phone'] = _normalized_phone(submission)
         _check_limits(intake, key, token)
         lead_id = intake._liwan_submit(submission)
-        answer = {'status': 'received'}
-        if key.kind == 'secret':
+        answer = {'status': 'received' if lead_id else 'review'}
+        if key.kind == 'secret' and lead_id:
             answer['lead_id'] = lead_id
         return request.make_json_response(answer, status=202)
