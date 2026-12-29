@@ -7,28 +7,11 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
-from odoo.addons.liwan_healthcare.models.access_service import (
-    AUDIT_READ,
-    ENCOUNTERS_MANAGE,
-    PATIENTS_MANAGE,
-    PATIENTS_READ,
-    PRESCRIPTIONS_SIGN,
-    RECORDS_BREAK_GLASS,
-    RECORDS_CONFIDENTIAL,
-    RECORDS_EXPORT,
-    RECORDS_READ,
-    RECORDS_WRITE,
-    SETTINGS_MANAGE,
-)
+from odoo.addons.liwan_healthcare.controllers.records import READ_CAPABILITIES
+from odoo.addons.liwan_healthcare.models.access_service import SETTINGS_MANAGE
 from odoo.addons.liwan_healthcare.serializers.settings import (
     dump_settings,
     parse_settings_patch,
-)
-
-# Every capability of the application, spelled out because the route gate tools read the keys statically.
-READ_CAPABILITIES = (
-    PATIENTS_READ, PATIENTS_MANAGE, ENCOUNTERS_MANAGE, RECORDS_READ, RECORDS_WRITE, RECORDS_CONFIDENTIAL,
-    RECORDS_BREAK_GLASS, RECORDS_EXPORT, PRESCRIPTIONS_SIGN, AUDIT_READ, SETTINGS_MANAGE,
 )
 
 
