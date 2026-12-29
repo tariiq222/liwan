@@ -49,7 +49,7 @@ watch([settled, channels], () => {
         <span class="flex size-9 shrink-0 items-center justify-center rounded-tile bg-primary/10 text-primary"><UIcon :name="CHANNEL_KIND_ICON[channel.kind]" class="size-5" aria-hidden="true" /></span>
         <span class="min-w-0">
           <span class="block truncate text-sm font-medium text-highlighted">{{ channel.name }}</span>
-          <span v-if="channel.department" class="block truncate text-xs text-muted">{{ channel.department.name }}</span>
+          <span v-if="channel.team" class="block truncate text-xs text-muted">{{ channel.team.name }}</span>
         </span>
       </span>
       <UIcon name="i-lucide-chevron-right" class="size-4 text-muted rtl:rotate-180" aria-hidden="true" />

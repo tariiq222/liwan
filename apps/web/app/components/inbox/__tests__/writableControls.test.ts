@@ -26,7 +26,7 @@ const at = '2026-12-01T08:00:00Z'
 const health = { quality_rating: 'green', messaging_limit: 'tier_1k', checked_at: null, template_insights_enabled: false }
 const channel = (kind: 'whatsapp' | 'tiktok') => ({
   id: 4, name: 'Support', kind, state: 'connected', connection: { id: 2, provider: kind === 'tiktok' ? 'tiktok' : 'meta', state: 'connected', app_id: '1', label: 'x' },
-  meta_connection: null, meta_phone_number_id: null, phone_number_id: '1', department: null, health, last_event_at: null,
+  meta_connection: null, meta_phone_number_id: null, phone_number_id: '1', team: null, health, last_event_at: null,
   last_error: null, needs_reconnect: false, tiktok_welcome_audit: null, tiktok_questions_enabled: true, tiktok_prompts_enabled: true, twilio_webhook_url: null,
 })
 const automation = {
@@ -46,7 +46,7 @@ const item = {
 }
 const rule = (id: number) => ({
   id, company_id: 1, name: `rule ${id}`, active: true, sequence: id, channel: null, flow: null, match_kind: 'any', keywords: [], option_id: null,
-  flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true, department: null, assignee: null, tags: [], priority: null,
+  flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true, team: null, assignee: null, tags: [], priority: null,
 })
 const flow = {
   id: 5, channel: { id: 4, name: 'Support' }, name: 'Form', category: 'lead_generation', language: 'ar', status: 'draft', supported: true, editable: true,
@@ -62,9 +62,9 @@ const conversation = {
   id: 5, can_reply: true, can_assign: true, unread: false, state: 'open', priority: 'normal', csat: null, referral_source: null,
   contact: { id: 9, name: 'Sara', phone: null, erased: false }, channel: { id: 1, name: 'Support', kind: 'whatsapp' },
 }
-const boardChannel = { id: 4, name: 'Support', kind: 'whatsapp', department: null }
+const boardChannel = { id: 4, name: 'Support', kind: 'whatsapp', team: null }
 const policies = {
-  visibility_policy: 'department', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0,
+  visibility_policy: 'team', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0,
   report_retention_months: 36, agent_shifts_enabled: true, unavailable_release: 'keep',
 }
 const empty = { items: [], total: 0 }
@@ -124,17 +124,17 @@ const components: Check[] = [
   },
   {
     file: 'components/inbox/board/panels/Start.vue', readerProps: { readonly: true }, props: { channel: boardChannel, readonly: false }, real: ['InboxBoardPanelFrame'],
-    data: { useInboxDepartments: empty }, saves: ['inbox-board-panel-save'], switched: ['inbox-start-team'],
+    data: { useInboxTeams: empty }, saves: ['inbox-board-panel-save'], switched: ['inbox-start-team'],
   },
   {
     file: 'components/inbox/board/panels/General.vue', readerProps: { readonly: true }, props: { channel: boardChannel, readonly: false }, real: ['InboxBoardPanelFrame'],
-    data: { useInboxDepartments: empty }, offered: ['inbox-board-team-add'],
+    data: { useInboxTeams: empty }, offered: ['inbox-board-team-add'],
   },
   {
-    file: 'components/inbox/board/panels/Team.vue', readerProps: { readonly: true }, props: { stop: 'department-3', readonly: false },
+    file: 'components/inbox/board/panels/Team.vue', readerProps: { readonly: true }, props: { stop: 'team-3', readonly: false },
     real: ['InboxBoardPanelFrame', 'InboxBoardTeamMembers', 'InboxBoardTeamHours', 'InboxBoardMemberHours'],
     data: {
-      useInboxDepartments: listed({ id: 3, name: 'Sales', members: [], assignment_policy: null }), useInboxDepartmentWorkingHours: { working_hours: null },
+      useInboxTeams: listed({ id: 3, name: 'Sales', members: [], assignment_policy: null }), useInboxTeamWorkingHours: { working_hours: null },
       useInboxWorkingHours: hours, useInboxSettings: policies,
     },
     saves: ['inbox-board-panel-save'], offered: ['inbox-board-team-delete'],
@@ -145,7 +145,7 @@ const components: Check[] = [
     data: { useInboxSettings: policies }, saves: ['inbox-board-panel-save'], switched: ['inbox-assignment', 'inbox-unavailable-release'],
   },
   {
-    file: 'components/inbox/board/InboxBoard.vue', data: { useInboxRules: listed(rule(1)), useInboxDepartments: empty },
+    file: 'components/inbox/board/InboxBoard.vue', data: { useInboxRules: listed(rule(1)), useInboxTeams: empty },
     hooks: {
       useInboxBoardChannels: () => ({ data: Vue.ref([channel('whatsapp')]), error: Vue.ref(null) }),
       useInboxBoardLayout: () => ({ positions: Vue.ref({}), ready: Vue.ref(true), error: Vue.ref(null) }),
@@ -179,7 +179,7 @@ const pages: Check[] = [
     offered: ['inbox-health-refresh', 'inbox-sending-refresh', 'inbox-sending-mm'], children: ['InboxChannelActions'], forms: ['InboxChannelFailedDeliveries'],
   },
   {
-    file: 'pages/settings/apps/inbox/channels/[id]/index.vue', params: { id: '4' }, data: { ...oneChannel, useInboxDepartments: empty, useInboxChannelAccounts: empty },
+    file: 'pages/settings/apps/inbox/channels/[id]/index.vue', params: { id: '4' }, data: { ...oneChannel, useInboxTeams: empty, useInboxChannelAccounts: empty },
     hooks: { useInboxProviderError: () => ({ providerText: String }), useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }) },
     saves: ['app.save'], offered: ['inbox-channel-toggle', 'inbox-channel-delete', 'inbox-channel-test', 'inbox-channel-sync'],
     passed: [['InboxChannelCommerceSection', 'manage']],

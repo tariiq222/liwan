@@ -6,14 +6,14 @@ import EmptyState from '@liwan/ui/app/components/shared/feedback/EmptyState.vue'
 import { useInboxAgents, useInboxConversations } from '@/composables/inbox/useInbox'
 import { useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 import { CHANNEL_KIND_ICON, channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
-import { useInboxChannelWork, useInboxDepartments } from '@/composables/inbox/useInboxSettings'
+import { useInboxChannelWork, useInboxTeams } from '@/composables/inbox/useInboxSettings'
 import { CONVERSATION_STATES, CONVERSATION_STATE_TONE, CSAT_SCORES, CSAT_TONE, DEFAULT_CONVERSATION_STATE, PRIORITIES, INBOX_PRIORITY_TONE, inboxAbsoluteTime, inboxFileKindKey, inboxListTime, inboxWaitingTime } from '@/composables/inbox/inboxPresentation'
 import { inboxContactName } from '@/composables/inbox/inboxContactName'
 import { useInboxConversationsExport } from '@/composables/inbox/useInboxConversationsExport'
 import { exportTooLargeMessage } from '@/utils/exportErrors'
 import { DEFAULT_INBOX_LIST_ROUTE, INBOX_PAGE_SIZE, inboxOffsetCorrection, inboxPageOffset, serializeInboxListRoute, type InboxListRoute } from '@/composables/inbox/inboxListRoute'
 
-// The conversation list pane of the inbox page (its left column): filters (scope, state, department, priority, channel, rating, search) are the URL query, owned by the page
+// The conversation list pane of the inbox page (its left column): filters (scope, state, team, priority, channel, rating, search) are the URL query, owned by the page
 // that hosts this list. The component only reads them and emits the next filter state; whether the secondary filters and the sort are folded away is local UI state.
 const props = defineProps<{ routeState: InboxListRoute; selectedId?: number }>()
 const emit = defineEmits<{ 'update:routeState': [InboxListRoute, options?: { replace: boolean }] }>()
@@ -22,10 +22,10 @@ const hydrated = useHydrated()
 const { can } = useAccess()
 const whatsApp = useInboxWhatsAppEnabled()
 const { data, isLoading, isError, isPlaceholderData, error, refetch } = useInboxConversations(() => props.routeState)
-const departments = useInboxDepartments()
+const teams = useInboxTeams()
 const items = computed(() => data.value?.items ?? [])
 const total = computed(() => data.value?.total ?? 0)
-const filtered = computed(() => props.routeState.assignee !== 'all' || !!props.routeState.state || !!props.routeState.priority || !!props.routeState.channel || !!props.routeState.channelId || !!props.routeState.departmentId || !!props.routeState.csat || props.routeState.unreadOnly || !!props.routeState.q)
+const filtered = computed(() => props.routeState.assignee !== 'all' || !!props.routeState.state || !!props.routeState.priority || !!props.routeState.channel || !!props.routeState.channelId || !!props.routeState.teamId || !!props.routeState.csat || props.routeState.unreadOnly || !!props.routeState.q)
 const q = ref(props.routeState.q)
 watch(() => props.routeState.q, (value) => { q.value = value })
 // Typing applies the search after a short pause, Enter applies it at once and clearing the box resets the results at once.
@@ -57,9 +57,9 @@ const channelItems = computed(() => [
   { value: ALL, label: t('inbox.list.anyChannel') },
   ...InboxChannelKindSchema.options.map(value => ({ value, label: t(channelKindLabelKey(value)), icon: CHANNEL_KIND_ICON[value] })),
 ])
-const departmentItems = computed(() => [
-  { value: ALL, label: t('inbox.list.anyDepartment') },
-  ...(departments.data.value?.items ?? []).map(department => ({ value: String(department.id), label: department.name })),
+const teamItems = computed(() => [
+  { value: ALL, label: t('inbox.list.anyTeam') },
+  ...(teams.data.value?.items ?? []).map(team => ({ value: String(team.id), label: team.name })),
 ])
 const csatItems = computed(() => [
   { value: ALL, label: t('inbox.list.anyCsat') },
@@ -67,7 +67,7 @@ const csatItems = computed(() => [
 ])
 // An agent picked by user id is a filter of the folded region; the scope control above owns 'all', 'me' and 'unassigned'.
 const agentId = computed(() => (typeof props.routeState.assignee === 'number' ? props.routeState.assignee : null))
-const activeFilterCount = computed(() => [props.routeState.state, props.routeState.departmentId, props.routeState.priority, props.routeState.channel, props.routeState.channelId, props.routeState.csat, props.routeState.unreadOnly, agentId.value].filter(Boolean).length)
+const activeFilterCount = computed(() => [props.routeState.state, props.routeState.teamId, props.routeState.priority, props.routeState.channel, props.routeState.channelId, props.routeState.csat, props.routeState.unreadOnly, agentId.value].filter(Boolean).length)
 const sorted = computed(() => props.routeState.sort !== DEFAULT_INBOX_LIST_ROUTE.sort)
 const canClear = computed(() => activeFilterCount.value > 0 || !!props.routeState.q || sorted.value)
 // A deep link shows the filters and the sort it carries; after that the agent folds the region open or shut.
@@ -89,7 +89,7 @@ const sortItems = computed(() => [
   { value: 'recent', label: t('inbox.list.sortRecent') },
   { value: 'waiting', label: t('inbox.list.sortWaiting') },
 ])
-const showDepartments = computed(() => (departments.data.value?.items.length ?? 0) > 0)
+const showTeams = computed(() => (teams.data.value?.items.length ?? 0) > 0)
 
 function update(patch: Partial<InboxListRoute>) {
   emit('update:routeState', { ...props.routeState, ...patch, offset: 0 })
@@ -102,7 +102,7 @@ function applySearch() {
 }
 function clearFilters() {
   update({
-    state: '', departmentId: null, priority: '', channel: '', channelId: null, csat: '', unreadOnly: false, q: '', sort: DEFAULT_INBOX_LIST_ROUTE.sort,
+    state: '', teamId: null, priority: '', channel: '', channelId: null, csat: '', unreadOnly: false, q: '', sort: DEFAULT_INBOX_LIST_ROUTE.sort,
     ...(agentId.value !== null ? { assignee: DEFAULT_INBOX_LIST_ROUTE.assignee } : {}),
   })
 }
@@ -214,14 +214,14 @@ const empty = computed(() => hydrated.value && !isLoading.value && !isError.valu
               @update:model-value="update({ state: $event === ALL ? '' : ($event as InboxListRoute['state']) })"
             />
             <USelect
-              v-if="showDepartments"
-              :model-value="props.routeState.departmentId ? String(props.routeState.departmentId) : ALL"
-              :items="departmentItems"
+              v-if="showTeams"
+              :model-value="props.routeState.teamId ? String(props.routeState.teamId) : ALL"
+              :items="teamItems"
               variant="soft"
               :class="FILTER_SELECT"
-              :aria-label="t('inbox.list.department')"
+              :aria-label="t('inbox.list.team')"
               :disabled="!hydrated"
-              @update:model-value="update({ departmentId: $event === ALL ? null : Number($event) })"
+              @update:model-value="update({ teamId: $event === ALL ? null : Number($event) })"
             />
             <USelect
               :model-value="props.routeState.priority || ALL"

@@ -6,9 +6,9 @@ import {
 } from '@/composables/inbox/inboxReportCharts'
 
 // The five charts of the overview: volume over time, the first-response distribution, satisfaction, who answered, and the
-// conversations resolved per department (only when departments are passed: they belong to the team module). They render
+// conversations resolved per team (only when teams are passed: they belong to the team module). They render
 // straight into SharedDashboardPage's grid.
-const props = defineProps<{ overview: InboxReportOverview; departments?: readonly InboxReportBreakdownRow[] }>()
+const props = defineProps<{ overview: InboxReportOverview; teams?: readonly InboxReportBreakdownRow[] }>()
 const { t, locale } = useI18n()
 
 const volume = computed(() => volumeChart(props.overview.series, props.overview.granularity, {
@@ -21,7 +21,7 @@ const csat = computed(() => csatChart(props.overview.totals.csat, {
 const answered = computed(() => answeredChart(props.overview.totals, {
   agents: t('inbox.reports.charts.answered.agents'), automated: t('inbox.reports.charts.answered.automated'), centerSub: t('inbox.reports.charts.answered.centerSub'),
 }, locale.value))
-const resolvedBy = computed(() => resolvedByChart(props.departments ?? [], t('inbox.reports.charts.resolvedBy.series'), t('inbox.reports.agents.unassigned')))
+const resolvedBy = computed(() => resolvedByChart(props.teams ?? [], t('inbox.reports.charts.resolvedBy.series'), t('inbox.reports.agents.unassigned')))
 </script>
 
 <template>
@@ -46,9 +46,9 @@ const resolvedBy = computed(() => resolvedByChart(props.departments ?? [], t('in
     :chart="answered" :has-data="hasAnswered(overview.totals)"
   />
   <InboxChartPanel
-    v-if="departments"
+    v-if="teams"
     test-id="inbox-chart-resolved-by"
     :title="t('inbox.reports.charts.resolvedBy.title')" :description="t('inbox.reports.charts.resolvedBy.description')" :empty-text="t('inbox.reports.charts.resolvedBy.empty')"
-    :chart="resolvedBy" :has-data="hasResolved(departments)"
+    :chart="resolvedBy" :has-data="hasResolved(teams)"
   />
 </template>

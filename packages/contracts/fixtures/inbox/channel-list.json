@@ -10,7 +10,7 @@
         "state": "connected",
         "status_message": ""
       },
-      "department": null,
+      "team": null,
       "health": {
         "account_restricted_until": null,
         "account_state": "active",
@@ -51,7 +51,7 @@
         "state": "connected",
         "status_message": ""
       },
-      "department": null,
+      "team": null,
       "health": {
         "account_restricted_until": null,
         "account_state": "active",
@@ -92,7 +92,7 @@
         "state": "connected",
         "status_message": ""
       },
-      "department": null,
+      "team": null,
       "health": {
         "account_restricted_until": null,
         "account_state": "active",

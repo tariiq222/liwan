@@ -8,13 +8,13 @@ const TODAY = new Date(2026, 9, 29, 12)
 describe('inbox report route', () => {
   it('defaults to the last 30 days with no filters', () => {
     const route = parseInboxReportRoute({})
-    expect(route).toEqual({ period: '30', from: '', to: '', channelId: null, departmentId: null, agentId: null })
+    expect(route).toEqual({ period: '30', from: '', to: '', channelId: null, teamId: null, agentId: null })
     expect(reportRange(route, TODAY)).toEqual({ from: '2026-09-30', to: '2026-10-29' })
     expect(serializeInboxReportRoute(route)).toEqual({})
   })
 
   it('reads a quick period, the filters and ignores nonsense', () => {
-    expect(parseInboxReportRoute({ period: '7', channel_id: '4', department_id: '2', agent_id: '9' })).toMatchObject({ period: '7', channelId: 4, departmentId: 2, agentId: 9 })
+    expect(parseInboxReportRoute({ period: '7', channel_id: '4', team_id: '2', agent_id: '9' })).toMatchObject({ period: '7', channelId: 4, teamId: 2, agentId: 9 })
     expect(parseInboxReportRoute({ period: '45', channel_id: 'x', agent_id: '-3' })).toMatchObject({ period: '30', channelId: null, agentId: null })
   })
 
@@ -33,7 +33,7 @@ describe('inbox report route', () => {
   })
 
   it('writes only what differs from the defaults and round-trips', () => {
-    const route = { period: 'custom' as const, from: '2026-10-01', to: '2026-10-15', channelId: 1, departmentId: null, agentId: 6 }
+    const route = { period: 'custom' as const, from: '2026-10-01', to: '2026-10-15', channelId: 1, teamId: null, agentId: 6 }
     const query = serializeInboxReportRoute(route)
     expect(query).toEqual({ from: '2026-10-01', to: '2026-10-15', channel_id: '1', agent_id: '6' })
     expect(parseInboxReportRoute(query)).toEqual(route)

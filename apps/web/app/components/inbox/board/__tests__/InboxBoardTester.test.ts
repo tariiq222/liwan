@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { FORM, mountBoard, rule, settle, texts, type BoardOptions, type Screen } from './boardHarness'
 
-const open = (options: BoardOptions = {}) => mountBoard({ rules: [rule(1), rule(2, null, { department: { id: 4, name: 'Reception' } }), rule(3, 2)], ...options })
+const open = (options: BoardOptions = {}) => mountBoard({ rules: [rule(1), rule(2, null, { team: { id: 4, name: 'Reception' } }), rule(3, 2)], ...options })
 const run = async (screen: Screen) => { (screen.byId('inbox-rule-test')!.props.onSubmit as (event: unknown) => void)({ preventDefault: () => {} }); await settle() }
 const sent = (screen: Screen) => screen.writes().at(-1)
 

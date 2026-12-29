@@ -4,10 +4,10 @@ import { testHighlights } from '../inboxBoardTest'
 
 const rule = (id: number, extra: Partial<InboxRule> = {}): InboxRule => ({
   id, company_id: 1, sequence: id * 10, channel: null, flow: null, name: `rule ${id}`, active: true, match_kind: 'any', keywords: [], option_id: null,
-  flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true, department: null, assignee: null, tags: [],
+  flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true, team: null, assignee: null, tags: [],
   priority: null, ...extra,
 })
-const RULES = [rule(1), rule(2, { department: { id: 4, name: 'Sales' } }), rule(3)]
+const RULES = [rule(1), rule(2, { team: { id: 4, name: 'Sales' } }), rule(3)]
 const tried = (extra: Partial<InboxRuleTestResult> = {}) => testHighlights({ inside_hours: true, auto_message: null, rules: [], ...extra }, RULES)
 const matched = (...ids: number[]) => ids.map(id => ({ id, name: `rule ${id}` }))
 

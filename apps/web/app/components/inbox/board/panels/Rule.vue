@@ -102,7 +102,7 @@ function pickChannel(value: string) {
 const errors = computed<Record<string, string>>(() => (refusal.value?.field ? { [refusal.value.field]: refusal.value.message } : {}))
 const PART_FIELDS: Record<RulePart, readonly string[]> = {
   when: ['hours', 'match_kind', 'keywords', 'option_id', 'flow_id', 'flow_field_key', 'flow_answer_value'],
-  then: ['reply', 'department_id', 'assignee_id', 'tag_ids', 'priority', 'resolve'],
+  then: ['reply', 'team_id', 'assignee_id', 'tag_ids', 'priority', 'resolve'],
   after: ['stop'],
 }
 const HEADER_FIELDS = ['name', 'active', 'channel_id']
@@ -137,7 +137,7 @@ async function submit() {
       return
     }
     // Without the team module an edit leaves the stored team alone.
-    const { department_id: _department, ...rest } = body
+    const { team_id: _team, ...rest } = body
     await save({ id: ruleId.value, body: teamWritable.value ? body : rest })
     toast.add({ title: t('inbox.settings.saved'), color: 'success' })
   } catch (error) {

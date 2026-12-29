@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   InboxAutomationChannelListSchema,
   InboxChannelAutomationSchema,
-  InboxDepartmentWorkingHoursSchema,
+  InboxTeamWorkingHoursSchema,
   InboxRuleListSchema,
   InboxRuleSchema,
   InboxRuleTestResultSchema,
@@ -22,7 +22,7 @@ import { insertAfter } from './inboxBoardOrder'
 export const inboxAutomationKeys = {
   channels: ['inbox', 'automation-channels'] as const,
   hours: ['inbox', 'working-hours'] as const,
-  departmentHours: (id: number) => ['inbox', 'working-hours', 'department', id] as const,
+  teamHours: (id: number) => ['inbox', 'working-hours', 'team', id] as const,
   automation: (channelId: number) => ['inbox', 'automation', channelId] as const,
   rules: ['inbox', 'rules'] as const,
 }
@@ -56,25 +56,25 @@ export function useSaveInboxWorkingHours() {
   })
 }
 
-/** A department's own hours; `working_hours` is null while it follows the company's. */
-export function useInboxDepartmentWorkingHours(departmentId: MaybeRefOrGetter<number | null>) {
+/** A team's own hours; `working_hours` is null while it follows the company's. */
+export function useInboxTeamWorkingHours(teamId: MaybeRefOrGetter<number | null>) {
   const { $api } = useApi()
   return useQuery({
-    queryKey: computed(() => inboxAutomationKeys.departmentHours(toValue(departmentId) ?? 0)),
-    enabled: computed(() => !!toValue(departmentId)),
+    queryKey: computed(() => inboxAutomationKeys.teamHours(toValue(teamId) ?? 0)),
+    enabled: computed(() => !!toValue(teamId)),
     retry: false,
-    queryFn: () => $api(`/api/v1/inbox/departments/${toValue(departmentId)}/working-hours`, { schema: InboxDepartmentWorkingHoursSchema }),
+    queryFn: () => $api(`/api/v1/inbox/teams/${toValue(teamId)}/working-hours`, { schema: InboxTeamWorkingHoursSchema }),
   })
 }
 
-export function useSaveInboxDepartmentWorkingHours(departmentId: MaybeRefOrGetter<number>) {
+export function useSaveInboxTeamWorkingHours(teamId: MaybeRefOrGetter<number>) {
   const { $api } = useApi()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (workingHours: InboxWorkingHours | null) => $api(`/api/v1/inbox/departments/${toValue(departmentId)}/working-hours`, {
-      method: 'PUT', body: { working_hours: workingHours }, schema: InboxDepartmentWorkingHoursSchema,
+    mutationFn: (workingHours: InboxWorkingHours | null) => $api(`/api/v1/inbox/teams/${toValue(teamId)}/working-hours`, {
+      method: 'PUT', body: { working_hours: workingHours }, schema: InboxTeamWorkingHoursSchema,
     }),
-    onSuccess: value => qc.setQueryData(inboxAutomationKeys.departmentHours(toValue(departmentId)), value),
+    onSuccess: value => qc.setQueryData(inboxAutomationKeys.teamHours(toValue(teamId)), value),
   })
 }
 

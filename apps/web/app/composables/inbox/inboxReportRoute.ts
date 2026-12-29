@@ -13,7 +13,7 @@ export interface InboxReportRoute {
   from: string
   to: string
   channelId: number | null
-  departmentId: number | null
+  teamId: number | null
   agentId: number | null
 }
 
@@ -49,14 +49,14 @@ export function lastDaysRange(days: number, today: Date = new Date()): InboxRepo
  */
 export function parseInboxReportRoute(query: LocationQuery, maxDays = 366): InboxReportRoute {
   const channelId = positiveInt(single(query.channel_id))
-  const departmentId = positiveInt(single(query.department_id))
+  const teamId = positiveInt(single(query.team_id))
   const agentId = positiveInt(single(query.agent_id))
   const from = single(query.from)
   const to = single(query.to)
   const days = ISO_DAY.test(from) && ISO_DAY.test(to) ? inboxReportRangeDays(from, to) : 0
-  if (days >= 1 && days <= maxDays) return { period: 'custom', from, to, channelId, departmentId, agentId }
+  if (days >= 1 && days <= maxDays) return { period: 'custom', from, to, channelId, teamId, agentId }
   const period = REPORT_PERIODS.find(value => value === single(query.period) && Number(value) <= maxDays) ?? DEFAULT_REPORT_PERIOD
-  return { period, from: '', to: '', channelId, departmentId, agentId }
+  return { period, from: '', to: '', channelId, teamId, agentId }
 }
 
 /** Only what differs from the defaults, so the URL of an unfiltered report stays clean. */
@@ -64,7 +64,7 @@ export function serializeInboxReportRoute(route: InboxReportRoute): Record<strin
   return {
     ...(route.period === 'custom' ? { from: route.from, to: route.to } : route.period !== DEFAULT_REPORT_PERIOD ? { period: route.period } : {}),
     ...(route.channelId ? { channel_id: String(route.channelId) } : {}),
-    ...(route.departmentId ? { department_id: String(route.departmentId) } : {}),
+    ...(route.teamId ? { team_id: String(route.teamId) } : {}),
     ...(route.agentId ? { agent_id: String(route.agentId) } : {}),
   }
 }
@@ -79,7 +79,7 @@ export function overviewQuery(route: InboxReportRoute, today?: Date) {
   const query = {
     ...reportRange(route, today),
     ...(route.channelId ? { channel_id: route.channelId } : {}),
-    ...(route.departmentId ? { department_id: route.departmentId } : {}),
+    ...(route.teamId ? { team_id: route.teamId } : {}),
     ...(route.agentId ? { agent_id: route.agentId } : {}),
   }
   return InboxReportQuerySchema.parse(query)

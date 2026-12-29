@@ -178,18 +178,18 @@ function series(rows, granularity) {
   })
 }
 
-const SHARE_BY_ID = { agent: { 2: 0.1, 5: 0.35, 6: 0.3 }, department: { 1: 0.55, 2: 0.45 }, channel: { 1: 1 } }
+const SHARE_BY_ID = { agent: { 2: 0.1, 5: 0.35, 6: 0.3 }, team: { 1: 0.55, 2: 0.45 }, channel: { 1: 1 } }
 
 function weightOf(filters) {
   let weight = 1
   if (filters.agent) weight *= SHARE_BY_ID.agent[filters.agent] ?? 0.1
-  if (filters.department) weight *= SHARE_BY_ID.department[filters.department] ?? 0.5
+  if (filters.team) weight *= SHARE_BY_ID.team[filters.team] ?? 0.5
   return weight
 }
 
 function filtersOf(url) {
   const number = name => Number(url.searchParams.get(name)) || null
-  return { from: url.searchParams.get('from'), to: url.searchParams.get('to'), channel: number('channel_id'), department: number('department_id'), agent: number('agent_id') }
+  return { from: url.searchParams.get('from'), to: url.searchParams.get('to'), channel: number('channel_id'), team: number('team_id'), agent: number('agent_id') }
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/
@@ -203,7 +203,7 @@ function overview(ctx, url) {
   const filters = filtersOf(url)
   const refusal = rangeError(ctx, filters, 366)
   if (refusal) return refusal
-  const unknown = (filters.channel && !ctx.state.channels.some(item => item.id === filters.channel)) || (filters.department && !ctx.state.departments.some(item => item.id === filters.department))
+  const unknown = (filters.channel && !ctx.state.channels.some(item => item.id === filters.channel)) || (filters.team && !ctx.state.teams.some(item => item.id === filters.team))
   if (unknown) return ctx.fail(404, 'not_found', 'not found')
   const days = daysBetween(filters.from, filters.to)
   const weight = weightOf(filters)
@@ -218,12 +218,12 @@ function overview(ctx, url) {
 
 function breakdownRows(ctx, by, filters) {
   const days = daysBetween(filters.from, filters.to)
-  const subjects = by === 'agent' ? [ctx.ME, ...ctx.AGENTS, null] : by === 'department' ? [...ctx.state.departments.map(({ id, name }) => ({ id, name })), null] : ctx.state.channels.map(({ id, name }) => ({ id, name }))
+  const subjects = by === 'agent' ? [ctx.ME, ...ctx.AGENTS, null] : by === 'team' ? [...ctx.state.teams.map(({ id, name }) => ({ id, name })), null] : ctx.state.channels.map(({ id, name }) => ({ id, name }))
   const shares = SHARE_BY_ID[by]
   return subjects
     .map((subject, index) => {
       const share = subject ? shares[subject.id] ?? 0.1 : 0.08
-      return { subject, metrics: metricsOf(days.map(day => dayRow(day, share * (filters.department && by !== 'department' ? SHARE_BY_ID.department[filters.department] ?? 0.5 : 1), index + 1))) }
+      return { subject, metrics: metricsOf(days.map(day => dayRow(day, share * (filters.team && by !== 'team' ? SHARE_BY_ID.team[filters.team] ?? 0.5 : 1), index + 1))) }
     })
     .sort((a, b) => b.metrics.conversations_resolved - a.metrics.conversations_resolved)
 }
@@ -231,7 +231,7 @@ function breakdownRows(ctx, by, filters) {
 function breakdown(ctx, url) {
   const filters = filtersOf(url)
   const by = url.searchParams.get('by')
-  if (!['agent', 'department', 'channel'].includes(by)) return ctx.fail(422, 'invalid', 'by must be agent, department or channel', 'by')
+  if (!['agent', 'team', 'channel'].includes(by)) return ctx.fail(422, 'invalid', 'by must be agent, team or channel', 'by')
   if (by === 'agent' && filters.agent) return ctx.fail(422, 'invalid', 'agent_id is not allowed with by=agent', 'agent_id')
   const refusal = rangeError(ctx, filters, 366)
   if (refusal) return refusal
@@ -242,7 +242,7 @@ function breakdown(ctx, url) {
 function exportCsv(ctx, url) {
   const filters = filtersOf(url)
   const by = url.searchParams.get('by')
-  if (!['agent', 'department', 'channel'].includes(by)) return ctx.fail(422, 'invalid', 'by must be agent, department or channel', 'by')
+  if (!['agent', 'team', 'channel'].includes(by)) return ctx.fail(422, 'invalid', 'by must be agent, team or channel', 'by')
   const refusal = rangeError(ctx, filters, 366)
   if (refusal) return refusal
   const lines = breakdownRows(ctx, by, filters).map(row => `${row.subject?.name ?? ''},${row.metrics.conversations_resolved},${row.metrics.messages_out}`)
@@ -341,9 +341,9 @@ export function reportsRoute(ctx, method, parts, url) {
   if (name === 'options') {
     const by = url.searchParams.get('by')
     const kind = url.searchParams.get('kind')
-    if (!['channel', 'department', 'agent'].includes(by)) return ctx.fail(422, 'invalid', 'unknown dimension', 'by')
+    if (!['channel', 'team', 'agent'].includes(by)) return ctx.fail(422, 'invalid', 'unknown dimension', 'by')
     if (kind && (by !== 'channel' || !['whatsapp', 'tiktok'].includes(kind))) return ctx.fail(422, 'invalid', 'invalid channel kind', 'kind')
-    const records = by === 'channel' ? ctx.state.channels.filter(channel => !kind || channel.kind === kind) : by === 'department' ? ctx.state.departments : [ctx.ME, ...ctx.AGENTS]
+    const records = by === 'channel' ? ctx.state.channels.filter(channel => !kind || channel.kind === kind) : by === 'team' ? ctx.state.teams : [ctx.ME, ...ctx.AGENTS]
     return ctx.ok(ctx.page(records.map(({ id, name }) => ({ id, name })), url))
   }
   if (name === 'overview') return overview(ctx, url)

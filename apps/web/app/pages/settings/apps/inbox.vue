@@ -74,16 +74,16 @@ const isSubPage = computed(() => /^\/settings\/apps\/inbox\/channels\/(?!new$)[^
             <SharedPageState v-if="shows('policy')" :loading="policy.isLoading.value" :error="policy.data.value ? null : policy.error.value" @retry="policy.refetch">
               <InboxPolicyCard v-if="policy.data.value" :settings="policy.data.value" :can-edit="can('inbox.settings.manage')" :reload-settings="() => reload(policy)" />
             </SharedPageState>
-            <SharedSettingsNavList v-if="shows('departments')">
+            <SharedSettingsNavList v-if="shows('teams')">
               <SharedSettingsNavRow
-                id="departments"
+                id="teams"
                 class="liwan-settings-anchor"
                 :to="INBOX_TEAMS_STEP"
                 icon="i-lucide-users"
                 tint="teal"
-                :label="t('inbox.settings.departments.title')"
-                :summary="t('inbox.settings.departments.hint')"
-                test-id="inbox-departments-row"
+                :label="t('inbox.settings.teams.title')"
+                :summary="t('inbox.settings.teams.hint')"
+                test-id="inbox-teams-row"
               />
             </SharedSettingsNavList>
             <InboxAgentsSection v-if="shows('agents')" />

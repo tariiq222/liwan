@@ -2,7 +2,7 @@ import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import type { InboxRule } from '@liwan/contracts'
 import { emptyRuleDraft, ruleToDraft } from '../../../composables/inbox/inboxAutomation'
-import { useInboxDepartments } from '../../../composables/inbox/useInboxSettings'
+import { useInboxTeams } from '../../../composables/inbox/useInboxSettings'
 import { answer, identity, renderGated, type GatedCase } from '../../../utils/__tests__/renderGated'
 import { mountScript } from './scriptHarness'
 
@@ -16,25 +16,25 @@ vi.mock('@tanstack/vue-query', async importOriginal => ({
   useMutation: () => ({}), useQueryClient: () => ({}), useInfiniteQuery: () => ({}), keepPreviousData: undefined,
 }))
 
-// Team and distribution (`inbox.team`) off: the server refuses the department and agent routes and takes no new
-// department or team setting, so no screen draws or sends them. Each check pairs with the team-on render.
+// Team and distribution (`inbox.team`) off: the server refuses the team and agent routes and takes no new
+// team or team setting, so no screen draws or sends them. Each check pairs with the team-on render.
 const lock = () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) })
 const channel = {
   id: 4, name: 'Support', kind: 'whatsapp', state: 'connected', connection: { id: 2, provider: 'meta', state: 'connected', app_id: '1', label: 'x' },
-  meta_connection: null, meta_phone_number_id: null, phone_number_id: '1', department: { id: 3, name: 'Sales' }, last_event_at: null,
+  meta_connection: null, meta_phone_number_id: null, phone_number_id: '1', team: { id: 3, name: 'Sales' }, last_event_at: null,
   last_error: null, needs_reconnect: false, tiktok_welcome_audit: null,
 }
 const conversation = {
   id: 5, can_reply: true, can_assign: true, unread: false, state: 'open', priority: 'normal', csat: null, referral_source: null, assignee: null,
-  department: { id: 3, name: 'Sales' }, tags: [], contact: { id: 9, name: 'Sara', phone: null, email: null, erased: false },
+  team: { id: 3, name: 'Sales' }, tags: [], contact: { id: 9, name: 'Sara', phone: null, email: null, erased: false },
   channel: { id: 1, name: 'Support', kind: 'whatsapp' },
 }
 const empty = { items: [], total: 0 }
 const listed = (...items: unknown[]) => ({ items, total: items.length })
 const channelPage = 'pages/settings/apps/inbox/channels/[id]/index.vue'
 
-const panel = (department: typeof conversation.department | null): GatedCase => ({
-  file: 'components/inbox/InboxContactPanel.vue', props: { conversation: { ...conversation, department } },
+const panel = (team: typeof conversation.team | null): GatedCase => ({
+  file: 'components/inbox/InboxContactPanel.vue', props: { conversation: { ...conversation, team } },
   hooks: {
     useInboxConversationSave: () => ({ save: () => {}, patching: Vue.ref(false) }),
     useCustomerConflict: () => ({ candidates: Vue.ref(null), offer: () => false, choose: () => {}, clear: () => {} }),
@@ -43,33 +43,33 @@ const panel = (department: typeof conversation.department | null): GatedCase => 
 const newChannel: GatedCase = {
   file: 'components/inbox/InboxChannelForm.vue', props: { backTo: '/back', kinds: ['whatsapp'] }, data: { useInboxChannelAccounts: empty },
 }
-const ruleLists = { useInboxDepartments: empty, useInboxTags: empty, useInboxAgents: empty }
-const storedRule = (department: typeof conversation.department | null) => ({
+const ruleLists = { useInboxTeams: empty, useInboxTags: empty, useInboxAgents: empty }
+const storedRule = (team: typeof conversation.team | null) => ({
   id: 2, company_id: 1, name: 'rule', active: true, sequence: 1, channel: null, flow: null, match_kind: 'any', keywords: [], option_id: null,
-  flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true, department, assignee: null, tags: [], priority: null,
+  flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true, team, assignee: null, tags: [], priority: null,
 })
 const ruleActions = (rule?: ReturnType<typeof storedRule>): GatedCase => ({
   file: 'components/inbox/board/InboxBoardRuleThen.vue', data: ruleLists,
   props: { rule, modelValue: rule ? ruleToDraft(rule as InboxRule) : emptyRuleDraft(), kind: 'whatsapp', disabled: false, errors: {} },
 })
-const channelSettings = (department: typeof channel.department | null): GatedCase => ({
-  file: channelPage, params: { id: '4' }, data: { useInboxChannel: { ...channel, department }, useInboxDepartments: empty, useInboxChannelAccounts: empty },
+const channelSettings = (team: typeof channel.team | null): GatedCase => ({
+  file: channelPage, params: { id: '4' }, data: { useInboxChannel: { ...channel, team }, useInboxTeams: empty, useInboxChannelAccounts: empty },
   hooks: { useInboxProviderError: () => ({ providerText: String }), useApprovalSettingsLock: lock },
 })
 
 // What a team field shows while the module is not writable: nothing, or the stored value read only.
 type Shown = 'hidden' | 'locked'
-const stored = conversation.department
+const stored = conversation.team
 const checks: Array<[string, GatedCase, string[], Shown, Shown]> = [
   // name, screen, fields, never held, retained off
-  ['the department of a conversation', panel(stored), ['inbox-contact-department'], 'locked', 'locked'],
-  ['a conversation with no department', panel(null), ['inbox-contact-department'], 'hidden', 'locked'],
-  ['a new channel', newChannel, ['inbox-channel-department'], 'hidden', 'hidden'],
-  ['a channel with a department', channelSettings(stored), ['inbox-channel-edit-department'], 'locked', 'locked'],
-  ['a channel with no department', channelSettings(null), ['inbox-channel-edit-department'], 'hidden', 'locked'],
-  ['a new rule', ruleActions(), ['inbox-rule-department'], 'hidden', 'hidden'],
-  ['a rule with a department', ruleActions(storedRule(stored)), ['inbox-rule-department'], 'locked', 'locked'],
-  ['a rule with no department', ruleActions(storedRule(null)), ['inbox-rule-department'], 'hidden', 'locked'],
+  ['the team of a conversation', panel(stored), ['inbox-contact-team'], 'locked', 'locked'],
+  ['a conversation with no team', panel(null), ['inbox-contact-team'], 'hidden', 'locked'],
+  ['a new channel', newChannel, ['inbox-channel-team'], 'hidden', 'hidden'],
+  ['a channel with a team', channelSettings(stored), ['inbox-channel-edit-team'], 'locked', 'locked'],
+  ['a channel with no team', channelSettings(null), ['inbox-channel-edit-team'], 'hidden', 'locked'],
+  ['a new rule', ruleActions(), ['inbox-rule-team'], 'hidden', 'hidden'],
+  ['a rule with a team', ruleActions(storedRule(stored)), ['inbox-rule-team'], 'locked', 'locked'],
+  ['a rule with no team', ruleActions(storedRule(null)), ['inbox-rule-team'], 'hidden', 'locked'],
 ]
 
 describe('team fields while the team module is off', () => {
@@ -86,10 +86,10 @@ describe('team fields while the team module is off', () => {
   })
 
   it.each([
-    ['a conversation', panel(stored), 'inbox-contact-department'],
-    ['a channel', channelSettings(stored), 'inbox-channel-edit-department'],
-    ['a rule', ruleActions(storedRule(stored)), 'inbox-rule-department'],
-  ])('names the stored department of %s although the list is not asked for', async (_name, check, key) => {
+    ['a conversation', panel(stored), 'inbox-contact-team'],
+    ['a channel', channelSettings(stored), 'inbox-channel-edit-team'],
+    ['a rule', ruleActions(storedRule(stored)), 'inbox-rule-team'],
+  ])('names the stored team of %s although the list is not asked for', async (_name, check, key) => {
     const screen = await renderGated({ ...check, featuresOff: ['inbox.team'] }, true)
     expect(screen.control(key)[0]!.attrs.items).toContainEqual({ value: '3', label: 'Sales' })
   })
@@ -119,19 +119,19 @@ describe('team fields while the team module is off', () => {
     expect(switched(await renderGated({ ...section, retained: ['inbox.team'] }, true))).toEqual([true])
   })
 
-  it('asks for no department list', () => {
+  it('asks for no team list', () => {
     vi.stubGlobal('useApi', () => ({ $api: vi.fn() }))
     vi.stubGlobal('computed', Vue.computed)
     vi.stubGlobal('toValue', Vue.toValue)
     for (const [featuresOff, asked] of [[[], true], [['inbox.team'], false]] as const) {
       vi.stubGlobal('useMe', () => ({ me: Vue.ref(identity(true, undefined, featuresOff)) }))
       queries.length = 0
-      useInboxDepartments()
+      useInboxTeams()
       expect(queries.map(query => query.enabled.value)).toEqual([asked])
     }
   })
 
-  it.each([[true, { name: 'New name', department_id: 3 }], [false, { name: 'New name' }]])(
+  it.each([[true, { name: 'New name', team_id: 3 }], [false, { name: 'New name' }]])(
     'saves a channel with the module %s', (teamOn, body) => {
       const idle = () => ({ mutate: vi.fn(), isPending: Vue.ref(false) })
       const { state, stop } = mountScript(new URL(`../../../${channelPage}`, import.meta.url), {
@@ -142,7 +142,7 @@ describe('team fields while the team module is off', () => {
         InboxChannelPatchSchema: { safeParse: (data: unknown) => ({ success: true, data }) },
         useRoute: () => ({ params: { id: '4' } }), useInboxProviderError: () => ({ providerText: String }),
         useInboxChannel: () => ({ data: Vue.ref(channel), error: Vue.ref(null), isPending: Vue.ref(false) }),
-        useApprovalSettingsLock: lock, useInboxDepartments: () => ({ data: Vue.ref(empty) }),
+        useApprovalSettingsLock: lock, useInboxTeams: () => ({ data: Vue.ref(empty) }),
         usePatchInboxChannel: idle, useTestInboxChannel: idle, useSyncInboxTemplates: idle, useDeleteInboxChannel: idle,
         useInboxChannelAccounts: () => ({ data: Vue.ref(empty) }), useInboxTeamWritable: () => Vue.ref(teamOn), useInboxTeamEnabled: () => Vue.ref(teamOn),
         useInboxChannelKindWritable: () => Vue.ref(true),
@@ -163,13 +163,13 @@ const totals = {
 
 describe('reports while a module they draw from is off', () => {
   const overviewPage = async (featuresOff: string[]) => {
-    const asked: Array<{ department_id?: number }> = []
+    const asked: Array<{ team_id?: number }> = []
     const screen = await renderGated({
       file: 'pages/inbox/reports/index.vue', featuresOff,
       data: { useInboxReportBreakdown: empty },
       hooks: {
-        useRoute: () => ({ query: { department_id: '3' }, path: '/inbox/reports' }),
-        useInboxReportOverview: (query: () => { department_id?: number }) => {
+        useRoute: () => ({ query: { team_id: '3' }, path: '/inbox/reports' }),
+        useInboxReportOverview: (query: () => { team_id?: number }) => {
           asked.push(query())
           return answer({ totals, previous: totals, series: [], timezone: 'Asia/Riyadh', granularity: 'day' })
         },
@@ -178,16 +178,16 @@ describe('reports while a module they draw from is off', () => {
     }, true)
     const tiles = screen.child('SharedKpiStrip')[0]!.attrs.tiles as Array<{ id: string; to?: string }>
     return {
-      departmentId: asked[0]!.department_id,
-      filter: screen.child('InboxReportFilters')[0]!.attrs.departments,
-      charted: screen.child('InboxReportCharts')[0]!.attrs.departments,
+      teamId: asked[0]!.team_id,
+      filter: screen.child('InboxReportFilters')[0]!.attrs.teams,
+      charted: screen.child('InboxReportCharts')[0]!.attrs.teams,
       templatesLink: tiles.find(tile => tile.id === 'template-failures')!.to,
     }
   }
 
-  it('narrows, filters and charts by department only with the team module', async () => {
-    expect(await overviewPage([])).toMatchObject({ departmentId: 3, filter: [], charted: [] })
-    expect(await overviewPage(['inbox.team'])).toMatchObject({ departmentId: undefined, filter: undefined, charted: undefined })
+  it('narrows, filters and charts by team only with the team module', async () => {
+    expect(await overviewPage([])).toMatchObject({ teamId: 3, filter: [], charted: [] })
+    expect(await overviewPage(['inbox.team'])).toMatchObject({ teamId: undefined, filter: undefined, charted: undefined })
   })
 
   it('links template failures to the template report only with WhatsApp', async () => {
@@ -195,11 +195,11 @@ describe('reports while a module they draw from is off', () => {
     expect((await overviewPage(['inbox.whatsapp'])).templatesLink).toBeUndefined()
   })
 
-  it('draws the department chart only when given departments', async () => {
+  it('draws the team chart only when given teams', async () => {
     const charted = async (props: Record<string, unknown>) => (await renderGated(
       { file: 'components/inbox/reports/InboxReportCharts.vue', props: { overview: { totals, series: [], granularity: 'day' }, ...props } }, true,
     )).child('InboxChartPanel').map(panel => panel.attrs.testId)
-    expect(await charted({ departments: [] })).toContain('inbox-chart-resolved-by')
+    expect(await charted({ teams: [] })).toContain('inbox-chart-resolved-by')
     expect(await charted({})).not.toContain('inbox-chart-resolved-by')
   })
 

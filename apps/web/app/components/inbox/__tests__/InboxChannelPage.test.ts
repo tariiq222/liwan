@@ -14,7 +14,7 @@ const section = Vue.defineComponent({ inheritAttrs: false, props: ['title', 'des
 
 const FEATURES = ['inbox.enabled', 'inbox.whatsapp', 'inbox.tiktok']
 
-function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: 'connected' | 'error', manage = true, view = manage, { locked = false, department = null as { id: number; name: string } | null, lastError = null as string | null } = {}) {
+function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: 'connected' | 'error', manage = true, view = manage, { locked = false, team = null as { id: number; name: string } | null, lastError = null as string | null } = {}) {
   const kind = provider === 'tiktok' ? 'tiktok' : 'whatsapp'
   const mutation = () => ({ mutate: vi.fn(), isPending: Vue.ref(false) })
   const query = () => ({ data: Vue.ref(null), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() })
@@ -54,11 +54,11 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
       '@/composables/inbox/useInboxSettings': {
         useInboxChannel: () => ({
           ...query(), isPending: Vue.ref(false), data: Vue.ref({
-            id: 4, name: 'Support', kind, state: 'connected', department, last_error: lastError, connection: { id: 2, provider, state: 'connected' },
+            id: 4, name: 'Support', kind, state: 'connected', team, last_error: lastError, connection: { id: 2, provider, state: 'connected' },
             meta_connection: metaState ? { id: 3, provider: 'meta', state: metaState } : null,
           }),
         }),
-        useInboxChannelAccounts: query, useInboxDepartments: query,
+        useInboxChannelAccounts: query, useInboxTeams: query,
         usePatchInboxChannel: mutation, useTestInboxChannel: mutation,
         useSyncInboxTemplates: mutation, useDeleteInboxChannel: mutation,
       },
@@ -103,23 +103,23 @@ describe('the channel page', () => {
   })
 
   it.each([
-    { locked: true, department: { id: 7, name: 'Care' }, fenced: true },
-    { locked: true, department: null, fenced: false },
-    { locked: false, department: { id: 7, name: 'Care' }, fenced: false },
-  ])('fences the held department and the delete while support is locked ($locked, $department)', async ({ fenced, ...state }) => {
+    { locked: true, team: { id: 7, name: 'Care' }, fenced: true },
+    { locked: true, team: null, fenced: false },
+    { locked: false, team: { id: 7, name: 'Care' }, fenced: false },
+  ])('fences the held team and the delete while support is locked ($locked, $team)', async ({ fenced, ...state }) => {
     const html = await renderChannelPage('meta', undefined, true, true, state)
     const disabled = (id: string) => new RegExp(' disabled[ =>]').test(html.match(new RegExp(`<[a-z]+[^>]*data-testid="${id}"[^>]*>`))![0])
-    expect(disabled('inbox-channel-edit-department')).toBe(fenced)
+    expect(disabled('inbox-channel-edit-team')).toBe(fenced)
     expect(disabled('inbox-channel-delete')).toBe(fenced)
     expect(disabled('inbox-channel-toggle')).toBe(false)
     expect(html.includes('locked-reason')).toBe(fenced)
   })
 
   // Only a Twilio page reads the parsed body while rendering; that body is what a save sends.
-  it.each([true, false])('leaves the held department out of the saved body only while support is locked (%s)', async (locked) => {
+  it.each([true, false])('leaves the held team out of the saved body only while support is locked (%s)', async (locked) => {
     const safeParse = vi.spyOn(InboxChannelPatchSchema, 'safeParse')
-    await renderChannelPage('twilio', undefined, true, true, { locked, department: { id: 7, name: 'Care' } })
-    expect(safeParse).toHaveBeenLastCalledWith(locked ? { name: 'Support' } : { name: 'Support', department_id: 7 })
+    await renderChannelPage('twilio', undefined, true, true, { locked, team: { id: 7, name: 'Care' } })
+    expect(safeParse).toHaveBeenLastCalledWith(locked ? { name: 'Support' } : { name: 'Support', team_id: 7 })
     safeParse.mockRestore()
   })
 

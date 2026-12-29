@@ -39,16 +39,16 @@ describe('working hours hooks', () => {
     expect(queryClient.setQueryData).toHaveBeenCalledWith(hooks.inboxAutomationKeys.hours, HOURS)
   })
 
-  it('reads a department\'s hours only with an id, and saves null to follow the company', async () => {
-    hooks.useInboxDepartmentWorkingHours(null)
+  it('reads a team\'s hours only with an id, and saves null to follow the company', async () => {
+    hooks.useInboxTeamWorkingHours(null)
     expect(Vue.toValue(last().enabled as never)).toBe(false)
-    hooks.useInboxDepartmentWorkingHours(3)
+    hooks.useInboxTeamWorkingHours(3)
     expect(Vue.toValue(last().enabled as never)).toBe(true)
     await last().queryFn!()
-    expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/departments/3/working-hours', expect.anything())
-    hooks.useSaveInboxDepartmentWorkingHours(3)
+    expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/teams/3/working-hours', expect.anything())
+    hooks.useSaveInboxTeamWorkingHours(3)
     await last().mutationFn!(null as never)
-    expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/departments/3/working-hours', expect.objectContaining({ method: 'PUT', body: { working_hours: null } }))
+    expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/teams/3/working-hours', expect.objectContaining({ method: 'PUT', body: { working_hours: null } }))
   })
 })
 

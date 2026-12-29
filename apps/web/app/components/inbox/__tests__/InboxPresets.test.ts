@@ -40,40 +40,40 @@ describe('InboxPresets', () => {
 })
 
 const preview = {
-  applied: false, departments: [{ name: 'Reception', exists: false }], tags: [], canned_replies: [], welcome: { body: '', buttons: [] },
-  rules: [{ name: 'Booking', button: 'Book', department: 'Reception', tags: [], reply: '', exists: false }], away: { body: '' },
+  applied: false, teams: [{ name: 'Reception', exists: false }], tags: [], canned_replies: [], welcome: { body: '', buttons: [] },
+  rules: [{ name: 'Booking', button: 'Book', team: 'Reception', tags: [], reply: '', exists: false }], away: { body: '' },
   campaigns: { stop_keywords: [], start_keywords: [], stop_reply: '', start_reply: '' }, settings: null,
 }
 
-describe('InboxPresetDetails departments', () => {
+describe('InboxPresetDetails teams', () => {
   const details = (featuresOff: string[]) => renderGated(
     { file: 'components/inbox/InboxPresetDetails.vue', props: { presetKey: 'clinic' }, data: { useInboxPresetPreview: preview }, featuresOff }, true,
   )
 
-  it('lists the departments and the rule routing only while the team module is on', async () => {
+  it('lists the teams and the rule routing only while the team module is on', async () => {
     const on = (await details([])).html
-    expect(on).toContain('inbox.settings.presets.details.departments')
-    expect(on).toContain('inbox.settings.presets.details.ruleDepartment')
+    expect(on).toContain('inbox.settings.presets.details.teams')
+    expect(on).toContain('inbox.settings.presets.details.ruleTeam')
     const off = (await details(['inbox.team'])).html
-    expect(off).not.toContain('inbox.settings.presets.details.departments')
-    expect(off).not.toContain('inbox.settings.presets.details.ruleDepartment')
+    expect(off).not.toContain('inbox.settings.presets.details.teams')
+    expect(off).not.toContain('inbox.settings.presets.details.ruleTeam')
     expect(off).toContain('inbox.settings.presets.details.rules')
   })
 })
 
-describe('InboxPresets departments wording', () => {
+describe('InboxPresets teams wording', () => {
   const words = async (retained: string[]) => {
     const screen = await renderGated({ file: 'components/inbox/InboxPresets.vue', retained }, true)
     return `${screen.child('SharedRecordSection')[0]!.attrs.description} ${screen.html}`
   }
 
-  it('speaks of departments only while the team module is writable', async () => {
+  it('speaks of teams only while the team module is writable', async () => {
     const on = await words([])
-    expect(on).toContain('inbox.settings.presets.hintDepartments')
-    expect(on).toContain('inbox.settings.presets.clinic.departments')
+    expect(on).toContain('inbox.settings.presets.hintTeams')
+    expect(on).toContain('inbox.settings.presets.clinic.teams')
     const off = await words(['inbox.team'])
     expect(off).toContain('inbox.settings.presets.hint')
-    expect(off).not.toContain('Departments')
-    expect(off).not.toContain('.departments')
+    expect(off).not.toContain('Teams')
+    expect(off).not.toContain('.teams')
   })
 })

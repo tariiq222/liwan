@@ -37,7 +37,7 @@ const manifest: AppManifest = {
     parts: [
       { id: 'policy', labelKey: 'inbox.settings.policy.title', icon: 'i-lucide-shield-check', capability: 'inbox.settings.manage' },
       { id: 'presets', labelKey: 'inbox.settings.presets.title', icon: 'i-lucide-wand-sparkles', capability: 'inbox.settings.manage' },
-      { id: 'departments', labelKey: 'inbox.settings.departments.title', icon: 'i-lucide-network', capability: 'inbox.settings.manage', to: INBOX_TEAMS_STEP },
+      { id: 'teams', labelKey: 'inbox.settings.teams.title', icon: 'i-lucide-network', capability: 'inbox.settings.manage', to: INBOX_TEAMS_STEP },
       { id: 'agents', labelKey: 'inbox.settings.agents.title', icon: 'i-lucide-user-round-check', capability: 'inbox.settings.manage', anyCapabilities: ['inbox.conversations.assign'], feature: 'inbox.team' },
       { id: 'tags', labelKey: 'inbox.settings.tags.title', icon: 'i-lucide-tags', capability: 'inbox.settings.manage' },
       // Both are steps of the auto-reply board. Company hours open while any module that reads them is on (the route rule of
@@ -49,9 +49,9 @@ const manifest: AppManifest = {
       // manager may work on; those roles never receive channel administration.
       { id: 'channels', labelKey: 'inbox.settings.channels.title', icon: 'i-lucide-plug-zap', capability: 'inbox.channels.manage', anyCapabilities: ['inbox.templates.manage', 'inbox.flows.manage', 'inbox.automation.manage'], within: '/settings/apps/inbox/channels', navTo: '/settings/apps/inbox?tab=channels#channels' },
     ],
-    // The page's tabs; the presets sit above them. The departments and the automatic replies link out to the board.
+    // The page's tabs; the presets sit above them. The teams and the automatic replies link out to the board.
     groups: [
-      { id: 'basics', labelKey: 'inbox.settings.groups.basics', parts: ['policy', 'departments', 'agents', 'tags'] },
+      { id: 'basics', labelKey: 'inbox.settings.groups.basics', parts: ['policy', 'teams', 'agents', 'tags'] },
       { id: 'replies', labelKey: 'inbox.settings.groups.replies', parts: ['working-hours', 'auto-messages', 'campaigns'] },
       { id: 'channels', labelKey: 'inbox.settings.groups.channels', parts: ['channels'] },
     ],

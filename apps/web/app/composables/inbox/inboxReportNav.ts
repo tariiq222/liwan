@@ -6,7 +6,7 @@ export const REPORTS_PATH = '/inbox/reports'
 /** The cost and template reports are WhatsApp data. */
 const WHATSAPP_TABS: readonly ReportTabId[] = ['costs', 'templates']
 const PATHS: Record<ReportTabId, string> = { overview: REPORTS_PATH, costs: `${REPORTS_PATH}/costs`, templates: `${REPORTS_PATH}/templates` }
-/** The filters every report understands; the department and agent narrow only the overview. */
+/** The filters every report understands; the team and agent narrow only the overview. */
 const SHARED_FILTERS = ['period', 'from', 'to', 'channel_id'] as const
 
 const trimmed = (path: string) => path.replace(/\/+$/, '') || '/'

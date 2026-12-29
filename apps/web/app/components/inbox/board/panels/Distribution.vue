@@ -5,7 +5,7 @@ import InboxBoardPanelFrame from '@/components/inbox/board/InboxBoardPanelFrame.
 import { useInboxAgents } from '@/composables/inbox/useInbox'
 import { agentShiftDrafts, useSaveInboxAgentShifts } from '@/composables/inbox/useInboxAgentShifts'
 import { boardRequests, useInboxBoardDraft } from '@/composables/inbox/useInboxBoardDraft'
-import { ASSIGNMENT_POLICIES, useInboxDepartments, useInboxSettings, useUpdateInboxSettings } from '@/composables/inbox/useInboxSettings'
+import { ASSIGNMENT_POLICIES, useInboxTeams, useInboxSettings, useUpdateInboxSettings } from '@/composables/inbox/useInboxSettings'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
 // Who gets a conversation the rules left without an assignee, what happens to those of an agent who becomes unavailable,
@@ -29,7 +29,7 @@ const { draft } = policies
 /* The hours of the agents who are in no team; a member's are among the settings of the team. */
 const shiftsOn = computed(() => draft.value?.agent_shifts_enabled === true)
 const agents = useInboxAgents(shiftsOn)
-const teams = useInboxDepartments(shiftsOn)
+const teams = useInboxTeams(shiftsOn)
 const teamless = computed(() => {
   if (!agents.data.value || !teams.data.value) return undefined
   const members = new Set(teams.data.value.items.flatMap(team => team.members.map(({ id }) => id)))

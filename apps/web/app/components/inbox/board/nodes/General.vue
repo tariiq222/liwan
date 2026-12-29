@@ -2,7 +2,7 @@
 import InboxBoardNodeTitle from '@/components/inbox/board/InboxBoardNodeTitle.vue'
 import { inboxModuleOpen, readsTeamMembers, type InboxBoardChannel, type InboxBoardUnit } from '@/composables/inbox/inboxBoardNodes'
 import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
-import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
+import { useInboxTeams } from '@/composables/inbox/useInboxSettings'
 
 // Where a conversation is when no rule moved it: the channel's team, which names the step, with its members; or the
 // general inbox.
@@ -11,8 +11,8 @@ const props = defineProps<{ unit: InboxBoardUnit; channel: InboxBoardChannel | n
 const { t } = useI18n()
 const gate = useInboxBoardGate()
 const teamsOpen = computed(() => inboxModuleOpen(gate.features, 'inbox.team'))
-const teams = useInboxDepartments(teamsOpen)
-const team = computed(() => (teamsOpen.value ? teams.data.value?.items.find(({ id }) => id === props.channel?.department?.id) : undefined))
+const teams = useInboxTeams(teamsOpen)
+const team = computed(() => (teamsOpen.value ? teams.data.value?.items.find(({ id }) => id === props.channel?.team?.id) : undefined))
 </script>
 
 <template>

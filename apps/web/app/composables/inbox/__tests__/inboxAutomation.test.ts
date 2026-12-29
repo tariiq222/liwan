@@ -154,13 +154,13 @@ describe('rule draft', () => {
   const rule: InboxRule = {
     id: 4, company_id: 1, sequence: 10, channel: { id: 1, name: 'واتساب' }, flow: null, name: 'حجز', active: true, match_kind: 'contains', keywords: ['حجز'], option_id: null,
     flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true,
-    reply: { body: 'تفضل' }, resolve: false, department: { id: 2, name: 'المبيعات' }, assignee: null, tags: [{ id: 1, name: 'حجز' }], priority: 'high',
+    reply: { body: 'تفضل' }, resolve: false, team: { id: 2, name: 'المبيعات' }, assignee: null, tags: [{ id: 1, name: 'حجز' }], priority: 'high',
   }
 
   it('turns a stored rule into the write body it came from', () => {
     expect(ruleWrite(ruleToDraft(rule))).toEqual({
       channel_id: 1, flow_id: null, flow_field_key: null, flow_answer_value: null, name: 'حجز', active: true, match_kind: 'contains', keywords: ['حجز'], option_id: null, hours: 'any', stop: true,
-      reply: { body: 'تفضل' }, resolve: false, department_id: 2, assignee_id: null, tag_ids: [1], priority: 'high',
+      reply: { body: 'تفضل' }, resolve: false, team_id: 2, assignee_id: null, tag_ids: [1], priority: 'high',
     })
   })
 

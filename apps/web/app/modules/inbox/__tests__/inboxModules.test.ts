@@ -40,7 +40,7 @@ describe('customer messages base and independent modules', () => {
 
   it('keeps the base with every module off', () => {
     for (const path of ['/inbox', '/inbox/5', '/inbox/canned-replies', '/inbox/rules', '/settings/apps/inbox']) expect(canReachPath(identity([]), path), path).toBe(true)
-    for (const id of ['departments', 'agents', 'working-hours', 'auto-messages', 'campaigns']) expect(parts(identity([]))).not.toContain(id)
+    for (const id of ['teams', 'agents', 'working-hours', 'auto-messages', 'campaigns']) expect(parts(identity([]))).not.toContain(id)
   })
 
   it('company hours follow the server any-of', () => {
@@ -56,9 +56,9 @@ describe('customer messages base and independent modules', () => {
   })
 
   it('keeps the teams and the agents with the team module', () => {
-    expect(parts(identity(['inbox.team']))).toEqual(expect.arrayContaining(['departments', 'agents']))
-    expect(parts(identity(['inbox.automation', 'inbox.campaigns']))).not.toContain('departments')
-    expect(parts(identity(['inbox.team'], ['inbox.channels.manage']))).not.toContain('departments')
+    expect(parts(identity(['inbox.team']))).toEqual(expect.arrayContaining(['teams', 'agents']))
+    expect(parts(identity(['inbox.automation', 'inbox.campaigns']))).not.toContain('teams')
+    expect(parts(identity(['inbox.team'], ['inbox.channels.manage']))).not.toContain('teams')
   })
 
   it('links to the teams only while the board draws them', () => {
@@ -66,12 +66,12 @@ describe('customer messages base and independent modules', () => {
     const tenant = (readable: string[], writable: string[]) => ({ capabilities: ['inbox.settings.manage'], platform: { readable_features: ['inbox.enabled', ...readable], writable_features: writable } })
     // Switched off and kept for reading: the board draws no team.
     const off = tenant(['inbox.team'], ['inbox.enabled'])
-    expect(parts(off)).not.toContain('departments')
+    expect(parts(off)).not.toContain('teams')
     expect(canReach(off, 'inbox.settings.manage', TEAMS)).toBe(false)
     expect(canReachPath(off, '/inbox/rules')).toBe(true)
     // A tenant that can only read keeps its modules.
-    expect(parts(tenant(['inbox.team'], []))).toContain('departments')
-    expect(parts(tenant(['inbox.team'], ['inbox.enabled', 'inbox.team']))).toContain('departments')
+    expect(parts(tenant(['inbox.team'], []))).toContain('teams')
+    expect(parts(tenant(['inbox.team'], ['inbox.enabled', 'inbox.team']))).toContain('teams')
   })
 
   it('keeps the automatic messages with the automation module', () => {

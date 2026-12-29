@@ -162,7 +162,7 @@ export interface RuleDraft {
   stop: boolean
   replyEnabled: boolean
   reply: AutoContentDraft
-  departmentId: number | null
+  teamId: number | null
   assigneeId: number | null
   tagIds: number[]
   priority: InboxPriority | null
@@ -171,7 +171,7 @@ export interface RuleDraft {
 
 export const emptyRuleDraft = (): RuleDraft => ({
   name: '', active: true, channelId: null, matchKind: 'contains', keywords: [], optionId: '', flowId: null, flowFieldKey: null, flowAnswerValue: '', hours: 'any', stop: true,
-  replyEnabled: true, reply: emptyAutoContentDraft(), departmentId: null, assigneeId: null, tagIds: [], priority: null, resolve: false,
+  replyEnabled: true, reply: emptyAutoContentDraft(), teamId: null, assigneeId: null, tagIds: [], priority: null, resolve: false,
 })
 
 export function ruleToDraft(rule: InboxRule): RuleDraft {
@@ -179,7 +179,7 @@ export function ruleToDraft(rule: InboxRule): RuleDraft {
     name: rule.name, active: rule.active, channelId: rule.channel?.id ?? null, matchKind: rule.match_kind, keywords: [...rule.keywords],
     optionId: rule.option_id ?? '', flowId: rule.flow?.id ?? null, flowFieldKey: rule.flow_field_key, flowAnswerValue: rule.flow_answer_value ?? '',
     hours: rule.hours, stop: rule.stop, replyEnabled: rule.reply !== null, reply: autoContentToDraft(rule.reply),
-    departmentId: rule.department?.id ?? null, assigneeId: rule.assignee?.id ?? null, tagIds: rule.tags.map(tag => tag.id), priority: rule.priority, resolve: rule.resolve,
+    teamId: rule.team?.id ?? null, assigneeId: rule.assignee?.id ?? null, tagIds: rule.tags.map(tag => tag.id), priority: rule.priority, resolve: rule.resolve,
   }
 }
 
@@ -204,7 +204,7 @@ export function ruleWriteCandidate(draft: RuleDraft, twilio?: TwilioAutoContentO
     flow_answer_value: flowAnswerValue,
     hours: draft.hours, stop: draft.stop,
     reply: draft.replyEnabled ? buildAutoContent(draft.reply, kind, draft.active ? twilio : undefined) : null,
-    resolve: draft.resolve, department_id: draft.departmentId, assignee_id: draft.assigneeId, tag_ids: draft.tagIds, priority: draft.priority,
+    resolve: draft.resolve, team_id: draft.teamId, assignee_id: draft.assigneeId, tag_ids: draft.tagIds, priority: draft.priority,
   }
 }
 
@@ -259,7 +259,7 @@ export interface RuleProblem {
 export function ruleProblem(draft: RuleDraft, twilio?: TwilioAutoContentOptions, kind: InboxChannelKind = 'whatsapp'): RuleProblem | null {
   const write = ruleWriteCandidate(draft, twilio, kind) as InboxRuleWrite
   const when = (message: string): RuleProblem => ({ message: `inbox.automation.rules.${message}`, part: 'when' })
-  const acts = draft.replyEnabled || write.department_id !== null || write.assignee_id !== null || write.tag_ids.length > 0 || write.priority !== null || write.resolve
+  const acts = draft.replyEnabled || write.team_id !== null || write.assignee_id !== null || write.tag_ids.length > 0 || write.priority !== null || write.resolve
   if (!write.name) return { message: 'inboxBoard.rule.nameRequired', part: null }
   if (TEXT_MATCH_KINDS.includes(write.match_kind) && !write.keywords.length) return when('keywordsRequired')
   if (write.match_kind === 'option' && !write.option_id) return when('optionRequired')

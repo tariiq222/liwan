@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { InboxAssignmentPolicy, InboxDepartment, InboxDepartmentWrite, InboxRef } from '@liwan/contracts'
+import type { InboxAssignmentPolicy, InboxTeam, InboxTeamWrite, InboxRef } from '@liwan/contracts'
 import InboxBoardMemberHours from '@/components/inbox/board/InboxBoardMemberHours.vue'
 import InboxBoardPanelFrame from '@/components/inbox/board/InboxBoardPanelFrame.vue'
 import InboxBoardTeamHours from '@/components/inbox/board/InboxBoardTeamHours.vue'
@@ -7,10 +7,10 @@ import InboxBoardTeamMembers from '@/components/inbox/board/InboxBoardTeamMember
 import { draftToHours, hoursToDraft, hoursValid } from '@/composables/inbox/inboxAutomation'
 import { inboxModuleOpen, readsTeamMembers, teamIdOfStop, teamStop } from '@/composables/inbox/inboxBoardNodes'
 import { agentShiftDrafts, useSaveInboxAgentShifts } from '@/composables/inbox/useInboxAgentShifts'
-import { useInboxDepartmentWorkingHours, useSaveInboxDepartmentWorkingHours } from '@/composables/inbox/useInboxAutomation'
+import { useInboxTeamWorkingHours, useSaveInboxTeamWorkingHours } from '@/composables/inbox/useInboxAutomation'
 import { boardRequests, useInboxBoardDraft } from '@/composables/inbox/useInboxBoardDraft'
 import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
-import { ASSIGNMENT_POLICIES, useDeleteInboxDepartment, useInboxDepartments, useInboxSettings, useSaveInboxDepartment, useUpdateInboxSettings } from '@/composables/inbox/useInboxSettings'
+import { ASSIGNMENT_POLICIES, useDeleteInboxTeam, useInboxTeams, useInboxSettings, useSaveInboxTeam, useUpdateInboxSettings } from '@/composables/inbox/useInboxSettings'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
 /*
@@ -28,13 +28,13 @@ const gate = useInboxBoardGate()
 const readonly = () => props.readonly
 
 /* The team itself. */
-const NEW_TEAM: Pick<InboxDepartment, 'name' | 'members' | 'assignment_policy'> = { name: '', members: [], assignment_policy: null }
+const NEW_TEAM: Pick<InboxTeam, 'name' | 'members' | 'assignment_policy'> = { name: '', members: [], assignment_policy: null }
 const teamId = computed(() => teamIdOfStop(props.stop))
-const teams = useInboxDepartments()
+const teams = useInboxTeams()
 const team = computed(() => (teamId.value === null ? NEW_TEAM : teams.data.value?.items.find(({ id }) => id === teamId.value)))
 const info = useInboxBoardDraft(
   () => team.value,
-  ({ name, members, assignment_policy }: typeof NEW_TEAM): InboxDepartmentWrite => ({ name, member_ids: members.map(({ id }) => id), assignment_policy }),
+  ({ name, members, assignment_policy }: typeof NEW_TEAM): InboxTeamWrite => ({ name, member_ids: members.map(({ id }) => id), assignment_policy }),
   readonly,
 )
 const named = computed(() => !!info.draft.value?.name.trim())
@@ -52,7 +52,7 @@ const policyItems = computed(() => [
 
 /* Its own hours, which are an automation setting. */
 const editsHours = computed(() => teamId.value !== null && gate.can('inbox.automation.manage') && inboxModuleOpen(gate.features, 'inbox.automation'))
-const hoursQuery = useInboxDepartmentWorkingHours(() => (editsHours.value ? teamId.value : null))
+const hoursQuery = useInboxTeamWorkingHours(() => (editsHours.value ? teamId.value : null))
 const hours = useInboxBoardDraft(
   () => hoursQuery.data.value, ({ working_hours }: NonNullable<typeof hoursQuery.data.value>) => ({ own: working_hours && hoursToDraft(working_hours) }), readonly,
 )
@@ -70,8 +70,8 @@ const showsMemberHours = computed(() => memberHours.draft.value !== null
   && (!editsHours.value || !!hours.draft.value?.own || memberHours.dirty.value || settingsQuery.data.value?.agent_shifts_enabled === true))
 
 /* Saving. */
-const { mutateAsync: saveTeam } = useSaveInboxDepartment()
-const { mutateAsync: saveHours } = useSaveInboxDepartmentWorkingHours(() => teamId.value!)
+const { mutateAsync: saveTeam } = useSaveInboxTeam()
+const { mutateAsync: saveHours } = useSaveInboxTeamWorkingHours(() => teamId.value!)
 const { mutateAsync: saveSettings } = useUpdateInboxSettings()
 /** The draft became a team of its own, or its team was deleted: nothing is left to guard. */
 const finished = ref(false)
@@ -83,12 +83,12 @@ const nameError = computed(() => {
   const error = failure.value?.error as { field?: string; message: string } | undefined
   return error?.field === 'name' ? error.message : undefined
 })
-const { mutateAsync: remove, isPending: removing } = useDeleteInboxDepartment(() => { finished.value = true })
+const { mutateAsync: remove, isPending: removing } = useDeleteInboxTeam(() => { finished.value = true })
 const pending = computed(() => saving.value || removing.value)
 const off = computed(() => !hydrated.value || pending.value || props.readonly)
 const messageOf = (error: unknown) => saveErrorMessage(error, t('errors.generic'), t('errors.saveUncertain'))
 /** The fields of a write, with the name as the server stores it. */
-const written = <T extends Partial<InboxDepartmentWrite>>(body: T): T => (body.name === undefined ? body : { ...body, name: body.name.trim() })
+const written = <T extends Partial<InboxTeamWrite>>(body: T): T => (body.name === undefined ? body : { ...body, name: body.name.trim() })
 
 /** The requests this Save needs, in order; each one settles its own part of the draft. */
 function requestsOf(id: number): (() => Promise<void>)[] {

@@ -6,7 +6,7 @@ import { me } from '../fixtures/pmo'
 import { storyContext } from '../support/context'
 
 const settings: InboxSettings = {
-  visibility_policy: 'department', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0,
+  visibility_policy: 'team', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0,
   report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep',
 }
 const manage = http.get('/api/v1/me', () => HttpResponse.json({ ...me, capabilities: ['inbox.settings.manage'] }))

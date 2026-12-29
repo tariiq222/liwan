@@ -51,7 +51,7 @@ test('automation, campaigns and team off: company hours are closed', async ({ pa
 test('WhatsApp off: no templates entry or tab', async ({ page }) => {
   await signIn(page, 'inbox.whatsapp')
   await open(page, '/settings/apps/inbox/channels/1')
-  // The channel stays open for its name and department; its module being off, it offers no connection test.
+  // The channel stays open for its name and team; its module being off, it offers no connection test.
   await expect(page.getByTestId('inbox-channel-edit-name')).toBeVisible()
   await expect(page.getByTestId('inbox-channel-test')).toHaveCount(0)
   await expect(page.getByTestId('inbox-channel-templates')).toHaveCount(0)
@@ -123,7 +123,7 @@ test('each WhatsApp number selects its provider and clears stale account identif
   const sent = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/inbox/channels')
   await page.getByTestId('inbox-channel-submit').click()
   expect((await sent).postDataJSON()).toEqual({
-    kind: 'whatsapp', name: 'واتساب المبيعات', connection_id: 3, phone_number_id: '+966500000001', department_id: null,
+    kind: 'whatsapp', name: 'واتساب المبيعات', connection_id: 3, phone_number_id: '+966500000001', team_id: null,
   })
   await expect(page.getByTestId('inbox-twilio-webhook')).toContainText('/api/v1/inbox/hooks/whatsapp')
   await page.reload()
