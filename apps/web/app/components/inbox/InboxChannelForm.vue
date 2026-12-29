@@ -3,6 +3,7 @@ import { InboxChannelCreateSchema, InboxMetaPhoneNumberIdSchema, InboxTwilioPhon
 import InboxMetaLinkFields from '@/components/inbox/InboxMetaLinkFields.vue'
 import { connectionOptionLabel, resetChannelConnection, selectableAccounts } from '@/composables/inbox/inboxChannelConnection'
 import { channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
+import { useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
 import { useCreateInboxChannel, useInboxChannelAccounts, useInboxDepartments } from '@/composables/inbox/useInboxSettings'
 
 // Creates a channel on an account that is already connected at /settings/integrations: the form picks that account and
@@ -15,6 +16,7 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const { can } = useAccess()
 const departments = useInboxDepartments()
+const teamWritable = useInboxTeamWritable()
 const { mutateAsync: create, isPending } = useCreateInboxChannel()
 const NONE = 'none'
 const whatsappProvider = ref<'meta' | 'twilio'>('meta')
@@ -60,7 +62,7 @@ watch(() => form.connection, (connection, previous) => {
 const payload = computed(() => ({
   name: form.name.trim(),
   kind: form.kind,
-  department_id: form.department === NONE ? null : Number(form.department),
+  ...(teamWritable.value ? { department_id: form.department === NONE ? null : Number(form.department) } : {}),
   connection_id: Number(form.connection),
   ...(isWhatsapp.value ? { phone_number_id: form.phone_number_id.trim() } : {}),
   ...(isTwilio.value && form.meta_connection_id !== NONE ? {
@@ -121,7 +123,7 @@ async function submit() {
         <UFormField name="name" :label="t('inbox.settings.name')" required :error="fieldError('name')">
           <UInput v-model="form.name" class="w-full" maxlength="128" :disabled="!hydrated || isPending" data-testid="inbox-channel-name" />
         </UFormField>
-        <UFormField name="department" :label="t('inbox.settings.channels.department')" :description="t('inbox.settings.channels.departmentHint')">
+        <UFormField v-if="teamWritable" name="department" :label="t('inbox.settings.channels.department')" :description="t('inbox.settings.channels.departmentHint')">
           <USelect v-model="form.department" :items="departmentItems" class="w-full" :disabled="!hydrated || isPending" />
         </UFormField>
         <SharedLoadingSkeleton v-if="accountsQuery.isLoading.value" />

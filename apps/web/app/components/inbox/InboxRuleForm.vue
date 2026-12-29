@@ -7,7 +7,7 @@ import { PRIORITIES } from '@/composables/inbox/inboxPresentation'
 import { useInboxAgents, useInboxTags } from '@/composables/inbox/useInbox'
 import { useInboxAutomationChannels, useSaveInboxRule } from '@/composables/inbox/useInboxAutomation'
 import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
-import { useInboxFlowsEnabled } from '@/composables/inbox/inboxFeatures'
+import { useInboxFlowsEnabled, useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
 import { useInboxFlow } from '@/composables/inbox/useInboxFlows'
 import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
 
@@ -35,6 +35,7 @@ const { mutateAsync: save, isPending } = useSaveInboxRule()
 const flowsOn = useInboxFlowsEnabled()
 const channels = useInboxAutomationChannels()
 const departments = useInboxDepartments()
+const teamWritable = useInboxTeamWritable()
 const tags = useInboxTags()
 const agents = useInboxAgents()
 
@@ -199,8 +200,10 @@ async function submit() {
   if (isStepped.value && !validateStep('after')) return
   const body = write.value
   if (!body || nameError.value || matchError.value) return
+  // Without the team module an edit leaves the stored department alone; a create must still send the (empty) field.
+  const { department_id, ...rest } = body
   try {
-    const rule = await save({ id: props.rule?.id, body })
+    const rule = await save({ id: props.rule?.id, body: teamWritable.value || !props.rule ? body : rest })
     saved.value = true
     toast.add({ title: t('inbox.settings.saved'), color: 'success' })
     emit('saved', rule)
@@ -342,7 +345,7 @@ defineExpose({ validateStep, submit, isPending })
           <p v-if="replyError ?? fieldError('reply')" class="text-sm text-error" role="alert">{{ replyError ?? fieldError('reply') }}</p>
         </template>
         <div class="liwan-card-grid">
-          <UFormField :label="t('inbox.automation.rules.department')" :error="fieldError('department_id')">
+          <UFormField v-if="teamWritable" :label="t('inbox.automation.rules.department')" :error="fieldError('department_id')">
             <USelect :model-value="draft.departmentId ? String(draft.departmentId) : NONE" :items="departmentItems" class="w-full" :disabled="off" @update:model-value="draft.departmentId = $event === NONE ? null : Number($event)" />
           </UFormField>
           <UFormField :label="t('inbox.automation.rules.assignee')" :error="fieldError('assignee_id')">

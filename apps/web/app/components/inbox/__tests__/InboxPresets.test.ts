@@ -3,6 +3,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
+import { renderGated } from '../../../utils/__tests__/renderGated'
 
 const filename = new URL('../InboxPresets.vue', import.meta.url).pathname
 
@@ -34,5 +35,27 @@ describe('InboxPresets', () => {
     expect(apply).toHaveBeenCalledExactlyOnceWith('clinic', expect.any(Object))
     expect(state.asking).toBeNull()
     expect(state.detailed).toBe('store')
+  })
+})
+
+const preview = {
+  applied: false, departments: [{ name: 'Reception', exists: false }], tags: [], canned_replies: [], welcome: { body: '', buttons: [] },
+  rules: [{ name: 'Booking', button: 'Book', department: 'Reception', tags: [], reply: '', exists: false }], away: { body: '' },
+  campaigns: { stop_keywords: [], start_keywords: [], stop_reply: '', start_reply: '' }, settings: null,
+}
+
+describe('InboxPresetDetails departments', () => {
+  const details = (featuresOff: string[]) => renderGated(
+    { file: 'components/inbox/InboxPresetDetails.vue', props: { presetKey: 'clinic' }, data: { useInboxPresetPreview: preview }, featuresOff }, true,
+  )
+
+  it('lists the departments and the rule routing only while the team module is on', async () => {
+    const on = (await details([])).html
+    expect(on).toContain('inbox.settings.presets.details.departments')
+    expect(on).toContain('inbox.settings.presets.details.ruleDepartment')
+    const off = (await details(['inbox.team'])).html
+    expect(off).not.toContain('inbox.settings.presets.details.departments')
+    expect(off).not.toContain('inbox.settings.presets.details.ruleDepartment')
+    expect(off).toContain('inbox.settings.presets.details.rules')
   })
 })

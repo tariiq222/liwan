@@ -26,9 +26,9 @@ const sources = {
 const utils = import.meta.glob(['../*.ts', '../../../../../packages/ui/app/utils/*.ts'], { eager: true })
 
 // The feature hooks run for real: they are part of what decides whether a control is offered.
-const REAL_HOOKS = /^useInbox(?:Writable|Feature|(?:WhatsApp|TikTok|Team|Flows|Automation|Catalog|Campaigns)Enabled)$/
+const REAL_HOOKS = /^useInbox(?:Writable|Feature|(?:WhatsApp|TikTok|Team|Flows|Automation|Catalog|Campaigns)(?:Enabled|Writable))$/
 // Slots that take no row or item, so a marker can draw them.
-const SLOTS = ['default', 'actions', 'action', 'emptyAction', 'add', 'before', 'footer', 'header', 'thread', 'composer', 'list', 'info', 'empty']
+const SLOTS = ['default', 'filters', 'actions', 'action', 'emptyAction', 'add', 'before', 'footer', 'header', 'thread', 'composer', 'list', 'info', 'empty']
 
 const FEATURES = [
   'inbox.enabled', 'inbox.whatsapp', 'inbox.tiktok', 'inbox.team', 'inbox.campaigns', 'inbox.flows', 'inbox.automation', 'inbox.catalog', 'inbox.reports',
@@ -41,11 +41,13 @@ export const CAPABILITIES = [
 ]
 
 /** The same holder of every capability, on a tenant that can write the features or can only read them. */
-export const identity = (writable: boolean, capabilities: readonly string[] = CAPABILITIES, featuresOff: readonly string[] = []) => {
+export const identity = (
+  writable: boolean, capabilities: readonly string[] = CAPABILITIES, featuresOff: readonly string[] = [], retained: readonly string[] = [],
+) => {
   const features = FEATURES.filter(feature => !featuresOff.includes(feature))
   return {
     id: 1, tz: 'Asia/Riyadh', capabilities: [...capabilities], company: { id: 1, name: 'Company' },
-    platform: { readable_features: features, writable_features: writable ? features : [] },
+    platform: { readable_features: features, writable_features: writable ? features.filter(feature => !retained.includes(feature)) : [] },
   }
 }
 
@@ -66,6 +68,8 @@ export interface GatedCase {
   capabilities?: readonly string[]
   /** Features the tenant did not take, on top of the writer or reader split. */
   featuresOff?: readonly string[]
+  /** Features switched off but kept for reading: readable, not writable. */
+  retained?: readonly string[]
 }
 
 export interface Drawn { name: string; attrs: Record<string, unknown> }
@@ -78,7 +82,7 @@ export const answer = (data?: unknown) => ({
 
 export async function renderGated(gated: GatedCase, writable: boolean) {
   const props = { ...gated.props, ...(writable ? {} : gated.readerProps) }
-  const me = identity(writable, gated.capabilities, gated.featuresOff)
+  const me = identity(writable, gated.capabilities, gated.featuresOff, gated.retained)
   const drawn: Drawn[] = []
   const marker = (name: string) => Vue.defineComponent({
     name, inheritAttrs: false,
@@ -150,12 +154,15 @@ export async function renderGated(gated: GatedCase, writable: boolean) {
     get: (known, name) => (typeof name === 'string' ? known[name] ??= marker(name) : undefined),
   })
   app.config.globalProperties.$t = t as never
+  // Auto-imported helpers a template names without the script naming them.
+  Object.assign(app.config.globalProperties, { joinList: shared.joinList })
   const errors: unknown[] = []
   app.config.errorHandler = (error) => { errors.push(error) }
-  await renderToString(app)
+  const html = await renderToString(app)
   if (errors.length) throw errors[0]
 
   return {
+    html,
     /** The buttons, fields and switches answering to a test id, label or accessible name. */
     control: (key: string) => drawn.filter(item => [item.attrs['data-testid'], item.attrs.label, item.attrs['aria-label']].includes(key)),
     child: (name: string) => drawn.filter(item => item.name === name),

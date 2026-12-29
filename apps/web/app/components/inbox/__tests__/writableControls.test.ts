@@ -239,3 +239,27 @@ it.each([
   if (forms) expect(screen.child('InboxChannelForm')[0]!.attrs.kinds).toEqual(kinds)
   else expect(screen.child('SharedForbiddenState')).toHaveLength(1)
 })
+
+// A module switched off stays readable and stops being writable: the server refuses every change to it.
+it.each([
+  [['inbox.tiktok'], 1, ['whatsapp']],
+  [['inbox.whatsapp'], 1, ['tiktok']],
+  [['inbox.whatsapp', 'inbox.tiktok'], 0, []],
+])('the new channel panel with %j retained off offers the kinds that are writable', async (retained, forms, kinds) => {
+  const screen = await renderGated({ file: 'pages/settings/apps/inbox/channels/new.vue', retained }, true)
+  expect(screen.child('InboxChannelForm')).toHaveLength(forms)
+  if (forms) expect(screen.child('InboxChannelForm')[0]!.attrs.kinds).toEqual(kinds)
+  else expect(screen.child('SharedForbiddenState')).toHaveLength(1)
+})
+
+it.each([
+  ['shortcuts', 'inbox.tiktok'], ['import', 'inbox.tiktok'], ['health', 'inbox.whatsapp'], ['profile', 'inbox.whatsapp'],
+])('the %s page of a kind retained off is read only', async (name, feature) => {
+  const page = pages.find(check => check.file === `pages/settings/apps/inbox/channels/[id]/${name}.vue`)!
+  const screen = await renderGated({ ...page, retained: [feature] }, true)
+  for (const form of page.forms!) {
+    expect(screen.child(form).map(found => Boolean(found.attrs.readonly)), form).toEqual([true])
+  }
+  for (const key of page.offered ?? []) expect(screen.control(key), key).toEqual([])
+  for (const child of page.children ?? []) expect(screen.child(child), child).toEqual([])
+})

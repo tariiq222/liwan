@@ -11,7 +11,7 @@ import InboxConversationList from '@/components/inbox/InboxConversationList.vue'
 import InboxThread from '@/components/inbox/InboxThread.vue'
 import { ApiError } from '@/composables/useApi'
 import { parseInboxListRoute, serializeInboxListRoute, type InboxListRoute } from '@/composables/inbox/inboxListRoute'
-import { useInboxWhatsAppEnabled, useInboxWritable } from '@/composables/inbox/inboxFeatures'
+import { useInboxTeamWritable, useInboxWhatsAppEnabled, useInboxWritable } from '@/composables/inbox/inboxFeatures'
 import { CHANNEL_KIND_ICON, isWhatsAppChannel } from '@/composables/inbox/inboxChannelKind'
 import { CONVERSATION_STATE_TONE, CSAT_TONE, INBOX_PRIORITY_TONE } from '@/composables/inbox/inboxPresentation'
 import { inboxContactName } from '@/composables/inbox/inboxContactName'
@@ -64,6 +64,7 @@ const replyTo = ref<{ id: number; preview: string } | null>(null)
 watch(() => props.conversationId, () => { replyTo.value = null })
 const canConnectChannel = computed(() => !hasConversations.value && can('inbox.channels.manage'))
 const whatsApp = useInboxWhatsAppEnabled()
+const teamWritable = useInboxTeamWritable()
 const firstUse = computed(() => conversations.value?.total === 0 && !hasConversations.value && !hasSelection.value)
 const canTryExample = computed(() => firstUse.value && can('inbox.conversations.reply'))
 const canTryCrm = computed(() => can('crm.leads.work'))
@@ -89,7 +90,7 @@ function updateRoute(next: InboxListRoute, options?: { replace: boolean }) {
 <template>
   <SharedPageContainer>
     <SharedPageHeader :title="t('inbox.title')" :compact="hasSelection" :kpi-toggle="hydrated && !hasSelection">
-      <template v-if="can('inbox.conversations.reply')" #actions>
+      <template v-if="teamWritable && can('inbox.conversations.reply')" #actions>
         <InboxAvailabilitySwitch />
       </template>
     </SharedPageHeader>

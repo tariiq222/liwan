@@ -15,7 +15,7 @@ import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
 import { isWhatsAppChannel } from '@/composables/inbox/inboxChannelKind'
 import { inboxAgentOptionName } from '@/composables/inbox/inboxAgents'
 import { inboxContactName } from '@/composables/inbox/inboxContactName'
-import { useInboxFlowsEnabled, useInboxWritable } from '@/composables/inbox/inboxFeatures'
+import { useInboxFlowsEnabled, useInboxTeamWritable, useInboxWritable } from '@/composables/inbox/inboxFeatures'
 import { CONVERSATION_STATES, PRIORITIES } from '@/composables/inbox/inboxPresentation'
 
 // The contact and the conversation controls. Assignment and department need the assign capability (`can_assign`), the
@@ -28,6 +28,7 @@ const { me } = useMe()
 const { can } = useAccess()
 const campaignsOn = useInboxCampaignsEnabled()
 const flowsOn = useInboxFlowsEnabled()
+const teamWritable = useInboxTeamWritable()
 const writable = useInboxWritable()
 // The server takes a marketing write from whoever may reply or manages campaigns.
 const canWriteMarketing = computed(() => writable.value && (props.conversation.can_reply || can('inbox.campaigns.manage')))
@@ -146,7 +147,7 @@ function saveContact() {
             />
           </div>
         </UFormField>
-        <UFormField :label="t('inbox.panel.department')">
+        <UFormField v-if="teamWritable" :label="t('inbox.panel.department')">
           <USelect
             :model-value="props.conversation.department ? String(props.conversation.department.id) : NONE"
             :items="departmentItems"

@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import type { InboxPresetKey } from '@liwan/contracts'
+import { useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
 import { useInboxPresetPreview } from '@/composables/inbox/useInboxSettings'
 
 // Read-only list of what applying a sector preset would add or set, from the server's single copy of the preset.
 const props = defineProps<{ presetKey: InboxPresetKey }>()
 const { t } = useI18n()
+// Without the team module a preset creates no department and routes no rule to one.
+const teamWritable = useInboxTeamWritable()
 const { data, error, isPending, refetch } = useInboxPresetPreview(() => props.presetKey)
 const sectionId = (name: string) => `preset-${props.presetKey}-${name}`
 const tn = (key: string, named?: Record<string, unknown>) => t(`inbox.settings.presets.details.${key}`, named ?? {})
@@ -18,7 +21,7 @@ const status = (exists: boolean) => ({ tone: exists ? 'neutral' : 'success', lab
     <div v-else class="grid gap-4">
       <p v-if="data.applied" class="text-sm text-muted">{{ tn('appliedBefore') }}</p>
 
-      <section class="grid gap-2" :aria-labelledby="sectionId('departments')">
+      <section v-if="teamWritable" class="grid gap-2" :aria-labelledby="sectionId('departments')">
         <h4 :id="sectionId('departments')" class="text-sm font-semibold text-highlighted">{{ tn('departments') }}</h4>
         <ul class="flex flex-wrap gap-2">
           <li v-for="item in data.departments" :key="item.name" class="flex items-center gap-2 text-sm">{{ item.name }}<SharedStatusBadge size="sm" v-bind="status(item.exists)" /></li>
@@ -59,7 +62,7 @@ const status = (exists: boolean) => ({ tone: exists ? 'neutral' : 'success', lab
             <span class="flex flex-wrap items-center gap-2"><span class="font-medium">{{ rule.name }}</span><SharedStatusBadge size="sm" v-bind="status(rule.exists)" /></span>
             <span class="text-xs text-muted">
               {{ tn('ruleButton', { button: rule.button }) }}
-              <template v-if="rule.department"> · {{ tn('ruleDepartment', { department: rule.department }) }}</template>
+              <template v-if="teamWritable && rule.department"> · {{ tn('ruleDepartment', { department: rule.department }) }}</template>
               <template v-if="rule.tags.length"> · {{ tn('ruleTags', { tags: joinList(rule.tags, t) }) }}</template>
             </span>
             <span class="text-muted">{{ rule.reply }}</span>

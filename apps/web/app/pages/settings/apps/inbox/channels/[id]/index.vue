@@ -7,7 +7,7 @@ import InboxTwilioWebhook from '@/components/inbox/InboxTwilioWebhook.vue'
 import InboxMetaLinkFields from '@/components/inbox/InboxMetaLinkFields.vue'
 import InboxChannelTabs from '@/components/inbox/InboxChannelTabs.vue'
 import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
-import { useInboxFlowsEnabled, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
+import { useInboxFlowsEnabled, useInboxTeamWritable, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 import { channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
 import { CHANNEL_STATE_TONE } from '@/composables/inbox/inboxPresentation'
 import { channelCanManageMeta, connectionOptionLabel, connectionPagePath, selectableAccounts } from '@/composables/inbox/inboxChannelConnection'
@@ -36,6 +36,7 @@ const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock
 // Support may name a channel's first department, but neither change one it has nor delete that channel.
 const departmentLocked = computed(() => supportLocked.value && !!channel.value?.department)
 const departments = useInboxDepartments()
+const teamWritable = useInboxTeamWritable()
 const { mutate: patch, isPending: patching } = usePatchInboxChannel(() => id.value ?? 0)
 const { mutate: test, isPending: testing } = useTestInboxChannel(() => id.value ?? 0)
 const { mutate: sync, isPending: syncing } = useSyncInboxTemplates(() => id.value ?? 0)
@@ -90,7 +91,7 @@ const metaDirty = computed(() => isTwilio.value && (metaConnection.value !== sav
 const detailsDirty = computed(() => !!channel.value && (metaDirty.value || name.value.trim() !== channel.value.name || department.value !== String(channel.value.department?.id ?? NONE)))
 const details = computed(() => InboxChannelPatchSchema.safeParse({
   name: name.value.trim(),
-  ...(departmentLocked.value ? {} : { department_id: department.value === NONE ? null : Number(department.value) }),
+  ...(!teamWritable.value || departmentLocked.value ? {} : { department_id: department.value === NONE ? null : Number(department.value) }),
   ...(metaDirty.value ? {
     meta_connection_id: metaConnection.value === NONE ? null : Number(metaConnection.value),
     meta_phone_number_id: metaConnection.value === NONE ? null : metaPhone.value.trim(),
@@ -206,7 +207,7 @@ function confirmDelete() {
             <UFormField :label="t('inbox.settings.name')" required>
               <UInput v-model="name" class="w-full" maxlength="128" :disabled="busy" data-testid="inbox-channel-edit-name" />
             </UFormField>
-            <UFormField :label="t('inbox.settings.channels.department')" :description="departmentLocked ? supportReason : t('inbox.settings.channels.departmentHint')">
+            <UFormField v-if="teamWritable" :label="t('inbox.settings.channels.department')" :description="departmentLocked ? supportReason : t('inbox.settings.channels.departmentHint')">
               <USelect v-model="department" :items="departmentItems" class="w-full" :disabled="busy || departmentLocked" data-testid="inbox-channel-edit-department" />
             </UFormField>
             <template v-if="isTwilio">

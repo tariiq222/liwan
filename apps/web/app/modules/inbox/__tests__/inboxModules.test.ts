@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { visibleSettingsPages } from '../../../composables/nav/shellModules'
+import { visibleSettingsDomains, visibleSettingsPages } from '../../../composables/nav/shellModules'
 import { visibleChannelTabs } from '../../../composables/inbox/inboxChannelKind'
 import { canReachPath, planDenialCode } from '../../../utils/accessPolicy'
 
@@ -57,6 +57,27 @@ describe('customer messages base and independent modules', () => {
     expect(canReachPath(identity([], ['inbox.settings.manage']), HOURS)).toBe(false)
     expect(planDenialCode(identity([], ['inbox.settings.manage']), HOURS)).toBe('feature_not_included')
     expect(planDenialCode(identity(['inbox.campaigns'], ['inbox.settings.manage']), HOURS)).toBeNull()
+  })
+
+  it('offers an automation manager without automation a settings entry that opens the hours', () => {
+    for (const feature of ['inbox.campaigns', 'inbox.team']) {
+      const actor = identity([feature], ['inbox.automation.manage'])
+      expect(visibleSettingsDomains(actor).map(domain => domain.to), feature).toEqual(['/settings/messaging', HOURS])
+      expect(canReachPath(actor, HOURS), feature).toBe(true)
+    }
+  })
+
+  it('offers Settings > Messaging to whoever the company hours page opens to', () => {
+    const general = (actor: ReturnType<typeof identity>) => visibleSettingsPages(actor).find(({ page }) => page.id === 'messaging')?.parts.map(part => part.id) ?? []
+    for (const capability of ['inbox.settings.manage', 'inbox.automation.manage']) {
+      for (const feature of ['inbox.automation', 'inbox.campaigns', 'inbox.team']) {
+        const actor = identity([feature], [capability])
+        expect(general(actor), `${capability} ${feature}`).toContain('messaging-general')
+        expect(canReachPath(actor, '/settings/messaging'), `${capability} ${feature}`).toBe(true)
+      }
+      expect(general(identity([], [capability])), capability).toEqual([])
+    }
+    expect(general(identity(['inbox.campaigns'], ['inbox.channels.manage']))).not.toContain('messaging-general')
   })
 
   it('channel tabs follow the kind module', () => {

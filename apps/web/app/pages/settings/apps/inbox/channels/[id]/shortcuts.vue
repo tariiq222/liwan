@@ -2,6 +2,7 @@
 import InboxChannelTabs from '@/components/inbox/InboxChannelTabs.vue'
 import InboxTikTokShortcuts from '@/components/inbox/InboxTikTokShortcuts.vue'
 import { useInboxChannel } from '@/composables/inbox/useInboxSettings'
+import { useInboxTikTokWritable } from '@/composables/inbox/inboxFeatures'
 
 // A TikTok channel's suggested questions and chat prompts, mirrored to TikTok with its audit status, and the switch
 // of each kind. The page exists for TikTok only: a WhatsApp channel has no such items.
@@ -9,6 +10,8 @@ const route = useRoute()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const { can } = useAccess()
+const tiktokWritable = useInboxTikTokWritable()
+const manage = computed(() => tiktokWritable.value && can('inbox.channels.manage'))
 const id = computed(() => {
   const value = Number(route.params.id)
   return Number.isSafeInteger(value) && value > 0 ? value : null
@@ -37,7 +40,7 @@ const channel = channelQuery.data
       <InboxTikTokShortcuts
         v-else
         :channel-id="id"
-        :readonly="!can('inbox.channels.manage')"
+        :readonly="!manage"
         :questions-enabled="channel.tiktok_questions_enabled"
         :prompts-enabled="channel.tiktok_prompts_enabled"
       />

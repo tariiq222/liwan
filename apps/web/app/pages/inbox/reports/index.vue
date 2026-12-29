@@ -4,6 +4,7 @@ import InboxAgentTable from '@/components/inbox/reports/InboxAgentTable.vue'
 import InboxReportCharts from '@/components/inbox/reports/InboxReportCharts.vue'
 import InboxReportFilters from '@/components/inbox/reports/InboxReportFilters.vue'
 import InboxReportTabs from '@/components/inbox/reports/InboxReportTabs.vue'
+import { useInboxTeamEnabled, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 import { overviewTiles } from '@/composables/inbox/inboxReportCharts'
 import { breakdownQuery, overviewQuery, parseInboxReportRoute, reportRange, serializeInboxReportRoute, type InboxReportRoute } from '@/composables/inbox/inboxReportRoute'
 import { REPORTS_PATH } from '@/composables/inbox/inboxReportNav'
@@ -18,21 +19,28 @@ const hydrated = useHydrated()
 const { shown: kpisShown } = useKpiVisibility()
 const toast = useToast()
 
-const filters = computed(() => parseInboxReportRoute(route.query))
+// Departments belong to the team module: without it the address's department narrows nothing, since no control shows it.
+const teamOn = useInboxTeamEnabled()
+const whatsApp = useInboxWhatsAppEnabled()
+const filters = computed(() => {
+  const parsed = parseInboxReportRoute(route.query)
+  return teamOn.value ? parsed : { ...parsed, departmentId: null }
+})
+const departmentsAsked = computed(() => hydrated.value && teamOn.value)
 const range = computed(() => reportRange(filters.value))
 function setFilters(next: InboxReportRoute) {
   if (hydrated.value) void router.replace({ path: route.path, query: serializeInboxReportRoute(next) })
 }
 
 const overview = useInboxReportOverview(() => overviewQuery(filters.value), hydrated)
-const departmentRows = useInboxReportBreakdown('department', () => breakdownQuery(filters.value), hydrated)
+const departmentRows = useInboxReportBreakdown('department', () => breakdownQuery(filters.value), departmentsAsked)
 const agentRows = useInboxReportBreakdown('agent', () => breakdownQuery(filters.value), hydrated)
 const channels = useInboxReportChannels(hydrated)
-const departments = useInboxReportOptions('department', hydrated)
+const departments = useInboxReportOptions('department', departmentsAsked)
 const agents = useInboxReportOptions('agent', hydrated)
 
 const data = computed(() => overview.data.value)
-const tiles = computed(() => data.value ? overviewTiles(data.value.totals, data.value.previous, t, locale.value, `${REPORTS_PATH}/templates`) : [])
+const tiles = computed(() => data.value ? overviewTiles(data.value.totals, data.value.previous, t, locale.value, whatsApp.value ? `${REPORTS_PATH}/templates` : undefined) : [])
 const tags = computed(() => [
   { label: t('inbox.reports.tags.range', { from: formatDate(range.value.from), to: formatDate(range.value.to) }), kind: 'schedule' as const, icon: 'i-lucide-calendar-range' },
   ...(data.value ? [{ label: t('inbox.reports.tags.timezone', { zone: data.value.timezone }), kind: 'schedule' as const, icon: 'i-lucide-globe' }] : []),
@@ -60,7 +68,7 @@ async function exportCsv() {
       <div class="flex min-w-0 flex-col gap-3">
         <InboxReportTabs />
         <InboxReportFilters
-          :route="filters" :channels="channels.data.value" :departments="departments.data.value" :agents="agents.data.value"
+          :route="filters" :channels="channels.data.value" :departments="teamOn ? departments.data.value : undefined" :agents="agents.data.value"
           :disabled="!hydrated" @update:route="setFilters"
         />
       </div>
@@ -70,7 +78,7 @@ async function exportCsv() {
     <template v-else>
       <SharedKpiStrip v-if="hydrated && kpisShown" class="col-span-full" :tiles="tiles" :loading="!hydrated || !data" :skeleton-count="8" :label="t('inbox.reports.kpiLabel')" data-testid="inbox-reports-kpis" />
       <SharedLoadingSkeleton v-if="!data" variant="cards" :count="4" class="col-span-full" />
-      <InboxReportCharts v-else :overview="data" :departments="departmentRows.data.value?.items ?? []" />
+      <InboxReportCharts v-else :overview="data" :departments="teamOn ? departmentRows.data.value?.items ?? [] : undefined" />
       <InboxAgentTable
         class="col-span-full" :rows="agentRows.data.value?.items ?? []" :loading="!hydrated || agentRows.isPending.value" :error="agentRows.error.value"
         :exporting="exporting" @export="exportCsv" @retry="agentRows.refetch()"

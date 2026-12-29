@@ -35,6 +35,7 @@ function mountForm(
   flowsById: Record<number, Pick<InboxFlow, 'id' | 'name' | 'screens'>> = { 9: SAMPLE_FLOW },
   channels: FormChannel[] | Vue.Ref<{ items: FormChannel[]; total: number } | undefined> = [],
   flowsOn = true,
+  teamOn = true,
 ) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-rule-form' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
@@ -48,7 +49,7 @@ function mountForm(
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useToast: () => ({ add: toast }),
     ...helpers, PRIORITIES, InboxAutoContentEditor: {}, InboxFlowPicker: {},
     useSaveInboxRule: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
-    useInboxCatalogEnabled: () => Vue.ref(true), useInboxFlowsEnabled: () => Vue.ref(flowsOn),
+    useInboxCatalogEnabled: () => Vue.ref(true), useInboxFlowsEnabled: () => Vue.ref(flowsOn), useInboxTeamWritable: () => Vue.ref(teamOn),
     useInboxFlow: (id: Vue.MaybeRefOrGetter<number | null>) => ({
       data: Vue.computed(() => {
         const value = Vue.toValue(id)
@@ -459,5 +460,29 @@ describe('InboxRuleForm', () => {
       expect(stepTag(markup, 'when')).not.toContain('display:none')
       expect(markup).toMatch(/data-testid="inbox-rule-active-error"[^>]*>لا يمكن تفعيل القاعدة الآن</)
     })
+  })
+})
+
+describe('InboxRuleForm without the team module', () => {
+  const routed: InboxRule = { ...STORED, department: { id: 3, name: 'المبيعات' } }
+  const submitted = async (props: { rule?: InboxRule }) => {
+    const { state, save } = mountForm(props, undefined, {}, [], true, false)
+    state.draft.name = 'اسم جديد'
+    state.draft.keywords = ['حجز']
+    state.draft.replyEnabled = false
+    state.draft.resolve = true
+    await state.submit()
+    return save.mock.calls[0]![0] as { id?: number; body: Record<string, unknown> }
+  }
+
+  it('leaves the stored department out of an edit', async () => {
+    const { id, body } = await submitted({ rule: routed })
+    expect(id).toBe(4)
+    expect(body).not.toHaveProperty('department_id')
+    expect(body.name).toBe('اسم جديد')
+  })
+
+  it('names no department on a new rule, which the server still requires as a field', async () => {
+    expect((await submitted({})).body.department_id).toBeNull()
   })
 })
