@@ -9,6 +9,7 @@ from odoo.addons.liwan_api.controllers.common import (
     parse_positive_int,
     requires_registered_feature,
 )
+from odoo.addons.liwan_api.serializers.common import person_ref
 
 MAX_LIMIT = 50
 # Odoo's Id field is an int4, including res.users.id.
@@ -43,4 +44,4 @@ class PeopleController(http.Controller):
         offset = parse_nonneg_int(args.get('offset', 0), 'offset')
         user_id = _parse_user_id(args['user_id']) if 'user_id' in args else None
         users = request.env['liwan.directory']._liwan_search_people(args.get('q'), limit=limit, offset=offset, user_id=user_id)
-        return [{'id': user.id, 'name': user.name, 'user_id': user.id} for user in users]
+        return [person_ref(user) for user in users]
