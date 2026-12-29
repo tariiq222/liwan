@@ -7,6 +7,7 @@ import { migrate } from '../../../db.js'
 import { beat } from '../../../service-health.js'
 import { url } from '../../../__tests__/commercial-helpers.js'
 import { backdateBeat } from '../../../__tests__/service-health-helpers.js'
+import { identityOf } from '../../__tests__/helpers.js'
 import { ATTENTION_ROUTES } from '../attention.js'
 import { runReadOnly } from './read-only-pool.js'
 import { askAs, auditRows, expectInvalidInput, expectNoMarker, expectRefusedWithoutCapability, grantedActor, insertCustomer, insertWorkspace, marker } from './workspace-fixtures.js'
@@ -91,7 +92,7 @@ describe('platform read: attention detail', () => {
         return { rows: [{ subscriptions_active: 1, subscriptions_pending: 1, past_due: null, stalled: 0, setup_required: 0, renewals: 0 }] }
       },
     } as unknown as Pool
-    const answer = await route!.handler({ pool, actor_user_id: 1, match: [] as unknown as RegExpExecArray, input: {} })
+    const answer = await route!.handler({ pool, actor: { ...identityOf(1), grant_id: randomUUID(), capability: 'workspaces.read' }, match: [] as unknown as RegExpExecArray, input: {} })
     return platformAttentionSchema.parse(answer.data).items.map(item => item.detail)
   }
 

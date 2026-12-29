@@ -88,8 +88,8 @@ describe.skipIf(!url)('platform subject authority (PostgreSQL)', () => { // An e
   })
 
   it.each(['recovery', 'abandonment'] as const)('refuses another grant replaying a pending %s and never observes the old request', async kind => {
-    await vendorAccount(owner, ['sales_manager', 'operations'], 7)
-    const vendor = { issuer: 'subject-fixture:vendor-account', actorUid: 7 }
+    const vendorAccountId = await vendorAccount(owner, ['sales_manager', 'operations'])
+    const vendor = { issuer: 'subject-fixture:vendor-account', actorUid: vendorAccountId }
     const tenant = await sharedTenantWithBinding(pool, vendor, 'subject')
     const job = await stuckBackupJob(pool, tenant, vendor)
     const requestId = (await pool.query("SELECT payload->>'requestId' AS request_id FROM shared_jobs WHERE id=$1", [job])).rows[0].request_id
@@ -130,8 +130,8 @@ describe.skipIf(!url)('platform subject authority (PostgreSQL)', () => { // An e
   })
 
   it.each(['recovery', 'abandonment'] as const)('does not let a late %s outcome overwrite a newer request', async kind => {
-    await vendorAccount(owner, ['sales_manager', 'operations'], 7)
-    const vendor = { issuer: 'subject-fixture:vendor-account', actorUid: 7 }
+    const vendorAccountId = await vendorAccount(owner, ['sales_manager', 'operations'])
+    const vendor = { issuer: 'subject-fixture:vendor-account', actorUid: vendorAccountId }
     const tenant = await sharedTenantWithBinding(pool, vendor, 'late')
     const jobId = await stuckBackupJob(pool, tenant, vendor)
     const requestId = (await pool.query("SELECT payload->>'requestId' AS request_id FROM shared_jobs WHERE id=$1", [jobId])).rows[0].request_id
@@ -158,8 +158,8 @@ describe.skipIf(!url)('platform subject authority (PostgreSQL)', () => { // An e
   })
 
   it('never starts an old queued capture after the account is granted again', async () => {
-    await vendorAccount(owner, ['sales_manager', 'operations'], 7)
-    const tenant = await sharedTenantWithBinding(pool, { issuer: 'subject-fixture:vendor-account', actorUid: 7 }, 'capture')
+    const vendorAccountId = await vendorAccount(owner, ['sales_manager', 'operations'])
+    const tenant = await sharedTenantWithBinding(pool, { issuer: 'subject-fixture:vendor-account', actorUid: vendorAccountId }, 'capture')
     const actor = identity()
     const grant = await grantPlatformActor(pool, { ...actor, capability: 'backups.start', ...change })
     const tenancy = process.env.LIWAN_TENANCY_MODE, socket = process.env.LIWAN_BACKUP_SOCKET
