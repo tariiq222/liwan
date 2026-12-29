@@ -4,14 +4,16 @@ import { runAudited } from '../admin-cli/audit.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { transaction } from '../db.js'
 import { actorHasCapability } from '../platform/actors.js'
+import { accountCapabilities } from '../admin-auth/grants.js'
 import { endSession } from './transitions.js'
 
-type Operator = { operator: string; reason: string; dryRun?: boolean; platformUserId?: number }
+type Operator = { operator: string; reason: string; dryRun?: boolean; platformUserId?: number; accountId?: number }
 type Session = { id: string; expires_at: Date }
 
 /** A platform grant is checked again and pinned until the mutation and its audit row commit together. */
 async function authorize(client: PoolClient, who: Operator) {
   if (who.platformUserId !== undefined && !await actorHasCapability(client, who.platformUserId, 'operations.manage', true)) throw new CommercialHttpError('forbidden', 403)
+  if (who.accountId !== undefined && !(await accountCapabilities(client, who.accountId, true))?.includes('vendor.operations.run')) throw new CommercialHttpError('forbidden', 403)
 }
 
 async function sessionForUpdate(client: PoolClient, slug: string): Promise<Session> {

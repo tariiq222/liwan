@@ -6,6 +6,7 @@ import type { OperationFeed } from '@liwan/commercial-contracts'
 import { OPERATION_STATUS_FILTERS, operationFilterLabelKey, operationStatusFilter, operationTargetTo } from '@/utils/vendorOperations'
 definePageMeta({ capability: 'vendor.read' })
 const { t } = useI18n(); const route = useRoute(); const router = useRouter(); const hydrated = useHydrated(); const { request } = useVendorApi()
+const { can } = useVendorContext()
 const tenantId = computed(() => (typeof route.query.tenant_id === 'string' ? route.query.tenant_id : ''))
 const status = computed(() => operationStatusFilter(route.query.status))
 const page = computed(() => Math.max(1, Number(route.query.page ?? 1) || 1))
@@ -58,6 +59,7 @@ const columns = computed<TableColumn<(typeof items.value)[number]>[]>(() => [
 </script>
 <template>
 <SharedListPage :title="t('vendor.operations.title')">
+<VendorDemoOperationsPanel v-if="can('vendor.operations.run')" />
 
 <template #filters><SharedFilterBar :active-count="Number(Boolean(tenantId)) + Number(status !== 'all')" @clear="router.replace('/operations')">
       <SharedFilterField :label="t('vendor.operations.tenantFilter')" for="operations-tenant"><USelectMenu id="operations-tenant" v-model:search-term="tenantSearch" :model-value="tenantId || 'all'" :items="tenantItems" value-key="value" :ignore-filter="true" :search-input="{ placeholder: t('vendor.operations.tenantSearch') }" class="w-full" :disabled="!hydrated" @update:open="open => { if (open) void searchTenants() }" @update:model-value="patch({ tenant_id: $event && $event !== 'all' ? $event : undefined })" />
