@@ -60,6 +60,9 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
    ended, with or without a mapping. With no mapping, any other removal answers `billing_source_mapping_missing` while such a
    row is stored. The removal rule is evaluated first and wins when both rules apply. Applications are matched by id, so
    renaming an application and removing one of its features belong in separate releases.
+   `lines[].limits` was added the same way: this schema first, then the sender. Liwan sends it only on a line that overrides a
+   limit and raises the `revision` when it first sends the key, as on every later change of the map: at an unchanged revision it
+   is a `revision_conflict`. Absent and `{}` both mean that the line overrides nothing.
 7. `entitlements/lifecycle.ts:7,20` says C2 adds a read-only "ended" reason in Odoo; the plan gives C2 no Odoo file.
    Resolution: an end is written in two steps (read-only `suspended/non_payment` confirmed by Odoo, then `ended`).
 8. The keep-or-delete table deletes `commercial/catalog-releases.ts`, but the compiler needs a `CatalogRelease`: D4
@@ -335,7 +338,7 @@ Operator file (`LIWAN_BILLING_SOURCE_MAPPING`), strict zod, validated at start:
 - Lines to entitlement. Every line of the snapshot counts. `app` grants the application (its quantity is not read).
   `users`, `storage`, `branches` add `quantity * per_unit` to the base. Then `compileEntitlements({ release: latest
   published, apps, quantities: { users, storage_mb: base + lines + credited storage packs, extra_branches }, limits:
-  platform_limits })`; the seam entitlement is `{ modules, features, digest, compiler_version }` of the result. The
+  platform_limits + the limits of the lines })`; the seam entitlement is `{ modules, features, digest, compiler_version }` of the result. The
   compiler is not copied.
 - Modules of an application. `lines[].options` is an optional array of feature keys: the full choice of modules for the
   line's application. A module is a boolean of the catalog release that names a `parent`.
@@ -370,6 +373,16 @@ Operator file (`LIWAN_BILLING_SOURCE_MAPPING`), strict zod, validated at start:
     application), `module_choice_mixed`, `module_choice_withdrawn`.
   - The step that completes a release at sending (`entitlements/required-features.ts`) opens only keys the release does
     not name. A later catalog that makes a granted module require a closed one fails the delivery with `features_invalid`.
+- Limits of an application. `lines[].limits` is an optional map of limit key to whole number for the line's application
+  (`lineLimits`). A listed limit is delivered as that number, and `0` allows none. A limit no line lists keeps the catalog
+  value, so an absent key and `{}` are the same.
+  - Clearing is allowed, unlike `options`: a revision without the key, or without one of its limits, puts the catalog value
+    back. No hold guards it.
+  - Nothing is repaired or dropped. An override that cannot be applied is a refusal of section 6 step 5, with the code and the
+    `app` and `feature` it is about in the issue: `limit_without_app` (a line that buys no application; `feature` alone),
+    `limit_derived` (users, storage, extra branches and the AI balance and allowances, which are never set as limits),
+    `limit_of_other_app` (the platform's own limits included), `limit_unknown` (not a limit of the release) and
+    `limit_conflict` (two lines of one application with different numbers; the same number twice is accepted).
 - A pack code on a subscription line grants nothing and counts as unmapped there.
 - An unmapped code is never dropped and never granted. On a subscription: the entitlement of that snapshot is not
   authored (the tenant keeps what it runs), `hold='unmapped_code'`, issue `unmapped_code` with subject `code:<code>`.
@@ -420,7 +433,7 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
 3. The lifecycle step of section 5. Not `active` afterwards: `revokeUnapplied`, stop.
 4. `mapLines`: an unmapped code stops here (section 4).
 5. `compileRelease`: a `CommercialError` (unknown app, dependency, users cap, missing platform limit, a refused
-   choice of modules) sets `hold='compile_refused'` with its code in the issue, stop.
+   choice of modules or limit) sets `hold='compile_refused'` with its code in the issue, stop.
 6. Decide the delivery from the compiled digest:
    - it is the digest of the tenant's applied release (of this source): revoke any unapplied release, fail its queued
      jobs, clear the hold, stop;

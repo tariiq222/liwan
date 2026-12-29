@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { catalogApplicationsFromSolution, ModuleChoiceError } from '@liwan/commercial-contracts/server'
+import { catalogApplicationsFromSolution, LimitChoiceError, ModuleChoiceError } from '@liwan/commercial-contracts/server'
 import { completeRequiredFeatures } from '../../entitlements/required-features.js'
 import { billingSourceMappingSchema, mapLines } from '../mapping.js'
 import { compileRelease } from '../release-compiler.js'
@@ -10,10 +10,10 @@ const mapping = billingSourceMappingSchema.parse({
   version: 1,
   base: { users: 3, storage_mb: 10240, extra_branches: 0 },
   platform_limits: { 'ai.messages.monthly': 500, 'ai.tokens.monthly': 2500000, 'ai.assist.monthly': 100, 'ai.tool_calls.per_run': 8, 'ai.output_tokens.per_run': 2000 },
-  products: { 'APP-PEOPLE': { kind: 'app', app: 'people' }, 'APP-CRM': { kind: 'app', app: 'crm' }, 'APP-INBOX': { kind: 'app', app: 'inbox' }, 'APP-FINANCE': { kind: 'app', app: 'finance' }, 'USERS-EXTRA': { kind: 'users', per_unit: 1 }, 'APP-INVENTORY': { kind: 'app', app: 'inventory' }, 'APP-SUBSCRIPTIONS': { kind: 'app', app: 'subscriptions' } },
+  products: { 'APP-PEOPLE': { kind: 'app', app: 'people' }, 'APP-CRM': { kind: 'app', app: 'crm' }, 'APP-INBOX': { kind: 'app', app: 'inbox' }, 'APP-FINANCE': { kind: 'app', app: 'finance' }, 'USERS-EXTRA': { kind: 'users', per_unit: 1 }, 'APP-INVENTORY': { kind: 'app', app: 'inventory' }, 'APP-SUBSCRIPTIONS': { kind: 'app', app: 'subscriptions' }, 'APP-TELEPHONY': { kind: 'app', app: 'telephony' }, 'APP-PROJECTS': { kind: 'app', app: 'projects' } },
 })
 
-type Line = { product_code: string; quantity: number; options?: string[] }
+type Line = { product_code: string; quantity: number; options?: string[]; limits?: Record<string, number> }
 const compileLines = (catalog: typeof solution, lines: Line[], applied?: ReleaseEntitlement) => compileRelease(clientOf(catalog), mapping, mapLines(mapping, lines).mapped, '00000000-0000-4000-8000-000000000002', applied)
 const compile = (catalog: typeof solution, code: string) => compileLines(catalog, [{ product_code: code, quantity: 1 }])
 
@@ -155,5 +155,65 @@ describe('compileRelease with the modules chosen on the lines', () => {
     expect(completeRequiredFeatures(features, catalogApplicationsFromSolution(solution, 'v1'))).toEqual(features)
     expect(() => completeRequiredFeatures(features, catalogApplicationsFromSolution(later, 'v2'))).toThrow('features_invalid')
     expect(features['hr.warnings']).toBe(false)
+  })
+})
+
+describe('compileRelease with the limits set on the lines', () => {
+  const line = (product_code: string, limits?: Record<string, number>): Line => ({ product_code, quantity: 1, ...(limits ? { limits } : {}) })
+  const inboxOf = (features: Record<string, unknown>) => [features['inbox.channels'], features['inbox.messages_out'], features['inbox.campaign_recipients']]
+  const faultOf = async (lines: Line[]) => {
+    const error = await compileLines(solution, lines).then(() => undefined, (reason: unknown) => reason)
+    if (!(error instanceof LimitChoiceError)) throw error ?? new Error('compiled')
+    return { code: error.code, fault: error.fault }
+  }
+
+  it('delivers the three inbox limits as overridden, default and closed', async () => {
+    const whole = await compileLines(solution, [line('APP-INBOX')])
+    expect(inboxOf(whole.features)).toEqual([null, null, null])
+    const overridden = await compileLines(solution, [line('APP-INBOX', { 'inbox.channels': 2, 'inbox.messages_out': 1000, 'inbox.campaign_recipients': 500 })])
+    expect(inboxOf(overridden.features)).toEqual([2, 1000, 500])
+    expect(overridden.digest).not.toBe(whole.digest)
+    for (const cleared of [line('APP-INBOX'), line('APP-INBOX', {})]) {
+      const again = await compileLines(solution, [cleared])
+      expect(inboxOf(again.features)).toEqual([null, null, null])
+      expect(again.digest).toBe(whole.digest)
+    }
+    expect(inboxOf((await compileLines(solution, [line('APP-CRM')])).features)).toEqual([0, 0, 0])
+  })
+
+  it('leaves a limit the line does not name at its default', async () => {
+    expect(inboxOf((await compileLines(solution, [line('APP-INBOX', { 'inbox.channels': 2 })])).features)).toEqual([2, null, null])
+  })
+
+  it('keeps zero apart from no override', async () => {
+    expect(inboxOf((await compileLines(solution, [line('APP-INBOX', { 'inbox.channels': 0 })])).features)).toEqual([0, null, null])
+  })
+
+  it('sets the limits of several applications, each from its own line', async () => {
+    const { features } = await compileLines(solution, [line('APP-INBOX', { 'inbox.channels': 2 }), line('APP-TELEPHONY', { 'telephony.extensions': 20 }), line('APP-PROJECTS', { 'projects.max_projects': 5 })])
+    expect(features).toMatchObject({ 'inbox.channels': 2, 'telephony.extensions': 20, 'projects.max_projects': 5 })
+  })
+
+  it('leaves the platform limits of the mapping as they are', async () => {
+    for (const inbox of [line('APP-INBOX'), line('APP-INBOX', { 'inbox.channels': 2 })])
+      expect((await compileLines(solution, [inbox])).features['ai.messages.monthly']).toBe(500)
+  })
+
+  it.each([
+    ['a derived limit', [line('APP-INBOX', { 'users.limit': 50 })], 'limit_derived', { app: 'inbox', feature: 'users.limit' }],
+    ['a limit of another application', [line('APP-INBOX', { 'projects.max_projects': 5 })], 'limit_of_other_app', { app: 'inbox', feature: 'projects.max_projects' }],
+    ['a limit of another application the customer also bought', [line('APP-PROJECTS'), line('APP-INBOX', { 'projects.max_projects': 5 })], 'limit_of_other_app', { app: 'inbox', feature: 'projects.max_projects' }],
+    ['a platform limit', [line('APP-INBOX', { 'ai.messages.monthly': 9 })], 'limit_of_other_app', { app: 'inbox', feature: 'ai.messages.monthly' }],
+    ['a key no application has', [line('APP-INBOX', { 'inbox.nothing': 1 })], 'limit_unknown', { app: 'inbox', feature: 'inbox.nothing' }],
+    ['a module of the application', [line('APP-INBOX', { 'inbox.campaigns': 1 })], 'limit_unknown', { app: 'inbox', feature: 'inbox.campaigns' }],
+    ['a limit on a line that buys no application', [line('APP-INBOX'), line('USERS-EXTRA', { 'inbox.channels': 2 })], 'limit_without_app', { feature: 'inbox.channels' }],
+    ['two numbers for one limit', [line('APP-INBOX', { 'inbox.channels': 2 }), line('APP-INBOX', { 'inbox.channels': 3 })], 'limit_conflict', { app: 'inbox', feature: 'inbox.channels' }],
+  ])('refuses %s', async (_what, lines, code, fault) => {
+    expect(await faultOf(lines)).toEqual({ code, fault })
+  })
+
+  it('compiles two lines of one application that agree, and an empty map on a line that buys none', async () => {
+    const twice = [line('APP-INBOX', { 'inbox.channels': 2 }), line('APP-INBOX', { 'inbox.channels': 2 }), line('USERS-EXTRA', {})]
+    expect((await compileLines(solution, twice)).features).toMatchObject({ 'inbox.channels': 2, 'users.limit': 4 })
   })
 })

@@ -1,5 +1,5 @@
-import type { CatalogRelease } from '@liwan/commercial-contracts'
-import { CommercialError, compileEntitlements, isModuleFeature, ModuleChoiceError } from '@liwan/commercial-contracts/server'
+import type { CapacityMap, CatalogRelease } from '@liwan/commercial-contracts'
+import { CommercialError, compileEntitlements, DERIVED_LIMIT_KEYS, isModuleFeature, LimitChoiceError, ModuleChoiceError } from '@liwan/commercial-contracts/server'
 import { latestPublishedRelease } from '../commercial/catalog-releases.js'
 import type { ReleaseEntitlement } from '../entitlements/store.js'
 import { storageCreditMb } from './credits.js'
@@ -14,6 +14,24 @@ function chosenModules(lines: readonly LineChoice[]): Map<string, string[]> {
   const chosen = optionsByApp(lines)
   for (const { app, options } of lines) if (app !== null && !options && chosen.has(app)) throw new ModuleChoiceError('module_choice_mixed', { app })
   return chosen
+}
+
+/**
+ * The limits set on the lines, each proven to be a limit of the application its line buys. Checked here because the compiler
+ * accepts any platform limit among its limits: unchecked, a line could change what the mapping sets for the platform.
+ */
+export function lineLimits(release: CatalogRelease, lines: readonly LineChoice[]): CapacityMap {
+  const set: CapacityMap = {}
+  const hasLimit = (app: CatalogRelease['applications'][number], key: string) => app.features.some(f => f.kind === 'limit' && f.key === key)
+  for (const { app, limits } of lines) for (const [feature, value] of Object.entries(limits ?? {})) {
+    if (app === null) throw new LimitChoiceError('limit_without_app', { feature })
+    if (DERIVED_LIMIT_KEYS.has(feature)) throw new LimitChoiceError('limit_derived', { app, feature })
+    if (!release.applications.some(a => a.id === app && hasLimit(a, feature)))
+      throw new LimitChoiceError(release.applications.some(a => hasLimit(a, feature)) ? 'limit_of_other_app' : 'limit_unknown', { app, feature })
+    if (Object.hasOwn(set, feature) && set[feature] !== value) throw new LimitChoiceError('limit_conflict', { app, feature })
+    set[feature] = value
+  }
+  return set
 }
 
 /**
@@ -37,7 +55,8 @@ function assertChoiceKept(release: CatalogRelease, apps: readonly string[], chos
  * The entitlement of the mapped lines: the base plus the lines plus the storage credited by paid packs, compiled against the
  * latest published catalog release by the commercial compiler (never copied). A `CommercialError` means the mapping and the
  * catalog disagree (an unknown application, a dependency, the users cap, a missing platform limit), or that the modules chosen on
- * the lines cannot be granted as chosen (`ModuleChoiceError`): the caller holds the subscription and the team fixes the cause.
+ * the lines cannot be granted as chosen (`ModuleChoiceError`) or a limit set on one cannot be applied (`LimitChoiceError`):
+ * the caller holds the subscription and the team fixes the cause.
  * `applied` is what the tenant runs from this source, undefined before its first delivery or while another source's release runs.
  */
 export async function compileRelease(client: Queryable, mapping: BillingSourceMapping, mapped: MappedLines, tenantId: string, applied: ReleaseEntitlement | undefined): Promise<ReleaseEntitlement> {
@@ -48,7 +67,7 @@ export async function compileRelease(client: Queryable, mapping: BillingSourceMa
   const compiled = compileEntitlements({
     release, apps: mapped.apps, modules,
     quantities: { users: mapped.users, storage_mb: mapped.storageMb + Number(await storageCreditMb(client, tenantId)), extra_branches: mapped.extraBranches },
-    limits: mapping.platform_limits,
+    limits: { ...mapping.platform_limits, ...lineLimits(release, mapped.choices) },
   })
   return { modules: compiled.modules, features: compiled.features, digest: compiled.digest, compiler_version: compiled.compiler_version }
 }
