@@ -43,6 +43,7 @@ suite('billing source: snapshots, lifecycle and releases', () => {
   const releases = async (tenantId: string) => (await pool.query('SELECT id,source,authorized,entitlement FROM entitlement_releases WHERE control_tenant_id=$1 ORDER BY created_at,id', [tenantId])).rows
   const jobs = async (tenantId: string) => (await pool.query('SELECT state FROM shared_jobs WHERE control_tenant_id=$1 ORDER BY created_at', [tenantId])).rows
   const openIssues = async (kind: string) => (await pool.query('SELECT subject,detail FROM billing_source_issues WHERE kind=$1 AND resolved_at IS NULL', [kind])).rows
+  const issueOf = async (id: number) => (await openIssues('subscription_held')).find(issue => issue.subject === `subscription:${id}`)
   /** A pass that returned every stored row at its revision, and started after all of them were stored. */
   const confirmRows = () => pool.query('UPDATE billing_source_subscriptions SET pull_seen_revision=revision')
   const watermarkAfterStored = async () => {
@@ -59,6 +60,16 @@ suite('billing source: snapshots, lifecycle and releases', () => {
     await bind(id, tenantId)
     await evaluate(id)
     return { id, tenantId }
+  }
+
+  /** The tenant confirmed its newest release: the job is done and the release applied, as the engine records it. */
+  async function deliver(id: number, tenantId: string) {
+    const newest = (await releases(tenantId)).at(-1)!
+    await pool.query("UPDATE shared_jobs SET state='verified' WHERE control_tenant_id=$1 AND state='queued'", [tenantId])
+    await transaction(pool, client => markApplied(client, newest.id))
+    await evaluate(id)
+    expect(await row(id)).toMatchObject({ hold: null })
+    return newest
   }
 
   it('holds an unbound subscription and tells Liwan the workspace is awaited', async () => {
@@ -277,6 +288,23 @@ suite('billing source: snapshots, lifecycle and releases', () => {
     } finally { mapping = MAPPING }
   })
 
+  it("holds a subscription whose line carries another application's limit and frees it at the next revision", async () => {
+    mapping = { ...MAPPING, products: { ...MAPPING.products, 'APP-INBOX': { kind: 'app', app: 'inbox' } } }
+    try {
+      const inbox = (limits?: Record<string, number>) => [{ product_code: 'APP-INBOX', quantity: 1, free_until: null, ...(limits ? { limits } : {}) }]
+      const { id, tenantId } = await active({ lines: inbox({ 'inbox.channels': 2 }) })
+      expect((await deliver(id, tenantId)).entitlement.features).toMatchObject({ 'inbox.enabled': true, 'inbox.channels': 2, 'inbox.messages_out': null })
+      await apply(snapshotOf({ id, revision: 2, status: 'active', lines: inbox({ 'inbox.channels': 2, 'projects.max_projects': 5 }) }))
+      expect(await row(id)).toMatchObject({ revision: 2, hold: 'compile_refused' })
+      expect((await issueOf(id))!.detail).toEqual({ hold: 'compile_refused', code: 'limit_of_other_app', app: 'inbox', feature: 'projects.max_projects' })
+      expect(await releases(tenantId)).toHaveLength(1)
+      await apply(snapshotOf({ id, revision: 3, status: 'active', lines: inbox({ 'inbox.channels': 2 }) }))
+      expect(await row(id)).toMatchObject({ revision: 3, hold: null })
+      expect(await issueOf(id)).toBeUndefined()
+      expect(await releases(tenantId)).toHaveLength(1)
+    } finally { mapping = MAPPING }
+  })
+
   it('stores snapshots of a tenant another source feeds and writes nothing for it', async () => {
     const id = nextId()
     const tenantId = await seedTenant(pool, 'manual')
@@ -463,17 +491,7 @@ suite('billing source: snapshots, lifecycle and releases', () => {
   describe('the modules chosen on a line', () => {
     const people = (options?: string[]) => [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null, ...(options ? { options } : {}) }]
     const crm = { product_code: 'APP-CRM', quantity: 1, free_until: null }
-    const issueOf = async (id: number) => (await openIssues('subscription_held')).find(issue => issue.subject === `subscription:${id}`)
     const appliedOf = async (tenantId: string) => (await pool.query('SELECT applied_release_id AS id FROM entitlement_state WHERE control_tenant_id=$1', [tenantId])).rows[0].id
-    /** The tenant confirmed its newest release: the job is done and the release applied, as the engine records it. */
-    async function deliver(id: number, tenantId: string) {
-      const newest = (await releases(tenantId)).at(-1)!
-      await pool.query("UPDATE shared_jobs SET state='verified' WHERE control_tenant_id=$1 AND state='queued'", [tenantId])
-      await transaction(pool, client => markApplied(client, newest.id))
-      await evaluate(id)
-      expect(await row(id)).toMatchObject({ hold: null })
-      return newest
-    }
     /** A tenant that runs a delivered choice of the maps module alone. */
     async function delivered() {
       const subscription = await active({ lines: people(['fieldwork.maps']) })

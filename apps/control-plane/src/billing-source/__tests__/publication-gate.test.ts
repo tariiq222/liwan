@@ -19,7 +19,7 @@ const catalog = (modules: Record<string, { parent: string }>, keys: { people?: s
   ],
 }, 'v1')
 
-type Line = { product_code: string; quantity: number; free_until: null; options?: string[] }
+type Line = { product_code: string; quantity: number; free_until: null; options?: string[]; limits?: Record<string, number> }
 const line = (options?: string[], product_code = 'APP-PEOPLE'): Line => ({ product_code, quantity: 1, free_until: null, ...(options ? { options } : {}) })
 const subscription = (subscriptionId: string, lines: Line[]): StoredChoices => ({ subscriptionId, choices: mapLines(MAPPING, lines).mapped.choices })
 
@@ -194,5 +194,82 @@ describe('assertReleaseCompatible, a boolean an application loses', () => {
   it('names the missing mapping while any subscription is stored, options or none, and passes when none is', async () => {
     await expect(assertReleaseCompatible(storing([line()]).client, base, withoutMaps, undefined)).rejects.toMatchObject({ code: 'billing_source_mapping_missing', status: 409 })
     await expect(assertReleaseCompatible(storing().client, base, withoutMaps, undefined)).resolves.toBeUndefined()
+  })
+})
+
+describe('assertReleaseCompatible, a limit an application loses', () => {
+  const people = ['fieldwork.enabled', 'fieldwork.maps', 'fieldwork.routes']
+  const withSeats = catalog({}, { people: [...people, 'limit:fieldwork.seats', 'limit:fieldwork.sites'] })
+  const withoutSeats = catalog({}, { people: [...people, 'limit:fieldwork.sites'] })
+  const seatsInCrm = catalog({}, { people: [...people, 'limit:fieldwork.sites'], crm: ['crm.enabled', 'limit:fieldwork.seats'] })
+  const limited = (limits: Record<string, number>, product_code = 'APP-PEOPLE'): Line => ({ ...line(undefined, product_code), limits })
+  const refusalOf = (client: Queryable, published: CatalogApplication[], candidate: CatalogApplication[]) =>
+    assertReleaseCompatible(client, published, candidate, MAPPING).then(() => undefined, (reason: unknown) => reason)
+
+  it.each<[string, CatalogApplication[], number]>([
+    ['is deleted', withoutSeats, 5],
+    ['is deleted, for a line that sets it to zero', withoutSeats, 0],
+    ['is renamed', catalog({}, { people: [...people, 'limit:fieldwork.places', 'limit:fieldwork.sites'] }), 5],
+    ['moves to another application', seatsInCrm, 5],
+    ['becomes a boolean', catalog({}, { people: [...people, 'fieldwork.seats', 'limit:fieldwork.sites'] }), 5],
+  ])('refuses with 409 and the number of subscriptions that set it when it %s', async (_case, candidate, value) => {
+    const { client, query } = storing([limited({ 'fieldwork.seats': value })], [limited({ 'fieldwork.seats': value }), line(undefined, 'APP-CRM')], [line()], [limited({})], [limited({ 'fieldwork.sites': 2 })])
+    const error = await refusalOf(client, withSeats, candidate)
+    expect(error).toBeInstanceOf(CatalogGateError)
+    expect(error).toMatchObject({ code: 'catalog_limit_removed', status: 409, affected_count: 2, message: 'catalog_limit_removed: fieldwork.seats of people is set on the lines of 2 subscription(s)' })
+    expect(query).toHaveBeenCalledTimes(1)
+  })
+
+  it('counts a subscription once however many of its lines and limits are concerned, and names every key', async () => {
+    const lines = [limited({ 'fieldwork.seats': 5, 'fieldwork.sites': 2 }), limited({ 'fieldwork.seats': 5 })]
+    expect(await refusalOf(storing(lines).client, withSeats, base)).toMatchObject({
+      code: 'catalog_limit_removed', affected_count: 1,
+      message: 'catalog_limit_removed: fieldwork.seats of people is set on the lines of 1 subscription(s); fieldwork.sites of people is set on the lines of 1 subscription(s)',
+    })
+  })
+
+  it('is judged after a removed boolean and before a boolean that becomes a module', async () => {
+    const lines = [{ ...limited({ 'fieldwork.seats': 5 }), options: [] }]
+    const lost = catalog({}, { people: ['fieldwork.enabled', 'fieldwork.routes', 'limit:fieldwork.sites'] })
+    expect(await refusalOf(storing(lines).client, withSeats, lost)).toMatchObject({ code: 'catalog_feature_removed', affected_count: 1 })
+    expect(await refusalOf(storing(lines).client, withSeats, catalog(MAPS, { people: [...people, 'limit:fieldwork.sites'] }))).toMatchObject({ code: 'catalog_limit_removed', affected_count: 1 })
+  })
+
+  it.each<[string, CatalogApplication[], CatalogApplication[], Line[]]>([
+    ['a line of the application that sets no limit', withSeats, withoutSeats, [line()]],
+    ['a line that sets another limit of the application', withSeats, withoutSeats, [limited({ 'fieldwork.sites': 2 })]],
+    ['the key on a line of another application', withSeats, withoutSeats, [limited({ 'fieldwork.seats': 5 }, 'APP-CRM')]],
+    ['the key on a line whose code the mapping does not name', withSeats, withoutSeats, [limited({ 'fieldwork.seats': 5 }, 'APP-UNKNOWN')]],
+    ['the key on a line that buys no application', withSeats, withoutSeats, [limited({ 'fieldwork.seats': 5 }, 'SETUP-FEE')]],
+  ])('passes with %s', async (_case, published, candidate, lines) => {
+    await expect(assertReleaseCompatible(storing(lines).client, published, candidate, MAPPING)).resolves.toBeUndefined()
+  })
+
+  it.each<[string, CatalogApplication[], CatalogApplication[]]>([
+    ['there is no release yet', [], withoutSeats],
+    ['a limit is only added', withoutSeats, withSeats],
+  ])('passes without reading the subscriptions while %s', async (_case, published, candidate) => {
+    const { client, query } = storing([limited({ 'fieldwork.seats': 5 })])
+    await expect(assertReleaseCompatible(client, published, candidate, undefined)).resolves.toBeUndefined()
+    expect(query).not.toHaveBeenCalled()
+  })
+
+  describe('without a mapping', () => {
+    it.each<[string, Line]>([
+      ['sets the limit', limited({ 'fieldwork.seats': 5 })],
+      ['sets the limit to zero, whatever its code', limited({ 'fieldwork.seats': 0 }, 'APP-UNKNOWN')],
+    ])('names the missing mapping while a stored line %s', async (_case, stored) => {
+      await expect(assertReleaseCompatible(storing([line()], [stored]).client, withSeats, withoutSeats, undefined)).rejects.toMatchObject({ code: 'billing_source_mapping_missing', status: 409 })
+    })
+
+    it('passes while no stored line sets the limit, with other limits or with options', async () => {
+      const { client } = storing([line()], [limited({})], [limited({ 'fieldwork.sites': 2 })], [line(['fieldwork.maps'])])
+      await expect(assertReleaseCompatible(client, withSeats, withoutSeats, undefined)).resolves.toBeUndefined()
+    })
+
+    it('still names it for a boolean removed or a module declared by the same release', async () => {
+      await expect(assertReleaseCompatible(storing([line()]).client, withSeats, catalog({}, { people: ['fieldwork.enabled'] }), undefined)).rejects.toMatchObject({ code: 'billing_source_mapping_missing' })
+      await expect(assertReleaseCompatible(storing([line([])]).client, withSeats, declared, undefined)).rejects.toMatchObject({ code: 'billing_source_mapping_missing' })
+    })
   })
 })
