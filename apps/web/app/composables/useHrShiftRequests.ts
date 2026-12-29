@@ -13,6 +13,8 @@ import { hrShiftKeys } from './useHrShifts'
 export type { HrShiftRequest }
 
 export interface HrShiftRequestListParams {
+  /** Absent lists every state. */
+  state?: HrShiftRequest['state']
   limit: number
   offset: number
 }
