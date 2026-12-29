@@ -7,7 +7,7 @@ import { ref } from 'vue'
 import { expect, it, vi } from 'vitest'
 import { answeredStatus, isSchemaError, sessionEndReasonOfError } from '../../composables/useMe'
 import { sessionEndLocation } from '../../utils/tenantSuspension'
-import { postLoginPath as realPostLoginPath, type AccessIdentity } from '../../utils/accessPolicy'
+import { postLoginPath as realPostLoginPath, demoPageRestricted, type AccessIdentity } from '../../utils/accessPolicy'
 
 function deferred() {
   let resolve!: () => void
@@ -31,6 +31,7 @@ function loadGuard(client = true, suspended = false, hydrating = false, initialE
     useNuxtApp: () => ({ $i18n: { t: (key: string) => key }, callHook, isHydrating: hydrating, payload: { serverRendered: true } }),
     useMe: () => ({ me, error, ready: ready.promise, refresh }),
     canReachPath,
+    demoPageRestricted,
     appRootFallback,
     planDenialCode,
     postLoginPath,
@@ -84,6 +85,14 @@ it('names the plan, not permissions, when the plan closes the page', async () =>
   view.notification.resolve()
   view.ready.resolve()
   await expect(view.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({ statusCode: 403, data: { code: 'feature_not_included' } })
+})
+
+it('explains a demo administration refusal without calling it a missing permission', async () => {
+  const view = loadGuard(false)
+  view.me.value = { id: 1, platform: { is_demo: true } }
+  view.canReachPath.mockReturnValue(false)
+  view.ready.resolve()
+  await expect(view.guard({ path: '/account/settings', fullPath: '/account/settings' })).rejects.toMatchObject({ statusCode: 403, data: { code: 'demo_action_disabled' } })
 })
 
 it('marks a permission closure as forbidden', async () => {

@@ -53,7 +53,7 @@ const identitySubtitle = computed(() => {
     <SharedIdentityCard v-if="me" :id="me.id" :name="me.name" :subtitle="identitySubtitle">
       <template #actions>
         <UButton v-if="profile" :to="profile.entry.to" color="neutral" variant="outline" size="sm" icon="i-lucide-user-round" :label="t('account.viewProfile')" :disabled="!hydrated" />
-        <UButton to="/account/settings" color="neutral" variant="outline" size="sm" icon="i-lucide-settings-2" :label="t('account.settings')" :disabled="!hydrated" />
+        <UButton v-if="!me.platform?.is_demo" to="/account/settings" color="neutral" variant="outline" size="sm" icon="i-lucide-settings-2" :label="t('account.settings')" :disabled="!hydrated" />
       </template>
     </SharedIdentityCard>
     <SharedRecordSection v-if="attention.length" variant="panel" :title="t('account.attention')">

@@ -1,3 +1,4 @@
+import { isDemoRequest, MAX_DEMO_BODY } from './demoRequestPolicy'
 import http from 'node:http'
 import https from 'node:https'
 import { createError, getHeader, type H3Event } from 'h3'
@@ -452,7 +453,7 @@ export async function withTenantResponse<T>(event: H3Event, scope: AdmissionScop
 
 export async function boundedTenantBody(event: H3Event, maxBytes = MAX_REQUEST): Promise<Buffer | undefined> {
   if (['GET', 'HEAD'].includes(event.method)) return undefined
-  return readBodyBytes(event.node.req, event.node.res, maxBytes)
+  return readBodyBytes(event.node.req, event.node.res, isDemoRequest(event) ? Math.min(maxBytes, MAX_DEMO_BODY) : maxBytes)
 }
 
 /** Read a bounded auth JSON object once, before parsing or upstream admission. */

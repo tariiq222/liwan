@@ -284,29 +284,32 @@ try:
     if len(profiles) != 1:
         raise Refusal('demo_not_a_demo')
     profile = profiles._liwan_lock()
-    if profile.commercial_mode != 'saas' or profile.entitlement_source != 'control_plane':
+    if profile.commercial_mode != 'saas' or profile.entitlement_source != 'control_plane' or profile.is_demo is not True:
         raise Refusal('demo_not_a_demo')
     operator = profile.with_context(**{OPERATOR_CONTEXT: True})
     operator.env['liwan.entitlement.service']._liwan_assert_operator()
     operator.write({'is_demo': True, 'demo_expires_at': expires_at})
     operator._liwan_set_public_origin(values['host'])
-    admin = env.ref('base.user_admin', raise_if_not_found=False)
-    if (not admin or not admin.exists() or admin.id == 1 or not admin.active
-            or admin.share or admin.has_group('liwan_core.group_vendor_support')):
+    visitor = env.ref('liwan_platform.demo_visitor', raise_if_not_found=False)
+    if (not visitor or not visitor.exists() or visitor.id in (1, env.ref('base.user_admin').id)
+            or not visitor.active or visitor.share
+            or any(visitor.has_group(group) for group in (
+                'liwan_core.group_vendor_support', 'base.group_system', 'base.group_erp_manager',
+            ))):
         raise Refusal('demo_script_failed')
     password = secrets.token_urlsafe(32)
-    admin_vals = {'password': password}
+    visitor_vals = {'password': password}
     if values.get('login'):
-        admin_vals['login'] = values['login']
-        admin_vals['email'] = values['login']
+        visitor_vals['login'] = values['login']
+        visitor_vals['email'] = values['login']
     if values.get('admin_name'):
-        admin_vals['name'] = values['admin_name']
-    admin.with_context(**{OPERATOR_CONTEXT: True}).write(admin_vals)
+        visitor_vals['name'] = values['admin_name']
+    visitor.with_context(**{OPERATOR_CONTEXT: True})._liwan_access_write(visitor_vals, 'access.users.update')
     if values.get('company_name') and profile.root_company_id:
         profile.root_company_id.with_context(**{OPERATOR_CONTEXT: True}).write({'name': values['company_name']})
     devices = env['liwan.login.device']
-    devices._liwan_revoke_user(admin)
-    device, raw_device = devices._liwan_issue(admin, 'demo')
+    devices._liwan_revoke_user(visitor)
+    device, raw_device = devices._liwan_issue(visitor, 'demo')
     if not isinstance(raw_device, str) or not raw_device:
         raise Refusal('demo_script_failed')
     if device.expires_at > expires_at:
@@ -318,7 +321,7 @@ try:
         'database': values['database'],
         'host': values['host'],
         'expires_at': values['expires_at'],
-        'login': admin.login,
+        'login': visitor.login,
         'password': password,
         'device_token': raw_device,
     }
@@ -337,7 +340,7 @@ print('LIWAN_DEMO_EFFECT:' + json.dumps(result, separators=(',', ':')))
 
 
 def build_rotate_script() -> str:
-    """Static Odoo shell script: rotate demo admin password and remember-device token for an active demo."""
+    """Static Odoo shell script: rotate the restricted visitor password and remember-device token for an active demo."""
     return '''import json
 import secrets
 from odoo import fields
@@ -360,17 +363,20 @@ try:
         raise Refusal('demo_not_a_demo')
     if not profile.demo_expires_at or profile.demo_expires_at <= fields.Datetime.now():
         raise Refusal('demo_expired')
-    admin = env.ref('base.user_admin', raise_if_not_found=False)
-    if (not admin or not admin.exists() or admin.id == 1 or not admin.active
-            or admin.share or admin.has_group('liwan_core.group_vendor_support')):
+    visitor = env.ref('liwan_platform.demo_visitor', raise_if_not_found=False)
+    if (not visitor or not visitor.exists() or visitor.id in (1, env.ref('base.user_admin').id)
+            or not visitor.active or visitor.share
+            or any(visitor.has_group(group) for group in (
+                'liwan_core.group_vendor_support', 'base.group_system', 'base.group_erp_manager',
+            ))):
         raise Refusal('demo_script_failed')
-    operator = admin.with_context(**{OPERATOR_CONTEXT: True})
+    operator = visitor.with_context(**{OPERATOR_CONTEXT: True})
     operator.env['liwan.entitlement.service']._liwan_assert_operator()
     password = secrets.token_urlsafe(32)
-    operator.write({'password': password})
+    operator._liwan_access_write({'password': password}, 'access.users.update')
     devices = env['liwan.login.device']
-    devices._liwan_revoke_user(admin)
-    device, raw_device = devices._liwan_issue(admin, 'demo')
+    devices._liwan_revoke_user(visitor)
+    device, raw_device = devices._liwan_issue(visitor, 'demo')
     if not isinstance(raw_device, str) or not raw_device:
         raise Refusal('demo_script_failed')
     if device.expires_at > profile.demo_expires_at:
@@ -380,7 +386,7 @@ try:
     env.registry.signal_changes()
     result = {
         'database': values['database'],
-        'login': admin.login,
+        'login': visitor.login,
         'password': password,
         'device_token': raw_device,
     }
@@ -427,15 +433,20 @@ try:
     operator = profile.with_context(**{OPERATOR_CONTEXT: True})
     operator.env['liwan.entitlement.service']._liwan_assert_operator()
     operator.write({'demo_expires_at': new_expires_at})
-    admin = env.ref('base.user_admin', raise_if_not_found=False)
-    if admin and admin.exists():
-        devices = env['liwan.login.device'].search([
-            ('user_id', '=', admin.id),
-            ('revoked_at', '=', False),
-            ('expires_at', '<', new_expires_at),
-        ])
-        if devices:
-            devices.write({'expires_at': new_expires_at})
+    visitor = env.ref('liwan_platform.demo_visitor', raise_if_not_found=False)
+    if (not visitor or not visitor.exists() or visitor.id in (1, env.ref('base.user_admin').id)
+            or not visitor.active or visitor.share
+            or any(visitor.has_group(group) for group in (
+                'liwan_core.group_vendor_support', 'base.group_system', 'base.group_erp_manager',
+            ))):
+        raise Refusal('demo_script_failed')
+    devices = env['liwan.login.device'].search([
+        ('user_id', '=', visitor.id),
+        ('revoked_at', '=', False),
+        ('expires_at', '<', new_expires_at),
+    ])
+    if devices:
+        devices.write({'expires_at': new_expires_at})
     env.flush_all()
     env.cr.commit()
     env.registry.signal_changes()

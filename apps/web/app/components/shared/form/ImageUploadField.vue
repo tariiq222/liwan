@@ -9,6 +9,8 @@ import { IMAGE_ACCEPT, imageBody, imageProblem, type ImageChange, type ImageProb
 const props = withDefaults(defineProps<{ modelValue: ImageChange; stored: boolean; disabled?: boolean; error?: string; keys: string }>(), {})
 const emit = defineEmits<{ 'update:modelValue': [value: ImageChange] }>()
 const { t, n } = useI18n()
+const { me } = useMe()
+const demo = computed(() => me.value?.platform?.is_demo === true)
 const picker = ref<{ reset: () => void } | null>(null)
 const problem = ref<ImageProblem | 'unreadable' | null>(null)
 const preview = ref<string | null>(null)
@@ -25,7 +27,7 @@ onBeforeUnmount(dropPreview)
 let turn = 0
 async function choose(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]
-  if (!file) return
+  if (demo.value || !file) return
   problem.value = imageProblem(file)
   if (problem.value) { picker.value?.reset(); return }
   const mine = ++turn
@@ -44,6 +46,7 @@ async function choose(event: Event) {
   emit('update:modelValue', { kind: 'set', image })
 }
 function setChange(change: ImageChange) {
+  if (demo.value) return
   turn += 1
   problem.value = null
   picker.value?.reset()
@@ -69,9 +72,10 @@ const problemText = computed(() => {
     <div class="flex flex-wrap items-center gap-3">
       <img v-if="preview" :src="preview" :alt="t(`${props.keys}.previewAlt`)" class="size-16 rounded-control object-cover ring ring-default" data-testid="image-upload-preview">
       <span class="min-w-0 text-sm text-muted" data-testid="image-upload-status">{{ status }}</span>
-      <SharedFileField ref="picker" :accept="IMAGE_ACCEPT" :label="t(`${props.keys}.choose`)" :show-file-name="false" :disabled="props.disabled" data-testid="image-upload-file" @change="choose" />
-      <UButton v-if="props.modelValue.kind !== 'keep'" type="button" color="neutral" variant="ghost" icon="i-lucide-undo-2" :disabled="props.disabled" :label="t(props.modelValue.kind === 'set' ? `${props.keys}.discard` : `${props.keys}.keep`)" data-testid="image-upload-undo" @click="setChange({ kind: 'keep' })" />
-      <UButton v-else-if="props.stored" type="button" color="neutral" variant="ghost" icon="i-lucide-trash-2" :disabled="props.disabled" :label="t(`${props.keys}.remove`)" data-testid="image-upload-remove" @click="setChange({ kind: 'remove' })" />
+      <SharedFileField v-if="!demo" ref="picker" :accept="IMAGE_ACCEPT" :label="t(`${props.keys}.choose`)" :show-file-name="false" :disabled="props.disabled" data-testid="image-upload-file" @change="choose" />
+      <UButton v-if="!demo && props.modelValue.kind !== 'keep'" type="button" color="neutral" variant="ghost" icon="i-lucide-undo-2" :disabled="props.disabled" :label="t(props.modelValue.kind === 'set' ? `${props.keys}.discard` : `${props.keys}.keep`)" data-testid="image-upload-undo" @click="setChange({ kind: 'keep' })" />
+      <UButton v-else-if="!demo && props.stored" type="button" color="neutral" variant="ghost" icon="i-lucide-trash-2" :disabled="props.disabled" :label="t(`${props.keys}.remove`)" data-testid="image-upload-remove" @click="setChange({ kind: 'remove' })" />
     </div>
+    <p v-if="demo" class="text-xs text-muted">{{ t('errors.codes.demo_upload_disabled') }}</p>
   </UFormField>
 </template>

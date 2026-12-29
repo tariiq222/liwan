@@ -34,6 +34,7 @@ export async function load(file: string, props: Record<string, unknown> = {}, al
     // The harness strips imports, so a composable the component imports has to be supplied here; the debounce is
     // identity in a test that reads the value synchronously.
     refDebounced: (value: unknown) => value,
+    useMe: () => ({ me: Vue.ref(null) }),
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => hydrated, useToast: () => ({ add: vi.fn() }), useAccess: () => ({ can: () => allowed, canPersonal: () => allowed }),
     useRoute: () => router.currentRoute.value, useRouter: () => router, navigateTo: navigate, useSsrQuerySeed: () => {},
     definePageMeta: () => {}, useEmployeeDocumentLink: () => ({ ...query, data: Vue.ref({ id: 3 }) }), useEmployeeDocument: () => query, useEmployeeDocuments: () => query, useDocumentFiles: () => ({ ...query, isRecovering: Vue.ref(false) }), useDocument: () => query, useUpdateDocument: () => ({ mutateAsync: mutation, isPending: pending }), useShareDocumentWithEmployee: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }), useCreateDocument: () => ({ mutateAsync: mutation, isPending: pending }),

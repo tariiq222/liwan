@@ -9,6 +9,7 @@ import { durationUnits, formatDuration, formatRatio } from '@/composables/inbox/
 const props = defineProps<{ rows: readonly InboxReportBreakdownRow[]; loading?: boolean; error?: unknown; exporting?: boolean }>()
 const emit = defineEmits<{ export: []; retry: [] }>()
 const { t, locale } = useI18n()
+const { me } = useMe()
 const hydrated = useHydrated()
 const units = computed(() => durationUnits(t))
 const count = computed(() => new Intl.NumberFormat(locale.value))
@@ -57,7 +58,7 @@ const name = (row: Row) => row.subject?.name ?? t('inbox.reports.agents.unassign
 <template>
   <SharedRecordSection variant="list" :title="t('inbox.reports.agents.title')" :description="t('inbox.reports.agents.description')" data-testid="inbox-agent-table">
     <template #actions>
-      <UButton color="neutral" variant="outline" icon="i-lucide-download" :loading="exporting" :disabled="!hydrated || exporting || !rows.length" :label="t('inbox.reports.agents.export')" data-testid="inbox-report-export" @click="emit('export')" />
+      <UButton v-if="!me?.platform?.is_demo" color="neutral" variant="outline" icon="i-lucide-download" :loading="exporting" :disabled="!hydrated || exporting || !rows.length" :label="t('inbox.reports.agents.export')" data-testid="inbox-report-export" @click="emit('export')" />
     </template>
     <SharedPageState v-if="error" class="m-4" :error="error" @retry="emit('retry')" />
     <SharedLoadingSkeleton v-else-if="loading" class="m-4" />

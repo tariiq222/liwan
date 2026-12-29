@@ -1,3 +1,4 @@
+import type { Me } from '@liwan/contracts'
 import type { Component, Ref } from 'vue'
 import type { ZodType } from 'zod'
 import type { CallChipSeam } from '@liwan/ui/app/composables/useCallChip'
@@ -230,7 +231,7 @@ export interface AppCallChipHostContext {
     opts?: { method?: string; body?: unknown; query?: Record<string, unknown>; schema?: ZodType<T>; signal?: AbortSignal },
   ) => Promise<T>
   t: (key: string, params?: Record<string, unknown>) => string
-  me: Ref<{ id: number; tz?: string; company: { id: number }; capabilities?: readonly string[] } | null>
+  me: Ref<{ id: number; tz?: string; company: { id: number }; capabilities?: readonly string[]; platform?: Me['platform'] } | null>
   can: (capability: string) => boolean
   currentPath: () => string
   /** Tells the user that an action they took did not happen. */

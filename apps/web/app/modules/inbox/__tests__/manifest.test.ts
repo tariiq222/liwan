@@ -290,6 +290,8 @@ const READ_PAGES = [
   '/inbox', '/inbox/5', '/inbox/5/info', '/inbox/campaigns', '/inbox/campaigns/3', '/inbox/campaigns/audiences', '/inbox/campaigns/audiences/3',
     '/inbox/templates', TEMPLATES, `${TEMPLATES}/9`, '/inbox/flows', '/inbox/flows/channels/4', '/inbox/flows/channels/4/9', '/inbox/flows/9',
     '/inbox/canned-replies', '/inbox/catalog', '/inbox/catalog/2', '/inbox/catalog/2/items/7', '/inbox/rules', '/inbox/rules/3', '/inbox/reports', '/inbox/orders',
+]
+const SETTINGS_PAGES = [
     '/settings/apps/inbox', '/settings/apps/inbox/working-hours', '/settings/apps/inbox/auto-messages/4', CHANNEL, `${CHANNEL}/health`,
     `${CHANNEL}/profile`, `${CHANNEL}/automation`, `${CHANNEL}/shortcuts`, `${CHANNEL}/import`,
 ]
@@ -307,6 +309,11 @@ describe.each([false, true])('a tenant that can only read the inbox (demo %s)', 
     expect(planDenialCode(reader, path)).toBeNull()
   })
 
+  it.each(SETTINGS_PAGES)('keeps ordinary read-only settings and refuses demo settings at %s', path => {
+    expect(canReachPath(reader, path)).toBe(!is_demo)
+    expect(planDenialCode(reader, path)).toBeNull()
+  })
+
   it.each(WRITE_PAGES)('closes %s', (path) => {
     expect(canReachPath(reader, path)).toBe(false)
     expect(planDenialCode(reader, path)).toBe('feature_not_included')
@@ -320,7 +327,7 @@ describe.each([false, true])('a tenant that can only read the inbox (demo %s)', 
 describe('a tenant that can write the inbox', () => {
   const writer = { capabilities: CAPABILITIES, platform: { readable_features: FEATURES, writable_features: FEATURES } }
 
-  it.each([...READ_PAGES, ...WRITE_PAGES])('opens %s', (path) => {
+  it.each([...READ_PAGES, ...SETTINGS_PAGES, ...WRITE_PAGES])('opens %s', (path) => {
     expect(canReachPath(writer, path)).toBe(true)
     expect(planDenialCode(writer, path)).toBeNull()
   })
@@ -330,5 +337,12 @@ describe('a tenant that can write the inbox', () => {
     expect(setupTargetAccess(writer, 'channels').kind).toBe('open')
     // The channels tab opens for a reader too, but connecting one does not.
     expect(setupTargetAccess({ ...writer, platform: { readable_features: FEATURES, writable_features: [] } }, 'channels').kind).toBe('permission')
+  })
+})
+
+describe('demo inbox hosting restrictions with stale management grants', () => {
+  const demo = { capabilities: CAPABILITIES, platform: { readable_features: FEATURES, writable_features: FEATURES, is_demo: true } }
+  it.each([...SETTINGS_PAGES, ...WRITE_PAGES.filter(path => path.startsWith('/settings/'))])('refuses sensitive settings %s', path => {
+    expect(canReachPath(demo, path)).toBe(false)
   })
 })

@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { useCallChipHost } from '../useCallChipHost'
 import { hasSessionTeardown } from '../../utils/sessionTeardown'
@@ -25,4 +25,15 @@ describe('useCallChipHost session teardown registration', () => {
     void view.dispose()
     expect(hasSessionTeardown()).toBe(false)
   })
+})
+
+it('keeps the demo call log available without loading an active phone connection', async () => {
+  const me = ref({ id: 7, company: { id: 1 }, capabilities: ['telephony.use'], platform: { is_demo: true, readable_features: ['telephony.enabled'], writable_features: ['telephony.enabled'] } })
+  const load = vi.fn(async () => ({ createCallChip: () => ({ seam: {}, stop: async () => {} }) }))
+  const view = useCallChipHost({ surface: { capability: 'telephony.use', load } as never, context: { me } as never, hydrated: ref(true), client: true })
+  await nextTick()
+  expect(load).not.toHaveBeenCalled()
+  me.value.platform.is_demo = false
+  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1))
+  await view.dispose()
 })

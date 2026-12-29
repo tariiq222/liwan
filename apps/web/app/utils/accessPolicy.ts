@@ -6,6 +6,14 @@ import { isVendorSupportSession } from './customerCapabilities'
 import { normalizedPath } from './routePath'
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 
+/** Demo administration stays closed even while a cached profile still carries elevated capabilities. */
+export function demoPageRestricted(identity: AccessIdentity, path: string): boolean {
+  if (identity?.platform?.is_demo !== true) return false
+  const target = normalizedPath(path).toLowerCase()
+  return /^\/(?:settings|subscription)(?:\/|$)/.test(target)
+    || /^\/account\/(?:settings|mobile)(?:\/|$)/.test(target)
+}
+
 /** Server capabilities gate navigation; resource authorization remains on the API. */
 export type AccessIdentity = {
   /** UI deployment context captured by useMe in this request; never a server capability grant. */
@@ -148,6 +156,7 @@ function anyFeatureOpen(identity: AccessIdentity, keys: readonly string[] | unde
 }
 /** `feature` is an entry's explicit sub-feature (manifest `feature`), required on top of the capability's own gates. */
 export function canReach(identity: AccessIdentity, capability: string, path?: string, feature?: string): boolean {
+  if (path && demoPageRestricted(identity, path)) return false
   if (path && isPersonalPath(path)) identity = personalIdentity(identity)
   if (capability === INTERNAL_LIWAN_ACCESS && path === '/') return hasCapability(identity, capability)
   if (capability === NOTIFICATION_ACCESS) {
@@ -281,6 +290,7 @@ function settingsCardsOpeningPage(identity: AccessIdentity, path: string): Array
  * claims by prefix but no rule covers still needs that application's feature (never fail-open).
  */
 export function canReachPath(identity: AccessIdentity, path: string): boolean {
+  if (demoPageRestricted(identity, path)) return false
   const normalized = normalizedPath(path)
   if (isPersonalPath(normalized)) identity = personalIdentity(identity)
   if (manifestForPath(normalized)?.membersOnly && isVendorSupportSession(identity)) return false

@@ -3,6 +3,16 @@ import { activeManifests } from '../../modules/manifests'
 import { appRootFallback, canReach, canReachPath, hasCapability, firstAllowedPath, isNavPathActive, mayDecide, requiredCapabilityForPath, requiredFeatureForPath, postLoginPath, planDenialCode } from '../accessPolicy'
 
 describe('access policy navigation', () => {
+  it('closes administrative and identity pages in a demo while preserving business pages', () => {
+    const identity = { capabilities: ['settings.branding.manage', 'access.users.read', 'pmo.settings.manage', 'pmo.projects.read', 'pmo.projects.create'], platform: { is_demo: true, readable_features: ['pmo.enabled'], writable_features: ['pmo.enabled'] } }
+    for (const path of ['/settings', '/settings/company', '/settings/team/users', '/settings/apps/projects', '/account/settings', '/account/mobile', '/SETTINGS/team/users/', '/ACCOUNT/Settings?next=1']) {
+      expect(canReachPath(identity, path), path).toBe(false)
+    }
+    for (const path of ['/', '/account', '/projects', '/projects/new']) expect(canReachPath(identity, path), path).toBe(true)
+    expect(canReach(identity, 'pmo.settings.manage', '/settings/apps/projects')).toBe(false)
+    expect(canReachPath({ ...identity, platform: { ...identity.platform, is_demo: false } }, '/settings/apps/projects')).toBe(true)
+  })
+
   it('keeps SaaS settings access bound to each identity when requests interleave', async () => {
     const saas = { capabilities: ['mail.domain.manage'], customerCommercialEnabled: true, commercial: { mode: 'saas' as const } }
     const dedicated = { ...saas, customerCommercialEnabled: false }

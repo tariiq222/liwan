@@ -94,6 +94,13 @@ class LiwanPlatformIrAttachment(models.Model):
         finally:
             service._liwan_invalidate_storage_plan()
 
+    def _liwan_guard_demo_file(self, size, values):
+        """The demo visitor cannot upload bytes or publish a file, including through inline chat payloads."""
+        if ((size or values.get('public')) and self.env.uid and not self.env.user._is_superuser()
+                and not self.env['liwan.entitlement.service']._liwan_external_comms_allowed()):
+            code = 'demo_operation_disabled'
+            raise LiwanAccessRule(code, status=403)
+
     @api.model_create_multi
     def create(self, vals_list):
         if f'default_{STORAGE_FLAG}' in self.env.context or any(STORAGE_FLAG in vals for vals in vals_list):
@@ -104,6 +111,7 @@ class LiwanPlatformIrAttachment(models.Model):
         ordinary_bytes = technical_bytes = 0
         for vals in vals_list:
             size = self._liwan_vals_bytes(vals)
+            self._liwan_guard_demo_file(size, vals)
             if size and vals.get('type', self.env.context.get('default_type')) == 'url':
                 raise ValidationError(self.env._('A URL attachment cannot contain file bytes.'))
             if self._liwan_generated_asset(vals, self.env.user):
@@ -136,6 +144,7 @@ class LiwanPlatformIrAttachment(models.Model):
             raise AccessError(self.env._('Only storage settlement may change availability.'))
         service = self.env['liwan.entitlement.service']
         size = self._liwan_vals_bytes(vals)
+        self._liwan_guard_demo_file(size, vals)
         content_changed = bool(CONTENT_FIELDS.intersection(vals))
         eligibility_changed = bool(ELIGIBILITY_FIELDS.intersection(vals))
         extra = before = 0

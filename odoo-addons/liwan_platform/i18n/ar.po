@@ -1263,3 +1263,13 @@ msgstr "مفتاح مصطلحات غير معروف: %(key)s"
 #: code:addons/liwan_platform/models/entitlement_service.py:0
 msgid "liwan_platform: unknown terminology locale %(locale)s"
 msgstr "لغة مصطلحات غير معروفة: %(locale)s"
+
+#. module: liwan_platform
+#: code:addons/liwan_platform/models/ir_http.py:0
+msgid "This operation is unavailable in a demo."
+msgstr "هذه العملية غير متاحة في مساحة التجربة."
+
+#. module: liwan_platform
+#: code:addons/liwan_platform/models/ir_http.py:0
+msgid "The demo request is too large."
+msgstr "حجم الطلب يتجاوز الحد المسموح في مساحة التجربة."

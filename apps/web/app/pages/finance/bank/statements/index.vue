@@ -6,9 +6,10 @@ import { useBankListPage } from '@/components/finance/bank/useBankListPage'
 const { t } = useI18n()
 const route = useRoute()
 const { can } = useAccess()
+const { me } = useMe()
 const hydrated = useHydrated()
 const page = useBankListPage()
-const importTo = computed(() => can('finance.bank.manage') ? { path: `${BANK_STATEMENTS_PATH}/new`, query: { kind: 'import', returnTo: route.fullPath } } : undefined)
+const importTo = computed(() => !me.value?.platform?.is_demo && can('finance.bank.manage') ? { path: `${BANK_STATEMENTS_PATH}/new`, query: { kind: 'import', returnTo: route.fullPath } } : undefined)
 </script>
 
 <template>

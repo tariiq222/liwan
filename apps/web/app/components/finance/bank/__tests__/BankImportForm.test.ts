@@ -97,7 +97,7 @@ function makeFile(name: string, bytes: Uint8Array, overrides: { size?: number; a
   }
 }
 
-function mountForm() {
+function mountForm(demo = false) {
   const readMutate = vi.fn(async () => ({
     format: 'csv' as const,
     delimiter: ',',
@@ -122,7 +122,7 @@ function mountForm() {
     UAlert,
   }
   const comp = loadShared(formFile, {
-    globals: { reactive: Vue.reactive },
+    globals: { reactive: Vue.reactive, useMe: () => ({ me: Vue.ref({ platform: { is_demo: demo } }) }) },
     stubs,
     modules: {
       '@/composables/finance/useFinanceBank': {
@@ -159,6 +159,15 @@ function mountForm() {
 }
 
 describe('BankImportForm file selection', () => {
+  it('explains why demo bank-file imports are unavailable and offers no file chooser', () => {
+    const form = mountForm(true)
+    try {
+      expect(form.byTestId('finance-bank-import-file')).toBeUndefined()
+      expect(textOf(form.root)).toContain('errors.codes.demo_upload_disabled')
+      expect(form.readMutate).not.toHaveBeenCalled()
+    } finally { form.unmount() }
+  })
+
   it('clears a previous valid file when a file above IMPORT_MAX_BYTES is chosen, so Read does nothing', async () => {
     const form = mountForm()
     try {

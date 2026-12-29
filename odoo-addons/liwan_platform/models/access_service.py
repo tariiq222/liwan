@@ -2,6 +2,7 @@
 from odoo import api, models
 from odoo.exceptions import AccessError, UserError
 
+from .demo_policy import DEMO_VISITOR_XMLID, capability_allowed
 from .entitlement_service import OPERATOR_CONTEXT
 from .res_users import GRANT, INVITEE_CONTEXT, INVITEE_TOKEN
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -72,16 +73,45 @@ class LiwanPlatformAccessService(models.AbstractModel):
         return not profile.support_access_enabled
 
     @api.model
+    def _liwan_demo_visitor(self, user=None):
+        user = user or self.env.user
+        visitor = self.env.ref(DEMO_VISITOR_XMLID, raise_if_not_found=False)
+        if visitor and visitor.id == user.id:
+            return True
+        return any(role == 'demo_visitor' for role, _key in self._liwan_assignment_grants(user, self.env.company))
+
+    @api.model
+    def _liwan_demo_capability_allowed(self, user, key):
+        if user._is_superuser() or self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return True
+        if key.split('.')[0] in {'access', 'settings'}:
+            return False
+        return not self._liwan_demo_visitor(user) or capability_allowed(key)
+
+    @api.model
     def _liwan_compute_capability_keys(self, user, company):
         if self._liwan_support_access_closed(user):
             return set()
-        return super()._liwan_compute_capability_keys(user, company)
+        keys = super()._liwan_compute_capability_keys(user, company)
+        if user._is_superuser() or self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return keys
+        visitor = self._liwan_demo_visitor(user)
+        return {key for key in keys if key.split('.')[0] not in {'access', 'settings'}
+                and (not visitor or capability_allowed(key))}
 
     @api.model
     def _liwan_has_capability(self, user, key, record=None, company=None):
-        """The switch also closes what a record grants its owner, which no capability key carries."""
-        return super()._liwan_has_capability(user, key, record=record, company=company) \
+        return self._liwan_demo_capability_allowed(user, key) \
+            and super()._liwan_has_capability(user, key, record=record, company=company) \
             and not self._liwan_support_access_closed(user)
+
+    @api.model
+    def _liwan_require_account_administrator(self):
+        if (not self.env.user._is_superuser()
+                and not self.env['liwan.entitlement.service']._liwan_external_comms_allowed()):
+            code = 'demo_operation_disabled'
+            raise LiwanAccessRule(code, status=403)
+        return super()._liwan_require_account_administrator()
 
     @api.model
     def _liwan_create_invitee(self, name, login, partner_id):
