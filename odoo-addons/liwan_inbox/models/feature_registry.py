@@ -17,6 +17,9 @@ class LiwanInboxFeatureRegistry(models.AbstractModel):
                 'parent': 'inbox.enabled',
                 'label_ar': 'واتساب',
                 'label_en': 'WhatsApp',
+                'off_warning_ar': 'تتوقف القناة في الاتجاهين. رسائل العملاء التي تصل أثناء الإيقاف لا تُحفظ، وقد لا يمكن استرجاعها. تبقى المحادثات السابقة قابلة للقراءة.',
+                'off_warning_en': 'The channel stops in both directions. Customer messages that arrive while it is off are not stored '
+                                  'and may not be recoverable. Earlier conversations stay readable.',
             },
             {
                 'key': 'inbox.tiktok',
@@ -26,6 +29,12 @@ class LiwanInboxFeatureRegistry(models.AbstractModel):
                 'parent': 'inbox.enabled',
                 'label_ar': 'تيك توك',
                 'label_en': 'TikTok',
+                'off_warning_ar': 'يتوقف استقبال الرسائل والرد من ليوان، وما يصل أثناء الإيقاف لا يُحفظ. بعد إعادة التشغيل يمكن استيراد جزء منه (محادثات آخر 90 يومًا، وأحدث 20 رسالة في كل محادثة). الرسائل التلقائية التي يرسلها تيك توك، مثل الترحيب، تستمر ما لم توقفها قبل إيقاف الوحدة. تبقى المحادثات السابقة قابلة للقراءة.',
+                'off_warning_en': 'Receiving and replying from LiwanOS stops, and messages that arrive while it is off are not stored. '
+                                  'After switching it back on, part of them can be imported (conversations of the last 90 days, '
+                                  'the 20 newest messages of each). Automatic messages that TikTok sends itself, such as the '
+                                  'welcome, continue unless you turn them off before switching the module off. '
+                                  'Earlier conversations stay readable.',
             },
             {
                 'key': 'inbox.team',
@@ -127,18 +136,24 @@ class LiwanInboxFeatureRegistry(models.AbstractModel):
                 'type': 'limit',
                 'owner': 'liwan_inbox',
                 'module': 'liwan_inbox',
+                'label_ar': 'عدد القنوات',
+                'label_en': 'Channels',
             },
             {
                 'key': 'inbox.messages_out',
                 'type': 'limit',
                 'owner': 'liwan_inbox',
                 'module': 'liwan_inbox',
+                'label_ar': 'الرسائل الصادرة في الشهر',
+                'label_en': 'Outbound messages per month',
             },
             {
                 'key': 'inbox.campaign_recipients',
                 'type': 'limit',
                 'owner': 'liwan_inbox',
                 'module': 'liwan_inbox',
+                'label_ar': 'مستلمو الحملات في الشهر',
+                'label_en': 'Campaign recipients per month',
             },
         )
 

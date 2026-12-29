@@ -52,6 +52,8 @@ class LiwanTelephonyFeatureRegistry(models.AbstractModel):
                 'type': 'limit',
                 'owner': 'liwan_telephony',
                 'module': 'liwan_telephony',
+                'label_ar': 'عدد التحويلات',
+                'label_en': 'Extensions',
             },
         )
 

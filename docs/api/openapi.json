@@ -144116,6 +144116,18 @@
                     "null"
                   ]
                 },
+                "off_warning_ar": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "off_warning_en": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "owner": {
                   "type": "string"
                 },
@@ -144177,6 +144189,8 @@
                 "requires",
                 "label_ar",
                 "label_en",
+                "off_warning_ar",
+                "off_warning_en",
                 "presets"
               ],
               "type": "object"
@@ -144209,6 +144223,18 @@
             ]
           },
           "label_en": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "off_warning_ar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "off_warning_en": {
             "type": [
               "string",
               "null"
@@ -144275,6 +144301,8 @@
           "requires",
           "label_ar",
           "label_en",
+          "off_warning_ar",
+          "off_warning_en",
           "presets"
         ],
         "type": "object"

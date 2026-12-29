@@ -20,5 +20,7 @@ def dump_features(registry):
         'requires': list(registry._liwan_feature_requires(key)),
         'label_ar': definition.get('label_ar'),
         'label_en': definition.get('label_en'),
+        'off_warning_ar': definition.get('off_warning_ar'),
+        'off_warning_en': definition.get('off_warning_en'),
         'presets': [_dump_preset(preset) for preset in registry._liwan_feature_presets(key)],
     } for key, definition in registry._liwan_feature_map().items()]
