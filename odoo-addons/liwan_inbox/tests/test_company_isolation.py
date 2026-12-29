@@ -26,6 +26,7 @@ from odoo.addons.liwan_inbox.tests.common import ACCESS_TOKEN, APP_SECRET, store
 
 EXPECTED_GET_RECORD_ROUTES = 42  # Includes the public, token-scoped Twilio media download.
 PASSWORD = 'iso_inbox_nocap_pass_123'
+BOARD_LAYOUT = '/api/v1/inbox/board/layout'
 PROFILE = {'about': 'About', 'address': None, 'description': None, 'email': None, 'websites': [], 'vertical': None}
 PREVIEW = {'url': 'https://business.facebook.com/wa/manage/flows/preview/abc', 'expires_at': fields.Datetime.now()}
 # Visible and hidden company tags per session company. iso_user holds the inbox manager role in the parent
@@ -225,6 +226,35 @@ class TestInboxCompanyIsolation(CompanyIsolationCase):
                 if tag != current:
                     self.assertNotIn(f'Channel {tag}', subjects, f'{tag} leaked into the {current} report export')
 
+    def test_board_layout_routes_touch_the_current_company_only(self):
+        """The layout is the session company's own: a parent never reads, moves or clears a branch's nodes, and vice versa."""
+        Node = self.env['liwan.inbox.board.node']
+        for tag, company in self.by_tag.items():
+            Node.create([
+                {'company_id': company.id, 'key': f'fixed_{tag}', 'x': 1, 'y': 2},
+                {'company_id': company.id, 'rule_id': self.recs[tag]['rule'].id, 'x': 3, 'y': 4},
+            ])
+
+        def stored():
+            self.env.invalidate_all()
+            return {(node.company_id.id, node.key or node.rule_id.id, node.x, node.y) for node in Node.search([])}
+
+        for current, _visible, _hidden in MATRIX:
+            company = self.by_tag[current]
+            self.env_in(company)
+            others = {row for row in stored() if row[0] != company.id}
+            with self.subTest(current=current):
+                own = {(None, self.recs[current]['rule'].id), (f'fixed_{current}', None)}
+                items = self.assertVisible(BOARD_LAYOUT).json()['items']
+                self.assertEqual({(item['key'], item['rule_id']) for item in items}, own)
+                for tag in self.by_tag:
+                    node = {'key': None, 'rule_id': self.recs[tag]['rule'].id, 'x': 9, 'y': 9}
+                    response = self.api('PATCH', BOARD_LAYOUT, {'nodes': [node]})
+                    self.assertEqual(response.status_code, 200 if tag == current else 422, f'{tag}: {response.text[:200]}')
+                self.assertEqual({row for row in stored() if row[0] != company.id}, others)
+                self.assertEqual(self.api('DELETE', BOARD_LAYOUT).status_code, 204)
+                self.assertEqual(stored(), others)
+
     def test_hidden_records_never_reach_meta(self):
         for current, _visible, hidden in MATRIX:
             self.env_in(self.by_tag[current])
@@ -260,7 +290,9 @@ class TestInboxCompanyIsolation(CompanyIsolationCase):
     def test_missing_capability_in_the_same_company_stays_forbidden(self):
         self.authenticate('iso_inbox_nocap', PASSWORD)
         rec = self.recs['p']
-        for path in (*self.paths(rec).values(), *self.report_paths(rec).values(), '/api/v1/inbox/conversations/export.csv'):
+        for path in (
+            *self.paths(rec).values(), *self.report_paths(rec).values(), '/api/v1/inbox/conversations/export.csv', BOARD_LAYOUT,
+        ):
             self.assertEqual(self.api('GET', path).status_code, 403, path)
 
     def test_discovery_covers_every_get_record_route(self):

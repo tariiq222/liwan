@@ -34,6 +34,7 @@ MODULE_ROUTES = {
 BASE_ROUTES = {
     f'{B}/agents': ('GET',),
     f'{B}/agents/<int:user_id>': ('GET',),
+    f'{B}/board/layout': ('GET', 'PATCH', 'DELETE'),
     f'{B}/channels': ('GET', 'POST'),
     f'{B}/channels/accounts': ('GET',),
     f'{B}/channels/work': ('GET',),

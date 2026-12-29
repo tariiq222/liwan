@@ -162,6 +162,13 @@ CSV, download and webhook routes (they are `http` routes).
 | --- | --- | --- | --- | --- | --- | --- |
 | INB-207 | Applying twice is idempotent | custom role (inbox.settings.manage only) | The second application adds nothing and creates no duplicates; names renamed by the tenant are not recreated as copies of the old names | `POST /api/v1/settings/inbox/presets/<id>` | manual 2026-11-20 | Re-tested as a custom role holding only `inbox.settings.manage` (was #272): applying «عيادة» twice leaves 3 departments, 4 tags and 3 canned replies; after renaming a preset department and applying a third time the counts stay 3, 4 and 3 and the old name is not recreated |
 
+## Auto-reply board layout
+
+| ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| INB-298 | Node positions are saved, kept and reset | custom role (inbox.automation.manage only) | A new company reads `{items: [], total: 0}`; moving `hours` and one rule answers the whole layout; moving `hours` again changes its point alone; deleting the rule removes its position; the reset answers 204 and the layout is empty; the order of the rules and the dry run never change | `GET /api/v1/inbox/board/layout` `PATCH /api/v1/inbox/board/layout` `DELETE /api/v1/inbox/board/layout` `cap inbox.automation.manage` | planned | API only until the board page ships; server cases in `liwan_inbox/tests/test_board_layout.py` |
+| INB-299 | Who may read and move the board nodes | api | A role with one of `inbox.automation.manage`, `inbox.settings.manage` or `inbox.channels.manage` reads and writes the layout; a role with none of them answers 403 `forbidden` on the three routes; with `inbox.enabled` off they answer 403 `feature_not_included`; a rule of another company, a missing one and one the caller cannot read answer the same 422 field `rule_id` | `GET /api/v1/inbox/board/layout` `PATCH /api/v1/inbox/board/layout` `DELETE /api/v1/inbox/board/layout` | planned | API only until the board page ships; server cases in `liwan_inbox/tests/test_board_layout.py` |
+
 ## Departments
 
 | ID | Scenario | Persona | Expected | Covers | Status | Test / notes |

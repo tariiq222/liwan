@@ -60,6 +60,11 @@
         <field name="model_id" ref="model_liwan_inbox_rule"/>
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
+    <record id="liwan_inbox_board_node_company_rule" model="ir.rule">
+        <field name="name">liwan.inbox.board.node: multi-company</field>
+        <field name="model_id" ref="model_liwan_inbox_board_node"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
     <record id="liwan_inbox_rule_keyword_company_rule" model="ir.rule">
         <field name="name">liwan.inbox.rule.keyword: multi-company</field>
         <field name="model_id" ref="model_liwan_inbox_rule_keyword"/>
