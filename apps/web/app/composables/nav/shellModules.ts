@@ -292,7 +292,7 @@ function pageWithinPaths(page: SettingsPage): string[] {
 }
 
 /**
- * The visible settings domains (up to 14: 6 platform + 8 apps, plus any ad-hoc manifest fallback), omitting domains
+ * The visible settings domains (up to 15: 6 platform + 9 apps, plus any ad-hoc manifest fallback), omitting domains
  * with zero visible pages and computing dynamic single-app titles for paired app domains.
  */
 export function visibleSettingsDomains(identity?: AccessIdentity): VisibleSettingsDomain[] {
@@ -335,7 +335,7 @@ const DOMAIN_GROUP_KEYS: Readonly<Record<SettingsDomainGroup, string>> = {
 }
 
 /**
- * The flat settings sidebar: up to 14 domain links grouped into Platform (6) and Apps (8), with no nested sub-lists.
+ * The flat settings sidebar: up to 15 domain links grouped into Platform (6) and Apps (9), with no nested sub-lists.
  * Tabs and progressive-disclosure rows live inside each domain page.
  */
 function settingsContextLinks(_path: string | undefined, identity?: AccessIdentity): ShellContextLink[] {
