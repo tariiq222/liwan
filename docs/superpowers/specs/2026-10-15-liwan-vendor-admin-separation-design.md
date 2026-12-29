@@ -1,5 +1,7 @@
 # LiwanOS vendor administration separated from the customer product
 
+> **Scoped supersession, 2026-12-29.** The separate-console design and dated implementation observations below remain historical. The [runs-on-itself plan](../plans/2026-12-21-liwan-runs-on-itself.md) and [approved topology](../../operations/environment-bringup.md#liwan-topology) now target one Liwan company on Jeddah ARM with a unified staff login/UI, distinct roles, vendor Odoo/Nuxt and the primary control plane in separate services/databases. Customer x86 production stays independent under still-valid grants during ARM failure; sensitive support and new control decisions fail closed. The old console is retained until seven actual operating days and role/support/recovery gates pass. This does not erase the observations below or claim that the target or console retirement is already verified.
+
 > Status note, 2026-12-19: implemented and merged on `main` — the vendor console lives in `apps/vendor-admin`, and the vendor pages and utilities this spec once placed under `apps/web` are gone from there. The "awaiting owner review" line below is historical.
 
 Status: design approved section by section by the owner on 2026-10-15; written spec awaiting owner review.

@@ -496,9 +496,9 @@ Unmerged branches and local lanes are not tracked here; check live state with
   `app/components/shared/{data,form}` keeps only those that need app data; commercial UI lives in `packages/commercial-ui`.
 - `vendor/` is the vendor layer (rank 7, the top of the dependency order; root declared in the `vendor` block of
   `tools/arch_layers.json`). `vendor/odoo-addons/` holds vendor addons and `vendor/web-layer` the vendor web layer. It is
-  the only place allowed to use the control-plane client, it is excluded from customer images, and nothing outside it
-  imports or extends it. The web layer is added to it by a later part of the plan
-  `docs/superpowers/plans/2026-12-21-liwan-runs-on-itself.md`.
+  the only layer besides the transition console allowed to use the vendor control-plane client under R5.
+  Customer images exclude it and nothing outside the layer imports or extends it. Its unified company interface and
+  service boundaries are shown in the [deployment diagram](../operations/liwan-infrastructure.md).
   - `vendor/odoo-addons/liwan_platform_center` (rank 7) owns the `platform_center.enabled` feature, the eleven
     `platform_center.*` capabilities, the `platform_center_admin` role and `/api/v1/platform-center/capabilities`. Its
     tests run on a database of their own (`deploy/ci/odoo.sh`). It depends on `liwan_subscriptions` and overrides

@@ -63,7 +63,7 @@ and contracts are in `AGENTS.md`.
 - The topology is same-origin behind a reverse proxy: Nuxt `/`, Odoo
   `/api/v1` (attachments download from `.../attachments/<id>/download`) and `/websocket`. Session cookies are used; no CORS or bearer tokens for browser flows.
 
-- `apps/vendor-admin` is the vendor staff console, a separate Nuxt application served on its own `admin` host. It follows
+- `apps/vendor-admin` is the transitional staff console, a separate Nuxt application served on its own `admin` host. It follows
   DESIGN.md and uses the same layers as `apps/web` (`@liwan/ui`, plus `@liwan/commercial-ui` for the shared billing
   presentation); there is no `/vendor` page prefix. Its server routes are a BFF that signs calls to the control plane
   with `@liwan/commercial-contracts` and overwrites `x-liwan-client-ip`. It imports nothing from `apps/web`, `odoo-addons`,

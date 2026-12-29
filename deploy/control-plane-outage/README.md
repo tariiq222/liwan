@@ -1,5 +1,11 @@
 # Isolated business-continuity fixture
 
+The [2026-12-29 topology](../../docs/operations/environment-bringup.md#liwan-topology) requires existing SaaS customers to
+continue ordinary work at the last authorized local state while the ARM primary CP is unavailable. New administrative
+mutations and privileged support without current validation fail closed; revoked support remains refused. The fixture
+below selects `non_saas` explicitly and therefore does **not** establish that SaaS continuity/expiry/support contract.
+Test that contract separately on isolated targets with an explicit runtime handoff; no live CP outage is authorized here.
+
 This is a **native acceptance fixture**, not a second control-plane adapter or customer-provisioning path. It starts only a dedicated PostgreSQL 16 container, then uses the read-only Odoo source checkout with this LiwanOS worktree's addons and a private scratch-only config/data/log tree. It does not communicate with the management API, control-plane PostgreSQL, or worker. It does not prove Package 2 managed provisioning.
 
 ## Safety and ownership
