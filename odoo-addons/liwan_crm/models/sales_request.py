@@ -1,5 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Consented sales requests and unresolved identity conflicts of an explicitly enabled server intake."""
+from uuid import uuid4
+
 from psycopg2.errors import UniqueViolation
 
 from odoo import api, fields, models
@@ -63,6 +65,10 @@ class LiwanOSCrmSalesRequest(models.Model):
             self.env.user, 'customers.erase', company=self.company_id,
         ):
             raise AccessError(self.env._('Customer erasure permission is required.'))
+        if values and self.kind == 'registration':
+            # A registration id is a digest of the submission, so an erased contact could be guessed back from it.
+            # Quote ids are client UUIDs that terminal replay still needs.
+            values = {**values, 'request_id': f'registration:erased:{uuid4().hex}'}
         return super().write(values)
 
     def _liwan_review(self):

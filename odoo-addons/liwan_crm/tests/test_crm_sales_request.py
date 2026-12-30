@@ -360,6 +360,29 @@ class TestCrmSalesRequest(LiwanCrmCase):
         self.assertFalse(row.registration_phone)
         self.assertEqual(row.registration_name, self.identity['name'])
         self.assertEqual(row.registration_email, self.identity['email'])
+        self.assertEqual(row.request_id, self.quote['id'])
+
+    def test_erased_registration_conflict_drops_its_submission_digest(self):
+        self.enable()
+        customer = self.env['res.partner'].create({'name': 'Approved customer', 'phone': self.identity['phone'],
+                                                   'email': 'approved@example.com', 'liwan_party': True})
+        self.make_lead(self.agent, email_from=self.identity['email'], phone='+966551234567')
+        self.make_lead(self.agent2, partner_id=customer.id, email_from='approved@example.com', phone=self.identity['phone'])
+        self.assertEqual(self.call(self.secret, self.identity).json(), {'status': 'review'})
+        row = self.requests()
+        digest = row.request_id.removeprefix('registration:')
+        self.env['liwan.customers.privacy.hooks']._liwan_subject_erase(customer)
+        self.assertFalse(row.registration_phone)
+        self.assertNotIn(digest, row.request_id)
+        response = self.as_manager().url_open('/api/v1/crm/sales-requests')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['total'], 1)
+        self.assertNotIn(digest, response.text)
+        response = self.call(self.secret, self.identity)
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(response.json(), {'status': 'review'})
+        self.assertEqual(len(self.requests()), 2)
+        self.assertEqual((self.requests() - row).request_id, f'registration:{digest}')
 
     def test_revoked_queue_access_does_not_keep_warm_records_readable(self):
         self.enable()
