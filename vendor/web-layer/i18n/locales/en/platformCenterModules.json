@@ -52,6 +52,15 @@
       "active": "Active",
       "suspended": "Suspended",
       "ended": "Ended"
+    },
+    "limits": {
+      "title": "Limits",
+      "default": "Default",
+      "current": "Running now: {value}",
+      "unlimited": "Unlimited",
+      "invalid": "Enter a whole number from 0 to {max}, or leave it empty for the default.",
+      "ambiguous": "More than one line buys this application, so its limits are not edited here.",
+      "unknown": "Limit {key}"
     }
   }
 }

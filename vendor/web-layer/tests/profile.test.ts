@@ -77,6 +77,18 @@ it('confirms delivered module choices rather than only the pulled subscription r
   assert.equal(profileDeliveryConfirmed({ ...subscription, lines: [{ ...subscription.lines[0]!, options: [] }] }, state), false)
 })
 
+it('confirms delivered limits only when the applied policy runs each override of the line', () => {
+  const line = { product_code: 'APP', quantity: 1, options: [], limits: { 'app.seats': 5, 'app.sends': 0 } }
+  const subscription = { id: 1, revision: 3, status: 'active', lines: [line] }
+  const state = { subscription_id: 1, revision: 3, hold: null, source: 'billing_source', mapping_available: true, applied: { applied_at: '2026-12-30T12:00:00Z', features: { 'app.enabled': true, 'app.seats': 5, 'app.sends': 0 } as Record<string, boolean | number | null> }, usage: null, product_lines: [{ product_code: 'APP', quantity: 1, kind: 'app', application: 'app' }], module_catalog: { applications: [{ id: 'app', modules: [] }] } }
+  const running = (features: Record<string, boolean | number | null>) => ({ ...state, applied: { ...state.applied, features: { 'app.enabled': true, ...features } } })
+  assert.equal(profileDeliveryConfirmed(subscription, state), true)
+  assert.equal(profileDeliveryConfirmed(subscription, running({ 'app.seats': 4, 'app.sends': 0 })), false)
+  assert.equal(profileDeliveryConfirmed(subscription, running({ 'app.seats': 5, 'app.sends': null })), false)
+  assert.equal(profileDeliveryConfirmed(subscription, running({ 'app.seats': 5 })), false)
+  assert.equal(profileDeliveryConfirmed({ ...subscription, lines: [{ ...line, limits: undefined }] }, running({ 'app.seats': null })), true)
+})
+
 describe('customer profile source status', () => {
   it('does not confuse an initial pending source with a settled failure or incomplete answer', () => {
     expect(profileSourceStatus(true, 'pending')).toEqual({ loading: true, partial: false })
