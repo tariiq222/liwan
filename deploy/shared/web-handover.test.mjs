@@ -150,7 +150,21 @@ test('web rehearsal preserves admitted writes downloads and sockets through forw
         assert.equal(req.method, 'POST')
         if (deadProbePool === poolId) return
         const fixture = JSON.parse(readFileSync(join(root, '.web-readiness-session.json')))
-        assert.equal(req.headers['x-liwan-lab-challenge'], fixture.challenge)
+        assert.equal(req.headers['content-type'], 'application/json')
+        assert.equal(req.headers['transfer-encoding'], undefined)
+        assert.ok(/^[0-9]{1,3}$/.test(req.headers['content-length']))
+        const expectedLength = Number(req.headers['content-length'])
+        assert.ok(expectedLength > 0 && expectedLength <= 128)
+        assert.ok(!Object.keys(req.headers).some(name => /^(x-liwan-|x-odoo-|x-openerp-)/.test(name)))
+        const chunks = []
+        let length = 0
+        for await (const chunk of req) {
+          length += chunk.length
+          assert.ok(length <= expectedLength && length <= 128)
+          chunks.push(chunk)
+        }
+        assert.equal(length, expectedLength)
+        assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString('utf8')), { challenge: fixture.challenge })
         const valid = !req.headers.cookie || req.headers.cookie === `liwan_lab_session=${fixture.sessionId}`
         const body = JSON.stringify({ challenge: fixture.challenge, tenantId: tenant.tenantId,
           identityRevision: 1, releaseId: poolId === 'blue' ? 'r1' : 'r2', poolId,

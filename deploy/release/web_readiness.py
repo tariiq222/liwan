@@ -151,13 +151,17 @@ def _probe(url, challenge, cookie, deadline):
              and ipaddress.ip_address(parsed.hostname).is_loopback and parsed.port is not None
              and not parsed.username and not parsed.password and parsed.path in ('', '/')
              and not parsed.query and not parsed.fragment)
+    _require(isinstance(challenge, str) and re.fullmatch(r'[a-f0-9]{64}', challenge) is not None
+             and challenge != '0' * 64)
+    request_body = json.dumps({'challenge': challenge}, separators=(',', ':')).encode('ascii')
+    _require(0 < len(request_body) <= 128)
     headers = [f'POST {PROBE_PATH} HTTP/1.1', f'Host: {parsed.netloc}', 'Connection: close',
-               'Content-Length: 0', f'X-Liwan-Lab-Challenge: {challenge}']
+               'Content-Type: application/json', f'Content-Length: {len(request_body)}']
     if cookie:
         headers.append('Cookie: ' + cookie)
     with socket.create_connection((parsed.hostname, parsed.port), timeout=_remaining(deadline)) as connection:
         connection.settimeout(_remaining(deadline))
-        connection.sendall(('\r\n'.join(headers) + '\r\n\r\n').encode('ascii'))
+        connection.sendall(('\r\n'.join(headers) + '\r\n\r\n').encode('ascii') + request_body)
         data = b''
         while b'\r\n\r\n' not in data:
             connection.settimeout(_remaining(deadline))

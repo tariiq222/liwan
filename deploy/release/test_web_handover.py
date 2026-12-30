@@ -46,6 +46,7 @@ class WebHandover(unittest.TestCase):
                    'webUrl': f'http://127.0.0.1:{port}', 'wsUrl': 'http://127.0.0.1:19001'}
             for name, release, port in [('blue', 'r1', 19002), ('green', 'r2', 19003)]}}
         self.probe_modes = {}
+        self.probe_requests = []
         for pool_id, release_id in [('blue', 'r1'), ('green', 'r2')]:
             self.pools['pools'][pool_id]['webUrl'] = self.probe_server(pool_id, release_id)
             public = self.root / ('public-' + release_id)
@@ -58,7 +59,7 @@ class WebHandover(unittest.TestCase):
         write_json(self.root / 'tenant_a.json', self.route)
 
     def probe_server(self, pool_id, release_id):
-        root, modes = self.root, self.probe_modes
+        root, modes, requests = self.root, self.probe_modes, self.probe_requests
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
@@ -68,6 +69,19 @@ class WebHandover(unittest.TestCase):
                     self.send_error(404)
                     return
                 fixture = json.loads((root / '.web-readiness-session.json').read_text())
+                length = self.headers.get('Content-Length', '')
+                if not length.isascii() or not length.isdigit() or not 0 < int(length) <= 128:
+                    self.send_error(400)
+                    return
+                body = self.rfile.read(int(length))
+                requests.append({'headers': dict(self.headers), 'body': body, 'challenge': fixture['challenge']})
+                if (self.headers.get('Content-Type') != 'application/json'
+                        or self.headers.get('Transfer-Encoding') is not None
+                        or any(name.lower().startswith(('x-liwan-', 'x-odoo-', 'x-openerp-')) for name in self.headers)
+                        or len(body) != int(length)
+                        or json.loads(body) != {'challenge': fixture['challenge']}):
+                    self.send_error(400)
+                    return
                 mode = modes.get(pool_id)
                 if mode == 'hang':
                     time.sleep(2.2)
@@ -147,6 +161,23 @@ class WebHandover(unittest.TestCase):
         with self.assertRaises(ReleaseError):
             self.invoke(**kwargs)
         self.assertEqual((self.root / 'tenant_a.json').read_bytes(), before)
+
+    def test_probe_uses_bounded_json_body_and_standard_headers(self):
+        self.invoke()
+        self.assertEqual(len(self.probe_requests), 3)
+        challenges = {request['challenge'] for request in self.probe_requests}
+        self.assertEqual(len(challenges), 1)
+        for request in self.probe_requests:
+            self.assertEqual(json.loads(request['body']), {'challenge': request['challenge']})
+            self.assertEqual(len(request['body']), int(request['headers']['Content-Length']))
+            self.assertLessEqual(len(request['body']), 128)
+            self.assertEqual(request['headers']['Content-Type'], 'application/json')
+            self.assertFalse(any(name.lower().startswith(('x-liwan-', 'x-odoo-', 'x-openerp-'))
+                for name in request['headers']))
+        # Each new attempt receives a different one-time challenge.
+        next_route = self.stored()
+        self.invoke(source=self.target, target=self.source, expected=self.pin(next_route), reverse=True)
+        self.assertNotEqual(self.probe_requests[-1]['challenge'], self.probe_requests[0]['challenge'])
 
     def test_boolean_checklist_cannot_authorize_a_switch(self):
         self.refused(ready={'tenantId': 'tenant_a', 'identityRevision': 1,

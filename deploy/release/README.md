@@ -116,7 +116,9 @@ target pool/release, and show no active/queued trials, at least 25% memory headr
 CPU measured over at least 120 seconds. These capacity/activity samples are lab-harness observations, not host attestation.
 
 The checked loopback endpoints implement `POST /.well-known/liwan-web-readiness` with a synthetic one-time challenge
-and cookie session fixture. Probes use no proxies or redirects and are bounded to two seconds and 16 KiB per response.
+in a bounded JSON request body (128 bytes maximum, `application/json`, exact `Content-Length`) and a cookie session
+fixture. The probe uses standard HTTP headers only. Probes use no proxies or redirects and are bounded to two seconds
+and 16 KiB per response.
 The forward probe proves source-to-candidate-to-source session continuity. Both releases' immutable assets must exist
 under the fixed private `root/assets` store with publication receipts and matching byte hashes. Missing/stale evidence or
 identity/route/registry changes refuse before route publication. Use only synthetic session identities, never real tokens.
