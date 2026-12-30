@@ -79,6 +79,18 @@ async function requireOperableTenant(client: PoolClient, controlTenantId: string
 export async function lockTenantJobs(client: Pick<PoolClient, 'query'>, controlTenantId: string) {
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [controlTenantId])
 }
+/** Queued jobs whose observations or writes start one-off Odoo processes. Capture has its own admission. */
+export const heavyJobSql = (alias: string) => `${alias}.payload->>'operation' IN ('provision','backup','restore','reconfigure')`
+/** Serialize claim decisions across workers sharing this control database/runtime. The running row is the reservation,
+ * not the transaction lock: commit publishes it before another claim can pass. A busy candidate stays untouched; the next
+ * dispatch retries from current authority. Never wait with a consumed grant or add an execution-time capacity refusal. */
+export async function hasHeavyJobCapacity(client: Pick<PoolClient, 'query'>, id: string): Promise<boolean> {
+  const lock = await client.query("SELECT pg_try_advisory_xact_lock(hashtextextended('shared-heavy-job-claim',0)) AS acquired")
+  if (lock.rows[0]?.acquired !== true) return false
+  const running = await client.query(`SELECT heavy.id FROM shared_jobs heavy WHERE heavy.state='running'
+    AND heavy.id IS DISTINCT FROM $1::uuid AND ${heavyJobSql('heavy')} LIMIT 1`, [id])
+  return !running.rows.length
+}
 /**
  * The one rule for what blocks a job from running: a `running` job of the same tenant always does; a job in
  * `needs_intervention` does too, except for an AI push, which writes only the three derived AI values on the already

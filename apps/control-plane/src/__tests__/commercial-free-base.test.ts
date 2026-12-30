@@ -755,13 +755,18 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     const attempt = await openCheckoutPayment(f, order.id, paidAt)
     // A deadline push already running on the host holds the tenant's one open trial-end job.
     await extendTrial(pool, { subscription_id: f.subscription, days: 1, reason: 'Vendor goodwill', actor: vendor.actor_id, now: paidAt })
-    await pool.query("UPDATE shared_jobs SET state='running' WHERE control_tenant_id=$1 AND payload->>'origin'='trial-end' AND state='queued'", [f.tenant])
-    await capture(attempt.provider_ref!, paidAt)
-    expect(await orderRow(order.id)).toMatchObject({ cancelled: false, payment_state: 'paid' })
-    expect(await row(f.subscription)).toMatchObject({ state: 'active', trial_outcome: 'converted' })
-    expect((await pool.query("SELECT status FROM commercial_outbox WHERE kind='fulfillment.enqueue' AND aggregate_id=$1", [order.id])).rows).toEqual([{ status: 'pending' }])
-    expect((await pool.query("SELECT reason FROM audit_events WHERE action='trial.expiry_push_failed' AND subject=$1", [f.subscription])).rows)
-      .toEqual([{ reason: '23505' }])
+    const simulated = await pool.query("UPDATE shared_jobs SET state='running' WHERE control_tenant_id=$1 AND payload->>'origin'='trial-end' AND state='queued' RETURNING id", [f.tenant])
+    try {
+      await capture(attempt.provider_ref!, paidAt)
+      expect(await orderRow(order.id)).toMatchObject({ cancelled: false, payment_state: 'paid' })
+      expect(await row(f.subscription)).toMatchObject({ state: 'active', trial_outcome: 'converted' })
+      expect((await pool.query("SELECT status FROM commercial_outbox WHERE kind='fulfillment.enqueue' AND aggregate_id=$1", [order.id])).rows).toEqual([{ status: 'pending' }])
+      expect((await pool.query("SELECT reason FROM audit_events WHERE action='trial.expiry_push_failed' AND subject=$1", [f.subscription])).rows)
+        .toEqual([{ reason: '23505' }])
+    } finally {
+      // Restore only the queued rows this test temporarily marked running; there is no physical worker.
+      await pool.query("UPDATE shared_jobs SET state='queued' WHERE id=ANY($1::uuid[]) AND state='running'", [simulated.rows.map(row => row.id)])
+    }
   })
 
   it('aborts the settlement when the deadline lift fails for a reason that is not operational', async () => {

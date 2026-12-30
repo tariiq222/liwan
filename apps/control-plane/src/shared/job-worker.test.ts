@@ -7,7 +7,7 @@ function fixture() {
   const binding = { tenantId: 'a', database: 'db_a', filestore: 'db_a', registryRevision: 1 }
   const job = { schemaVersion: 1, requestId: id, binding, operation: 'backup' }
   const row: Record<string, any> = { id, control_tenant_id: id, payload: job, business_key: businessKey(job), payload_digest: payloadDigest(job), issuer: 'vendor:vendor-account', actor_uid: 7, fence: 0, journal: null, state: 'queued' }
-  const flags = { owned: true, enabled: true, authorized: true, rejectCompletion: false, unresolved: false, registryRevision: 1, revokeAfterClaim: false, loseVerifiedCommitAck: false, approvalConsumed: false, retries: 0 }
+  const flags = { owned: true, enabled: true, authorized: true, rejectCompletion: false, unresolved: false, registryRevision: 1, revokeAfterClaim: false, loseVerifiedCommitAck: false, approvalConsumed: false, retries: 0, capacityBusy: false, claimBusy: false }
   const events: string[] = []
   const actions: string[] = []
   const reasons: Record<string, string> = {}
@@ -29,6 +29,8 @@ function fixture() {
       }
       snapshot = undefined; return result()
     }
+    if (sql.startsWith('SELECT pg_try_advisory')) return result([{ acquired: !flags.claimBusy }])
+    if (sql.includes('FROM shared_jobs heavy')) return result(flags.capacityBusy ? [{id:'other-tenant-job'}] : [])
     if (sql.startsWith('SELECT pg_advisory')) return result()
     if (sql.startsWith('UPDATE shared_jobs SET lease_until=')) return result()
     if (sql.includes('FROM shared_onboardings')) return result()
@@ -510,4 +512,32 @@ it('refuses before storage or claim when no trusted fenced effect adapter exists
   const connect = vi.fn()
   await expect(runSharedJob({ connect } as unknown as Pool, 'ad03d956-efef-4f80-baf3-9c23ea46e945')).rejects.toThrow('shared_adapter_unavailable')
   expect(connect).not.toHaveBeenCalled()
+})
+
+it.each(['capacityBusy', 'claimBusy'] as const)('leaves a heavy job untouched before authority or attempt while %s, and starts when free', async flag => {
+  const f=fixture(); f.flags[flag]=true
+  const before=structuredClone(f.row), observe=vi.fn(async()=>({state:'absent'})), applyFenced=vi.fn()
+  expect(await runSharedJob(f.pool,id,{observe,applyFenced})).toEqual({state:'contended',reason:'one_off_capacity'})
+  expect(f.row).toEqual(before);expect(f.events).toEqual([]);expect(f.actions).toEqual([])
+  expect(observe).not.toHaveBeenCalled();expect(applyFenced).not.toHaveBeenCalled()
+  f.flags[flag]=false
+  let applied=false
+  expect((await runSharedJob(f.pool,id,{observe:async()=>applied?f.present:{state:'absent'},applyFenced:async()=>{applied=true}})).state).toBe('verified')
+})
+it('rechecks a grant revoked while queued for capacity without claiming or running', async()=>{
+  const f=fixture();f.flags.capacityBusy=true
+  const adapter={observe:vi.fn(async()=>({state:'absent'})),applyFenced:vi.fn()}
+  expect((await runSharedJob(f.pool,id,adapter)).state).toBe('contended')
+  f.flags.authorized=false;f.flags.capacityBusy=false
+  await expect(runSharedJob(f.pool,id,adapter)).rejects.toThrow('shared_job_forbidden')
+  expect(f.row.state).toBe('queued');expect(f.row.fence).toBe(0);expect(f.row.attempt_id).toBeUndefined()
+  expect(adapter.observe).not.toHaveBeenCalled();expect(adapter.applyFenced).not.toHaveBeenCalled()
+})
+it('does not revive a job cancelled while waiting for capacity',async()=>{
+  const f=fixture();f.flags.capacityBusy=true
+  const adapter={observe:vi.fn(async()=>({state:'absent'})),applyFenced:vi.fn()}
+  expect((await runSharedJob(f.pool,id,adapter)).state).toBe('contended')
+  f.row.state='failed';f.flags.capacityBusy=false
+  await expect(runSharedJob(f.pool,id,adapter)).rejects.toThrow('shared_job_not_claimable')
+  expect(f.row.fence).toBe(0);expect(adapter.observe).not.toHaveBeenCalled()
 })
