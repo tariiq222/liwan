@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, writeFileSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,10 +40,9 @@ const release = (releaseId, digit) => ({
     sessionCompatible: true, concurrentWritesCompatible: true, jobsCompatible: true },
   rollbackPolicy: { oldWritesCompatible: true },
 })
-function transition(input, routine = 'rehearse_web_handover') {
-  const script = `import json,sys; from deploy.release import web_handover; p=json.load(sys.stdin); print(json.dumps(web_handover.${routine}(**p)))`
+function python(args, input) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.env.PYTHON || 'python3', ['-B', '-c', script], { cwd: repo, stdio: ['pipe', 'pipe', 'pipe'], timeout: 5000 })
+    const child = spawn(process.env.PYTHON || 'python3', ['-B', ...args], { cwd: repo, stdio: ['pipe', 'pipe', 'pipe'], timeout: 5000 })
     let out = '', error = ''
     child.stdout.on('data', data => { out += data })
     child.stderr.on('data', data => { error += data })
@@ -52,6 +51,22 @@ function transition(input, routine = 'rehearse_web_handover') {
     child.stdin.on('error', reject)
     child.stdin.end(JSON.stringify(input))
   })
+}
+async function transition(input, action = 'switch') {
+  const result = await python(['deploy/release/release.py', 'rehearse-web', '--environment', 'lab', '--action', action], input)
+  assert.equal(result.action, action)
+  return action === 'retire' ? result.retired : result.route
+}
+// This independent schema parity check has no route or environment dispatch.
+const checkIdentity = input => python(['-c', 'import json,sys; from deploy.release.web_handover import _identity; p=json.load(sys.stdin); print(json.dumps(_identity(**p)))'], input)
+async function retainAssets(root) {
+  for (const releaseId of ['r1', 'r2']) {
+    const source = join(root, `public-${releaseId}`)
+    mkdirSync(join(source, '_nuxt'), { recursive: true })
+    writeFileSync(join(source, '_nuxt', `${releaseId}.abcdefgh.js`), `synthetic ${releaseId}`)
+    await python(['-c', 'import json,sys; from deploy.shared.assets import publish_assets; p=json.load(sys.stdin); print(json.dumps(publish_assets(**p)))'],
+      { sourcePublicDir: source, assetStoreDir: join(root, 'assets'), releaseId })
+  }
 }
 
 test('lab registry validation matches the real guard on host and resource boundary fixtures', { timeout: 20000 }, async () => {
@@ -77,10 +92,10 @@ test('lab registry validation matches the real guard on host and resource bounda
       const input = { tenant: selected ? row : tenant, registry }
       if (valid) {
         assert.doesNotThrow(() => validateRegistry(registry))
-        assert.equal(await transition(input, '_identity'), null)
+        assert.equal(await checkIdentity(input), null)
       } else {
         assert.throws(() => validateRegistry(registry))
-        await assert.rejects(transition(input, '_identity'), /web_rehearsal_refused/)
+        await assert.rejects(checkIdentity(input), /web_rehearsal_refused/)
       }
     }
   }
@@ -89,6 +104,7 @@ test('lab registry validation matches the real guard on host and resource bounda
 test('web rehearsal preserves accepted writes on both generations through forward and reverse', { timeout: 20000 }, async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'liwan-web-handover-guard-')))
   const servers = [], pauses = new Map(), ledger = [], seenWeb = []
+  let badProbe = false, deadProbePool
   t.after(() => {
     for (const hold of pauses.values()) hold.resume.resolve()
     for (const server of servers) { server.closeAllConnections(); server.close() }
@@ -117,7 +133,21 @@ test('web rehearsal preserves accepted writes on both generations through forwar
   const web = poolId => http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://lab.invalid')
-      if (url.pathname === '/healthz') { res.end(JSON.stringify({ releaseId: poolId === 'blue' ? 'r1' : 'r2', poolId })); return }
+      if (url.pathname === '/.well-known/liwan-web-readiness') {
+        assert.equal(req.method, 'POST')
+        if (deadProbePool === poolId) return
+        const fixture = JSON.parse(readFileSync(join(root, '.web-readiness-session.json')))
+        assert.equal(req.headers['x-liwan-lab-challenge'], fixture.challenge)
+        const valid = !req.headers.cookie || req.headers.cookie === `liwan_lab_session=${fixture.sessionId}`
+        const body = JSON.stringify({ challenge: fixture.challenge, tenantId: tenant.tenantId,
+          identityRevision: 1, releaseId: poolId === 'blue' ? 'r1' : 'r2', poolId,
+          sessionIdentity: valid && !badProbe ? fixture.sessionIdentity : 'wrong' })
+        res.setHeader('Content-Type', 'application/json')
+        res.setHeader('Content-Length', Buffer.byteLength(body))
+        res.setHeader('Set-Cookie', `liwan_lab_session=${fixture.sessionId}`)
+        res.end(body)
+        return
+      }
       const operation = url.searchParams.get('operation')
       const boundTenant = tenants.find(target => target.host === req.headers.host)
       assert.ok(boundTenant)
@@ -143,8 +173,9 @@ test('web rehearsal preserves accepted writes on both generations through forwar
   save('pools.json', { schemaVersion: 1, pools: Object.fromEntries([
     ['blue', 'r1', blueUrl], ['green', 'r2', greenUrl],
   ].map(([poolId, releaseId, webUrl]) => [poolId, { poolId, releaseId, webUrl, odooUrl, wsUrl: odooUrl }])) })
+  await retainAssets(root)
   const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys,
-    activeKid: 'lab', odooUrl, webUrl: blueUrl, wsUrl: odooUrl, releaseRoutesDir: root })
+    activeKid: 'lab', odooUrl, webUrl: blueUrl, wsUrl: odooUrl, releaseRoutesDir: root, releaseAssetsDir: join(root, 'assets') })
   servers.push(guard)
   base = await listen(guard)
   const accepted = []
@@ -161,16 +192,34 @@ test('web rehearsal preserves accepted writes on both generations through forwar
   }
   const hold = id => { const value = { entered: deferred(), resume: deferred() }; pauses.set(id, value); return value }
   const source = release('r1', 'b'), target = release('r2', 'c')
-  const change = async (expected, reverse = false) => {
-    const health = await request(reverse ? blueUrl : greenUrl, '/healthz')
-    assert.equal(health.status, 200)
-    const serving = JSON.parse(health.body)
-    return transition({ root, tenant, source: reverse ? target : source, target: reverse ? source : target,
-      expected: pin(expected), target_pool: serving.poolId, reverse,
-      readiness: { tenantId: tenant.tenantId, identityRevision: 1, ...serving,
-        routeRevision: expected.routeRevision, fence: expected.fence, health: true,
-        retainedAssets: true, sessions: true, capacity: true, activityClear: true } })
+  const ready = (expected, reverse = false) => ({ tenantId: tenant.tenantId, identityRevision: 1,
+    releaseId: reverse ? 'r1' : 'r2', poolId: reverse ? 'blue' : 'green',
+    routeRevision: expected.routeRevision, fence: expected.fence,
+    sampledAtMs: Date.now(), memoryTotalBytes: 1000, memoryAvailableBytes: 250,
+    diskAvailableBytes: 1000, rollbackBytes: 500, cpuPercent: 80, cpuWindowSeconds: 120,
+    activeTrials: 0, queuedTrials: 0, sessionIdentity: 'lab_subject_a' })
+  const change = (expected, reverse = false, action, readiness = ready(expected, reverse)) =>
+    transition({ root, tenant, source: reverse ? target : source, target: reverse ? source : target,
+      expected: pin(expected), target_pool: reverse ? 'blue' : 'green', readiness }, action || (reverse ? 'reverse' : 'switch'))
+  const unchanged = readFileSync(join(root, 'tenant_a.json'), 'utf8')
+  assert.equal((await change(initial, false, 'preflight')).routeRevision, 2)
+  assert.equal(readFileSync(join(root, 'tenant_a.json'), 'utf8'), unchanged)
+  badProbe = true
+  await assert.rejects(change(initial), /web_rehearsal_refused/)
+  badProbe = false
+  for (const invalid of [{ activeTrials: 1 }, { queuedTrials: 1 }, { memoryAvailableBytes: 249 }, { sampledAtMs: Date.now() - 16000 }]) {
+    await assert.rejects(change(initial, false, 'switch', { ...ready(initial), ...invalid }), /web_rehearsal_refused/)
   }
+  writeFileSync(join(root, '.web-readiness-session.json'), '{}')
+  await assert.rejects(change(initial), /web_rehearsal_refused/)
+  assert.equal(readFileSync(join(root, '.web-readiness-session.json'), 'utf8'), '{}')
+  unlinkSync(join(root, '.web-readiness-session.json'))
+  const retained = join(root, 'assets', '_nuxt', 'r1.abcdefgh.js')
+  const retainedBytes = readFileSync(retained)
+  writeFileSync(retained, 'tampered')
+  await assert.rejects(change(initial), /web_rehearsal_refused/)
+  writeFileSync(retained, retainedBytes)
+  assert.equal(readFileSync(join(root, 'tenant_a.json'), 'utf8'), unchanged)
   assert.equal((await operation('before')).poolId, 'blue')
   const oldHold = hold('old-inflight'), oldRequest = operation('old-inflight')
   await oldHold.entered.promise
@@ -179,16 +228,24 @@ test('web rehearsal preserves accepted writes on both generations through forwar
   const next = await forward
   for (const response of duringForward) assert.ok(['blue:1', 'green:2'].includes(`${response.poolId}:${response.routeRevision}`))
   assert.equal((await operation('after-forward')).poolId, 'green')
+  const oldAsset = await request(base, '/_nuxt/r1.abcdefgh.js', { host: tenant.host, cookie: cookie(tenant) })
+  assert.equal(oldAsset.status, 200)
+  assert.equal(oldAsset.body, 'synthetic r1')
   const greenHold = hold('green-inflight'), greenRequest = operation('green-inflight')
   await greenHold.entered.promise
+  deadProbePool = 'green' // Recovery must not depend on a fresh response from the failed candidate.
   const reverse = change(next, true)
   const duringReverse = await Promise.all(['reverse-1', 'reverse-2', 'reverse-3'].map(id => operation(id)))
   const back = await reverse
+  deadProbePool = undefined
   for (const response of duringReverse) assert.ok(['green:2', 'blue:3'].includes(`${response.poolId}:${response.routeRevision}`))
   assert.equal((await operation('after-reverse')).routeRevision, 3)
+  const candidateAsset = await request(base, '/_nuxt/r2.abcdefgh.js', { host: tenant.host, cookie: cookie(tenant) })
+  assert.equal(candidateAsset.status, 200)
+  assert.equal(candidateAsset.body, 'synthetic r2')
   assert.equal((await operation('other-tenant', other)).routeRevision, 1)
   assert.deepEqual(back.draining, [pin(initial), pin(next)])
-  const retire = generation => transition({ root, tenant, expected: pin(back), generation: pin(generation) }, 'retire_web_generation')
+  const retire = generation => transition({ root, tenant, expected: pin(back), generation: pin(generation) }, 'retire')
   assert.equal(await retire(initial), false, 'the actual old in-flight lease prevents retirement')
   assert.equal(await retire(next), false, 'the actual candidate in-flight lease prevents retirement')
   await assert.rejects(change(back), /web_rehearsal_refused/)

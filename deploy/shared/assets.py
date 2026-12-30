@@ -65,23 +65,68 @@ def _asset_kind(relative):
     return None
 
 
-def _snapshot(source):
-    if not source.is_dir(): raise ValueError('asset_source_rejected')
-    files = {}
-    for directory, folders, names in os.walk(source, followlinks=False):
-        folders.sort()
-        for name in [*folders, *names]:
-            path = Path(directory) / name
-            if path.is_symlink(): raise ValueError('asset_source_rejected')
-        for name in sorted(names):
-            path = Path(directory) / name
-            info = path.stat()
-            if not stat.S_ISREG(info.st_mode) or info.st_size > 64 * 1024 * 1024:
-                raise ValueError('asset_source_rejected')
-            relative = path.relative_to(source)
-            _asset_kind(relative)  # Reject unsafe names even on unsupported files.
-            files[relative.as_posix()] = path.read_bytes()
+def snapshot_assets(source, *, max_files=10000, max_bytes=512 * 1024 * 1024):
+    """Read a bounded complete source tree through no-follow directory handles."""
+    source = _canonical(source)
+    files, total, entries = {}, 0, 0
+
+    def visit(descriptor, prefix=()):
+        nonlocal total, entries
+        if len(prefix) > 16:
+            raise ValueError('asset_source_rejected')
+        with os.scandir(descriptor) as children:
+            for entry in children:
+                entries += 1
+                if entries > max_files * 2:
+                    raise ValueError('asset_source_rejected')
+                name = entry.name
+                relative = Path(*prefix, name)
+                _asset_kind(relative)
+                info = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode):
+                    child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+                    try:
+                        visit(child, (*prefix, name))
+                    finally:
+                        os.close(child)
+                else:
+                    child = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor)
+                    with os.fdopen(child, 'rb') as stream:
+                        info = os.fstat(stream.fileno())
+                        if not stat.S_ISREG(info.st_mode) or info.st_size > 64 * 1024 * 1024:
+                            raise ValueError('asset_source_rejected')
+                        total += info.st_size
+                        if len(files) >= max_files or total > max_bytes:
+                            raise ValueError('asset_source_rejected')
+                        data = stream.read(info.st_size + 1)
+                        if len(data) != info.st_size:
+                            raise ValueError('asset_source_rejected')
+                        files[relative.as_posix()] = data
+
+    descriptor = os.open(source, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        visit(descriptor)
+    finally:
+        os.close(descriptor)
     return files
+
+
+def asset_receipt(files, release_id):
+    """Pure complete-source receipt, shared by publication and verification."""
+    if not isinstance(release_id, str) or not RELEASE_ID.fullmatch(release_id):
+        raise ValueError('asset_release_rejected')
+    assets, unsupported, digest = {}, [], hashlib.sha256()
+    for name, data in sorted(files.items()):
+        encoded = name.encode()
+        digest.update(len(encoded).to_bytes(8, 'big')); digest.update(encoded)
+        digest.update(len(data).to_bytes(8, 'big')); digest.update(data)
+        kind = _asset_kind(Path(name))
+        if kind is None:
+            unsupported.append('/' + name)
+        else:
+            assets['/' + name] = {'sha256': _sha(data), 'size': len(data), 'immutable': kind}
+    return {'schemaVersion': 1, 'releaseId': release_id, 'sourceDigest': digest.hexdigest(),
+            'assets': assets, 'unsupported': unsupported}
 
 
 def _existing(path):
@@ -125,18 +170,9 @@ def publish_assets(sourcePublicDir, assetStoreDir, releaseId):
         if not isinstance(releaseId, str) or not RELEASE_ID.fullmatch(releaseId): raise ValueError()
         source, store = _canonical(sourcePublicDir), _canonical(assetStoreDir)
         if source == store or source in store.parents or store in source.parents: raise ValueError()
-        files = _snapshot(source)
-        assets, unsupported = {}, []
-        digest = hashlib.sha256()
-        for name, data in sorted(files.items()):
-            encoded = name.encode()
-            digest.update(len(encoded).to_bytes(8, 'big')); digest.update(encoded)
-            digest.update(len(data).to_bytes(8, 'big')); digest.update(data)
-            kind = _asset_kind(Path(name))
-            if kind is None: unsupported.append('/' + name)
-            else: assets['/' + name] = {'sha256': _sha(data), 'size': len(data), 'immutable': kind}
-        receipt = {'schemaVersion': 1, 'releaseId': releaseId, 'sourceDigest': digest.hexdigest(),
-                   'assets': assets, 'unsupported': unsupported}
+        files = snapshot_assets(source)
+        receipt = asset_receipt(files, releaseId)
+        assets = receipt['assets']
         encoded = (json.dumps(receipt, sort_keys=True, separators=(',', ':')) + '\n').encode()
         index = store / 'releases' / (releaseId + '.json')
         previous = _existing(index)
