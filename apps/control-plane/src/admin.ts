@@ -204,7 +204,7 @@ try {
     if (args.length !== 1) throw new Error('registry-recover requires exactly one argument: the reason')
     const why = reason(args[0])
     if (!config.tenantRegistryPath) throw new Error('registry_unavailable: LIWAN_TENANT_REGISTRY_PATH is not configured')
-    const { snapshotRevision } = await recoverRegistry(pool, config.tenantRegistryPath, hostOperatorActor(), why)
+    const { snapshotRevision } = await recoverRegistry(pool, config.tenantRegistryPath, hostOperatorActor(config.installationId), why)
     process.stdout.write(`registry_recovered snapshotRevision=${snapshotRevision}\n`)
   } else if (Object.hasOwn(all, command ?? '')) {
     await all[command!]!({ pool, config, out: (line) => process.stdout.write(`${line}\n`) }, args)
