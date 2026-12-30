@@ -113,10 +113,22 @@ def validate_document(document: object, commit: str | None = None, required: tup
     return document
 
 
-def parse_release_document(text: str, commit: str | None = None, required: tuple[str, ...] = ()) -> dict:
+def _unique_json_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate_json_key')
+        result[key] = value
+    return result
+
+
+def parse_release_document(text: str, commit: str | None = None, required: tuple[str, ...] = (),
+                           *, strict: bool = False) -> dict:
     """Parse the text of ``/release.json`` and validate it (see ``validate_document``); ValueError on any fault."""
     try:
-        document = json.loads(text)
+        document = json.loads(text, object_pairs_hook=_unique_json_pairs if strict else None)
+        if strict:
+            json.dumps(document, allow_nan=False)
     except ValueError as error:
         raise ValueError(f'the release document is not valid JSON: {error}') from None
     return validate_document(document, commit, required)
@@ -144,15 +156,78 @@ def release_document(commit: str, run_id: str, images: dict[str, str], platforms
         {'schemaVersion': SCHEMA_VERSION, 'commit': commit, 'release': release, 'images': images, 'platforms': platforms})
 
 
+def staging_admission(text: str, commit: str, listing: str, ref: str) -> None:
+    """Refuse notification unless the actual published document is a reviewed online web release."""
+    from deploy.image_pins import load_manifest
+    from deploy.release.source import highest_release_tag, parse_listing
+
+    document = parse_release_document(text, commit, PLATFORMS, strict=True)
+    if (type(document['schemaVersion']) is not int
+            or set(document) != {'schemaVersion', 'commit', 'release', 'images', 'platforms'}):
+        raise ValueError('release_document_fields_invalid')
+    expected = {build.reference for build in load_manifest().builds if build.published}
+    if (set(document['images']) != expected
+            or any(reference.endswith('-vendor') for reference in document['images'])
+            or any(len(set(digests.values())) != len(PLATFORMS) for digests in document['platforms'].values())
+            or set(document['release']['images']) != set(MANIFEST_IMAGES.values())):
+        raise ValueError('image_set_not_supported')
+    release = document['release']
+    evidence = release['compatibilityEvidence']
+    reviewer = evidence['reviewer'].lower()
+    known_evidence = {'reviewer', 'reference', 'reviewedPaths', 'apiCompatible', 'sessionCompatible',
+                      'concurrentWritesCompatible', 'jobsCompatible', 'aiCompatible'}
+    paths = evidence.get('reviewedPaths')
+    if (set(evidence) - known_evidence or set(release['rollbackPolicy']) != {'oldWritesCompatible'}
+            or not isinstance(paths, list) or not paths or len(set(paths)) != len(paths)):
+        raise ValueError('explicit_web_review_required')
+    for path in paths:
+        candidate = ROOT / path
+        if (not path.startswith('apps/web/') or len(Path(path).parts) < 4
+                or path != Path(path).as_posix() or '..' in Path(path).parts
+                or not candidate.is_file() or not candidate.resolve().is_relative_to((ROOT / 'apps/web').resolve())):
+            raise ValueError('reviewed_web_path_invalid')
+    if (release['mode'] != 'online' or release['affectedServices'] != ['web']
+            or release['upgradeModules'] or release['installModules']
+            or release['rollbackPolicy'].get('oldWritesCompatible') is not True
+            or reviewer.startswith(('unknown', 'unreviewed')) or reviewer in {'ci', 'none'}
+            or evidence['reference'].lower().startswith(('run-', 'unknown', 'unreviewed'))):
+        raise ValueError('reviewed_online_web_release_required')
+    # Use the exact same ordering and annotated-tag peeling as the highest-only serving driver.
+    if not listing or any(not re.fullmatch(r'[a-f0-9]{40}\trefs/tags/release/[^\s]+', line)
+                          for line in listing.splitlines()):
+        raise ValueError('release_tag_listing_invalid')
+    names = [line.split('\t', 1)[1] for line in listing.splitlines()]
+    if len(set(names)) != len(names):
+        raise ValueError('release_tag_listing_ambiguous')
+    refs = parse_listing(listing)
+    highest = highest_release_tag(refs)
+    if highest is None or ref != f'refs/tags/{highest}' or refs.get(ref) != commit:
+        raise ValueError('highest_release_tag_mismatch')
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or '').split('\n', 1)[0])
     parser.add_argument('--commit', required=True)
     parser.add_argument('--read', help='an existing /release.json: print its platforms map instead of writing a document')
+    parser.add_argument('--staging-check', action='store_true')
+    parser.add_argument('--tags', help='git ls-remote release tag listing for staging admission')
+    parser.add_argument('--ref', help='the exact triggering tag ref')
     parser.add_argument('--run-id')
     parser.add_argument('--images', help='JSON file: reference -> registry image@digest')
     parser.add_argument('--platforms',
                         help='JSON file: reference -> {platform: digest}, the same platforms for every reference')
     args = parser.parse_args(argv)
+    if args.staging_check:
+        if not (args.read and args.tags and args.ref):
+            parser.error('--staging-check requires --read, --tags and --ref')
+        try:
+            staging_admission(Path(args.read).read_text(encoding='utf-8'), args.commit,
+                              Path(args.tags).read_text(encoding='utf-8'), args.ref)
+        except (ValueError, TypeError, KeyError, OSError):
+            # Registry content must never become an Actions instruction or leak into logs.
+            sys.stderr.write('publish: staging admission refused: document or highest tag is ineligible\n')
+            return 1
+        return 0
     if args.read:
         document = parse_release_document(Path(args.read).read_text(encoding='utf-8'), args.commit)
         sys.stdout.write(json.dumps(document['platforms']) + '\n')
