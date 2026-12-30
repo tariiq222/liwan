@@ -42,9 +42,33 @@ it('refuses a session whose role the catalog does not know', async () => {
   await expect(requireRuntimeRole(database(null, all).pool)).rejects.toThrow('session role is unknown')
 })
 
-it('lets a database that holds every migration of this build through, and one that is ahead', async () => {
+it('lets only the same complete schema through, including a same-schema handover', async () => {
   await expect(requireMigrated(database({}, all).pool)).resolves.toBeUndefined()
-  await expect(requireMigrated(database({}, [...all, newest + 1]).pool)).resolves.toBeUndefined()
+  await expect(requireServingDatabase(database({}, [...all].reverse()).pool)).resolves.toBeUndefined()
+})
+
+it('refuses a newer schema before an older build can serve or write', async () => {
+  await expect(requireServingDatabase(database({}, [...all, newest + 1]).pool)).rejects.toThrow(
+    `refusing to serve control database: recorded migration ${newest + 1} is not in this build (newest ${newest}); use a matching build or restore its matching database snapshot`,
+  )
+})
+
+it('refuses unknown recorded migrations even when every known migration is present', async () => {
+  await expect(requireMigrated(database({}, [...all, 40, 41]).pool)).rejects.toThrow(
+    `refusing to serve control database: recorded migrations 40, 41 are not in this build (newest ${newest}); use a matching build or restore its matching database snapshot`,
+  )
+})
+
+it('refuses holes without suggesting replaying historical migrations', async () => {
+  await expect(requireMigrated(database({}, all.filter(version => version !== 2 && version !== 3)).pool)).rejects.toThrow(
+    `refusing to serve control database at ${newest}: missing recorded migrations 2, 3; restore a consistent matching database snapshot`,
+  )
+})
+
+it('reports holes before suggesting migration of an older incomplete history', async () => {
+  await expect(requireMigrated(database({}, all.filter(version => version !== 2 && version < newest)).pool)).rejects.toThrow(
+    `refusing to serve control database at ${previous}: missing recorded migrations 2; restore a consistent matching database snapshot`,
+  )
 })
 
 it('refuses an empty database with the one line that says what to run', async () => {
