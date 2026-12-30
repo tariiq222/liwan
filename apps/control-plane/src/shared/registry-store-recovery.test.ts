@@ -114,6 +114,29 @@ it.each<[string, (f: ReturnType<typeof fixture>) => void]>([
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
+it.each(['payload-and-journal', 'journal-only'])('refuses orphaned founding evidence in %s despite otherwise matching commercial proof', async evidence => {
+  const f = fixture(), dir = await mkdtemp(join(tmpdir(), 'liwan-commercial-recovery-founding-')), path = join(dir, 'registry.json')
+  const foundingJob = bindJob({ ...f.job.payload, foundingSha256: 'c'.repeat(64) })
+  f.job.journal.job = foundingJob
+  if (evidence === 'payload-and-journal') {
+    f.job.payload = foundingJob
+    // Keep all digest-bound evidence consistent: refusal must be about the orphaned
+    // founding authority, not an incidental payload/onboarding/receipt mismatch.
+    f.job.payload_digest = payloadDigest(foundingJob)
+    f.onboarding.job_digest = f.job.payload_digest
+    f.job.receipt.payloadDigest = f.job.payload_digest
+    f.job.business_key = businessKey(foundingJob)
+    f.job.receipt.businessKey = f.job.business_key
+  }
+  await writeFile(path, denyAll)
+  try {
+    await expect(recoverRegistry(f.pool, path, hostOperatorActor(installationId), 'Reject inconsistent founding evidence')).rejects.toMatchObject({ code: 'shared_onboarding_forbidden' })
+    expect(await readFile(path, 'utf8')).toBe(denyAll)
+    expect(f.audits).toEqual([])
+    await expect(access(`${path}.pending`)).rejects.toThrow()
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
 it.each([
   ['missing installation', () => hostOperatorActor()],
   ['forged operator identity', () => ({ issuer: 'operator', actorUid: 0 })],

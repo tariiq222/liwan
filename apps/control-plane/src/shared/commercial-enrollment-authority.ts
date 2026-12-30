@@ -82,7 +82,8 @@ export async function requireCommercialRecoveryOwner(client: PoolClient, install
     || !tenant || tenant.id !== controlTenantId || tenant.commercial_mode !== 'saas' || tenant.hosting_model !== 'shared_managed'
     || !tenant.operations_enabled || !['provisioning', 'active'].includes(tenant.status)) return forbidden()
   const parsed = sharedJobSchema.safeParse(job.payload), receipt = sharedReceiptSchema.safeParse(job.receipt), journal = sharedJournalSchema.safeParse(job.journal)
-  if (!parsed.success || parsed.data.operation !== 'provision' || !receipt.success || !journal.success) return forbidden()
+  if (!parsed.success || parsed.data.operation !== 'provision' || parsed.data.foundingSha256 !== undefined
+    || !receipt.success || !journal.success) return forbidden()
   const payload = parsed.data, target = payload.binding
   try {
     assertSameBinding(target, receipt.data.binding)
@@ -97,7 +98,8 @@ export async function requireCommercialRecoveryOwner(client: PoolClient, install
     || receipt.data.payloadDigest !== job.payload_digest || receipt.data.businessKey !== job.business_key
     || receipt.data.attemptId !== job.attempt_id || journal.data.attemptId !== job.attempt_id || journal.data.stage !== 'verified'
     || journal.data.sequence !== receipt.data.sequence || payloadDigest(journal.data.job) !== job.payload_digest
-    || journal.data.job.operation !== 'provision' || journal.data.job.requestId !== controlTenantId) return forbidden()
+    || journal.data.job.operation !== 'provision' || journal.data.job.requestId !== controlTenantId
+    || journal.data.job.foundingSha256 !== undefined) return forbidden()
   const service = commercialEnrollmentActor({ installationId } as Config, controlTenantId)
   await requireCommercialEnrollmentAuthority(client, service, controlTenantId)
   // Read after the commercial locks, including the exact customer/subscription tenant links.
