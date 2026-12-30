@@ -7424,6 +7424,7 @@ ROLLBACK;
         (self.root / 'data/filestore' / f'.liwan-copies-{"d" * 32}').mkdir()  # the Odoo user can make one, and it stops nothing
         self.tags['release/19.0.1.0.9'] = 'f' * 40
         self.document, self.expected_worker_commit = document('f' * 40), 'f' * 40
+        self.add_config(f'{release.STAGING_MAINTENANCE_COMMIT_KEY}={"f" * 40}\n')
         self.assertEqual(self.main(), release.EXIT_OK, self.result())
         third = self.grace()['copiesToken']
         self.assertEqual((self.postgres.tokens, self.token_files(), len({first, second, third})), ({third}, sorted((third, 'd' * 32)), 3))
