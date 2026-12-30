@@ -721,6 +721,7 @@ class ReleaseTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
         self.root = root
+        self.environment = 'staging'
         self.machine = 'x86_64'
         self.free = 10 ** 12
         patcher = mock.patch.object(release, 'free_bytes', lambda path: self.free)
@@ -899,7 +900,7 @@ class ReleaseTest(unittest.TestCase):
 
     def main(self, *argv, environ=None):
         log = make_log([USER, TOKEN], self.log_stream)
-        return release.main(list(argv) or ['run', '--environment', 'staging'], paths=self.paths, runner=self.runner,
+        return release.main(list(argv) or ['run', '--environment', self.environment], paths=self.paths, runner=self.runner,
                             log=log, environ=self.environ if environ is None else environ, machine=self.machine)
 
     def served(self):
@@ -1189,6 +1190,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(self.product_pulls() or self.compose_stops())
 
     def use_environment(self, environment, commit, version):
+        self.environment = environment
         self.pool = release.pools.plan({}, environment, self.paths.state_root).paths('default')
         self.state = self.pool.state
         self.serve(commit, version=version)
@@ -1309,7 +1311,7 @@ class ReleaseTest(unittest.TestCase):
         self.vendor_pool()
         self.tags = {'release/19.0.1.0.7': NEW}
         self.document = document(NEW, platforms=('linux/amd64',))
-        self.assertEqual(self.main('run', '--environment', 'staging'), release.EXIT_REFUSED)
+        self.assertEqual(self.main('run', '--environment', 'company'), release.EXIT_REFUSED)
         self.assertEqual(self.result(), 'refused document_invalid')
         self.assertIn('has no linux/arm64 image', self.log_stream.getvalue())
         self.assertFalse(self.product_pulls() or self.compose_stops())
@@ -1353,16 +1355,16 @@ class ReleaseTest(unittest.TestCase):
         path.chmod(0o644)
         return path
 
-    def drop_config(self, *keys, environment='staging'):
-        config = self.paths.config_root / f'{environment}.env'
+    def drop_config(self, *keys, environment=None):
+        config = self.paths.config_root / f'{environment or self.environment}.env'
         config.write_text(''.join(line for line in config.read_text().splitlines(keepends=True)
                                   if line.partition('=')[0] not in keys))
 
-    def add_config(self, lines, environment='staging'):
-        config = self.paths.config_root / f'{environment}.env'
+    def add_config(self, lines, environment=None):
+        config = self.paths.config_root / f'{environment or self.environment}.env'
         config.write_text(config.read_text() + lines)
 
-    def require_proof(self, environment='staging'):
+    def require_proof(self, environment=None):
         """The verifying environment: a proof URL and the pinned public key, as production will hold them."""
         self.add_config(f'{release.PROOF_URL_KEY}=https://staging.example/_liwan/release-proof/\n'
                         f'{release.PROOF_PUBLIC_KEY_KEY}={self.public_key()}\n', environment)
@@ -1528,7 +1530,20 @@ class ReleaseTest(unittest.TestCase):
 
     # --- the upstream proof and the image sets -------------------------------------------------------------
     def vendor_pool(self):
-        """The Liwan host: its pool runs the vendor image set, signs every release and waits for no upstream proof."""
+        """A separate simulated company host: never the managed staging or customer production environment."""
+        if self.environment != 'company':
+            config = read_env_file(self.paths.config_root / f'{self.environment}.env')
+            shared = self.root / 'shared-company.env'
+            shutil.copyfile(config['LIWAN_SHARED_ENV_FILE'], shared)
+            shutil.copy(self.paths.config_root / f'{self.environment}.env', self.paths.config_root / 'company.env')
+            self.environment = 'company'
+            self.drop_config('LIWAN_SHARED_ENV_FILE')
+            self.add_config(f'LIWAN_SHARED_ENV_FILE={shared}\n')
+            self.plan = release.pools.plan({}, self.environment, self.paths.state_root)
+            pool = self.plan.paths('default')
+            pool.root.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(self.pool.root, pool.root)
+            self.pool, self.state = pool, pool.state
         self.drop_config(release.UPSTREAM_PROOF_URL_KEY, release.UPSTREAM_PROOF_PUBLIC_KEY_KEY)
         self.add_config(f'{pools.IMAGE_SETS_KEY}=default:vendor\n')
         self.sign_proof()
@@ -1650,7 +1665,7 @@ class ReleaseTest(unittest.TestCase):
     def test_a_vendor_pool_that_cannot_sign_is_refused_before_anything_changes(self):
         self.vendor_pool()
         config_keys = (release.PROOF_KEY_FILE_KEY, release.PROOF_DIR_KEY)
-        config = self.paths.config_root / 'staging.env'
+        config = self.paths.config_root / 'company.env'
         full = config.read_text()
         for name, dropped in {'no key and no directory': config_keys, 'no key': config_keys[:1], 'no directory': config_keys[1:]}.items():
             with self.subTest(name):
@@ -1761,6 +1776,7 @@ class ReleaseTest(unittest.TestCase):
 
     def test_a_reference_the_document_lacks_for_the_host_platform_is_a_clean_refusal_not_a_key_error(self):
         releaser = object.__new__(release.Releaser)
+        releaser.environment = 'company'
         releaser.platform = 'linux/arm64'
         releaser.run_command = lambda argv, **options: (0, self.builds)
         for broken in ('platform', 'reference'):

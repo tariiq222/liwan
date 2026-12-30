@@ -985,6 +985,8 @@ class Releaser:
         if run['phase'] not in (*ROLLBACK_PHASES, 'rolled_back') and not run.get('emergency'):
             try:
                 self.require_verified_staging_root(run)
+                if run['phase'] != 'verified':  # prepare validates the complete image document before this gate
+                    self.require_managed_image_set(run['document'], run.get('imageSet'))
             except ReleaseError as error:
                 self.log(error.detail or error.reason)
                 return self.fail(run, run['phase'], error.reason, error.exit_code)
@@ -1240,6 +1242,20 @@ class Releaser:
             shutil.rmtree(root / 'node_modules', ignore_errors=True)
             raise ReleaseError('worker_dependencies_failed') from None
 
+    def require_managed_image_set(self, document: dict, image_set: str | None) -> None:
+        """Managed customer hosts cannot select company-private builds, including from an older driver's journal.
+
+        A historical vendor setting may still consume an ordinary-images-only release. A missing recorded set cannot
+        be inferred from today's config once private builds exist. Rollback does not select a new candidate and
+        deliberately bypasses this forward-only gate so recovery remains possible.
+        """
+        if (self.environment in ('staging', 'production') and image_set != pools.CUSTOMER_SET
+                and any(reference.endswith(VENDOR_SUFFIX) for reference in document['images'])):
+            raise ReleaseError('managed_vendor_images_forbidden', EXIT_REFUSED,
+                               f'environment {self.environment} cannot verify a customer-only selection for this release; configure its pool '
+                               'for customer images and the required proof chain before starting a new run. '
+                               'An unfinished run may be abandoned with rollback; a post-open run needs operator inspection')
+
     def images(self, checkout: Path, document: dict, image_set: str) -> list[tuple[str, str]]:
         """(local name, registry image@digest of the host's architecture) of the image set this pool runs. The document must
         list exactly every published build, customer and vendor alike. The customer set is the non-vendor builds; the vendor set
@@ -1267,6 +1283,7 @@ class Releaser:
         if missing:  # never another architecture's digest, never an image the document does not record for this host
             raise ReleaseError('document_invalid', EXIT_REFUSED,
                                f'the release document has no {self.platform} image of {", ".join(missing)}')
+        self.require_managed_image_set(document, image_set)
         return sorted((name, f'{published[reference]}@{digests[reference]}') for name, reference in by_name.items())
 
     def check_disk(self, run: dict, checkout: Path) -> None:
@@ -3433,6 +3450,7 @@ SELECT json_build_object('existing', ARRAY(SELECT datname FROM pg_catalog.pg_dat
             return self.resume(unfinished)
         self.require_verified_image_set(unfinished)  # the proofs cover one set: refuse before any restore or check, nothing changed
         self.require_verified_staging_root(unfinished)
+        self.require_managed_image_set(unfinished['document'], unfinished['imageSet'])
         if automatic is not None:
             try:
                 waiting = rebuild_recovery.Recovery(self, unfinished, ROOT).restore(
