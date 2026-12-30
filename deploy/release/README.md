@@ -1000,6 +1000,12 @@ pre-snapshot quiescence returns the previous worker's permit. An interrupted lat
 does not turn a trial refusal into destructive rollback. A first deployment has admitted no trials and has no live control
 schema to query.
 
+Forward `upgrading` and `starting` remain protected, including a canary start. Only actual `rolling_back`/`rolled_back`
+execution and explicit emergency/rebuild recovery use the destructive recovery exception. Automatic failure/resume checks
+trials before entering rollback; ordinary repeated `run` cannot silently delete a trial left by a refused forward step.
+A failed post-open ingress probe checks trial inventory before proxy recovery or entering maintenance/fencing/stopping the
+worker. A trial refusal leaves the existing permit, marker and journal intact, including on repeated invocations.
+
 Staging forward delivery never calls demo drain, registry reset, database drop or demo-file removal, even when a late trial
 appears. Empty inventory still permits separately authorized simulated maintenance. **This is not admission closure or an
 online release implementation:** polling cannot exclude a public registration arriving after a check. The release controller

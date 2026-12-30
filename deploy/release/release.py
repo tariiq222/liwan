@@ -1011,6 +1011,7 @@ class Releaser:
                 return self.fail(run, run['phase'], error.reason, error.exit_code)
         self.require_bound(run)
         if run['phase'] in (*ROLLBACK_PHASES, 'rolled_back'):
+            self.require_staging_trials_clear(run)  # upgrading/starting are still forward until rollback actually begins
             return self.roll_back(run, run.get('failure', 'interrupted'))
         return self.forward(run)
 
@@ -1098,6 +1099,7 @@ class Releaser:
                                                   'founding_upgrade_unproven', 'founding_upgrade_unresolved'):
             self.alert('deploy_failed', run['commit'], phase, reason)
             return self.finish(EXIT_FAILED, f'incomplete {run["commit"]} {reason}')
+        self.require_staging_trials_clear(run)  # an automatic failure must not turn a newly admitted trial into cleanup
         return self.roll_back(run, reason)
 
     def record_failure(self, commit: str, reason: str) -> None:
@@ -2195,7 +2197,7 @@ SELECT json_build_object('existing', ARRAY(SELECT datname FROM pg_catalog.pg_dat
         """Ordinary staging forward delivery, never the existing explicit emergency/rollback recovery."""
         return (self.environment == 'staging' and (run is None or
                 (not run.get('emergency') and not rebuilding(run)
-                 and run.get('phase') not in (*ROLLBACK_PHASES, 'rolled_back'))))
+                 and run.get('phase') not in ('rolling_back', 'rolled_back'))))
 
     def require_staging_trials_clear(self, run: dict | None = None) -> None:
         """Read counts, database names and the registry; unknown is never permission to interrupt staging trials.
@@ -2691,6 +2693,7 @@ SELECT json_build_object('existing', ARRAY(SELECT datname FROM pg_catalog.pg_dat
         checkout = self.checkout(run['commit'])
         try:
             if self.pool.marker.exists():
+                self.require_staging_trials_clear(run)
                 self.quiet_worker()
                 self.start_private(checkout, run)
                 self.open(run)
@@ -2698,9 +2701,13 @@ SELECT json_build_object('existing', ARRAY(SELECT datname FROM pg_catalog.pg_dat
             try:
                 self.probe_ingress(maintenance=False, retry=False)
             except ReleaseError:
+                self.require_staging_trials_clear(run)
                 self.run_command(self.compose(checkout) + [*UP, '--no-deps', PROXY_SERVICE])
                 self.probe_ingress(maintenance=False)
         except (ReleaseError, CommandFailed, OSError, ValueError) as error:
+            if isinstance(error, ReleaseError) and error.reason in ('staging_trials_present', 'staging_trials_unknown'):
+                raise
+            self.require_staging_trials_clear(run)
             self.enter_maintenance()
             self.fence_worker()
             self.stop_worker()

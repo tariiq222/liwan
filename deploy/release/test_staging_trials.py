@@ -223,3 +223,87 @@ class StagingTrialsTest(unittest.TestCase):
             releaser.drop_ephemeral_demos(run, case.paths.releases / fixtures.OLD)
         self.assertEqual(refused.exception.reason, 'staging_trials_present')
         self.assert_trials_preserved(before)
+
+    def test_trial_appearing_during_forward_upgrade_survives_start_and_repeated_run(self):
+        for canary, upgrade_fails in ((False, False), (True, False), (False, True)):
+            with self.subTest(canary=canary, upgrade_fails=upgrade_fails):
+                self.setUp()
+                case = self.case
+                if canary:
+                    case.two_tenants()
+                if upgrade_fails:
+                    case.fail_upgrade_of = 'tenant_one'
+                admitted = []
+
+                def admit(argv, _stdin):
+                    if '-u' in argv and not admitted:
+                        case.make_demos(case.DEMO)
+                        admitted.append({name: content for name, content in self.trial_bytes().items()
+                                         if case.DEMO in name or 'demo-registry/' in name})
+                case.on_command = admit
+                self.assertEqual(case.main(), fixtures.release.EXIT_REFUSED)
+                self.assertEqual(case.result(), 'refused staging_trials_present')
+                self.assertEqual(len(admitted), 1)
+                journal = (case.state / 'run.json').read_bytes()
+                self.assertIn(case.phase_record()['phase'], ('upgrading', 'starting'))
+                for _ in range(2):
+                    self.assertIn(case.DEMO, case.postgres.databases)
+                    self.assertEqual({name: content for name, content in self.trial_bytes().items()
+                                      if case.DEMO in name or 'demo-registry/' in name}, admitted[0])
+                    self.assertEqual(case.commands('demo-drain'), [])
+                    self.assertFalse([sql for sql in case.sql if 'DROP DATABASE' in sql and case.DEMO in sql])
+                    self.assertEqual(case.main(), fixtures.release.EXIT_REFUSED)
+                    self.assertEqual((case.state / 'run.json').read_bytes(), journal)
+
+    def test_failed_post_open_probe_cannot_interrupt_a_permitted_trial_on_repeated_run(self):
+        for phase in ('committed', 'cleanup'):
+            with self.subTest(phase=phase):
+                self.setUp()
+                case = self.case
+                case.interrupted(phase)
+                fixtures.release.write_json(case.permit, {'commit': fixtures.NEW, 'state': 'committed', 'at': fixtures.release.now()}, mode=0o644)
+                case.reboot_worker()
+                case.make_demos(case.DEMO)
+                case.runner.tenant_request = lambda write=False: 502  # the prospect ingress probe fails; trial data is intact
+                before, permit = self.trial_bytes(), case.permit.read_bytes()
+                journal = (case.state / 'run.json').read_bytes()
+                for _ in range(2):
+                    self.assertEqual(case.main(), fixtures.release.EXIT_REFUSED)
+                    self.assertEqual(case.result(), 'refused staging_trials_present')
+                    self.assertEqual(self.trial_bytes(), before)
+                    self.assertEqual(case.permit.read_bytes(), permit)
+                    self.assertEqual((case.state / 'run.json').read_bytes(), journal)
+                    self.assertTrue(case.worker_running)
+                    self.assertFalse(case.pool.marker.exists())
+                    self.assertEqual(case.worker_mutations(), [])
+                    self.assertEqual(case.compose_stops(), [])
+
+    def test_post_open_recovery_preserves_unknown_or_late_trial_before_maintenance(self):
+        for state in ('unknown', 'late'):
+            with self.subTest(state=state):
+                self.setUp()
+                case = self.case
+                case.interrupted('cleanup')
+                case.reboot_worker()
+                if state == 'unknown':
+                    case.trial_inventory = (0, '')
+                before = [self.trial_bytes()]
+
+                def admit(argv, _stdin):
+                    if state == 'late' and 'up' in argv and argv[-1] == 'proxy':
+                        case.make_demos(case.DEMO)
+                        before[0] = self.trial_bytes()
+                case.on_command = admit
+                case.runner.tenant_request = lambda write=False: 502
+                permit, journal = case.permit.read_bytes(), (case.state / 'run.json').read_bytes()
+                for _ in range(2):
+                    self.assertEqual(case.main(), fixtures.release.EXIT_REFUSED)
+                    self.assertEqual(case.result(), 'refused staging_trials_unknown' if state == 'unknown'
+                                     else 'refused staging_trials_present')
+                    self.assertEqual(self.trial_bytes(), before[0])
+                    self.assertEqual(case.permit.read_bytes(), permit)
+                    self.assertEqual((case.state / 'run.json').read_bytes(), journal)
+                    self.assertTrue(case.worker_running)
+                    self.assertFalse(case.pool.marker.exists())
+                    self.assertEqual(case.worker_mutations(), [])
+                    self.assertEqual(case.commands('demo-drain'), [])

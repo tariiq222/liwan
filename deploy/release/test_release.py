@@ -5133,8 +5133,8 @@ COMMIT;
         self.interrupted('starting')
         self.make_demos(self.DEMO, self.DEMO_BUILD)
         self.database_down = True
-        self.assertEqual(self.main(), release.EXIT_FAILED)
-        self.assertEqual(self.result(), 'rolled back interrupted')
+        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back operator_rollback')
         self.assertEqual(self.served(), OLD)
         self.assert_no_demo_left(self.DEMO, self.DEMO_BUILD)
         dropped = self.call_index(lambda call, sql: f'DROP DATABASE IF EXISTS "{self.DEMO}"' in sql)
@@ -5146,12 +5146,12 @@ COMMIT;
         self.interrupted('starting')
         self.make_demos(self.DEMO)
         self.undroppable = {self.DEMO}
-        self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
+        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_ROLLBACK_FAILED)
         self.assertEqual(self.result(), 'halted demo_drop_failed')
         self.assertEqual(self.renames(), [])
         self.undroppable = set()
         self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
-        self.assertEqual(self.result(), 'rolled back interrupted')
+        self.assertEqual(self.result(), 'rolled back operator_rollback')
         self.assert_no_demo_left(self.DEMO)
 
     def test_a_resumed_rolled_back_run_drops_the_demos_its_worker_made_meanwhile(self):
