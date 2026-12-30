@@ -271,7 +271,7 @@ check. Retain the old key in the operator's secret store for backups made before
    to backward-compatible schema changes. For a breaking migration, including payment token sealing, stop and drain the
    API and workers before migrating. Migrations are advisory-locked. The release command runs
    the same migration on a restored copy of the control backup before it stops anything (`release/README.md`, "Rehearsal
-   of the control migration"). The API, the workers and the admin CLI never migrate: started on a database older than their build they exit with `control database is at <v>, this build needs <n>: run control-migrate`.
+   of the control migration"). The API, the workers and the admin CLI never migrate: startup requires exactly the migration history shipped in their build. A clean older history exits with `control database is at <v>, this build needs <n>: run control-migrate`. Unknown/newer recorded versions or holes refuse startup without suggesting that migrator; use a matching build or restore its consistent matching snapshot.
 4. Stop the scheduler cleanly: `systemctl stop liwan-shared-worker`. It stops claiming work, finishes the mail in flight and exits (`TimeoutStopSec=300`). Do not kill it. If it does not exit, wait; a repeated stop is harmless.
 5. Update the code the unit runs (`/opt/liwan/current`), then recreate the API: `... up -d control-api` (30 seconds to drain), then `up -d vendor-console`.
 6. Start the scheduler again: `systemctl start liwan-shared-worker` (the unit starts only while the release permit exists). Only one scheduler runs at any time, and during steps 4 and 5 none does: renewals, notices and refunds wait and then run, nothing is lost.
@@ -293,7 +293,7 @@ Converting a host whose control database predates the roles (staging) is in plac
 
 ## Rollback
 
-- Images: set the previous `LIWAN_IMAGE_TAG`, recreate API and console, restart the unit on the previous code. Migrations are not reversed; the previous release must run against the newer schema, so a release with a breaking migration needs the database restore below instead.
+- Images: set the previous `LIWAN_IMAGE_TAG`, recreate API and console, restart the unit on the previous code. Migrations are not reversed. Image-only rollback is eligible only when the previous build ships the same complete migration history (for example a web-only handover). Otherwise restore and reconcile the matching pre-migration snapshot below before starting any previous API, worker or admin CLI; never direct an old writer to a newer schema.
 - The release that introduced the roles (the runtime grants migration) is one-way. The rollback restores the snapshot taken after the roles moved the ownership, and the previous build connects as the superuser: put the superuser URL back by hand in the control env file and `shared-worker.env` before it starts. Later releases roll back as above, with the runtime role.
 - Database: restore the pre-upgrade backup with `deploy/control-plane/restore_control_plane.py` and follow the reconciliation in `control-plane-backup-restore.md`.
 - Never run `docker compose down -v`: it deletes `control_db_data`.

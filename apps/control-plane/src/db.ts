@@ -346,16 +346,24 @@ export async function requireRuntimeRole(pool: Pool): Promise<void> {
 }
 
 /**
- * The services never migrate. The database must hold every migration this build has (a newer one belongs to a release that
- * already ran forward, and the build still fits it), otherwise the one line below tells the operator what to run.
+ * Services require exactly this build's migration history. Unknown versions may have removed fields an older writer
+ * still needs; holes are inconsistent history, not permission to replay old SQL. Only a clean older prefix gets migration instructions.
  */
-export async function requireMigrated(pool: Pool): Promise<void> {
+export async function requireMigrated(pool: Pool | PoolClient): Promise<void> {
   const migrations = await loadMigrations()
   const present = (await pool.query<{ present: boolean }>(MIGRATIONS_TABLE_PRESENT)).rows[0]?.present
-  const recorded = present ? (await pool.query<{ version: number }>('SELECT version FROM schema_migrations')).rows.map((row) => Number(row.version)) : []
-  if ([...migrations.keys()].every((version) => recorded.includes(version))) return
-  const at = recorded.length ? Math.max(...recorded) : 'empty'
-  throw new Error(`control database is at ${at}, this build needs ${Math.max(...migrations.keys())}: run control-migrate`)
+  const recorded = new Set(present ? (await pool.query<{ version: number }>('SELECT version FROM schema_migrations')).rows.map((row) => Number(row.version)) : [])
+  const newest = Math.max(...migrations.keys())
+  const unknown = [...recorded].filter((version) => !migrations.has(version)).sort((a, b) => a - b)
+  if (unknown.length) {
+    const subject = unknown.length === 1 ? `migration ${unknown[0]} is` : `migrations ${unknown.join(', ')} are`
+    throw new Error(`refusing to serve control database: recorded ${subject} not in this build (newest ${newest}); use a matching build or restore its matching database snapshot`)
+  }
+  const at = recorded.size ? Math.max(...recorded) : 'empty'
+  const missing = [...migrations.keys()].filter((version) => !recorded.has(version))
+  const holes = missing.filter((version) => at !== 'empty' && version < at)
+  if (holes.length) throw new Error(`refusing to serve control database at ${at}: missing recorded migrations ${holes.join(', ')}; restore a consistent matching database snapshot`)
+  if (missing.length) throw new Error(`control database is at ${at}, this build needs ${newest}: run control-migrate`)
 }
 
 /** What every service entry point checks before it serves: the right role first, then a schema that fits this build. */
