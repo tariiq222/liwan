@@ -1,12 +1,13 @@
-"""An isolated web-routing rehearsal, deliberately not connected to the release CLI.
+"""An isolated web-routing rehearsal for the release command.
 
 Only a marked private temporary tree and pre-provisioned loopback pools are
-accepted. Readiness is caller-supplied lab evidence, not a host attestation. Old
+accepted. Readiness combines harness samples and direct checks, not host attestation. Old
 generations stay retained until their leases drain; nothing here deletes a pool,
 lease, or user operation.
 """
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import os
@@ -20,6 +21,7 @@ from deploy.ci.lib.release_manifest import REVIEWER as UNREVIEWED_CI
 
 from .common import EXIT_REFUSED, Lock, ReleaseError, write_json
 from .manifest import validate_manifest
+from . import web_readiness
 
 IDENTIFIER = re.compile(r'[a-z][a-z0-9_-]{0,62}')
 # Keep the existing lab identity check aligned with tenantHostResolver.ts and
@@ -30,7 +32,6 @@ RESOURCE = re.compile(r'[a-z][a-z0-9_]{0,62}')
 MAX_REVISION = 2 ** 53 - 1  # the guard's Number.isSafeInteger boundary
 PIN = {'releaseId', 'poolId', 'routeRevision', 'fence'}
 TENANT = {'tenantId', 'host', 'database', 'filestore', 'enabled', 'registryRevision'}
-CHECKS = {'health', 'retainedAssets', 'sessions', 'capacity', 'activityClear'}
 COMPATIBILITY = {'reviewer', 'reference', 'reviewedPaths', 'apiCompatible', 'sessionCompatible',
                  'concurrentWritesCompatible', 'jobsCompatible', 'aiCompatible'}
 
@@ -49,21 +50,17 @@ def _positive(value):
 
 
 def _regular(path):
-    info = path.lstat()
-    _require(stat.S_ISREG(info.st_mode) and info.st_size <= 1024 * 1024)
-    return path.read_text(encoding='utf-8')
-
-
-def _unique(pairs):
-    result = {}
-    for key, value in pairs:
-        _require(key not in result)
-        result[key] = value
-    return result
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        _require(stat.S_ISREG(info.st_mode) and info.st_size <= 1024 * 1024)
+        data = stream.read(1024 * 1024 + 1)
+        _require(len(data) == info.st_size)
+        return data.decode('utf-8')
 
 
 def _json(path):
-    return json.loads(_regular(path), object_pairs_hook=_unique)
+    return json.loads(_regular(path), object_pairs_hook=web_readiness.unique_json_pairs)
 
 
 def _registry_available(root):
@@ -137,7 +134,7 @@ def _identity(tenant, registry):
 def _route(route, tenant):
     fields = PIN | {'schemaVersion', 'tenantId', 'identityRevision', 'state'}
     _require(isinstance(route, dict) and fields <= set(route)
-             and set(route) <= fields | {'draining', 'aiStateVersion'})
+             and set(route) <= fields | {'draining', 'aiStateVersion', 'drainMode'})
     _pin(_generation(route))
     _require(type(route['schemaVersion']) is int and route['schemaVersion'] == 1
              and route['tenantId'] == tenant['tenantId'] and route['state'] == 'serving'
@@ -145,6 +142,8 @@ def _route(route, tenant):
              and route['identityRevision'] == tenant['registryRevision'])
     old = route.get('draining', [])
     _require(isinstance(old, list) and len(old) <= 8)
+    if 'drainMode' in route:
+        _require(route['drainMode'] == 'web-only' and bool(old))
     seen = set()
     for prior in old:
         _pin(prior)
@@ -181,16 +180,24 @@ def _pools(document):
     return document['pools']
 
 
+def _marked_destinations(route, pools):
+    if route.get('drainMode') != 'web-only':
+        return
+    current = pools[route['poolId']]
+    for prior in route['draining']:
+        _require(all(pools[prior['poolId']].get(field) == current.get(field)
+                     for field in ('odooUrl', 'wsUrl', 'aiUrl', 'aiStateVersion')))
+
+
 def _compatible(source, target):
     source, target = validate_manifest(source), validate_manifest(target)
     for release in (source, target):
         _identifier(release['releaseId'])
         _require(set(release['compatibilityEvidence']) <= COMPATIBILITY
                  and release['compatibilityEvidence']['reviewer'] != UNREVIEWED_CI
-                 and set(release['rollbackPolicy']) == {'oldWritesCompatible'})
-    _require(source['releaseId'] != target['releaseId'] and target['mode'] == 'online'
-             and set(target['affectedServices']) == {'web'}
-             and source['rollbackPolicy']['oldWritesCompatible'] is True)
+                 and set(release['rollbackPolicy']) == {'oldWritesCompatible'}
+                 and release['mode'] == 'online' and set(release['affectedServices']) == {'web'})
+    _require(source['releaseId'] != target['releaseId'])
     for field in ('odooCommit', 'moduleVersions', 'aiStateVersion'):
         _require(source[field] == target[field])
     _require({key: value for key, value in source['images'].items() if key != 'web'}
@@ -204,21 +211,36 @@ def _unblocked(root, tenant_id, generations):
     _require(not any(os.path.lexists(root / marker) for marker in markers))
 
 
-def rehearse_web_handover(root, *, tenant, source, target, expected, target_pool, readiness, reverse=False):
+def _forward_proof(tenant, source, target, prior, next_pin, pools, session_identity):
+    def digest(value):
+        return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return {'schemaVersion': 1, 'tenant': tenant, 'source': prior, 'target': next_pin,
+            'sourceManifestDigest': digest(source), 'targetManifestDigest': digest(target),
+            'poolsDigest': digest(pools), 'sessionIdentity': session_identity}
+
+
+def _require_proof(path, expected):
+    _require(json.dumps(_json(path), sort_keys=True) == json.dumps(expected, sort_keys=True))
+
+
+def rehearse_web_handover(root, *, tenant, source, target, expected, target_pool, readiness, reverse=False, dry_run=False):
     """CAS one lab route, keeping every accepted generation across a reversal.
 
-    The caller supplies already reviewed manifests and fresh lab readiness bound
-    to the exact source generation. This does not verify a real host, signatures,
-    sessions, capacity, or retained assets. A second forward is blocked until a
-    proven retirement removes all draining generations.
+    Reviewed manifests, fresh harness capacity/activity samples, direct synthetic
+    session probes and retained byte receipts bind to this exact route. These
+    checks prove only this lab. Dry run performs the same checks without publishing.
+    A second forward is blocked until old generations are proven retired.
     """
     try:
         root = _lab_root(root)
-        _require(type(reverse) is bool)
+        _require(type(reverse) is bool and type(dry_run) is bool)
         source, target = _compatible(source, target)
-        expected = _pin(expected)
+        expected = dict(_pin(expected))
         _identifier(target_pool)
+        _require(isinstance(readiness, dict))
+        readiness = dict(readiness)
         _require(isinstance(tenant, dict))
+        tenant = dict(tenant)
         _identifier(tenant.get('tenantId'))
         with Lock(root / 'lock') as held:
             _require(held)
@@ -233,34 +255,59 @@ def rehearse_web_handover(root, *, tenant, source, target, expected, target_pool
                      and route['poolId'] != target_pool and target_pool in pools)
             for pin in [route, *route.get('draining', [])]:
                 _require(pin['poolId'] in pools and pools[pin['poolId']]['releaseId'] == pin['releaseId'])
+            _marked_destinations(route, pools)
             current, candidate = pools[route['poolId']], pools[target_pool]
-            _require(candidate['releaseId'] == target['releaseId'])
+            _require(candidate['releaseId'] == target['releaseId']
+                     and (ipaddress.ip_address(urlsplit(current['webUrl']).hostname), urlsplit(current['webUrl']).port)
+                     != (ipaddress.ip_address(urlsplit(candidate['webUrl']).hostname), urlsplit(candidate['webUrl']).port))
             for field in ('odooUrl', 'wsUrl', 'aiUrl', 'aiStateVersion'):
                 _require(current.get(field) == candidate.get(field))
             _require(route.get('aiStateVersion', source['aiStateVersion']) == source['aiStateVersion']
                      and current.get('aiStateVersion', source['aiStateVersion']) == source['aiStateVersion'])
             draining = route.get('draining', [])
             if reverse:
-                _require(len(draining) == 1 and draining[0]['poolId'] == target_pool
+                _require(route.get('drainMode') == 'web-only' and len(draining) == 1
+                         and draining[0]['poolId'] == target_pool
                          and draining[0]['releaseId'] == target['releaseId'])
             else:
                 _require(not draining)
             proof_identity = {'tenantId': tenant['tenantId'], 'identityRevision': tenant['registryRevision'],
                               'releaseId': target['releaseId'], 'poolId': target_pool,
                               'routeRevision': route['routeRevision'], 'fence': route['fence']}
-            _require(isinstance(readiness, dict) and set(readiness) == set(proof_identity) | CHECKS)
-            _require(all(type(readiness[key]) is type(value) and readiness[key] == value
-                         for key, value in proof_identity.items())
-                     and all(readiness[key] is True for key in CHECKS))
+            web_readiness.samples(readiness, proof_identity)
             _require(route['routeRevision'] < MAX_REVISION and route['fence'] < MAX_REVISION)
             next_route = {**route, 'releaseId': target['releaseId'], 'poolId': target_pool,
                           'routeRevision': route['routeRevision'] + 1, 'fence': route['fence'] + 1,
-                          'draining': [*draining, _generation(route)]}
+                          'draining': [*draining, _generation(route)], 'drainMode': 'web-only'}
+            proof_path = root / f'{tenant["tenantId"]}.web-readiness.json'
+            if reverse:
+                proof_record = _forward_proof(tenant, target, source, draining[0], expected,
+                                              pool_document, readiness['sessionIdentity'])
+                _require_proof(proof_path, proof_record)
+            else:
+                proof_record = _forward_proof(tenant, source, target, expected, _generation(next_route),
+                                              pool_document, readiness['sessionIdentity'])
             _unblocked(root, tenant['tenantId'], [route, next_route, *draining])
+            _require(readiness['rollbackBytes'] >= web_readiness.retained_assets(root, (source, target)))
+            web_readiness.probe_sessions(root, tenant, current, candidate, readiness['sessionIdentity'], recover=reverse)
+            _require(readiness['rollbackBytes'] >= web_readiness.retained_assets(root, (source, target)))
             # All cooperating writers hold this lock. A changed input is never overwritten.
             _require(_json(route_path) == route and _json(root / 'pools.json') == pool_document
                      and _registry(root) == registry)
-            _publish(root, route_path, next_route)
+            _unblocked(root, tenant['tenantId'], [route, next_route, *draining])
+            _identity(tenant, registry)
+            _route(route, tenant)
+            web_readiness.samples(readiness, proof_identity)
+            _registry_available(root)
+            if reverse:
+                _require_proof(proof_path, proof_record)
+            if not dry_run:
+                if not reverse:
+                    # Publish proof before its target route. A crash leaves either
+                    # an unused proof or a route with its exact durable proof.
+                    _publish(root, proof_path, proof_record)
+                web_readiness.samples(readiness, proof_identity)
+                _publish(root, route_path, next_route)
             return next_route
     except (OSError, ValueError, TypeError, KeyError, OverflowError):
         raise ReleaseError('web_rehearsal_refused', EXIT_REFUSED) from None
@@ -328,6 +375,7 @@ def retire_web_generation(root, *, tenant, expected, generation):
             _require(_generation(route) == expected and generation in route.get('draining', []))
             for pin in [route, *route['draining']]:
                 _require(pin['poolId'] in pools and pools[pin['poolId']]['releaseId'] == pin['releaseId'])
+            _marked_destinations(route, pools)
             _unblocked(root, tenant['tenantId'], [route])
             marker = root / f'{tenant["tenantId"]}.{generation["poolId"]}.{generation["routeRevision"]}.retired'
             record = {'tenantId': tenant['tenantId'], **generation}
@@ -342,7 +390,11 @@ def retire_web_generation(root, *, tenant, expected, generation):
             _unblocked(root, tenant['tenantId'], [route])
             # This removes only old pins. The serving generation and its fence stay
             # unchanged, so active current-generation continuations keep their pin.
-            _publish(root, route_path, {**route, 'draining': [pin for pin in route['draining'] if pin != generation]})
+            remaining = [pin for pin in route['draining'] if pin != generation]
+            retired_route = {**route, 'draining': remaining}
+            if not remaining:
+                retired_route.pop('drainMode', None)
+            _publish(root, route_path, retired_route)
             return True
     except (OSError, ValueError, TypeError, KeyError, OverflowError):
         raise ReleaseError('web_rehearsal_refused', EXIT_REFUSED) from None

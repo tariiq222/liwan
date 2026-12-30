@@ -61,6 +61,90 @@ inspection depends on how systemd prints `RequiresMountsFor` and the `busctl` co
 `worker_unit_unfenced`), and the instant in `opening` between the `proxy` start and its `503` probe is narrowed by the
 pre-start Caddyfile check, not proven, until the staging rehearsal (row A9.10 of the bring-up guide).
 
+## Isolated web rehearsal and online delivery boundary
+
+`run` remains the service-stopping maintenance driver. It has no online activation path and never substitutes
+maintenance for an online claim. A fresh valid `online` manifest is already refused as `document_invalid` by the source
+reader: online manifests have no module upgrades, while this driver requires them. This happens before a new `run.json`,
+product-image pulls or tags, maintenance, worker fencing or service stops. Reading the release document still uses the
+ordinary source/proof and registry flow; this is not an offline preflight.
+
+An unfinished online journal from another driver is refused as `online_release_unavailable` (exit 2) when its phase is
+`verified`, `quiescing`, `captured`, `stopping`, `snapshotted` or `opening`. The journal, existing marker, worker permit and
+services stay as found; the refusal calls neither cancellation nor automatic rollback. A recorded `stopping` phase may
+already have stopped services, so refusal does not claim that the environment is healthy. Inspect `status` and the journal
+before using the existing authorized `rollback` recovery. The guard preserves explicit rollback, automatic recovery at
+`upgrading`/`starting`/`rolling_back`/`rolled_back`, emergency-restore recovery, post-open completion
+(`opened`/`committed`/`cleanup`), and cleanup of an already recorded ending. Maintenance releases retain their current path.
+
+The separate `rehearse-web` command exercises only a private, explicitly marked loopback lab. It reads no environment
+config or credentials, creates no operational release journal, and invokes no registry, host runner or service manager.
+Provisioning two isolated web pools, the actual guard, synthetic tenant/registry/route fixtures and retained immutable assets
+is a prerequisite supplied by the lab harness. Neither this command nor a successful rehearsal bootstraps a host, enables
+live online delivery, authorizes a release, or changes a running environment.
+
+```sh
+python3 -B deploy/release/release.py rehearse-web --environment lab < request.json
+python3 -B deploy/release/release.py rehearse-web --environment lab --action switch < request.json
+python3 -B deploy/release/release.py rehearse-web --environment lab --action reverse < reverse-request.json
+python3 -B deploy/release/release.py rehearse-web --environment lab --action retire < retire-request.json
+```
+
+`preflight` is the default action. It performs the same measurements and probes as a switch, under the handover lock,
+and returns the proposed route without publishing it. The lab may create its lock and temporary synthetic challenge
+fixture. `switch` publishes the checked route through the same compare-and-swap path. `reverse` is a web route reversal,
+with no database restore or data rollback. `retire` keeps the existing lease-aware generation retirement behavior; it
+returns `false` while leases still require that generation and never force-closes them or stops a pool.
+
+Input is exactly one UTF-8 JSON object, at most 65,536 bytes, with EOF within two seconds. Duplicate keys at any depth,
+non-JSON constants, trailing objects, unknown fields and release/host options are refused. `--environment lab` is mandatory;
+`--action` is available only on `rehearse-web`. Repeated environment/action options are refused. Input cannot override the
+internal `reverse` or `dry_run` flags.
+
+| Actions | Exact top-level input keys |
+| --- | --- |
+| `preflight`, `switch`, `reverse` | `root` (absolute private lab path), `tenant`, `source`, `target`, `expected`, `target_pool` (pool identifier string), `readiness` |
+| `retire` | `root`, `tenant`, `expected`, `generation` |
+
+All fields except `root` and `target_pool` are objects. `web_handover.py` owns their strict identity, manifest, registry,
+generation and lab-path validation; both manifests must be explicitly reviewed for reversible online web-only operation.
+`readiness` contains exact keys `tenantId`, `identityRevision`, `releaseId`, `poolId`, `routeRevision`, `fence`,
+`sampledAtMs`, `memoryTotalBytes`, `memoryAvailableBytes`, `diskAvailableBytes`, `rollbackBytes`, `cpuPercent`,
+`cpuWindowSeconds`, `activeTrials`, `queuedTrials`, `sessionIdentity`. Numerical values are exact integers, never
+booleans. Samples must be fresh (at most 15 seconds old, never future), match the current generation, tenant identity and
+target pool/release, and show no active/queued trials, at least 25% memory headroom, rollback disk space and at most 80%
+CPU measured over at least 120 seconds. These capacity/activity samples are lab-harness observations, not host attestation.
+
+The checked loopback endpoints implement `POST /.well-known/liwan-web-readiness` with a synthetic one-time challenge
+in a bounded JSON request body (128 bytes maximum, `application/json`, exact `Content-Length`) and a cookie session
+fixture. The probe uses standard HTTP headers only. Probes use no proxies or redirects and are bounded to two seconds
+and 16 KiB per response.
+The forward probe proves source-to-candidate-to-source session continuity. Both releases' immutable assets must exist
+under the fixed private `root/assets` store with publication receipts and matching byte hashes. Missing/stale evidence or
+identity/route/registry changes refuse before route publication. Use only synthetic session identities, never real tokens.
+
+An actual forward switch records private per-tenant readiness proof before publishing its route; preflight creates no
+such proof. Reversal requires this exact forward proof, bound to the old/new generation pins, tenant identity, canonical
+hashes of both reviewed manifests and pool document, and the original synthetic session identity. The sole draining
+target must remain pinned and non-retired, both releases' assets must remain complete, and capacity/activity samples
+must be fresh. The reverse probe checks the healthy retained target twice for session issue and cookie continuity;
+it can reverse an unresponsive candidate without calling that failed pool. The forward proof and route/registry identity
+are checked again after probing. This evidence authorizes only the lab web route reversal, never a database/data restore.
+
+A verified web switch or reversal publishes `drainMode: "web-only"` only with a nonempty `draining` set. This explicit
+marker lets already admitted sockets and file downloads retain their recorded pin and durable tenant lease while Odoo
+and websocket destinations remain unchanged; it grants no new admission or access. Partial retirement preserves the
+marker, and final retirement removes it. Unknown/inconsistent markers, stale shared destinations and an unmarked
+reversal are refused. Ordinary cutovers without the marker retain their existing interruption behavior. Maintenance,
+revoked sessions, changed registry identity or a missing admitted generation still terminate access.
+
+On success stdout is only `{"action":"preflight|switch|reverse","route":{...}}` or
+`{"action":"retire","retired":true|false}`. Invalid input and expected lab refusals return exit 2 and a fixed safe stderr
+code, `RESULT: refused web_rehearsal_refused`, with no request or exception text. Unexpected internal failures return
+exit 4 with `RESULT: failed web_rehearsal_failed`. The focused fake-host CLI tests are `deploy/release/test_web_command.py`; the measured
+handover and actual-guard tests are `deploy/release/test_web_handover.py` and `deploy/shared/web-handover.test.mjs`.
+They prove isolated code behavior only; operational bootstrap and per-environment acceptance remain separate prerequisites.
+
 ## Who builds and how each environment starts
 
 GitHub is the only system for source, CI, image build and release. The GitHub Actions workflow
@@ -1012,6 +1096,7 @@ is started again.
 | --- | --- | --- | --- |
 | `worker_unit_unfenced` | `refused`, 2 | Before anything is read, pulled or stopped, in `run` and in `rollback` with an unfinished run. The permit and the worker are left as they are. | The unit systemd has loaded lacks `ConditionPathExists=/var/lib/liwan-release/worker-permit` or `RequiresMountsFor=/var/lib/liwan-release`, needs `systemctl daemon-reload`, or is not loaded; the log line says which. Review the installed unit and its drop-ins, install the repository's unit and reload ("First rollout of the fence"). The bring-up item `shared-worker-unit` reports the same problem. |
 | `release_state_untrusted` | `refused`, 2 | Before anything. | `/var/lib/liwan-release` must be a directory owned by the account that runs the job and not writable by group or other. Fix its owner and mode and start again. |
+| `online_release_unavailable` | `refused`, 2 | An unfinished online journal would advance through the maintenance-only driver. Its journal, marker, worker permit and services are left as found. | Inspect the recorded phase and runtime; use the existing authorized rollback recovery when needed. Post-open, rollback and emergency-restore recovery remain available. Fresh valid online manifests are already `document_invalid`; use only the isolated lab command to rehearse online web switching. |
 | `run_journal_unsupported` | `halted`, 3 | Before anything is pulled or stopped, in `run` and in `rollback`: the unfinished `run.json` was written by the previous driver and holds snapshot entries without the identities this driver swaps back by. A halt record is written and a `deploy_failed` alert sent (once per commit); the journal is left as it is. | Operator recovery. The supported path is the driver that wrote the journal, the served checkout's own: as root, `python3 -B /opt/liwan/releases/<commit>/deploy/release/release.py rollback --environment <env>`, where `<commit>` is the `commit` of the pool's `served.json` (its release folder under `/opt/liwan/releases/`, "Bootstrap"); a run of the previous driver that already reached `opened` is refused by its `rollback` and resumed by its `run` instead. This command can neither resume nor swap that journal, and its `rollback` answers the same refusal before it clears any record, so the halt stays until the old driver has finished the run. The `status` check of "First rollout of the fence" step 1 is the guard that finds such a run before the new driver does. |
 | `worker_drain_timed_out` | `refused`, 2 | In `quiesce`, or on a resume in `captured`, before the backup, the stop and the snapshots. The candidate is recorded in `failed.json`. | The worker did not exit within 310 seconds, usually because a backup, restore or provision was still running. Read `journalctl -u liwan-shared-worker` and wait for it to end, then run `rollback` (nothing is unfinished, so it only clears the record) and start the job again. |
 | `worker_drain_uncertain` | `refused`, 2 | The same place. The candidate is recorded in `failed.json`. | The unit is not `inactive` with `Result=success`, an effect is still running, or `<LIWAN_CONTROL_STATE_DIR>/runtime-gate` exists. Only the gate's owner clears it: find out why (`journalctl -u 'liwan-effect@*' -u 'liwan-effect-network@*' -u 'liwan-tenant-backup-now@*'`, and the interrupted-backup paragraph of the bring-up guide), let the effect finish or clear the gate, then run `rollback` and start the job again. |

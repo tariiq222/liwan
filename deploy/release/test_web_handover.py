@@ -4,12 +4,16 @@ import importlib
 import json
 from pathlib import Path
 import tempfile
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import unittest
 from unittest.mock import patch
 
 from deploy.release.common import Lock, ReleaseError, write_json
+from deploy.shared.assets import publish_assets
 
 
 def manifest(release, web):
@@ -41,12 +45,92 @@ class WebHandover(unittest.TestCase):
             name: {'poolId': name, 'releaseId': release, 'odooUrl': 'http://127.0.0.1:19001',
                    'webUrl': f'http://127.0.0.1:{port}', 'wsUrl': 'http://127.0.0.1:19001'}
             for name, release, port in [('blue', 'r1', 19002), ('green', 'r2', 19003)]}}
+        self.probe_modes = {}
+        self.probe_requests = []
+        for pool_id, release_id in [('blue', 'r1'), ('green', 'r2')]:
+            self.pools['pools'][pool_id]['webUrl'] = self.probe_server(pool_id, release_id)
+            public = self.root / ('public-' + release_id)
+            (public / '_nuxt').mkdir(parents=True)
+            (public / '_nuxt' / (release_id + '.abcdefgh.js')).write_text('synthetic ' + release_id)
+            publish_assets(str(public), str(self.root / 'assets'), release_id)
         self.registry = {'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [self.tenant]}
         write_json(self.root / 'registry.json', self.registry)
         write_json(self.root / 'pools.json', self.pools)
         write_json(self.root / 'tenant_a.json', self.route)
 
-    def invoke(self, *, source=None, target=None, expected=None, ready=None, reverse=False):
+    def probe_server(self, pool_id, release_id):
+        root, modes, requests = self.root, self.probe_modes, self.probe_requests
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                if self.path != '/.well-known/liwan-web-readiness':
+                    self.send_error(404)
+                    return
+                fixture = json.loads((root / '.web-readiness-session.json').read_text())
+                length = self.headers.get('Content-Length', '')
+                if not length.isascii() or not length.isdigit() or not 0 < int(length) <= 128:
+                    self.send_error(400)
+                    return
+                body = self.rfile.read(int(length))
+                requests.append({'headers': dict(self.headers), 'body': body, 'challenge': fixture['challenge']})
+                if (self.headers.get('Content-Type') != 'application/json'
+                        or self.headers.get('Transfer-Encoding') is not None
+                        or any(name.lower().startswith(('x-liwan-', 'x-odoo-', 'x-openerp-')) for name in self.headers)
+                        or len(body) != int(length)
+                        or json.loads(body) != {'challenge': fixture['challenge']}):
+                    self.send_error(400)
+                    return
+                mode = modes.get(pool_id)
+                if mode == 'hang':
+                    time.sleep(2.2)
+                    return
+                if mode == 'redirect':
+                    self.send_response(302)
+                    self.send_header('Location', 'http://127.0.0.1:1/')
+                    self.end_headers()
+                    return
+                cookie = self.headers.get('Cookie')
+                valid_session = cookie == 'liwan_lab_session=' + fixture['sessionId']
+                reply = {'challenge': fixture['challenge'], 'tenantId': 'tenant_a',
+                    'identityRevision': 1, 'releaseId': release_id, 'poolId': pool_id,
+                    'sessionIdentity': fixture['sessionIdentity'] if valid_session or cookie is None else 'invalid'}
+                if mode == 'identity':
+                    reply['releaseId'] = 'wrong'
+                if mode == 'session':
+                    reply['sessionIdentity'] = 'wrong'
+                if mode == 'challenge':
+                    reply['challenge'] = '0' * 64
+                body = (json.dumps(reply) if mode != 'oversize' else 'x' * 17000).encode()
+                if mode == 'malformed':
+                    body = b'{'
+                if mode == 'duplicate':
+                    body = body[:-1] + b', \"poolId\": \"wrong\"}'
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('Set-Cookie', 'liwan_lab_session=' + fixture['sessionId'])
+                self.end_headers()
+                try:
+                    if mode == 'trickle':
+                        for value in body:
+                            self.wfile.write(bytes([value]))
+                            self.wfile.flush()
+                            time.sleep(.05)
+                    else:
+                        self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        server.daemon_threads = True
+        thread = Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return 'http://127.0.0.1:' + str(server.server_port)
+
+    def invoke(self, *, source=None, target=None, expected=None, ready=None, reverse=False, dry_run=False):
         try:
             module = importlib.import_module('deploy.release.web_handover')
         except ModuleNotFoundError:
@@ -54,7 +138,7 @@ class WebHandover(unittest.TestCase):
         return module.rehearse_web_handover(
             self.root, tenant=self.tenant, source=source or self.source, target=target or self.target,
             expected=expected or self.pin(self.route), target_pool='blue' if reverse else 'green',
-            readiness=self.readiness(reverse) if ready is None else ready, reverse=reverse)
+            readiness=self.readiness(reverse) if ready is None else ready, reverse=reverse, dry_run=dry_run)
 
     @staticmethod
     def pin(route):
@@ -63,8 +147,11 @@ class WebHandover(unittest.TestCase):
     def readiness(self, reverse=False):
         return {'tenantId': 'tenant_a', 'identityRevision': 1, 'releaseId': 'r1' if reverse else 'r2',
                 'poolId': 'blue' if reverse else 'green', 'routeRevision': 2 if reverse else 1,
-                'fence': 2 if reverse else 1, 'health': True, 'retainedAssets': True,
-                'sessions': True, 'capacity': True, 'activityClear': True}
+                'fence': 2 if reverse else 1, 'sampledAtMs': time.time_ns() // 1_000_000,
+                'memoryTotalBytes': 1000, 'memoryAvailableBytes': 250,
+                'diskAvailableBytes': 1000, 'rollbackBytes': 500, 'cpuPercent': 80,
+                'cpuWindowSeconds': 120, 'activeTrials': 0, 'queuedTrials': 0,
+                'sessionIdentity': 'lab_subject_a'}
 
     def stored(self):
         return json.loads((self.root / 'tenant_a.json').read_text())
@@ -75,6 +162,260 @@ class WebHandover(unittest.TestCase):
             self.invoke(**kwargs)
         self.assertEqual((self.root / 'tenant_a.json').read_bytes(), before)
 
+    def test_probe_uses_bounded_json_body_and_standard_headers(self):
+        self.invoke()
+        self.assertEqual(len(self.probe_requests), 3)
+        challenges = {request['challenge'] for request in self.probe_requests}
+        self.assertEqual(len(challenges), 1)
+        for request in self.probe_requests:
+            self.assertEqual(json.loads(request['body']), {'challenge': request['challenge']})
+            self.assertEqual(len(request['body']), int(request['headers']['Content-Length']))
+            self.assertLessEqual(len(request['body']), 128)
+            self.assertEqual(request['headers']['Content-Type'], 'application/json')
+            self.assertFalse(any(name.lower().startswith(('x-liwan-', 'x-odoo-', 'x-openerp-'))
+                for name in request['headers']))
+        # Each new attempt receives a different one-time challenge.
+        next_route = self.stored()
+        self.invoke(source=self.target, target=self.source, expected=self.pin(next_route), reverse=True)
+        self.assertNotEqual(self.probe_requests[-1]['challenge'], self.probe_requests[0]['challenge'])
+
+    def test_boolean_checklist_cannot_authorize_a_switch(self):
+        self.refused(ready={'tenantId': 'tenant_a', 'identityRevision': 1,
+            'releaseId': 'r2', 'poolId': 'green', 'routeRevision': 1, 'fence': 1,
+            'health': True, 'retainedAssets': True, 'sessions': True,
+            'capacity': True, 'activityClear': True})
+
+    def test_dry_run_checks_without_publishing_and_preexisting_probe_marker_refuses(self):
+        before = (self.root / 'tenant_a.json').read_bytes()
+        proposed = self.invoke(dry_run=True)
+        self.assertEqual(proposed['routeRevision'], 2)
+        self.assertEqual((self.root / 'tenant_a.json').read_bytes(), before)
+        marker = self.root / '.web-readiness-session.json'
+        self.assertFalse(marker.exists())
+        self.assertFalse((self.root / 'tenant_a.web-readiness.json').exists())
+        marker.write_text('{}')
+        self.refused(dry_run=True)
+        self.assertEqual(marker.read_text(), '{}')
+
+    def test_fresh_capacity_and_clear_trial_measurements_are_required(self):
+        cases = [('sampledAtMs', 0), ('sampledAtMs', time.time_ns() // 1_000_000 - 16000),
+            ('sampledAtMs', time.time_ns() // 1_000_000 + 60000), ('memoryTotalBytes', 0),
+            ('memoryAvailableBytes', 249), ('memoryAvailableBytes', 1001),
+            ('diskAvailableBytes', 499), ('rollbackBytes', 0), ('cpuPercent', 81),
+            ('cpuWindowSeconds', 119), ('cpuWindowSeconds', 601), ('activeTrials', 1), ('queuedTrials', 1),
+            ('sessionIdentity', ''), ('unknown', 1)]
+        cases += [(key, True) for key in ('sampledAtMs', 'memoryTotalBytes', 'memoryAvailableBytes',
+            'diskAvailableBytes', 'rollbackBytes', 'cpuPercent', 'cpuWindowSeconds', 'activeTrials', 'queuedTrials')]
+        for key, value in cases:
+            with self.subTest(key=key, value=value):
+                self.refused(ready={**self.readiness(), key: value})
+
+    def test_both_manifests_must_be_reviewed_online_web_only(self):
+        for field, value in [('mode', 'service_maintenance'), ('affectedServices', ['web', 'guard'])]:
+            bad = {**self.source, field: value}
+            self.refused(source=bad)
+
+    def test_probe_rejects_redirect_bad_identity_bad_session_oversize_and_hang(self):
+        for mode in ('redirect', 'identity', 'session', 'challenge', 'oversize', 'malformed', 'duplicate', 'hang', 'trickle'):
+            with self.subTest(mode=mode):
+                self.probe_modes['green'] = mode
+                before = time.monotonic()
+                self.refused()
+                self.assertLess(time.monotonic() - before, 2.5)
+                self.assertFalse((self.root / '.web-readiness-session.json').exists())
+        self.probe_modes.clear()
+
+    def test_shared_endpoint_and_missing_mutated_or_symlinked_assets_refuse(self):
+        original = copy.deepcopy(self.pools)
+        self.pools['pools']['green']['webUrl'] = self.pools['pools']['blue']['webUrl']
+        write_json(self.root / 'pools.json', self.pools)
+        self.refused()
+        write_json(self.root / 'pools.json', original)
+        for release_id in ('r1', 'r2'):
+            asset = self.root / 'assets' / '_nuxt' / (release_id + '.abcdefgh.js')
+            content = asset.read_bytes()
+            asset.write_bytes(b'changed')
+            self.refused()
+            asset.unlink()
+            self.refused()
+            outside = self.root / 'outside.js'
+            outside.write_bytes(content)
+            asset.symlink_to(outside)
+            self.refused()
+            asset.unlink()
+            asset.write_bytes(content)
+
+    def test_forged_receipt_digest_refuses(self):
+        receipt_path = self.root / 'assets' / 'releases' / 'r1.json'
+        receipt = json.loads(receipt_path.read_text())
+        write_json(receipt_path, {**receipt, 'sourceDigest': 'f' * 64})
+        self.refused()
+
+    def test_rollback_measurement_must_cover_the_retained_bytes(self):
+        self.refused(ready={**self.readiness(), 'rollbackBytes': 1})
+
+    def test_post_probe_expiry_or_route_registry_and_pool_mutation_keeps_route(self):
+        module = importlib.import_module('deploy.release.web_handover')
+        checker = importlib.import_module('deploy.release.web_readiness')
+        original = checker.probe_sessions
+        for mutation in ('expiry', 'route', 'registry', 'pools', 'marker'):
+            with self.subTest(mutation=mutation):
+                self.setUp()
+                before = (self.root / 'tenant_a.json').read_bytes()
+                def probe(*args, **kwargs):
+                    original(*args, **kwargs)
+                    if mutation == 'route':
+                        write_json(self.root / 'tenant_a.json', {**self.route, 'fence': 2})
+                    elif mutation == 'registry':
+                        write_json(self.root / 'registry.json', {**self.registry, 'snapshotRevision': 2})
+                    elif mutation == 'pools':
+                        write_json(self.root / 'pools.json', {**self.pools, 'schemaVersion': 2})
+                    elif mutation == 'marker':
+                        (self.root / 'run.json').write_text('{}')
+                ready = self.readiness()
+                with patch.object(checker, 'probe_sessions', side_effect=probe):
+                    if mutation == 'expiry':
+                        with patch.object(checker.time, 'time_ns', side_effect=[ready['sampledAtMs'] * 1_000_000,
+                                (ready['sampledAtMs'] + 16000) * 1_000_000]):
+                            self.refused(ready=ready)
+                    else:
+                        with self.assertRaises(ReleaseError):
+                            self.invoke(ready=ready)
+                if mutation != 'route':
+                    self.assertEqual((self.root / 'tenant_a.json').read_bytes(), before)
+                else:
+                    self.assertEqual(self.stored()['releaseId'], 'r1')
+
+    def test_reverse_recovers_healthy_retained_pool_when_new_pool_is_unresponsive(self):
+        next_route = self.invoke()
+        self.probe_modes['green'] = 'hang'
+        before = time.monotonic()
+        back = self.invoke(source=self.target, target=self.source, expected=self.pin(next_route), reverse=True)
+        self.assertEqual(back['poolId'], 'blue')
+        self.assertLess(time.monotonic() - before, .5)
+
+    def test_reverse_requires_healthy_target_and_bound_prior_forward_proof(self):
+        next_route = self.invoke()
+        proof_path = self.root / 'tenant_a.web-readiness.json'
+        self.assertTrue(proof_path.is_file())
+        proof = json.loads(proof_path.read_text())
+        kwargs = {'source': self.target, 'target': self.source, 'expected': self.pin(next_route), 'reverse': True}
+        self.probe_modes['blue'] = 'session'
+        self.refused(**kwargs)
+        self.probe_modes.clear()
+        self.refused(ready={**self.readiness(True), 'sessionIdentity': 'lab_other_subject'}, **kwargs)
+        proof_path.unlink()
+        self.refused(**kwargs)
+        write_json(proof_path, {**proof, 'target': self.pin(self.route)})
+        self.refused(**kwargs)
+        write_json(proof_path, proof)
+        other = self.root / 'proof-copy.json'
+        other.write_bytes(proof_path.read_bytes())
+        proof_path.unlink()
+        proof_path.symlink_to(other)
+        self.refused(**kwargs)
+
+    def test_crash_between_forward_proof_and_route_preserves_retry_and_rejects_duplicate(self):
+        module = importlib.import_module('deploy.release.web_handover')
+        publish = module._publish
+        def crash(root, path, value):
+            if path.name == 'tenant_a.json':
+                raise OSError('synthetic crash after proof')
+            publish(root, path, value)
+        with patch.object(module, '_publish', side_effect=crash):
+            self.refused()
+        self.assertTrue((self.root / 'tenant_a.web-readiness.json').is_file())
+        next_route = self.invoke()
+        self.assertEqual(next_route['routeRevision'], 2)
+        self.refused()
+        back = self.invoke(source=self.target, target=self.source, expected=self.pin(next_route), reverse=True)
+        self.assertEqual(back['routeRevision'], 3)
+
+    def test_boolean_substitution_cannot_forge_a_prior_forward_proof(self):
+        next_route = self.invoke()
+        proof_path = self.root / 'tenant_a.web-readiness.json'
+        proof = json.loads(proof_path.read_text())
+        write_json(proof_path, {**proof, 'schemaVersion': True})
+        self.refused(source=self.target, target=self.source, expected=self.pin(next_route), reverse=True)
+
+    def test_complete_source_receipts_allow_known_live_paths_and_compressed_sidecars(self):
+        for release_id, build_id in [('r1', '11111111-1111-4111-8111-111111111111'),
+                                     ('r2', '22222222-2222-4222-8222-222222222222')]:
+            public = self.root / ('public-' + release_id)
+            latest = public / '_nuxt' / 'builds' / 'latest.json'
+            latest.parent.mkdir(parents=True)
+            latest.write_text(json.dumps({'id': build_id, 'timestamp': 1}))
+            meta = latest.parent / 'meta' / (build_id + '.json')
+            meta.parent.mkdir()
+            meta.write_text(json.dumps({'id': build_id}))
+            for name in ('favicon.ico', 'favicon.svg', 'apple-touch-icon.png', 'robots.txt',
+                         'fonts/LICENSE.txt', 'fonts/LICENSE-Rubik.txt', 'email/mark.png',
+                         'email/sadu-tile.png', '_nuxt/sadu-panel.7id89g33.svg',
+                         'fonts/Arabic-Regular.woff2'):
+                path = public / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('stable bytes')
+            (public / '_nuxt' / (release_id + '.abcdefgh.js.br')).write_bytes(b'compressed fixture')
+            # Republish an actual full receipt, never edit/filter its unsupported list.
+            (self.root / 'assets' / 'releases' / (release_id + '.json')).unlink()
+            publish_assets(str(public), str(self.root / 'assets'), release_id)
+        self.assertEqual(self.invoke(dry_run=True)['poolId'], 'green')
+        public = self.root / 'public-r2'
+        (public / 'favicon.ico').write_text('changed stable icon')
+        (self.root / 'assets' / 'releases' / 'r2.json').unlink()
+        publish_assets(str(public), str(self.root / 'assets'), 'r2')
+        self.refused()
+
+    def test_unknown_unsupported_script_and_source_symlink_refuse(self):
+        public = self.root / 'public-r2'
+        (public / 'unhashed.js').write_text('executable')
+        (self.root / 'assets' / 'releases' / 'r2.json').unlink()
+        publish_assets(str(public), str(self.root / 'assets'), 'r2')
+        self.refused()
+        (public / 'unhashed.js').unlink()
+        (public / 'alias').symlink_to(self.root / 'public-r1', target_is_directory=True)
+        self.refused()
+
+    def test_verified_mode_is_explicit_through_reverse_partial_and_final_retirement(self):
+        next_route = self.invoke()
+        self.assertEqual(next_route.get('drainMode'), 'web-only')
+        back = self.invoke(source=self.target, target=self.source, expected=self.pin(next_route), reverse=True)
+        self.assertEqual(back.get('drainMode'), 'web-only')
+        self.assertTrue(self.retire(back, self.route))
+        self.assertEqual(self.stored().get('drainMode'), 'web-only')
+        self.assertTrue(self.retire(self.stored(), next_route))
+        self.assertNotIn('drainMode', self.stored())
+
+    def test_inconsistent_mode_and_unmarked_reverse_refuse_without_route_changes(self):
+        for value in ('web-only', 'all', True, None):
+            write_json(self.root / 'tenant_a.json', {**self.route, 'drainMode': value})
+            self.refused()
+        write_json(self.root / 'tenant_a.json', self.route)
+        next_route = self.invoke()
+        for value in ('all', True, None):
+            write_json(self.root / 'tenant_a.json', {**next_route, 'drainMode': value})
+            self.refused(source=self.target, target=self.source, expected=self.pin(next_route), reverse=True)
+            with self.assertRaises(ReleaseError):
+                self.retire(next_route, self.route)
+        unmarked = {key: value for key, value in next_route.items() if key != 'drainMode'}
+        write_json(self.root / 'tenant_a.json', unmarked)
+        self.refused(source=self.target, target=self.source, expected=self.pin(next_route), reverse=True)
+        # Ordinary cutovers may retire but can never gain the verified exception.
+        self.assertTrue(self.retire(next_route, self.route))
+        self.assertNotIn('drainMode', self.stored())
+
+    def test_stale_marked_pool_destinations_refuse_retirement(self):
+        next_route = self.invoke()
+        for field in ('odooUrl', 'wsUrl'):
+            bad = copy.deepcopy(self.pools)
+            bad['pools']['blue'][field] = 'http://127.0.0.1:19099'
+            write_json(self.root / 'pools.json', bad)
+            before = (self.root / 'tenant_a.json').read_bytes()
+            with self.assertRaises(ReleaseError):
+                self.retire(next_route, self.route)
+            self.assertEqual((self.root / 'tenant_a.json').read_bytes(), before)
+            self.assertFalse((self.root / 'tenant_a.blue.1.retired').exists())
+
     def test_switch_and_reverse_preserve_both_pins_and_pending_leases(self):
         lease = self.root / 'leases' / 'tenant_a' / 'active.json'
         lease.parent.mkdir(parents=True)
@@ -82,11 +423,11 @@ class WebHandover(unittest.TestCase):
         lease_bytes, pools_bytes = lease.read_bytes(), (self.root / 'pools.json').read_bytes()
         next_route = self.invoke()
         self.assertEqual(next_route, {**self.route, 'releaseId': 'r2', 'poolId': 'green',
-                                     'routeRevision': 2, 'fence': 2, 'draining': [self.pin(self.route)]})
+                                     'routeRevision': 2, 'fence': 2, 'draining': [self.pin(self.route)], 'drainMode': 'web-only'})
         self.assertEqual(self.stored(), next_route)
         back = self.invoke(source=self.target, target=self.source, expected=self.pin(next_route), reverse=True)
         self.assertEqual(back, {**self.route, 'routeRevision': 3, 'fence': 3,
-                                'draining': [self.pin(self.route), self.pin(next_route)]})
+                                'draining': [self.pin(self.route), self.pin(next_route)], 'drainMode': 'web-only'})
         self.assertEqual(lease.read_bytes(), lease_bytes)
         self.assertEqual((self.root / 'pools.json').read_bytes(), pools_bytes)
         self.assertEqual(list(self.root.glob('*.retired')), [])
