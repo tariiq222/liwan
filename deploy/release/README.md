@@ -125,8 +125,13 @@ host today. The compose stack runs `liwan-odoo:<commit>` and `liwan-web:<commit>
 registry image `prepare` pulls and retags to those names. The `customer` set pulls every build whose reference does not end in `-vendor`; the
 `vendor` set pulls the same list with `liwan-odoo` and `liwan-web` replaced by their vendor builds, and its record
 `releases/<commit>.json` names those registry images. A document with no vendor build at all gives a vendor pool the customer
-images under the same names. That historical fallback ends when vendor builds are registered. It is not a safe
-long-term configuration for a staging host with multiple workspaces. With any vendor build the set is exactly the two it maps, never a partial one: otherwise the pool
+images under the same names. Managed `staging` and `production` refuse actual vendor builds with
+`managed_vendor_images_forbidden`, before product image pulls or tags and before service or fence changes. The historical
+ordinary-images-only fallback remains valid. Forward resumes and rebuild restore waits recheck older journals; a journal
+without a recorded image set cannot infer a customer selection from changed config when vendor builds exist. Rollback
+remains available, while a post-open private or unverified run stays incomplete for operator inspection and cannot sign. This requires
+the protected host's installed driver to contain this gate: updating the incoming checkout alone does not update it.
+With any vendor build the set is exactly the two it maps, never a partial one: otherwise the pool
 refuses the document (`document_images_mismatch`), a vendor build with no twin to replace included. A customer pool never pulls, tags or
 records a vendor image. The document must still list exactly every published build, vendor ones included
 (`document_images_mismatch` otherwise), and the digest the proof signs covers all of them, so a changed vendor digest voids
