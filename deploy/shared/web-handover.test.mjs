@@ -1,0 +1,188 @@
+// Actual guard and leases, Python route publication, synthetic loopback services only.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createGuard, sessionCodec } from './guard.mjs'
+import { withReleaseLease, currentReleaseWrite } from '../../apps/web/server/utils/releaseRouting.ts'
+
+const repo = fileURLToPath(new URL('../../', import.meta.url))
+const token = randomBytes(32).toString('hex')
+const keys = { lab: randomBytes(32).toString('hex') }
+const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)))
+const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
+const pin = route => Object.fromEntries(['releaseId', 'poolId', 'routeRevision', 'fence'].map(key => [key, route[key]]))
+function request(base, path, headers = {}, method = 'GET') {
+  return new Promise((resolve, reject) => {
+    const req = http.request(new URL(path, base), { method, headers }, res => {
+      let body = ''
+      res.on('data', chunk => { body += chunk })
+      res.on('error', reject)
+      res.on('end', () => resolve({ status: res.statusCode, body }))
+    })
+    req.setTimeout(5000, () => req.destroy(Error('lab request timeout')))
+    req.on('error', reject)
+    req.end(method === 'POST' ? '{}' : undefined)
+  })
+}
+const release = (releaseId, digit) => ({
+  releaseId, liwanCommit: digit.repeat(40), odooCommit: 'a'.repeat(40),
+  images: { odoo: `lab/odoo@sha256:${'a'.repeat(64)}`, web: `lab/web@sha256:${digit.repeat(64)}` },
+  assetsId: releaseId, moduleVersions: { liwan_core: '19.0.1.0.0' }, upgradeModules: [], installModules: [],
+  mode: 'online', affectedServices: ['web'], aiStateVersion: 'ai1',
+  compatibilityEvidence: { reviewer: 'lab_reviewer', reference: 'lab_review', apiCompatible: true,
+    sessionCompatible: true, concurrentWritesCompatible: true, jobsCompatible: true },
+  rollbackPolicy: { oldWritesCompatible: true },
+})
+function transition(input, routine = 'rehearse_web_handover') {
+  const script = `import json,sys; from deploy.release import web_handover; p=json.load(sys.stdin); print(json.dumps(web_handover.${routine}(**p)))`
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.env.PYTHON || 'python3', ['-B', '-c', script], { cwd: repo, stdio: ['pipe', 'pipe', 'pipe'], timeout: 5000 })
+    let out = '', error = ''
+    child.stdout.on('data', data => { out += data })
+    child.stderr.on('data', data => { error += data })
+    child.on('error', reject)
+    child.on('close', code => { if (code !== 0) reject(Error(`lab transition failed (${code}): ${error}`)); else { try { resolve(JSON.parse(out)) } catch (e) { reject(e) } } })
+    child.stdin.on('error', reject)
+    child.stdin.end(JSON.stringify(input))
+  })
+}
+
+test('web rehearsal preserves accepted writes on both generations through forward and reverse', { timeout: 20000 }, async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'liwan-web-handover-guard-')))
+  const servers = [], pauses = new Map(), ledger = [], seenWeb = []
+  t.after(() => {
+    for (const hold of pauses.values()) hold.resume.resolve()
+    for (const server of servers) { server.closeAllConnections(); server.close() }
+    rmSync(root, { recursive: true, force: true })
+  })
+  const tenants = ['a', 'b'].map(letter => ({ tenantId: `tenant_${letter}`, host: `${letter}.example.test`,
+    database: `db_${letter}`, filestore: `db_${letter}`, enabled: true, registryRevision: 1 }))
+  const [tenant, other] = tenants
+  const cookie = target => `__Host-session_id=${sessionCodec(keys, 'lab').seal(`lab_session_${target.tenantId}`, target)}`
+  const initial = { schemaVersion: 1, tenantId: tenant.tenantId, identityRevision: 1,
+    routeRevision: 1, fence: 1, releaseId: 'r1', poolId: 'blue', state: 'serving' }
+  const save = (name, value) => writeFileSync(join(root, name), JSON.stringify(value))
+  writeFileSync(join(root, '.web-handover-lab'), 'isolated-loopback-only\n')
+  save('registry.json', { schemaVersion: 1, snapshotRevision: 1, targets: tenants })
+  save('tenant_a.json', initial)
+  save('tenant_b.json', { ...initial, tenantId: other.tenantId })
+  const odoo = http.createServer((req, res) => {
+    const record = { operation: new URL(req.url, 'http://lab.invalid').searchParams.get('operation'),
+      database: req.headers.host, cookie: req.headers.cookie }
+    ledger.push(record)
+    res.end(JSON.stringify(record))
+  })
+  servers.push(odoo)
+  const odooUrl = await listen(odoo)
+  let base
+  const web = poolId => http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://lab.invalid')
+      if (url.pathname === '/healthz') { res.end(JSON.stringify({ releaseId: poolId === 'blue' ? 'r1' : 'r2', poolId })); return }
+      const operation = url.searchParams.get('operation')
+      const boundTenant = tenants.find(target => target.host === req.headers.host)
+      assert.ok(boundTenant)
+      const admitted = { poolId: req.headers['x-liwan-release-pool'],
+        routeRevision: Number(req.headers['x-liwan-release-revision']), fence: Number(req.headers['x-liwan-release-fence']) }
+      assert.equal(admitted.poolId, poolId)
+      seenWeb.push({ operation, ...admitted, tenantId: boundTenant.tenantId })
+      const hold = pauses.get(operation)
+      if (hold) { hold.entered.resolve(); await hold.resume.promise }
+      const result = await withReleaseLease(root, boundTenant, admitted, () => request(base,
+        `/api/v1/lab-save?operation=${operation}`, { host: boundTenant.host, cookie: req.headers.cookie,
+          'content-type': 'application/json', 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1',
+          'x-liwan-release-pool': admitted.poolId, 'x-liwan-release-revision': String(admitted.routeRevision),
+          'x-liwan-release-fence': String(admitted.fence), 'x-liwan-release-admission': currentReleaseWrite().admissionId },
+        'POST'), req.headers['x-liwan-release-admission'])
+      assert.equal(result.status, 200)
+      res.end(JSON.stringify({ ...JSON.parse(result.body), ...admitted }))
+    } catch (error) { res.statusCode = 500; res.end(String(error)) }
+  })
+  const blue = web('blue'), green = web('green')
+  servers.push(blue, green)
+  const blueUrl = await listen(blue), greenUrl = await listen(green)
+  save('pools.json', { schemaVersion: 1, pools: Object.fromEntries([
+    ['blue', 'r1', blueUrl], ['green', 'r2', greenUrl],
+  ].map(([poolId, releaseId, webUrl]) => [poolId, { poolId, releaseId, webUrl, odooUrl, wsUrl: odooUrl }])) })
+  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys,
+    activeKid: 'lab', odooUrl, webUrl: blueUrl, wsUrl: odooUrl, releaseRoutesDir: root })
+  servers.push(guard)
+  base = await listen(guard)
+  const accepted = []
+  const operation = async (id, target = tenant) => {
+    const response = await request(base, `/api/lab-save?operation=${id}`, { host: target.host,
+      cookie: cookie(target), 'content-type': 'application/json' }, 'POST')
+    assert.equal(response.status, 200, response.body)
+    const result = JSON.parse(response.body)
+    assert.equal(result.operation, id)
+    assert.equal(result.database, target.database)
+    assert.equal(result.cookie, `session_id=lab_session_${target.tenantId}`)
+    accepted.push(id)
+    return result
+  }
+  const hold = id => { const value = { entered: deferred(), resume: deferred() }; pauses.set(id, value); return value }
+  const source = release('r1', 'b'), target = release('r2', 'c')
+  const change = async (expected, reverse = false) => {
+    const health = await request(reverse ? blueUrl : greenUrl, '/healthz')
+    assert.equal(health.status, 200)
+    const serving = JSON.parse(health.body)
+    return transition({ root, tenant, source: reverse ? target : source, target: reverse ? source : target,
+      expected: pin(expected), target_pool: serving.poolId, reverse,
+      readiness: { tenantId: tenant.tenantId, identityRevision: 1, ...serving,
+        routeRevision: expected.routeRevision, fence: expected.fence, health: true,
+        retainedAssets: true, sessions: true, capacity: true, activityClear: true } })
+  }
+  assert.equal((await operation('before')).poolId, 'blue')
+  const oldHold = hold('old-inflight'), oldRequest = operation('old-inflight')
+  await oldHold.entered.promise
+  const forward = change(initial)
+  const duringForward = await Promise.all(['forward-1', 'forward-2', 'forward-3'].map(id => operation(id)))
+  const next = await forward
+  for (const response of duringForward) assert.ok(['blue:1', 'green:2'].includes(`${response.poolId}:${response.routeRevision}`))
+  assert.equal((await operation('after-forward')).poolId, 'green')
+  const greenHold = hold('green-inflight'), greenRequest = operation('green-inflight')
+  await greenHold.entered.promise
+  const reverse = change(next, true)
+  const duringReverse = await Promise.all(['reverse-1', 'reverse-2', 'reverse-3'].map(id => operation(id)))
+  const back = await reverse
+  for (const response of duringReverse) assert.ok(['green:2', 'blue:3'].includes(`${response.poolId}:${response.routeRevision}`))
+  assert.equal((await operation('after-reverse')).routeRevision, 3)
+  assert.equal((await operation('other-tenant', other)).routeRevision, 1)
+  assert.deepEqual(back.draining, [pin(initial), pin(next)])
+  const retire = generation => transition({ root, tenant, expected: pin(back), generation: pin(generation) }, 'retire_web_generation')
+  assert.equal(await retire(initial), false, 'the actual old in-flight lease prevents retirement')
+  assert.equal(await retire(next), false, 'the actual candidate in-flight lease prevents retirement')
+  await assert.rejects(change(back), /web_rehearsal_refused/)
+  oldHold.resume.resolve(); greenHold.resume.resolve()
+  const [oldResult, greenResult] = await Promise.all([oldRequest, greenRequest])
+  assert.deepEqual([oldResult.poolId, oldResult.routeRevision, oldResult.fence], ['blue', 1, 1])
+  assert.deepEqual([greenResult.poolId, greenResult.routeRevision, greenResult.fence], ['green', 2, 2])
+  const deadline = Date.now() + 2000
+  while (readdirSync(join(root, 'leases', tenant.tenantId)).length) {
+    assert.ok(Date.now() < deadline, 'accepted operations must naturally release their leases')
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(await retire(initial), true)
+  await assert.rejects(change(back), /web_rehearsal_refused/)
+  assert.equal(await retire(next), true)
+  assert.equal((await change(back)).routeRevision, 4)
+  assert.equal((await operation('after-drain')).routeRevision, 4)
+  const crossed = await request(base, '/api/lab-save?operation=crossed', { host: other.host, cookie: cookie(tenant) }, 'POST')
+  assert.equal(crossed.status, 403)
+  assert.equal(ledger.length, accepted.length)
+  assert.equal(seenWeb.length, accepted.length)
+  const expectedOperations = ['before', 'old-inflight', 'forward-1', 'forward-2', 'forward-3',
+    'after-forward', 'green-inflight', 'reverse-1', 'reverse-2', 'reverse-3', 'after-reverse', 'other-tenant', 'after-drain']
+  assert.deepEqual([...accepted].sort(), [...expectedOperations].sort())
+  assert.deepEqual(ledger.map(item => item.operation).sort(), [...expectedOperations].sort())
+  assert.equal(new Set(ledger.map(item => item.operation)).size, accepted.length)
+  assert.equal(ledger.filter(item => item.database === other.database).length, 1)
+  assert.equal(accepted.length, 13)
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'tenant_b.json'))), { ...initial, tenantId: other.tenantId })
+})
