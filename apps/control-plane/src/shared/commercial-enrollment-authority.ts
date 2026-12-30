@@ -2,6 +2,8 @@ import type { PoolClient } from 'pg'
 import type { Config } from '../config.js'
 import type { RegistryActor } from './registry-store.js'
 import { tenantRetiringSql } from '../commercial/tenant-deletion-read.js'
+import { sharedJobSchema, sharedJournalSchema, sharedReceiptSchema } from '@liwan/commercial-contracts/shared'
+import { assertSameBinding, businessKey, payloadDigest } from './provisioning.js'
 
 // Object identity is a server capability; an HTTP issuer/UID cannot forge it.
 const authorities = new WeakMap<RegistryActor, string>()
@@ -59,4 +61,45 @@ export function provisioningActor(config: Config, row: { issuer: string; actor_u
   return row.issuer === `${config.installationId}:commercial-fulfillment` && Number(row.actor_uid) === 1
     ? commercialEnrollmentActor(config, row.request_id)
     : { issuer: row.issuer, actorUid: Number(row.actor_uid) }
+}
+
+/** The host recovery command may recognize an existing service owner, never invent one.
+ * The caller supplies its trusted local installation, and holds publication serialization.
+ * Identity rows and current commercial authority stay locked until the route becomes visible. */
+export async function requireCommercialRecoveryOwner(client: PoolClient, installationId: string, controlTenantId: string): Promise<void> {
+  const forbidden = () => { throw Error('commercial_enrollment_forbidden') }
+  const onboarding = (await client.query('SELECT * FROM shared_onboardings WHERE control_tenant_id=$1 FOR SHARE', [controlTenantId])).rows[0]
+  if (!onboarding || onboarding.control_tenant_id !== controlTenantId || onboarding.request_id !== controlTenantId
+    || onboarding.issuer !== `${installationId}:commercial-fulfillment` || Number(onboarding.actor_uid) !== 1
+    || onboarding.stage !== 'activating' || !onboarding.job_id || onboarding.founding_sha256 || onboarding.founding) return forbidden()
+  const job = (await client.query('SELECT * FROM shared_jobs WHERE id=$1 FOR SHARE', [onboarding.job_id])).rows[0]
+  const binding = (await client.query('SELECT * FROM shared_registry_bindings WHERE control_tenant_id=$1 FOR SHARE', [controlTenantId])).rows[0]
+  const tenant = (await client.query('SELECT * FROM tenants WHERE id=$1 FOR SHARE', [controlTenantId])).rows[0]
+  if (!job || job.id !== onboarding.job_id || job.control_tenant_id !== controlTenantId || job.issuer !== onboarding.issuer
+    || Number(job.actor_uid) !== 1 || job.state !== 'verified' || job.payload_digest !== onboarding.job_digest
+    || !binding?.enabled || binding.retired || binding.control_tenant_id !== controlTenantId || binding.host !== onboarding.host
+    || binding.tenant_id !== onboarding.tenant_slug || binding.database_name !== onboarding.database_name
+    || !tenant || tenant.id !== controlTenantId || tenant.commercial_mode !== 'saas' || tenant.hosting_model !== 'shared_managed'
+    || !tenant.operations_enabled || !['provisioning', 'active'].includes(tenant.status)) return forbidden()
+  const parsed = sharedJobSchema.safeParse(job.payload), receipt = sharedReceiptSchema.safeParse(job.receipt), journal = sharedJournalSchema.safeParse(job.journal)
+  if (!parsed.success || parsed.data.operation !== 'provision' || !receipt.success || !journal.success) return forbidden()
+  const payload = parsed.data, target = payload.binding
+  try {
+    assertSameBinding(target, receipt.data.binding)
+    assertSameBinding(target, journal.data.job.binding)
+  } catch (error) {
+    if (error instanceof Error && error.message === 'tenant_binding_mismatch') return forbidden()
+    throw error
+  }
+  if (payload.requestId !== controlTenantId || payloadDigest(payload) !== job.payload_digest || businessKey(payload) !== job.business_key
+    || target.tenantId !== binding.tenant_id || target.database !== binding.database_name || target.filestore !== binding.filestore
+    || target.registryRevision + 1 !== Number(binding.registry_revision) || receipt.data.operation !== 'provision'
+    || receipt.data.payloadDigest !== job.payload_digest || receipt.data.businessKey !== job.business_key
+    || receipt.data.attemptId !== job.attempt_id || journal.data.attemptId !== job.attempt_id || journal.data.stage !== 'verified'
+    || journal.data.sequence !== receipt.data.sequence || payloadDigest(journal.data.job) !== job.payload_digest
+    || journal.data.job.operation !== 'provision' || journal.data.job.requestId !== controlTenantId) return forbidden()
+  const service = commercialEnrollmentActor({ installationId } as Config, controlTenantId)
+  await requireCommercialEnrollmentAuthority(client, service, controlTenantId)
+  // Read after the commercial locks, including the exact customer/subscription tenant links.
+  if (!(await client.query(`SELECT queued.id FROM shared_jobs queued WHERE queued.id=$1 AND (${commercialProvisionAuthoritySql()})`, [job.id])).rowCount) return forbidden()
 }

@@ -359,13 +359,18 @@ success. A bad reason or argument count, `registry_unavailable`, `registry_lock_
 stop earlier (the onboarding refusals roll their transaction back) and leave no audit row. The `--release-lock` step above still comes first after
 a hard kill.
 
-On a rebuilt host the onboarding refusals are the one case the host command cannot get past. The command skips only its
-own vendor-capability check; the onboarding owner's grants and the tenant must still hold. A commercial-fulfillment onboarding
-still in `activating` with an enabled binding is owned by the commercial-fulfillment identity, which the grant check
-refuses (`actorHolds` knows only vendor accounts), so the command answers `shared_onboarding_forbidden` for the whole
-host until the shared worker moves that onboarding to `active`. An onboarding in any other stage but `activating` or
-`active` (for example `needs_intervention`) answers `shared_onboarding_readiness_required` instead, and needs the operator
-to resolve it first. Start the shared worker, wait for it to finish the onboarding, and run the command again.
+The command skips only its own vendor-capability check; the onboarding owner's current authority and the tenant must
+still hold. For a commercial-fulfillment owner, only this host command can recognize an ordinary commercial activation
+interrupted after route enable: `CONTROL_INSTALLATION_ID` must match the exact persisted service issuer and UID, and the
+onboarding, verified provision job, journal, receipt, enabled binding and tenant must agree. It locks and rechecks the
+existing commercial enrollment authority, including the customer/subscription tenant links, again in the final publication
+transaction. It neither changes the onboarding to `active` nor needs an early shared worker or worker permit.
+A missing, revoked, unpaid, stale, cross-installation or mismatched proof still answers `shared_onboarding_forbidden`.
+Deletion, maintenance, disabled operations and quarantine still block publication. An onboarding in any other stage but
+`activating` or `active` (for example `needs_intervention`) answers `shared_onboarding_readiness_required` instead and needs
+its existing operator resolution. The HTTP route cannot opt into this host-only recognition. Source-founded activation
+keeps its separate confirmation and quarantine gates; this command creates no founding proof. Resolve a refusal through
+its owning workflow before retrying; do not start the worker before the release permits it.
 
 `node --test deploy/shared/registry-recover.test.mjs` covers this offline: recovery leaves the registry bytes
 unchanged, refuses an invalid registry, refuses a registry behind the barrier or a barrier with no revision (and
