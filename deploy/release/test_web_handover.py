@@ -345,6 +345,46 @@ class WebHandover(unittest.TestCase):
         (public / 'alias').symlink_to(self.root / 'public-r1', target_is_directory=True)
         self.refused()
 
+    def test_verified_mode_is_explicit_through_reverse_partial_and_final_retirement(self):
+        next_route = self.invoke()
+        self.assertEqual(next_route.get('drainMode'), 'web-only')
+        back = self.invoke(source=self.target, target=self.source, expected=self.pin(next_route), reverse=True)
+        self.assertEqual(back.get('drainMode'), 'web-only')
+        self.assertTrue(self.retire(back, self.route))
+        self.assertEqual(self.stored().get('drainMode'), 'web-only')
+        self.assertTrue(self.retire(self.stored(), next_route))
+        self.assertNotIn('drainMode', self.stored())
+
+    def test_inconsistent_mode_and_unmarked_reverse_refuse_without_route_changes(self):
+        for value in ('web-only', 'all', True, None):
+            write_json(self.root / 'tenant_a.json', {**self.route, 'drainMode': value})
+            self.refused()
+        write_json(self.root / 'tenant_a.json', self.route)
+        next_route = self.invoke()
+        for value in ('all', True, None):
+            write_json(self.root / 'tenant_a.json', {**next_route, 'drainMode': value})
+            self.refused(source=self.target, target=self.source, expected=self.pin(next_route), reverse=True)
+            with self.assertRaises(ReleaseError):
+                self.retire(next_route, self.route)
+        unmarked = {key: value for key, value in next_route.items() if key != 'drainMode'}
+        write_json(self.root / 'tenant_a.json', unmarked)
+        self.refused(source=self.target, target=self.source, expected=self.pin(next_route), reverse=True)
+        # Ordinary cutovers may retire but can never gain the verified exception.
+        self.assertTrue(self.retire(next_route, self.route))
+        self.assertNotIn('drainMode', self.stored())
+
+    def test_stale_marked_pool_destinations_refuse_retirement(self):
+        next_route = self.invoke()
+        for field in ('odooUrl', 'wsUrl'):
+            bad = copy.deepcopy(self.pools)
+            bad['pools']['blue'][field] = 'http://127.0.0.1:19099'
+            write_json(self.root / 'pools.json', bad)
+            before = (self.root / 'tenant_a.json').read_bytes()
+            with self.assertRaises(ReleaseError):
+                self.retire(next_route, self.route)
+            self.assertEqual((self.root / 'tenant_a.json').read_bytes(), before)
+            self.assertFalse((self.root / 'tenant_a.blue.1.retired').exists())
+
     def test_switch_and_reverse_preserve_both_pins_and_pending_leases(self):
         lease = self.root / 'leases' / 'tenant_a' / 'active.json'
         lease.parent.mkdir(parents=True)
@@ -352,11 +392,11 @@ class WebHandover(unittest.TestCase):
         lease_bytes, pools_bytes = lease.read_bytes(), (self.root / 'pools.json').read_bytes()
         next_route = self.invoke()
         self.assertEqual(next_route, {**self.route, 'releaseId': 'r2', 'poolId': 'green',
-                                     'routeRevision': 2, 'fence': 2, 'draining': [self.pin(self.route)]})
+                                     'routeRevision': 2, 'fence': 2, 'draining': [self.pin(self.route)], 'drainMode': 'web-only'})
         self.assertEqual(self.stored(), next_route)
         back = self.invoke(source=self.target, target=self.source, expected=self.pin(next_route), reverse=True)
         self.assertEqual(back, {**self.route, 'routeRevision': 3, 'fence': 3,
-                                'draining': [self.pin(self.route), self.pin(next_route)]})
+                                'draining': [self.pin(self.route), self.pin(next_route)], 'drainMode': 'web-only'})
         self.assertEqual(lease.read_bytes(), lease_bytes)
         self.assertEqual((self.root / 'pools.json').read_bytes(), pools_bytes)
         self.assertEqual(list(self.root.glob('*.retired')), [])

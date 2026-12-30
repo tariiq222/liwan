@@ -129,6 +129,13 @@ must be fresh. The reverse probe checks the healthy retained target twice for se
 it can reverse an unresponsive candidate without calling that failed pool. The forward proof and route/registry identity
 are checked again after probing. This evidence authorizes only the lab web route reversal, never a database/data restore.
 
+A verified web switch or reversal publishes `drainMode: "web-only"` only with a nonempty `draining` set. This explicit
+marker lets already admitted sockets and file downloads retain their recorded pin and durable tenant lease while Odoo
+and websocket destinations remain unchanged; it grants no new admission or access. Partial retirement preserves the
+marker, and final retirement removes it. Unknown/inconsistent markers, stale shared destinations and an unmarked
+reversal are refused. Ordinary cutovers without the marker retain their existing interruption behavior. Maintenance,
+revoked sessions, changed registry identity or a missing admitted generation still terminate access.
+
 On success stdout is only `{"action":"preflight|switch|reverse","route":{...}}` or
 `{"action":"retire","retired":true|false}`. Invalid input and expected lab refusals return exit 2 and a fixed safe stderr
 code, `RESULT: refused web_rehearsal_refused`, with no request or exception text. Unexpected internal failures return

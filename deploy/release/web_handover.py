@@ -134,7 +134,7 @@ def _identity(tenant, registry):
 def _route(route, tenant):
     fields = PIN | {'schemaVersion', 'tenantId', 'identityRevision', 'state'}
     _require(isinstance(route, dict) and fields <= set(route)
-             and set(route) <= fields | {'draining', 'aiStateVersion'})
+             and set(route) <= fields | {'draining', 'aiStateVersion', 'drainMode'})
     _pin(_generation(route))
     _require(type(route['schemaVersion']) is int and route['schemaVersion'] == 1
              and route['tenantId'] == tenant['tenantId'] and route['state'] == 'serving'
@@ -142,6 +142,8 @@ def _route(route, tenant):
              and route['identityRevision'] == tenant['registryRevision'])
     old = route.get('draining', [])
     _require(isinstance(old, list) and len(old) <= 8)
+    if 'drainMode' in route:
+        _require(route['drainMode'] == 'web-only' and bool(old))
     seen = set()
     for prior in old:
         _pin(prior)
@@ -176,6 +178,15 @@ def _pools(document):
             _identifier(pool.get('aiStateVersion'))
         _require(('aiUrl' in pool) == ('aiStateVersion' in pool))
     return document['pools']
+
+
+def _marked_destinations(route, pools):
+    if route.get('drainMode') != 'web-only':
+        return
+    current = pools[route['poolId']]
+    for prior in route['draining']:
+        _require(all(pools[prior['poolId']].get(field) == current.get(field)
+                     for field in ('odooUrl', 'wsUrl', 'aiUrl', 'aiStateVersion')))
 
 
 def _compatible(source, target):
@@ -244,6 +255,7 @@ def rehearse_web_handover(root, *, tenant, source, target, expected, target_pool
                      and route['poolId'] != target_pool and target_pool in pools)
             for pin in [route, *route.get('draining', [])]:
                 _require(pin['poolId'] in pools and pools[pin['poolId']]['releaseId'] == pin['releaseId'])
+            _marked_destinations(route, pools)
             current, candidate = pools[route['poolId']], pools[target_pool]
             _require(candidate['releaseId'] == target['releaseId']
                      and (ipaddress.ip_address(urlsplit(current['webUrl']).hostname), urlsplit(current['webUrl']).port)
@@ -254,7 +266,8 @@ def rehearse_web_handover(root, *, tenant, source, target, expected, target_pool
                      and current.get('aiStateVersion', source['aiStateVersion']) == source['aiStateVersion'])
             draining = route.get('draining', [])
             if reverse:
-                _require(len(draining) == 1 and draining[0]['poolId'] == target_pool
+                _require(route.get('drainMode') == 'web-only' and len(draining) == 1
+                         and draining[0]['poolId'] == target_pool
                          and draining[0]['releaseId'] == target['releaseId'])
             else:
                 _require(not draining)
@@ -265,7 +278,7 @@ def rehearse_web_handover(root, *, tenant, source, target, expected, target_pool
             _require(route['routeRevision'] < MAX_REVISION and route['fence'] < MAX_REVISION)
             next_route = {**route, 'releaseId': target['releaseId'], 'poolId': target_pool,
                           'routeRevision': route['routeRevision'] + 1, 'fence': route['fence'] + 1,
-                          'draining': [*draining, _generation(route)]}
+                          'draining': [*draining, _generation(route)], 'drainMode': 'web-only'}
             proof_path = root / f'{tenant["tenantId"]}.web-readiness.json'
             if reverse:
                 proof_record = _forward_proof(tenant, target, source, draining[0], expected,
@@ -362,6 +375,7 @@ def retire_web_generation(root, *, tenant, expected, generation):
             _require(_generation(route) == expected and generation in route.get('draining', []))
             for pin in [route, *route['draining']]:
                 _require(pin['poolId'] in pools and pools[pin['poolId']]['releaseId'] == pin['releaseId'])
+            _marked_destinations(route, pools)
             _unblocked(root, tenant['tenantId'], [route])
             marker = root / f'{tenant["tenantId"]}.{generation["poolId"]}.{generation["routeRevision"]}.retired'
             record = {'tenantId': tenant['tenantId'], **generation}
@@ -376,7 +390,11 @@ def retire_web_generation(root, *, tenant, expected, generation):
             _unblocked(root, tenant['tenantId'], [route])
             # This removes only old pins. The serving generation and its fence stay
             # unchanged, so active current-generation continuations keep their pin.
-            _publish(root, route_path, {**route, 'draining': [pin for pin in route['draining'] if pin != generation]})
+            remaining = [pin for pin in route['draining'] if pin != generation]
+            retired_route = {**route, 'draining': remaining}
+            if not remaining:
+                retired_route.pop('drainMode', None)
+            _publish(root, route_path, retired_route)
             return True
     except (OSError, ValueError, TypeError, KeyError, OverflowError):
         raise ReleaseError('web_rehearsal_refused', EXIT_REFUSED) from None

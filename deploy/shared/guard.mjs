@@ -6,7 +6,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { readTenantRegistry, validateRegistry } from '../../apps/web/server/utils/tenantRegistry.ts'
 import { BEARER_KEY, isServiceAuthorizedRequest } from '../../apps/web/server/utils/serviceAuthorization.ts'
 import { isDemoHost, isDemoTarget, isRestoreHost, resolveTenantHost } from '../../apps/web/server/utils/tenantHostResolver.ts'
-import { orderedReleaseLeases, readReleaseRoute } from '../../apps/web/server/utils/releaseRouting.ts'
+import { isReleaseContinuation, orderedReleaseLeases, readReleasePools, readReleaseRoute, selectReleaseRoute } from '../../apps/web/server/utils/releaseRouting.ts'
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -382,7 +382,7 @@ export function createExportDownloads({ idleMs = DOWNLOAD_IDLE_MS, recheckMs = D
       if (![200, 206, 304].includes(reply.statusCode)) { refuse(reply.statusCode, reply.headers['content-range']); upstream.destroy(); return }
       const file = reply.statusCode === 304 ? {} : { 'x-accel-buffering': 'no' }
       res.writeHead(reply.statusCode, { ...replyHeaders(reply.headers), ...file })
-      pipeReplyReleasingLease(reply, res, () => { releaseSlot(); return closeLease?.() })
+      pipeReplyReleasingLease(reply, res, () => { clearInterval(recheck); releaseSlot(); return closeLease?.() })
     })
     // Destroying the response takes the upstream with it; before the headers the upstream goes first and the caller gets the 502.
     const cut = () => { if (res.headersSent) res.destroy(); else upstream.destroy() }
@@ -653,15 +653,20 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
     res.writeHead(refusal.statusCode, { 'content-type': refusal.contentType, ...(supportRoute(req.url) ? { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } : {}) })
     res.end(refusal.body)
   }
-  // A long-lived stream keeps what admitted it: the same tenant binding and, with release routing, the route generation its
-  // lease names (a barrier or a new generation ends it, so a migration never waits on a socket or a download).
+  // Recheck the original authority, never re-admit a stream. Only an explicitly verified web-only drain
+  // can keep a prior generation alive; its durable lease and unchanged shared backends remain required.
   const stillAdmitted = (req, p, resolveCurrent) => {
     try {
       const current = resolveCurrent(readRegistries(registryPaths, req.headers.host).registry)
-      if (current.tenantId !== p.tenant.tenantId || current.registryRevision !== p.tenant.registryRevision) return false
+      if (['tenantId', 'registryRevision', 'database', 'filestore'].some(key => current[key] !== p.tenant[key])) return false
       if (!p.release) return true
       const route = readReleaseRoute(releaseRoutesDir, p.tenant.tenantId)
-      return route.poolId === p.release.poolId && route.routeRevision === p.release.routeRevision && route.fence === p.release.fence
+      const pools = readReleasePools(releaseRoutesDir)
+      const selected = selectReleaseRoute(current, route, pools, p.release)
+      const sameBackend = candidate => ['odooUrl', 'wsUrl', 'aiUrl', 'aiStateVersion'].every(key => candidate[key] === p.release[key])
+      if (selected.releaseId !== p.release.releaseId || !sameBackend(selected) || !isReleaseContinuation(releaseRoutesDir, p.tenant.tenantId, p.release, p.release.admissionId)) return false
+      if (route.poolId === p.release.poolId && route.routeRevision === p.release.routeRevision && route.fence === p.release.fence) return true
+      return route.drainMode === 'web-only' && sameBackend(selectReleaseRoute(current, route, pools))
     } catch { return false }
   }
   // An open socket also needs a session envelope that still opens. A download does not: the envelope lives an hour and the file may take longer.
