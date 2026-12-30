@@ -343,13 +343,29 @@ Three things only a real Linux host proves, and none is verified yet: the effect
 
 ### A7. Openship job and hook
 
+The separate `openship-check.yml` workflow is a manual, main-only dispatch for a staging
+**status-only** job `liwan-staging-status-check`. The coordinator provisions its token hook separately and stores only
+`LIWAN_OPENSHIP_CHECK_URL` and `LIWAN_OPENSHIP_CHECK_TOKEN` in repository secrets; the
+release hook and its secrets are not reused. It sends one HTTPS request without redirects
+or retries. Its receipt names the GitHub run id, attempt, full SHA and validated OpenShip
+job run reference. The request user agent `liwan-check/<run id>/<attempt>/<full sha>` lets
+the operator correlate that delivery. A receipt proves dispatch acceptance, not successful
+job execution or staging health: inspect the matching status job result separately. An
+uncertain dispatch fails closed; inspect the job before manually retrying. This workflow
+changes no release or deployment gate and grants no deployment authorization.
+
+The coordinator verified on 2026-12-30 that the panel now runs on the Jeddah ARM
+management host `liwanos-management-arm64`; both staging and production are remote
+servers managed by that panel. Earlier production-host placement below is historical
+bring-up evidence, not the panel's current location.
+
 | # | Step | Command | Expected | Observed |
 | --- | --- | --- | --- | --- |
-| A7.1 | Job `liwan-staging-release` in the Openship panel on the production host, naming the staging server, so the command runs on the staging host; manual trigger, command `set -a; . /etc/liwan-release/github-read; set +a; python3 -B /opt/liwan/current/deploy/release/release.py run --environment staging` (the entry point in [release/README.md](../../deploy/release/README.md); the checkout path is the one from A3.4) | MCP `post_jobs`, then `get_jobs_by_key` | the job exists with that command and no token among its secrets | |
+| A7.1 | Job `liwan-staging-release` in the Openship panel on the management host, naming the staging server, so the command runs on the staging host; manual trigger, command `set -a; . /etc/liwan-release/github-read; set +a; python3 -B /opt/liwan/current/deploy/release/release.py run --environment staging` (the entry point in [release/README.md](../../deploy/release/README.md); the checkout path is the one from A3.4) | MCP `post_jobs`, then `get_jobs_by_key` | the job exists with that command and no token among its secrets | |
 | A7.2 | Jobs run as root, so the release config and the token files are root-owned | the P0 check: a run printing `id` | `uid=0` | |
 | A7.3 | A hook of type job, token mode, attached to the tracked project from A2.2 | MCP `post_projects_by_id_incoming_webhooks` {actionType job, authMode token} | a hook URL of the form `https://openship.liwanos.com/api/proxy/api/webhooks/incoming/<hookId>` and a token | |
-| A7.4 | The hook URL and token go into the secrets of the GitHub repository `tariiq222/liwan` as `LIWAN_STAGING_HOOK_URL` and `LIWAN_STAGING_HOOK_TOKEN` (never printed; the owner or the coordinator types them in the repository settings). Openship job `liwan-staging-release` is the hook's target. The hook URL points at the panel on the production host, so that host must be up too, or the publish job `notify-staging` fails and the job is started by hand | GitHub: repository Settings, Secrets and variables, Actions | both names listed (values hidden) | |
-| A7.5 | The hook rejects a missing or wrong token and accepts the right one (the right token starts a release, so before the first run try only the first two; on the production host `sudo -H openship --local webhook list --project <id>` gives the hook id without the token) | `curl -s -o /dev/null -w '%{http_code}' -X POST <hook url>` with no token, a wrong token, the right token | `404`, `404`, `200` (the third only when a run is wanted) | |
+| A7.4 | The hook URL and token go into the secrets of the GitHub repository `tariiq222/liwan` as `LIWAN_STAGING_HOOK_URL` and `LIWAN_STAGING_HOOK_TOKEN` (never printed; the owner or the coordinator types them in the repository settings). Openship job `liwan-staging-release` is the hook's target. The hook URL points at the panel on the management host, so that host must be up too, or the publish job `notify-staging` fails and the job is started by hand | GitHub: repository Settings, Secrets and variables, Actions | both names listed (values hidden) | |
+| A7.5 | The hook rejects a missing or wrong token and accepts the right one (the right token starts a release, so before the first run try only the first two; on the management host `sudo -H openship --local webhook list --project <id>` gives the hook id without the token) | `curl -s -o /dev/null -w '%{http_code}' -X POST <hook url>` with no token, a wrong token, the right token | `404`, `404`, `200` (the third only when a run is wanted) | |
 
 ### A8. First release
 

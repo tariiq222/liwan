@@ -1,0 +1,89 @@
+name: OpenShip staging status dispatch
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: openship-staging-status-check
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    if: github.repository == 'tariiq222/liwan' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Dispatch staging status check
+        env:
+          LIWAN_OPENSHIP_CHECK_URL: ${{ secrets.LIWAN_OPENSHIP_CHECK_URL }}
+          LIWAN_OPENSHIP_CHECK_TOKEN: ${{ secrets.LIWAN_OPENSHIP_CHECK_TOKEN }}
+        shell: bash
+        run: |
+          python3 -I - <<'PY'
+          import contextlib
+          import http.client
+          import json
+          import os
+          import re
+          import sys
+
+          def dispatch():
+              if (
+                  os.environ.get('GITHUB_REPOSITORY') != 'tariiq222/liwan'
+                  or os.environ.get('GITHUB_REF') != 'refs/heads/main'
+                  or os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'
+              ):
+                  raise ValueError('context')
+              url = os.environ.get('LIWAN_OPENSHIP_CHECK_URL', '')
+              bearer = os.environ.get('LIWAN_OPENSHIP_CHECK_TOKEN', '')
+              if not re.fullmatch(
+                  r'https://openship\.liwanos\.com/api/proxy/api/webhooks/incoming/iwh_[A-Za-z0-9_-]{16}',
+                  url,
+              ) or not re.fullmatch(r'[A-Za-z0-9_-]{32}', bearer):
+                  raise ValueError('credentials')
+              run_id = os.environ.get('GITHUB_RUN_ID', '')
+              attempt = os.environ.get('GITHUB_RUN_ATTEMPT', '')
+              sha = os.environ.get('GITHUB_SHA', '')
+              if (
+                  not re.fullmatch(r'[1-9][0-9]*', run_id)
+                  or not re.fullmatch(r'[1-9][0-9]*', attempt)
+                  or not re.fullmatch(r'[0-9a-f]{40}', sha)
+              ):
+                  raise ValueError('correlation')
+              with contextlib.closing(http.client.HTTPSConnection('openship.liwanos.com', timeout=15)) as connection:
+                  connection.request(
+                      'POST', url.removeprefix('https://openship.liwanos.com'), body=b'',
+                      headers={
+                          'Authorization': 'Bearer ' + bearer,
+                          'User-Agent': f'liwan-check/{run_id}/{attempt}/{sha}',
+                          'Accept': 'application/json',
+                      },
+                  )
+                  response = connection.getresponse()
+                  if response.status != 200:
+                      raise ValueError('status')
+                  body = response.read(4097)
+                  if len(body) > 4096:
+                      raise ValueError('body size')
+                  envelope = json.loads(body)
+                  data = envelope.get('data') if isinstance(envelope, dict) else None
+                  if (
+                      not isinstance(data, dict)
+                      or data.get('action') != 'job'
+                      or not isinstance(data.get('ref'), str)
+                      or not re.fullmatch(r'jrun_[A-Za-z0-9_-]{16}', data['ref'])
+                  ):
+                      raise ValueError('receipt')
+              print(json.dumps({
+                  'event': 'openship_check_dispatched', 'run_id': run_id,
+                  'run_attempt': attempt, 'sha': sha, 'job_run_ref': data['ref'],
+              }, sort_keys=True))
+
+          try:
+              dispatch()
+          except Exception:
+              print('::error::OpenShip status dispatch unconfirmed; inspect the operator job before any manual retry.')
+              sys.exit(1)
+          PY
