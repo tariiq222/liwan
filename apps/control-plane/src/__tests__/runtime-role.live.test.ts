@@ -208,11 +208,45 @@ else describe('control database roles', () => {
       try { await expect(requireMigrated(empty)).rejects.toThrow(`control database is at empty, this build needs ${newest}: run control-migrate`) } finally { await empty.end() }
       const versions = [...(await loadMigrations()).keys()]
       const previous = Math.max(...versions.filter((version) => version < newest))
-      await owner.query('BEGIN')
+      const client = await owner.connect()
       try {
-        await owner.query('DELETE FROM schema_migrations WHERE version = $1', [newest])
-        await expect(requireMigrated(owner)).rejects.toThrow(`control database is at ${previous}, this build needs ${newest}: run control-migrate`)
-      } finally { await owner.query('ROLLBACK') }
+        await client.query('BEGIN')
+        await client.query('DELETE FROM schema_migrations WHERE version = $1', [newest])
+        await expect(requireMigrated(client)).rejects.toThrow(`control database is at ${previous}, this build needs ${newest}: run control-migrate`)
+      } finally {
+        await client.query('ROLLBACK')
+        client.release()
+      }
+    })
+
+    it('refuses future and foreign schema history without suggesting an older migrator', async () => {
+      for (const version of [newest + 1, 40]) {
+        const client = await owner.connect()
+        try {
+          await client.query('BEGIN')
+          await client.query('INSERT INTO schema_migrations(version) VALUES ($1)', [version])
+          await expect(requireMigrated(client)).rejects.toThrow(
+            `refusing to serve control database: recorded migration ${version} is not in this build (newest ${newest}); use a matching build or restore its matching database snapshot`,
+          )
+        } finally {
+          await client.query('ROLLBACK')
+          client.release()
+        }
+      }
+    })
+
+    it('refuses a gap in an otherwise current schema history', async () => {
+      const client = await owner.connect()
+      try {
+        await client.query('BEGIN')
+        await client.query('DELETE FROM schema_migrations WHERE version = 2')
+        await expect(requireMigrated(client)).rejects.toThrow(
+          `refusing to serve control database at ${newest}: missing recorded migrations 2; restore a consistent matching database snapshot`,
+        )
+      } finally {
+        await client.query('ROLLBACK')
+        client.release()
+      }
     })
 
     it('start the API against a migrated database and refuse to start on an empty one', async () => {
