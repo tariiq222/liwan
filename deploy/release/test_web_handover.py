@@ -7,6 +7,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import unittest
+from unittest.mock import patch
 
 from deploy.release.common import Lock, ReleaseError, write_json
 
@@ -129,6 +130,130 @@ class WebHandover(unittest.TestCase):
             unreviewed['compatibilityEvidence']['reviewer'] = 'unreviewed-ci'
             with self.subTest(side=side):
                 self.refused(**{side: unreviewed})
+
+    def operation_fixture(self, mode):
+        if mode == 'forward':
+            return self.invoke
+        next_route = self.invoke()
+        if mode == 'reverse':
+            return lambda: self.invoke(source=self.target, target=self.source,
+                                      expected=self.pin(next_route), reverse=True)
+        return lambda: self.retire(next_route, self.route)
+
+    def test_registry_pending_barrier_refuses_all_operations_and_dangling_links(self):
+        for mode in ('forward', 'reverse', 'retire'):
+            for dangling in (False, True):
+                with self.subTest(mode=mode, dangling=dangling):
+                    self.setUp()
+                    action = self.operation_fixture(mode)
+                    before = (self.root / 'tenant_a.json').read_bytes()
+                    barrier = self.root / 'registry.json.pending'
+                    if dangling:
+                        barrier.symlink_to(self.root / 'absent')
+                    else:
+                        barrier.write_text('{}')
+                    with self.assertRaises(ReleaseError):
+                        action()
+                    self.assertEqual((self.root / 'tenant_a.json').read_bytes(), before)
+                    self.assertEqual(list(self.root.glob('*.retired')), [])
+
+    def test_registry_barrier_appearing_during_reads_refuses_all_operations(self):
+        module = importlib.import_module('deploy.release.web_handover')
+        for mode in ('forward', 'reverse', 'retire'):
+            for filename, occurrence in (('registry.json', 1), ('pools.json', 1), ('pools.json', 2)):
+                with self.subTest(mode=mode, filename=filename):
+                    self.setUp()
+                    action = self.operation_fixture(mode)
+                    before = (self.root / 'tenant_a.json').read_bytes()
+                    original, count = module._json, 0
+
+                    def read(path):
+                        nonlocal count
+                        value = original(path)
+                        if path.name == filename:
+                            count += 1
+                            if count == occurrence:
+                                (self.root / 'registry.json.pending').write_text('{}')
+                        return value
+
+                    with patch.object(module, '_json', side_effect=read), self.assertRaises(ReleaseError):
+                        action()
+                    self.assertEqual((self.root / 'tenant_a.json').read_bytes(), before)
+
+    def test_barrier_after_final_snapshot_check_still_blocks_route_publication(self):
+        module = importlib.import_module('deploy.release.web_handover')
+        for mode in ('forward', 'reverse', 'retire'):
+            self.setUp()
+            action = self.operation_fixture(mode)
+            before = (self.root / 'tenant_a.json').read_bytes()
+            original, count = module._registry, 0
+
+            def read(root):
+                nonlocal count
+                value = original(root)
+                count += 1
+                if count == 2:
+                    (self.root / 'registry.json.pending').write_text('{}')
+                return value
+
+            with patch.object(module, '_registry', side_effect=read), self.assertRaises(ReleaseError):
+                action()
+            self.assertEqual((self.root / 'tenant_a.json').read_bytes(), before)
+
+    def test_registry_barrier_read_error_and_retirement_publications_fail_closed(self):
+        module = importlib.import_module('deploy.release.web_handover')
+        for mode in ('forward', 'reverse', 'retire'):
+            self.setUp()
+            action = self.operation_fixture(mode)
+            before = (self.root / 'tenant_a.json').read_bytes()
+            original = Path.lstat
+
+            def inspect(path, *args, **kwargs):
+                if path.name == 'registry.json.pending':
+                    raise PermissionError('synthetic unreadable publication barrier')
+                return original(path, *args, **kwargs)
+
+            with patch.object(Path, 'lstat', inspect), self.assertRaises(ReleaseError):
+                action()
+            self.assertEqual((self.root / 'tenant_a.json').read_bytes(), before)
+        for occurrence in (1, 2):
+            self.setUp()
+            action = self.operation_fixture('retire')
+            before = (self.root / 'tenant_a.json').read_bytes()
+            original, count = module._unblocked, 0
+
+            def unblocked(*args):
+                nonlocal count
+                original(*args)
+                count += 1
+                if count == occurrence:
+                    (self.root / 'registry.json.pending').write_text('{}')
+
+            with patch.object(module, '_unblocked', side_effect=unblocked), self.assertRaises(ReleaseError):
+                action()
+            self.assertEqual((self.root / 'tenant_a.json').read_bytes(), before)
+            self.assertEqual(len(list(self.root.glob('*.retired'))), occurrence - 1)
+
+    def test_registry_host_and_resource_rules_apply_to_every_tenant(self):
+        invalid = [('host', 'INVALID'), ('host', 'A.EXAMPLE.TEST'), ('host', 'a..example.test'),
+                   ('host', 'a.example.test.'), ('host', 'a.' + 'b' * 64 + '.test'),
+                   ('host', 'a.' + '.'.join(['b' * 63] * 4)), ('host', 'ä.example.test'),
+                   ('database', 'bad/name'), ('database', 'db-invalid'), ('database', 'a' * 64),
+                   ('filestore', 'bad/name'), ('filestore', 'db-invalid')]
+        for selected in (True, False):
+            for field, value in invalid:
+                with self.subTest(selected=selected, field=field, value=value):
+                    self.setUp()
+                    row = self.tenant if selected else {**self.tenant, 'tenantId': 'tenant_b',
+                        'host': 'b.example.test', 'database': 'db_b', 'filestore': 'db_b', 'enabled': False}
+                    row = {**row, field: value}
+                    if field in ('database', 'filestore'):
+                        row['database'] = row['filestore'] = value
+                    if selected:
+                        self.tenant = row
+                    write_json(self.root / 'registry.json', {**self.registry,
+                        'targets': [row] if selected else [self.tenant, row]})
+                    self.refused()
 
     def test_maintenance_and_unfinished_release_blockers_keep_the_route(self):
         for marker in ('tenant_a.maintenance', 'ai.maintenance', 'run.json', 'halted.json',

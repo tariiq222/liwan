@@ -22,6 +22,11 @@ from .common import EXIT_REFUSED, Lock, ReleaseError, write_json
 from .manifest import validate_manifest
 
 IDENTIFIER = re.compile(r'[a-z][a-z0-9_-]{0,62}')
+# Keep the existing lab identity check aligned with tenantHostResolver.ts and
+# tenantRegistry.ts; the demo/AI Python readers have narrower, different contracts.
+HOST = re.compile(r'(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+                  r'(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+')
+RESOURCE = re.compile(r'[a-z][a-z0-9_]{0,62}')
 MAX_REVISION = 2 ** 53 - 1  # the guard's Number.isSafeInteger boundary
 PIN = {'releaseId', 'poolId', 'routeRevision', 'fence'}
 TENANT = {'tenantId', 'host', 'database', 'filestore', 'enabled', 'registryRevision'}
@@ -61,6 +66,28 @@ def _json(path):
     return json.loads(_regular(path), object_pairs_hook=_unique)
 
 
+def _registry_available(root):
+    # Only ENOENT establishes absence. lexists/exists would hide stat errors or
+    # follow a dangling link, accepting a stale enabled registry publication.
+    try:
+        (root / 'registry.json.pending').lstat()
+    except FileNotFoundError:
+        return
+    _require(False)
+
+
+def _registry(root):
+    _registry_available(root)
+    registry = _json(root / 'registry.json')
+    _registry_available(root)
+    return registry
+
+
+def _publish(root, path, value):
+    _registry_available(root)
+    write_json(path, value)
+
+
 def _lab_root(root):
     path = Path(root)
     temporary = Path(tempfile.gettempdir()).resolve()
@@ -98,6 +125,9 @@ def _identity(tenant, registry):
         _require(isinstance(item, dict) and set(item) == TENANT and type(item['enabled']) is bool
                  and _positive(item['registryRevision']) and item['database'] == item['filestore'])
         _identifier(item['tenantId'])
+        _require(isinstance(item['host'], str) and HOST.fullmatch(item['host']) is not None)
+        _require(all(isinstance(item[field], str) and RESOURCE.fullmatch(item[field]) is not None
+                     for field in ('database', 'filestore')))
         for field, seen in identities.items():
             _require(isinstance(item[field], str) and item[field] and item[field] not in seen)
             seen.add(item[field])
@@ -192,7 +222,8 @@ def rehearse_web_handover(root, *, tenant, source, target, expected, target_pool
         _identifier(tenant.get('tenantId'))
         with Lock(root / 'lock') as held:
             _require(held)
-            registry, pool_document = _json(root / 'registry.json'), _json(root / 'pools.json')
+            registry, pool_document = _registry(root), _json(root / 'pools.json')
+            _registry_available(root)
             _identity(tenant, registry)
             pools = _pools(pool_document)
             route_path = root / f'{tenant["tenantId"]}.json'
@@ -228,8 +259,8 @@ def rehearse_web_handover(root, *, tenant, source, target, expected, target_pool
             _unblocked(root, tenant['tenantId'], [route, next_route, *draining])
             # All cooperating writers hold this lock. A changed input is never overwritten.
             _require(_json(route_path) == route and _json(root / 'pools.json') == pool_document
-                     and _json(root / 'registry.json') == registry)
-            write_json(route_path, next_route)
+                     and _registry(root) == registry)
+            _publish(root, route_path, next_route)
             return next_route
     except (OSError, ValueError, TypeError, KeyError, OverflowError):
         raise ReleaseError('web_rehearsal_refused', EXIT_REFUSED) from None
@@ -287,7 +318,8 @@ def retire_web_generation(root, *, tenant, expected, generation):
         _identifier(tenant.get('tenantId'))
         with Lock(root / 'lock') as held:
             _require(held)
-            registry, pool_document = _json(root / 'registry.json'), _json(root / 'pools.json')
+            registry, pool_document = _registry(root), _json(root / 'pools.json')
+            _registry_available(root)
             _identity(tenant, registry)
             pools = _pools(pool_document)
             route_path = root / f'{tenant["tenantId"]}.json'
@@ -302,15 +334,15 @@ def retire_web_generation(root, *, tenant, expected, generation):
             if os.path.lexists(marker):
                 _require(_json(marker) == record)
             else:
-                write_json(marker, record)
+                _publish(root, marker, record)
             if _leases_block(root, tenant['tenantId'], generation, [route, *route['draining']]):
                 return False
             _require(_json(route_path) == route and _json(root / 'pools.json') == pool_document
-                     and _json(root / 'registry.json') == registry)
+                     and _registry(root) == registry)
             _unblocked(root, tenant['tenantId'], [route])
             # This removes only old pins. The serving generation and its fence stay
             # unchanged, so active current-generation continuations keep their pin.
-            write_json(route_path, {**route, 'draining': [pin for pin in route['draining'] if pin != generation]})
+            _publish(root, route_path, {**route, 'draining': [pin for pin in route['draining'] if pin != generation]})
             return True
     except (OSError, ValueError, TypeError, KeyError, OverflowError):
         raise ReleaseError('web_rehearsal_refused', EXIT_REFUSED) from None

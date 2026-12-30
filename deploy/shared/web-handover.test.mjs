@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createGuard, sessionCodec } from './guard.mjs'
 import { withReleaseLease, currentReleaseWrite } from '../../apps/web/server/utils/releaseRouting.ts'
+import { validateRegistry } from '../../apps/web/server/utils/tenantRegistry.ts'
 
 const repo = fileURLToPath(new URL('../../', import.meta.url))
 const token = randomBytes(32).toString('hex')
@@ -52,6 +53,38 @@ function transition(input, routine = 'rehearse_web_handover') {
     child.stdin.end(JSON.stringify(input))
   })
 }
+
+test('lab registry validation matches the real guard on host and resource boundary fixtures', { timeout: 20000 }, async () => {
+  const tenant = { tenantId: 'tenant_a', host: 'a.example.test', database: 'db_a',
+    filestore: 'db_a', enabled: true, registryRevision: 1 }
+  const cases = [
+    ['host', 'INVALID', false], ['host', 'A.EXAMPLE.TEST', false], ['host', 'a..test', false],
+    ['host', 'a.test.', false], ['host', 'a.-b.test', false], ['host', 'ä.example.test', false],
+    ['host', `${'a'.repeat(64)}.test`, false],
+    ['host', ['a'.repeat(63), 'b'.repeat(63), 'c'.repeat(63), 'd'.repeat(62)].join('.'), false],
+    ['host', ['a'.repeat(63), 'b'.repeat(63), 'c'.repeat(63), 'd'.repeat(61)].join('.'), true],
+    ['host', 'a.b', true], ['host', `${'a'.repeat(63)}.test`, true],
+    ['database', 'bad/name', false], ['database', 'db-invalid', false],
+    ['database', 'a'.repeat(64), false], ['database', '1db', false],
+    ['database', 'a'.repeat(63), true], ['database', 'db_valid_1', true],
+  ]
+  for (const selected of [true, false]) {
+    for (const [field, value, valid] of cases) {
+      const row = { ...(selected ? tenant : { ...tenant, tenantId: 'tenant_b', host: 'b.example.test',
+        database: 'db_b', filestore: 'db_b', enabled: false }), [field]: value }
+      if (field === 'database') row.filestore = value
+      const registry = { schemaVersion: 1, snapshotRevision: 1, targets: selected ? [row] : [tenant, row] }
+      const input = { tenant: selected ? row : tenant, registry }
+      if (valid) {
+        assert.doesNotThrow(() => validateRegistry(registry))
+        assert.equal(await transition(input, '_identity'), null)
+      } else {
+        assert.throws(() => validateRegistry(registry))
+        await assert.rejects(transition(input, '_identity'), /web_rehearsal_refused/)
+      }
+    }
+  }
+})
 
 test('web rehearsal preserves accepted writes on both generations through forward and reverse', { timeout: 20000 }, async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'liwan-web-handover-guard-')))
