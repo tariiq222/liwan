@@ -992,13 +992,15 @@ when read-only inventory finds an active/undropped session, pending `demo_reques
 `demo.quote` outbox delivery, a live demo database or a published registry target. The inventory reads aggregate counts and
 database names only, never visitor/receipt content. A missing or unreadable schema, missing/malformed registry, pending
 registry publication or failed/malformed query refuses `staging_trials_unknown`; an absent registry is not empty evidence.
-It reads the served checkout's control database, using a bounded read-only transaction, before preparation/resuming any
-step that could interrupt services, before the first worker fence, after worker/effects drain and immediately before
-maintenance. Healthy post-open commit/cleanup resumes do not repeat admission checks or interrupt an already permitted
+It reads the served checkout's control database, using a bounded read-only transaction, after configuration, rendering and
+runtime-role validation but before product image pulls, before the first worker fence, after worker/effects drain and immediately
+before maintenance. A verified resume repeats validation first; a maintenance resume takes its required backup hold before
+inventory statements, and a same-release no-op does not check trial inventory. Healthy post-open commit/cleanup resumes do not repeat admission checks or interrupt an already permitted
 worker's new trials. An interrupted ingress or older admission journal is checked before any recovery fence/restart. A refusal during
 pre-snapshot quiescence returns the previous worker's permit. An interrupted later phase stays recorded for recovery and
-does not turn a trial refusal into destructive rollback. A first deployment has admitted no trials and has no live control
-schema to query.
+does not turn a trial refusal into destructive rollback. Only pre-opening bootstrap on a first deployment skips inventory:
+trial admission has not occurred and the control schema may not exist yet. That exemption ends at `opened`; an unfinished first-ever `committed`/`cleanup`
+run can already have admitted trials through its permitted worker, so interrupting recovery enforces the same inventory guard.
 
 Forward `upgrading` and `starting` remain protected, including a canary start. Only actual `rolling_back`/`rolled_back`
 execution and explicit emergency/rebuild recovery use the destructive recovery exception. Automatic failure/resume checks

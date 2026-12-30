@@ -3934,7 +3934,17 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), 'rolled back image_pull_failed')
         self.assertEqual(len([call for call in self.runner.calls if call[-1] == stuck]), release.PULL_ATTEMPTS)
         self.assertEqual(self.compose_stops(), [])
-        self.assertEqual(self.commands('psql'), self.assertion_runs())  # the role check only: no size query ran
+        psql = [(call, sql) for call, sql in zip(self.runner.calls, self.runner.stdins, strict=True) if 'psql' in call]
+        self.assertEqual([call for call, _ in psql[:-2]], self.assertion_runs())
+        checkout = (self.paths.releases / OLD).resolve()
+        trial_probe = ['docker', 'compose', '-p', 'liwan-control',
+                       '-f', str(checkout / 'deploy/control-plane/compose.production.yml'),
+                       '-f', str(checkout / 'deploy/control-plane/compose.host-link.yml'),
+                       '--env-file', str(self.root / 'shared.env'), '--env-file', str(self.state / 'release.env'),
+                       'exec', '-T', 'control-db', 'psql', '-U', 'liwan_control', '-d', 'liwan_control',
+                       '-v', 'ON_ERROR_STOP=1', '-At', '-f', '-', '-q']
+        self.assertEqual(psql[-2:], [(trial_probe, demo_state.STAGING_TRIAL_INVENTORY_SQL),
+                                    (self.assertion_runs()[0], demo_state.DEMO_DATABASES_SQL)])  # no size or other SQL
         self.assertEqual(self.served(), OLD)
         self.assertEqual(self.alert_events(), ['deploy_failed'])
 
@@ -4654,8 +4664,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(any('ON SCHEMA' in sql for sql in self.sql))  # the snapshot copy already carries the schema ACL
         psql_calls = [(call, stdin) for call, stdin in zip(self.runner.calls, self.runner.stdins, strict=True)
                      if 'psql' in call and not call[0].endswith(release.ENSURE_ROLES_SCRIPT)]
-        # Founding admission must inspect the control schema in liwan_control. This exact read-only probe is
-        # its sole exception; every administrative statement, including the rollback, still targets postgres.
+        # Admission inspects the control schema and trial counts in liwan_control. Only these exact read-only probes
+        # are exceptions; every administrative statement, including rollback, still targets postgres.
         schema_probe = """BEGIN READ ONLY;
 -- FOUNDING_UPGRADE_SCHEMA
 SELECT CASE WHEN NOT EXISTS (
@@ -4675,8 +4685,13 @@ COMMIT;
         administrative, probes = [], []
         for call, stdin in psql_calls:
             if call[call.index('-d') + 1] == 'liwan_control':
-                self.assertEqual(call, probe_command)
-                self.assertEqual(stdin, schema_probe)
+                self.assertIn(stdin, (schema_probe, demo_state.STAGING_TRIAL_INVENTORY_SQL))
+                if stdin == demo_state.STAGING_TRIAL_INVENTORY_SQL:
+                    candidate_probe = [word.replace(str(checkout), str((self.paths.releases / NEW).resolve()))
+                                       for word in probe_command]
+                    self.assertIn(call, (probe_command, candidate_probe))
+                else:
+                    self.assertEqual(call, probe_command)
                 probes.append(call)
             else:
                 self.assertEqual(call[call.index('-d') + 1], 'postgres')
@@ -4857,9 +4872,9 @@ COMMIT;
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(self.served(), NEW)
         self.assertFalse(self.compose_stops() or self.commands('capture'))
-        # Only the look for demos and the runtime role assertion, run before any application starts.
-        self.assertEqual((len(self.sql), self.sql[0]), (2, demo_state.DEMO_DATABASES_SQL))
-        self.assertIn("RAISE EXCEPTION 'privileged_or_missing_role: %', offenders", self.sql[1])
+        # Staging bootstrap skips demo inventory/cleanup before admission; the runtime role assertion still runs.
+        self.assertEqual(len(self.sql), 1)
+        self.assertIn("RAISE EXCEPTION 'privileged_or_missing_role: %', offenders", self.sql[0])
         (migration,) = self.control_migrations()
         self.assertEqual(migration[-3:], ['-e', 'CONTROL_ALLOW_EMPTY_DATABASE=1', 'control-migrate'])
         (roles,) = self.role_calls  # no capture on a first deploy, so the roles are made once, before the migration that needs them

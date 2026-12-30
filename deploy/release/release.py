@@ -749,10 +749,21 @@ class Releaser:
             return self.finish(EXIT_HALTED, f'halted {halted.get("reason", "unknown")}')
         if unfinished is not None and (code := self.finish_ended(unfinished)) is not None:
             return code
-        if unfinished is None and read_json(self.file('served.json')) is not None:
-            self.require_staging_trials_clear()
-        elif unfinished is not None and (unfinished['phase'] not in POST_OPEN_PHASES or self.pool.marker.exists()
-                                        or unfinished.get('foundingAdmissionVersion') != FOUNDING_ADMISSION_VERSION):
+        staging_resume = (unfinished is not None and self.protects_staging_trials(unfinished)
+                          and unfinished.get('document', {}).get('release', {}).get('mode') != 'online')
+        if staging_resume and unfinished['previous'] is not None and unfinished['phase'] in ('snapshotted', 'upgrading', 'starting'):
+            # A resumed process owns no hold. No inventory/admission statement runs while a capture contests these data.
+            self.require_bound(unfinished)
+            try:
+                self.take_hold(unfinished)
+            except ReleaseError as error:
+                unfinished.update(failedPhase=unfinished.get('failedPhase', unfinished['phase']), failure=error.reason)
+                self.save_run(unfinished)
+                self.enter_maintenance()
+                self.fence_worker()
+                return self.rollback_halt(unfinished, error)
+        if staging_resume and unfinished['phase'] != 'verified' and (unfinished['phase'] not in POST_OPEN_PHASES or self.pool.marker.exists()
+                                                                   or unfinished.get('foundingAdmissionVersion') != FOUNDING_ADMISSION_VERSION):
             # A healthy post-open resume may already have admitted trials with its committed worker. It only completes
             # the journal; inventory is required when recovery would fence that worker or restart private services.
             self.require_staging_trials_clear(unfinished)
@@ -1159,6 +1170,7 @@ class Releaser:
         if run['previous'] is not None:  # before the first image pull and the first size query, both of which assume the admin role
             # The worker still runs: a tenant being provisioned holds CONNECT before the registry binds it, so the binding rule waits for the capture.
             self.assert_runtime_role(self.pool.current.resolve(), self.bound_databases(target), RULES_AT_ANY_TIME)
+        self.require_staging_trials_clear(run)  # config, candidate rendering and role validation precede every inventory query
         images = self.images(target, run['document'], run['imageSet'])
         for image in self.external_images(target):  # not recorded below: no old release's prune may remove one
             self.pull(image)
@@ -2207,8 +2219,8 @@ SELECT json_build_object('existing', ARRAY(SELECT datname FROM pg_catalog.pg_dat
         """
         if not self.protects_staging_trials(run):
             return
-        if run is not None and run['previous'] is None:
-            return  # a first deployment has never admitted a trial; no live control schema exists to read
+        if run is not None and run['previous'] is None and run.get('phase') not in POST_OPEN_PHASES:
+            return  # bootstrap has not opened or permitted a worker, and its control schema may not exist yet
         checkout = self.pool.current.resolve()
         try:
             registry = Path(self.compose_env_value(CONTROL_STATE_KEY)) / demo_state.REGISTRY_DIRECTORY

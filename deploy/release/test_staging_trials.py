@@ -307,3 +307,84 @@ class StagingTrialsTest(unittest.TestCase):
                     self.assertFalse(case.pool.marker.exists())
                     self.assertEqual(case.worker_mutations(), [])
                     self.assertEqual(case.commands('demo-drain'), [])
+
+    def test_first_deployment_post_open_preserves_trials_with_healthy_or_failed_ingress(self):
+        for phase, healthy, inventory in ((phase, healthy, inventory) for phase in ('committed', 'cleanup')
+                                          for healthy in (True, False) for inventory in ('active', 'unknown')):
+            with self.subTest(phase=phase, healthy=healthy, inventory=inventory):
+                self.setUp()
+                case = self.case
+                case.first_deploy()
+                boundary = 'write_proof' if phase == 'committed' else 'cleanup'
+                with fixtures.mock.patch.object(fixtures.release.Releaser, boundary, side_effect=KeyboardInterrupt):
+                    with self.assertRaises(KeyboardInterrupt):
+                        case.main()
+                self.assertEqual(case.phase_record()['phase'], phase)
+                self.assertIsNone(case.phase_record()['previous'])
+                self.assertTrue(case.worker_running)
+                self.assertFalse(case.pool.marker.exists())
+                if inventory == 'active':
+                    case.make_demos(case.DEMO)
+                else:
+                    case.trial_inventory = (0, '')
+                if not healthy:
+                    case.runner.tenant_request = lambda write=False: 502
+                before, permit = self.trial_bytes(), case.permit.read_bytes()
+                journal = (case.state / 'run.json').read_bytes()
+                mutations, stops = len(case.worker_mutations()), len(case.compose_stops())
+                if healthy:
+                    self.assertEqual(case.main(), fixtures.release.EXIT_OK)
+                    self.assertEqual(case.result(), f'committed {fixtures.NEW}')
+                    self.assertFalse((case.state / 'run.json').exists())
+                else:
+                    for _ in range(2):
+                        self.assertEqual(case.main(), fixtures.release.EXIT_REFUSED)
+                        self.assertEqual(case.result(), 'refused staging_trials_present' if inventory == 'active'
+                                         else 'refused staging_trials_unknown')
+                        self.assertEqual((case.state / 'run.json').read_bytes(), journal)
+                self.assertEqual(self.trial_bytes(), before)
+                self.assertEqual(case.permit.read_bytes(), permit)
+                self.assertTrue(case.worker_running)
+                self.assertFalse(case.pool.marker.exists())
+                self.assertFalse([call for call in case.worker_mutations()[mutations:] if call[1] == 'stop'])
+                self.assertEqual(case.compose_stops()[stops:], [])
+                self.assertEqual(case.commands('demo-drain'), [])
+
+    def test_first_deployment_without_a_live_control_inventory_remains_available(self):
+        case = self.case
+        case.first_deploy()
+        case.demo_registry().unlink()
+        case.trial_inventory = (1, 'control schema is not initialized')
+        self.assertEqual(case.main(), fixtures.release.EXIT_OK)
+        self.assertEqual(case.result(), f'committed {fixtures.NEW}')
+        self.assertFalse([sql for sql in case.sql if 'STAGING_TRIAL_INVENTORY' in sql])
+        self.assertEqual(case.commands('demo-drain'), [])
+
+    def test_same_served_candidate_is_a_noop_with_active_or_unknown_trial_inventory(self):
+        for state in ('active', 'unknown'):
+            with self.subTest(state=state):
+                self.setUp()
+                case = self.case
+                case.serve(fixtures.NEW)
+                if state == 'active':
+                    case.make_demos(case.DEMO)
+                else:
+                    case.trial_inventory = (0, '')
+                before, permit = self.trial_bytes(), case.permit.read_bytes()
+                self.assertEqual(case.main(), fixtures.release.EXIT_OK)
+                self.assertEqual(case.result(), f'nothing to do: serving {fixtures.NEW}')
+                self.assertEqual(case.sql, [])
+                self.assertEqual(self.trial_bytes(), before)
+                self.assertEqual(case.permit.read_bytes(), permit)
+                self.assertEqual(case.worker_mutations(), [])
+
+    def test_resumed_verified_validates_rendering_before_trial_queries(self):
+        case = self.case
+        case.interrupted('verified')
+        case.missing_required = 'LIWAN_REQUIRED_BY_CANDIDATE'
+        permit = case.permit.read_bytes()
+        self.assertEqual(case.main(), fixtures.release.EXIT_REFUSED)
+        self.assertEqual(case.result(), 'refused invalid_shared_env')
+        self.assertEqual(case.sql, [])
+        self.assertEqual(case.permit.read_bytes(), permit)
+        self.assertEqual(case.worker_mutations(), [])
