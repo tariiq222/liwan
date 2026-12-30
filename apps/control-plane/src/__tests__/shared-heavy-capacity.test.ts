@@ -6,6 +6,9 @@ import { scratchUrl, seedOrder, setupScratch } from './shared-subscription-recon
 import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { runSubscriptionReconfigure } from '../shared/subscription-reconfigure.js'
 import { dispatchSharedOnce } from '../shared/job-dispatcher.js'
+import { createCaptureSlot, type SharedFencedAdapter } from '../shared/job-worker.js'
+import { bindJob, businessKey, payloadDigest } from '../shared/provisioning.js'
+import { grantPlatformActor, platformJobActor } from '../platform/actors.js'
 
 function barrier() {
   let release!: () => void
@@ -72,6 +75,58 @@ describe.skipIf(!scratchUrl)('one-off queue capacity',()=>{
       expect(runner).not.toHaveBeenCalled()
       expect((await pool.query('SELECT applied_revision_id FROM subscriptions WHERE id=$1',[b.subscription])).rows[0].applied_revision_id).toBe(b.previous)
     } finally {finish.release();await Promise.allSettled([running])}
+  })
+  it('starts a later capture past an older heavy queue head while another tenant runs a heavy job',async()=>{
+    const active=await queued(), waiting=await queued(), captureTenant={tenant:randomUUID()}
+    // Capture needs a workspace/binding, not a paid order with a pending fulfillment outbox entry.
+    const slug='t'+captureTenant.tenant.replaceAll('-',''), database='liwan_scratch_'+captureTenant.tenant.replaceAll('-','')
+    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Capture only','saas','shared_managed',$2,true)",[captureTenant.tenant,slug])
+    await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)',[captureTenant.tenant,slug,slug+'.test',database])
+    const entered=barrier(), finish=barrier(), captureEntered=barrier(), finishCapture=barrier()
+    const captures=createCaptureSlot()
+    const heavy=runSubscriptionReconfigure(pool,active.id,async()=>{entered.release();await finish.promise;return active.receipt})
+    const capture: NonNullable<SharedFencedAdapter['capture']>=vi.fn(async({assertOwned})=>{
+      await assertOwned();captureEntered.release();await finishCapture.promise
+      return {capturedAt:'2026-12-30T10:00:00.000Z'}
+    })
+    const observe=vi.fn(), applyFenced=vi.fn(), subscriptionRunner=vi.fn()
+    try {
+      await entered.promise
+      // Use an actual grant and current registry binding: the production claim rechecks both.
+      const grant=await grantPlatformActor(pool,{issuer:'on06-'+randomUUID(),subject:randomUUID(),user_id:7,
+        capability:'backups.start',by:'test:operator',reason:'Capture past busy heavy queue'})
+      const actor=platformJobActor(grant)
+      const binding=(await pool.query(`SELECT tenant_id AS "tenantId",database_name AS database,filestore,
+        registry_revision::float8 AS "registryRevision" FROM shared_registry_bindings WHERE control_tenant_id=$1`,[captureTenant.tenant])).rows[0]
+      const payload=bindJob({schemaVersion:1,operation:'capture',requestId:randomUUID(),binding})
+      const captureId=randomUUID()
+      await pool.query("UPDATE shared_jobs SET created_at=clock_timestamp()-interval '1 minute' WHERE id=$1",[waiting.id])
+      await pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason)
+        VALUES($1,$2,$3,$4,$5,$6,$7,'Capture after heavy queue head')`,
+      [captureId,captureTenant.tenant,businessKey(payload),payload,payloadDigest(payload),actor.issuer,actor.actorUid])
+      expect((await pool.query(`SELECT older.created_at<newer.created_at AS ordered FROM shared_jobs older,
+        shared_jobs newer WHERE older.id=$1 AND newer.id=$2`,[waiting.id,captureId])).rows[0].ordered).toBe(true)
+      const pristine=await state(waiting.id)
+      expect(pristine).toMatchObject({state:'queued',attempt_id:null,fence:'0',journal:null})
+      expect(captures.free()).toBe(true)
+      expect(await dispatchSharedOnce(pool,{observe,applyFenced,subscriptionRunner,capture},captures))
+        .toEqual({state:'contended',reason:'capture_started'})
+      await captureEntered.promise
+      expect(capture).toHaveBeenCalledTimes(1)
+      expect((await state(active.id)).state).toBe('running')
+      expect(await state(captureId)).toMatchObject({state:'running',attempt_id:expect.any(String),fence:'1'})
+      expect(await state(waiting.id)).toEqual(pristine)
+      expect((await pool.query('SELECT 1 FROM shared_job_events WHERE job_id=$1',[waiting.id])).rowCount).toBe(0)
+      expect(observe).not.toHaveBeenCalled();expect(applyFenced).not.toHaveBeenCalled();expect(subscriptionRunner).not.toHaveBeenCalled()
+      finishCapture.release();await captures.settled()
+      expect((await state(captureId)).state).toBe('verified')
+      expect(await state(waiting.id)).toEqual(pristine)
+      finish.release();await heavy
+      expect((await runSubscriptionReconfigure(pool,waiting.id,async()=>waiting.receipt)).state).toBe('verified')
+    } finally {
+      finishCapture.release();finish.release()
+      await Promise.allSettled([heavy,captures.settled()])
+    }
   })
   it('allows a queued reconfigure while an independent capture runs',async()=>{
     const a=await queued(), b=await queued()
