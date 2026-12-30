@@ -1,0 +1,348 @@
+"""An isolated web-routing rehearsal, deliberately not connected to the release CLI.
+
+Only a marked private temporary tree and pre-provisioned loopback pools are
+accepted. Readiness is caller-supplied lab evidence, not a host attestation. Old
+generations stay retained until their leases drain; nothing here deletes a pool,
+lease, or user operation.
+"""
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import tempfile
+from urllib.parse import urlsplit
+
+from deploy.ci.lib.release_manifest import REVIEWER as UNREVIEWED_CI
+
+from .common import EXIT_REFUSED, Lock, ReleaseError, write_json
+from .manifest import validate_manifest
+
+IDENTIFIER = re.compile(r'[a-z][a-z0-9_-]{0,62}')
+# Keep the existing lab identity check aligned with tenantHostResolver.ts and
+# tenantRegistry.ts; the demo/AI Python readers have narrower, different contracts.
+HOST = re.compile(r'(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+                  r'(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+')
+RESOURCE = re.compile(r'[a-z][a-z0-9_]{0,62}')
+MAX_REVISION = 2 ** 53 - 1  # the guard's Number.isSafeInteger boundary
+PIN = {'releaseId', 'poolId', 'routeRevision', 'fence'}
+TENANT = {'tenantId', 'host', 'database', 'filestore', 'enabled', 'registryRevision'}
+CHECKS = {'health', 'retainedAssets', 'sessions', 'capacity', 'activityClear'}
+COMPATIBILITY = {'reviewer', 'reference', 'reviewedPaths', 'apiCompatible', 'sessionCompatible',
+                 'concurrentWritesCompatible', 'jobsCompatible', 'aiCompatible'}
+
+
+def _require(condition):
+    if not condition:
+        raise ReleaseError('web_rehearsal_refused', EXIT_REFUSED)
+
+
+def _identifier(value):
+    _require(isinstance(value, str) and IDENTIFIER.fullmatch(value) is not None)
+
+
+def _positive(value):
+    return type(value) is int and 0 < value <= MAX_REVISION
+
+
+def _regular(path):
+    info = path.lstat()
+    _require(stat.S_ISREG(info.st_mode) and info.st_size <= 1024 * 1024)
+    return path.read_text(encoding='utf-8')
+
+
+def _unique(pairs):
+    result = {}
+    for key, value in pairs:
+        _require(key not in result)
+        result[key] = value
+    return result
+
+
+def _json(path):
+    return json.loads(_regular(path), object_pairs_hook=_unique)
+
+
+def _registry_available(root):
+    # Only ENOENT establishes absence. lexists/exists would hide stat errors or
+    # follow a dangling link, accepting a stale enabled registry publication.
+    try:
+        (root / 'registry.json.pending').lstat()
+    except FileNotFoundError:
+        return
+    _require(False)
+
+
+def _registry(root):
+    _registry_available(root)
+    registry = _json(root / 'registry.json')
+    _registry_available(root)
+    return registry
+
+
+def _publish(root, path, value):
+    _registry_available(root)
+    write_json(path, value)
+
+
+def _lab_root(root):
+    path = Path(root)
+    temporary = Path(tempfile.gettempdir()).resolve()
+    _require(path.is_absolute() and path.resolve() == path and path != temporary
+             and path.is_relative_to(temporary))
+    info = path.lstat()
+    _require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+             and not info.st_mode & 0o077)
+    _require(_regular(path / '.web-handover-lab') == 'isolated-loopback-only\n')
+    return path
+
+
+def _pin(value):
+    _require(isinstance(value, dict) and set(value) == PIN)
+    for field in ('releaseId', 'poolId'):
+        _identifier(value[field])
+    _require(_positive(value['routeRevision']) and _positive(value['fence']))
+    return value
+
+
+def _generation(route):
+    return {key: route[key] for key in PIN}
+
+
+def _identity(tenant, registry):
+    _require(isinstance(tenant, dict) and set(tenant) == TENANT)
+    _identifier(tenant['tenantId'])
+    _require(tenant['enabled'] is True and _positive(tenant['registryRevision']))
+    _require(all(isinstance(tenant[field], str) and tenant[field] for field in ('host', 'database', 'filestore')))
+    _require(isinstance(registry, dict) and set(registry) == {'schemaVersion', 'snapshotRevision', 'targets'}
+             and type(registry['schemaVersion']) is int and registry['schemaVersion'] == 1
+             and _positive(registry['snapshotRevision']) and isinstance(registry['targets'], list))
+    identities = {field: set() for field in ('tenantId', 'host', 'database', 'filestore')}
+    for item in registry['targets']:
+        _require(isinstance(item, dict) and set(item) == TENANT and type(item['enabled']) is bool
+                 and _positive(item['registryRevision']) and item['database'] == item['filestore'])
+        _identifier(item['tenantId'])
+        _require(isinstance(item['host'], str) and HOST.fullmatch(item['host']) is not None)
+        _require(all(isinstance(item[field], str) and RESOURCE.fullmatch(item[field]) is not None
+                     for field in ('database', 'filestore')))
+        for field, seen in identities.items():
+            _require(isinstance(item[field], str) and item[field] and item[field] not in seen)
+            seen.add(item[field])
+    _require(tenant in registry['targets'])
+
+
+def _route(route, tenant):
+    fields = PIN | {'schemaVersion', 'tenantId', 'identityRevision', 'state'}
+    _require(isinstance(route, dict) and fields <= set(route)
+             and set(route) <= fields | {'draining', 'aiStateVersion'})
+    _pin(_generation(route))
+    _require(type(route['schemaVersion']) is int and route['schemaVersion'] == 1
+             and route['tenantId'] == tenant['tenantId'] and route['state'] == 'serving'
+             and type(route['identityRevision']) is int
+             and route['identityRevision'] == tenant['registryRevision'])
+    old = route.get('draining', [])
+    _require(isinstance(old, list) and len(old) <= 8)
+    seen = set()
+    for prior in old:
+        _pin(prior)
+        _require(prior['routeRevision'] < route['routeRevision'] and prior['fence'] < route['fence'])
+        key = (prior['routeRevision'], prior['fence'])
+        _require(key not in seen)
+        seen.add(key)
+
+
+def _url(value):
+    _require(isinstance(value, str))
+    url = urlsplit(value)
+    _require(url.scheme == 'http' and url.hostname is not None and not url.username and not url.password
+             and url.path in ('', '/') and not url.query and not url.fragment
+             and url.port is not None and url.port > 0 and ipaddress.ip_address(url.hostname).is_loopback)
+
+
+def _pools(document):
+    _require(isinstance(document, dict) and set(document) == {'schemaVersion', 'pools'}
+             and type(document['schemaVersion']) is int and document['schemaVersion'] == 1
+             and isinstance(document['pools'], dict) and len(document['pools']) == 2)
+    fields = {'poolId', 'releaseId', 'odooUrl', 'webUrl', 'wsUrl'}
+    for key, pool in document['pools'].items():
+        _identifier(key)
+        _require(isinstance(pool, dict) and fields <= set(pool)
+                 and set(pool) <= fields | {'aiUrl', 'aiStateVersion'} and pool['poolId'] == key)
+        _identifier(pool['releaseId'])
+        for field in ('odooUrl', 'webUrl', 'wsUrl'):
+            _url(pool[field])
+        if 'aiUrl' in pool:
+            _url(pool['aiUrl'])
+            _identifier(pool.get('aiStateVersion'))
+        _require(('aiUrl' in pool) == ('aiStateVersion' in pool))
+    return document['pools']
+
+
+def _compatible(source, target):
+    source, target = validate_manifest(source), validate_manifest(target)
+    for release in (source, target):
+        _identifier(release['releaseId'])
+        _require(set(release['compatibilityEvidence']) <= COMPATIBILITY
+                 and release['compatibilityEvidence']['reviewer'] != UNREVIEWED_CI
+                 and set(release['rollbackPolicy']) == {'oldWritesCompatible'})
+    _require(source['releaseId'] != target['releaseId'] and target['mode'] == 'online'
+             and set(target['affectedServices']) == {'web'}
+             and source['rollbackPolicy']['oldWritesCompatible'] is True)
+    for field in ('odooCommit', 'moduleVersions', 'aiStateVersion'):
+        _require(source[field] == target[field])
+    _require({key: value for key, value in source['images'].items() if key != 'web'}
+             == {key: value for key, value in target['images'].items() if key != 'web'})
+    return source, target
+
+
+def _unblocked(root, tenant_id, generations):
+    markers = ['run.json', 'halted.json', 'maintenance/active', 'ai.maintenance', f'{tenant_id}.maintenance']
+    markers += [f'{tenant_id}.{pin["poolId"]}.{pin["routeRevision"]}.retired' for pin in generations]
+    _require(not any(os.path.lexists(root / marker) for marker in markers))
+
+
+def rehearse_web_handover(root, *, tenant, source, target, expected, target_pool, readiness, reverse=False):
+    """CAS one lab route, keeping every accepted generation across a reversal.
+
+    The caller supplies already reviewed manifests and fresh lab readiness bound
+    to the exact source generation. This does not verify a real host, signatures,
+    sessions, capacity, or retained assets. A second forward is blocked until a
+    proven retirement removes all draining generations.
+    """
+    try:
+        root = _lab_root(root)
+        _require(type(reverse) is bool)
+        source, target = _compatible(source, target)
+        expected = _pin(expected)
+        _identifier(target_pool)
+        _require(isinstance(tenant, dict))
+        _identifier(tenant.get('tenantId'))
+        with Lock(root / 'lock') as held:
+            _require(held)
+            registry, pool_document = _registry(root), _json(root / 'pools.json')
+            _registry_available(root)
+            _identity(tenant, registry)
+            pools = _pools(pool_document)
+            route_path = root / f'{tenant["tenantId"]}.json'
+            route = _json(route_path)
+            _route(route, tenant)
+            _require(_generation(route) == expected and route['releaseId'] == source['releaseId']
+                     and route['poolId'] != target_pool and target_pool in pools)
+            for pin in [route, *route.get('draining', [])]:
+                _require(pin['poolId'] in pools and pools[pin['poolId']]['releaseId'] == pin['releaseId'])
+            current, candidate = pools[route['poolId']], pools[target_pool]
+            _require(candidate['releaseId'] == target['releaseId'])
+            for field in ('odooUrl', 'wsUrl', 'aiUrl', 'aiStateVersion'):
+                _require(current.get(field) == candidate.get(field))
+            _require(route.get('aiStateVersion', source['aiStateVersion']) == source['aiStateVersion']
+                     and current.get('aiStateVersion', source['aiStateVersion']) == source['aiStateVersion'])
+            draining = route.get('draining', [])
+            if reverse:
+                _require(len(draining) == 1 and draining[0]['poolId'] == target_pool
+                         and draining[0]['releaseId'] == target['releaseId'])
+            else:
+                _require(not draining)
+            proof_identity = {'tenantId': tenant['tenantId'], 'identityRevision': tenant['registryRevision'],
+                              'releaseId': target['releaseId'], 'poolId': target_pool,
+                              'routeRevision': route['routeRevision'], 'fence': route['fence']}
+            _require(isinstance(readiness, dict) and set(readiness) == set(proof_identity) | CHECKS)
+            _require(all(type(readiness[key]) is type(value) and readiness[key] == value
+                         for key, value in proof_identity.items())
+                     and all(readiness[key] is True for key in CHECKS))
+            _require(route['routeRevision'] < MAX_REVISION and route['fence'] < MAX_REVISION)
+            next_route = {**route, 'releaseId': target['releaseId'], 'poolId': target_pool,
+                          'routeRevision': route['routeRevision'] + 1, 'fence': route['fence'] + 1,
+                          'draining': [*draining, _generation(route)]}
+            _unblocked(root, tenant['tenantId'], [route, next_route, *draining])
+            # All cooperating writers hold this lock. A changed input is never overwritten.
+            _require(_json(route_path) == route and _json(root / 'pools.json') == pool_document
+                     and _registry(root) == registry)
+            _publish(root, route_path, next_route)
+            return next_route
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        raise ReleaseError('web_rehearsal_refused', EXIT_REFUSED) from None
+
+
+def _lease_blocks(path, tenant_id, generation, admitted):
+    _require(re.fullmatch(r'[a-f0-9-]{36}\.json(?:\.tmp)?', path.name) is not None)
+    if path.name.endswith('.tmp'):
+        _regular(path)
+        return True  # a durable admission is being published; its destination is uncertain
+    record = _json(path)
+    _require(isinstance(record, dict)
+             and set(record) == {'tenantId', 'pid', 'operation', 'poolId', 'routeRevision', 'fence'}
+             and record['tenantId'] == tenant_id and _positive(record['pid'])
+             and isinstance(record['operation'], str) and 0 < len(record['operation']) <= 64)
+    if record['poolId'] == 'pending':
+        _require(type(record['routeRevision']) is int and record['routeRevision'] == 0
+                 and type(record['fence']) is int and record['fence'] == 0)
+        return True
+    _require(_positive(record['routeRevision']) and _positive(record['fence']))
+    selected = {field: record[field] for field in ('poolId', 'routeRevision', 'fence')}
+    matches = lambda pin: all(pin[key] == value for key, value in selected.items())
+    _require(any(matches(pin) for pin in admitted))
+    return matches(generation)
+
+
+def _leases_block(root, tenant_id, generation, admitted):
+    leases = root / 'leases'
+    directory = leases / tenant_id
+    for path in (leases, directory):
+        if not os.path.lexists(path):
+            return False
+        _require(path.resolve() == path and stat.S_ISDIR(path.lstat().st_mode))
+    # Every entry is checked even when an earlier lease already blocks. Missing,
+    # malformed, symlinked, or changing entries fail closed instead of being ignored.
+    blocked = False
+    for path in directory.iterdir():
+        blocked = _lease_blocks(path, tenant_id, generation, admitted) or blocked
+    return blocked
+
+
+def retire_web_generation(root, *, tenant, expected, generation):
+    """Close one old generation to new admissions, retaining it until safely empty.
+
+    The existing JS lease protocol records pending admission before checking this
+    marker, checks again after publication, and permits only held-parent
+    continuations. Thus a pending/parent lease blocks retirement, while any late
+    new admission observes the durable marker before it can dispatch. Uncertainty
+    keeps the route and every lease. The marker intentionally stays on refusal.
+    """
+    try:
+        root = _lab_root(root)
+        expected, generation = _pin(expected), _pin(generation)
+        _require(isinstance(tenant, dict))
+        _identifier(tenant.get('tenantId'))
+        with Lock(root / 'lock') as held:
+            _require(held)
+            registry, pool_document = _registry(root), _json(root / 'pools.json')
+            _registry_available(root)
+            _identity(tenant, registry)
+            pools = _pools(pool_document)
+            route_path = root / f'{tenant["tenantId"]}.json'
+            route = _json(route_path)
+            _route(route, tenant)
+            _require(_generation(route) == expected and generation in route.get('draining', []))
+            for pin in [route, *route['draining']]:
+                _require(pin['poolId'] in pools and pools[pin['poolId']]['releaseId'] == pin['releaseId'])
+            _unblocked(root, tenant['tenantId'], [route])
+            marker = root / f'{tenant["tenantId"]}.{generation["poolId"]}.{generation["routeRevision"]}.retired'
+            record = {'tenantId': tenant['tenantId'], **generation}
+            if os.path.lexists(marker):
+                _require(_json(marker) == record)
+            else:
+                _publish(root, marker, record)
+            if _leases_block(root, tenant['tenantId'], generation, [route, *route['draining']]):
+                return False
+            _require(_json(route_path) == route and _json(root / 'pools.json') == pool_document
+                     and _registry(root) == registry)
+            _unblocked(root, tenant['tenantId'], [route])
+            # This removes only old pins. The serving generation and its fence stay
+            # unchanged, so active current-generation continuations keep their pin.
+            _publish(root, route_path, {**route, 'draining': [pin for pin in route['draining'] if pin != generation]})
+            return True
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        raise ReleaseError('web_rehearsal_refused', EXIT_REFUSED) from None
