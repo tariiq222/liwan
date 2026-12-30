@@ -561,6 +561,8 @@ class FakeRunner:
             if case.database_down and argv[argv.index('-U') + 1] == 'postgres':
                 return 1, 'service "db" is not running'
             case.sql.append(stdin)
+            if 'STAGING_TRIAL_INVENTORY' in stdin:
+                return getattr(case, 'trial_inventory', (0, '0|0|0|0'))
             if 'FOUNDING_UPGRADE_SCHEMA' in stdin:
                 return 0, 'absent'  # these fixtures predate founding; dedicated admission tests supply its durable rows
             return case.postgres.run(stdin, case)
@@ -849,6 +851,8 @@ class ReleaseTest(unittest.TestCase):
         self.https_get = upstream.start()
         self.addCleanup(upstream.stop)
         self.postgres = FakePostgres()
+        self.demo_registry().parent.mkdir()
+        self.demo_registry().write_text(demo_state.EMPTY_SNAPSHOT)
         self.runner = FakeRunner(self)
         self.log_stream = io.StringIO()
         self.serve(OLD)
@@ -4989,6 +4993,15 @@ COMMIT;
     def demo_registry(self):
         return self.root / 'control-state/demo-registry/registry.json'
 
+    def non_staging_maintenance(self):
+        """Intentional destructive maintenance remains supported outside ordinary staging delivery."""
+        self.environment = 'lab'
+        self.write_config(self.root / 'shared.env', self.environment)
+        self.plan = pools.plan({}, self.environment, self.paths.state_root)
+        self.pool = self.plan.paths('default')
+        self.state = self.pool.state
+        self.serve(OLD)
+
     def make_demos(self, *names):
         """The databases with their filestores and classifications, and a registry that names them, as the worker leaves it."""
         targets = []
@@ -5019,6 +5032,8 @@ COMMIT;
         for registry in (None, demo_state.EMPTY_SNAPSHOT):
             with self.subTest(registry=registry):
                 self.setUp()
+                self.non_staging_maintenance()
+                shutil.rmtree(self.demo_registry().parent)
                 if registry is not None:
                     self.demo_registry().parent.mkdir()
                     self.demo_registry().write_text(registry)
@@ -5036,6 +5051,7 @@ COMMIT;
                     self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
 
     def test_a_release_drops_every_live_demo_and_half_built_demo_template_before_the_inventory(self):
+        self.non_staging_maintenance()
         self.make_demos(self.DEMO, self.OTHER_DEMO, self.DEMO_BUILD)
         pending = self.demo_registry().with_name('registry.json.pending')
         pending.touch()
@@ -5069,6 +5085,7 @@ COMMIT;
         self.assertNotIn('liwan_demo_', json.dumps(self.grace()))  # nor snapshotted or counted as a tenant
 
     def test_a_demo_drain_that_fails_is_logged_and_the_demos_still_go(self):
+        self.non_staging_maintenance()
         self.make_demos(self.DEMO)
         self.fail_demo_drain = True
         self.assertEqual(self.main(), release.EXIT_OK)
@@ -5076,6 +5093,7 @@ COMMIT;
         self.assertIn('demo sessions were not drained (exit 1)', self.log_stream.getvalue())
 
     def test_a_demo_that_cannot_be_dropped_ends_the_run_before_any_capture_and_the_worker_goes_back(self):
+        self.non_staging_maintenance()
         self.make_demos(self.DEMO)
         self.undroppable = {self.DEMO}
         self.assertEqual(self.main(), release.EXIT_FAILED)
@@ -5090,6 +5108,7 @@ COMMIT;
         for planted in ('file', 'directory'):
             with self.subTest(link=planted):
                 self.setUp()
+                self.non_staging_maintenance()
                 self.make_demos(self.DEMO)
                 elsewhere = self.root / 'elsewhere'
                 elsewhere.mkdir()
@@ -5147,6 +5166,7 @@ COMMIT;
         self.assert_no_demo_left(self.DEMO)
 
     def test_an_incomplete_commit_whose_worker_made_a_demo_recovers_after_its_ingress_failed(self):
+        self.non_staging_maintenance()
         self.serve(NEW)
         self.interrupted('cleanup')
         self.reboot_worker()

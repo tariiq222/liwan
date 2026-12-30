@@ -987,7 +987,28 @@ enters customer workloads. Provider/service and cost approval, privacy/transfer 
 safeguards precede deployment. See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
 Conversion creates a brand-new clean paid Saudi workspace and transfers no demo content.
 
-The destructive behavior below is the **current co-located implementation**, not standalone packaging or a hosting selector.
+Ordinary `run --environment staging` now refuses `staging_trials_present` before fencing the worker or stopping anything
+when read-only inventory finds an active/undropped session, pending `demo_requests.intake_state`, pending `demo.intake` or
+`demo.quote` outbox delivery, a live demo database or a published registry target. The inventory reads aggregate counts and
+database names only, never visitor/receipt content. A missing or unreadable schema, missing/malformed registry, pending
+registry publication or failed/malformed query refuses `staging_trials_unknown`; an absent registry is not empty evidence.
+It reads the served checkout's control database, using a bounded read-only transaction, before preparation/resuming any
+step that could interrupt services, before the first worker fence, after worker/effects drain and immediately before
+maintenance. Healthy post-open commit/cleanup resumes do not repeat admission checks or interrupt an already permitted
+worker's new trials. An interrupted ingress or older admission journal is checked before any recovery fence/restart. A refusal during
+pre-snapshot quiescence returns the previous worker's permit. An interrupted later phase stays recorded for recovery and
+does not turn a trial refusal into destructive rollback. A first deployment has admitted no trials and has no live control
+schema to query.
+
+Staging forward delivery never calls demo drain, registry reset, database drop or demo-file removal, even when a late trial
+appears. Empty inventory still permits separately authorized simulated maintenance. **This is not admission closure or an
+online release implementation:** polling cannot exclude a public registration arriving after a check. The release controller
+must close/coordinate admissions for the complete maintenance window before operational use; these local checks alone
+prove no uninterrupted release. Do not deploy through this guard while that exclusion is unproven.
+
+The destructive behavior below remains the **co-located non-staging maintenance and explicit emergency/rollback recovery
+implementation**, not standalone packaging or a hosting selector. Recovery keeps its existing destructive guarantees;
+this guard grants no new authorization for it.
 Staging is on-demand isolated acceptance only, and can simulate the service with synthetic data. Existing protected staging
 trials and sessions on any old destination finish in place until actual expiry and cleanup are confirmed. Close admissions
 there before a destination switch, keep one destination for new admissions and verify the old drain before deletion. Do not
@@ -996,7 +1017,7 @@ use these release paths or idle-stop snapshots to interrupt active trials or clo
 A demo is a disposable database `liwan_demo_<12 hex>`, cloned from a golden template by the control plane's worker
 ([design](../../docs/superpowers/specs/2026-12-21-disposable-24h-demo-design.md)). It is no tenant: the tenant registry does not
 bind it, and it is never captured, snapshotted or upgraded. While one is alive the runtime role holds `CONNECT` on it, which the
-database role check refuses (`unbound_database_granted`), so the release drops every demo once the worker is drained and before
+database role check refuses (`unbound_database_granted`), so those destructive paths drop every demo once the worker is drained and before
 that check: in step 3, when it starts a database, in a rollback and in `emergency-restore`.
 
 | Subject | Rule |

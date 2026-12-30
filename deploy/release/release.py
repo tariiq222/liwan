@@ -749,6 +749,13 @@ class Releaser:
             return self.finish(EXIT_HALTED, f'halted {halted.get("reason", "unknown")}')
         if unfinished is not None and (code := self.finish_ended(unfinished)) is not None:
             return code
+        if unfinished is None and read_json(self.file('served.json')) is not None:
+            self.require_staging_trials_clear()
+        elif unfinished is not None and (unfinished['phase'] not in POST_OPEN_PHASES or self.pool.marker.exists()
+                                        or unfinished.get('foundingAdmissionVersion') != FOUNDING_ADMISSION_VERSION):
+            # A healthy post-open resume may already have admitted trials with its committed worker. It only completes
+            # the journal; inventory is required when recovery would fence that worker or restart private services.
+            self.require_staging_trials_clear(unfinished)
         self.open_source(tag, credential)
         if unfinished is not None:  # an unfinished emergency restore needs its snapshots, expired or not
             return self.resume(unfinished)
@@ -1023,6 +1030,11 @@ class Releaser:
         names = [name for name, _ in steps]
         initial = run['phase']
         for name, step in steps[names.index(initial):]:
+            if name == 'stopping' and run['phase'] == 'captured':
+                try:
+                    self.require_staging_trials_clear(run)
+                except ReleaseError as error:
+                    return self.cancel_pending(run, error.reason, error.exit_code)
             if run['phase'] != name:
                 try:
                     self.set_phase(run, name)
@@ -1062,6 +1074,7 @@ class Releaser:
                         self.permit_worker(run['commit'], 'committed')
                 step(run)
                 if name == 'verified':
+                    self.require_staging_trials_clear(run)
                     # Record intent while the old release still serves. A crash here can still prepare or cancel.
                     run['workerFenceStarted'] = True
                     self.save_run(run)
@@ -1073,6 +1086,8 @@ class Releaser:
                 code = error.exit_code if isinstance(error, ReleaseError) else EXIT_FAILED
                 if isinstance(error, ReleaseError) and error.detail:
                     self.log(error.detail)
+                if reason in ('staging_trials_present', 'staging_trials_unknown') and name not in PRE_SNAPSHOT_PHASES:
+                    raise  # a refusal must never enter the destructive rollback path
                 return self.fail(run, name, reason, code)
         return self.finish(EXIT_OK, f'committed {run["commit"]}')
 
@@ -1326,10 +1341,10 @@ class Releaser:
         return int(needed * DISK_MARGIN)
 
     def quiesce(self, run: dict) -> None:
-        """Drain the worker and its effects before the inventory, and drop the demos it left; no tenant can be provisioned and
-        no demo made past the snapshot, so no later phase of the run finds one."""
+        """Drain the worker/effects before tenant inventory. Ordinary staging refuses trials; other paths clean them up."""
         self.fence_worker()
         self.drain_worker()
+        self.require_staging_trials_clear(run)
         self.require_founding_admission(run)
         if run['previous'] is not None:  # nothing of the stack ran before a first deploy; a rebuild dropped them when its database started
             self.drop_ephemeral_demos(run, self.pool.current.resolve())
@@ -2176,14 +2191,53 @@ SELECT json_build_object('existing', ARRAY(SELECT datname FROM pg_catalog.pg_dat
         self.save_run(run)
 
     # --- the 24-hour demos ---------------------------------------------------------------------------------
+    def protects_staging_trials(self, run: dict | None = None) -> bool:
+        """Ordinary staging forward delivery, never the existing explicit emergency/rollback recovery."""
+        return (self.environment == 'staging' and (run is None or
+                (not run.get('emergency') and not rebuilding(run)
+                 and run.get('phase') not in (*ROLLBACK_PHASES, 'rolled_back'))))
+
+    def require_staging_trials_clear(self, run: dict | None = None) -> None:
+        """Read counts, database names and the registry; unknown is never permission to interrupt staging trials.
+
+        Polling does not close public admission. Rechecks bound the race, and the staging cleanup path itself is disabled;
+        a full release admission guard must additionally exclude new requests across the maintenance window.
+        """
+        if not self.protects_staging_trials(run):
+            return
+        if run is not None and run['previous'] is None:
+            return  # a first deployment has never admitted a trial; no live control schema exists to read
+        checkout = self.pool.current.resolve()
+        try:
+            registry = Path(self.compose_env_value(CONTROL_STATE_KEY)) / demo_state.REGISTRY_DIRECTORY
+            published = demo_state.staging_databases(registry)
+            _, counts = self.run_command(self.psql_command(checkout, control=True, database=CONTROL_DB) + ['-q'],
+                                         stdin=demo_state.STAGING_TRIAL_INVENTORY_SQL, timeout=CHECK_SCRIPT_TIMEOUT_SECONDS)
+            if not re.fullmatch(r'[0-9]{1,19}(?:\|[0-9]{1,19}){3}\n?', counts):
+                raise ValueError('invalid aggregate inventory')
+            _, names = self.run_command(self.psql_command(checkout), stdin=demo_state.DEMO_DATABASES_SQL,
+                                        timeout=CHECK_SCRIPT_TIMEOUT_SECONDS)
+            names = names.splitlines()
+            if any(not TENANT_DATABASE.fullmatch(name) for name in names):
+                raise ValueError('invalid database inventory')
+        except (CommandFailed, OSError, ValueError, demo_state.DemoRegistryError):
+            raise ReleaseError('staging_trials_unknown', EXIT_REFUSED,
+                               'staging trial inventory is missing, pending or unreadable; leave trials in place') from None
+        if published or any(int(count) for count in counts.split('|')) or any(demo_state.DEMO_DATABASE.fullmatch(name) for name in names):
+            raise ReleaseError('staging_trials_present', EXIT_REFUSED,
+                               'staging has trials or pending registration/quote work; leave them in place until naturally cleared')
+
     def drop_ephemeral_demos(self, run: dict, checkout: Path) -> None:
-        """Drop every live demo and half-built demo template, with their files; call it only while the worker is stopped.
+        """Protect ordinary staging; otherwise drop live demos and template builds only with the worker stopped.
 
         A demo is never captured, upgraded or bound by the tenant registry, so one that is still there would fail the binding
         rule of ``assert_runtime_role`` and with it the capture, the start or the restore that follows. A database that cannot be
         listed or dropped is therefore an error; the control plane's own record, the registry and the leftover files are not:
         each is logged and the next release tries again. With no demo on the host this is one query and nothing changes.
         Sealed demo templates stay: they accept no connection and ``prune_demo_templates`` owns them."""
+        if self.protects_staging_trials(run):
+            self.require_staging_trials_clear(run)
+            return  # no drain, registry reset, database drop or file removal, including a late trial
         try:
             names = [name for name in self.psql(checkout, demo_state.DEMO_DATABASES_SQL).splitlines()
                      if demo_state.is_ephemeral(name)]
@@ -2524,6 +2578,7 @@ SELECT json_build_object('existing', ARRAY(SELECT datname FROM pg_catalog.pg_dat
         """Every caller has stopped the worker or never permitted it, except a resumed committed release (``quiet_worker``): that
         one fences the worker, asks it to stop and waits a bounded time without proving it. A resumed run can find a demo here,
         because the worker of an earlier attempt had its permit until the ingress failed."""
+        self.require_staging_trials_clear(run)
         self.run_command(self.compose(checkout) + [*UP, 'db'])
         self.drop_ephemeral_demos(run, checkout)
         self.assert_runtime_role(checkout, bound)  # before any application connects
@@ -3337,7 +3392,8 @@ SELECT json_build_object('existing', ARRAY(SELECT datname FROM pg_catalog.pg_dat
                 return self.finish(EXIT_FAILED, f'incomplete {run["commit"]} worker_not_ready')
         if reason:
             self.alert('deploy_failed', run['commit'], phase, reason)
-            if phase != 'verified' or reason == 'runtime_role_rejected':
+            if ((phase != 'verified' or reason == 'runtime_role_rejected')
+                    and reason not in ('staging_trials_present', 'staging_trials_unknown')):
                 # A host role refusal repeats until the volume changes; alert once per candidate.
                 self.record_failure(run['commit'], reason)
         if code == EXIT_REFUSED:
