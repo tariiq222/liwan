@@ -19,7 +19,8 @@ rollback and ownership-checked stop instructions below remain the safe path for 
 
 Staging is on-demand for tests/acceptance and may simulate demos with isolated synthetic data. Existing protected staging
 trials must remain in place until actual expiry/cleanup and pending work are confirmed; no drain, release interruption or
-idle stop before clearance. The current command drops demos and does not implement standalone OVH hosting or admission
+idle stop before clearance. Ordinary staging refuses active or uncertain trials and leaves their files/databases in place;
+other maintenance/recovery modes retain their explicit cleanup boundary. The command does not implement standalone OVH hosting or admission
 routing. A destination's active sessions drain there before deletion; exactly one destination admits new visitors. Keep a
 stable entry. See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
 Never clone/migrate trial DBs or fall back into customers. A
@@ -62,6 +63,31 @@ inspection depends on how systemd prints `RequiresMountsFor` and the `busctl` co
 pre-start Caddyfile check, not proven, until the staging rehearsal (row A9.10 of the bring-up guide).
 
 ## Isolated web rehearsal and online delivery boundary
+
+On an already served staging pool, a fresh maintenance upgrade requires
+`LIWAN_RELEASE_STAGING_MAINTENANCE_COMMIT=<exact full candidate SHA>` in the existing private, root-owned
+`/etc/liwan-release/staging.env`. An operator may put it there only for separately owner-authorized maintenance.
+Nothing provisions approval automatically. Missing, empty, broad, abbreviated or wrong-SHA approval refuses with
+`staging_maintenance_not_authorized` before a new journal, product-image pulls, captures, snapshot changes, worker
+fencing, maintenance or service stops. Inherited process variables, shared compose env and CLI arguments grant no
+approval. Source, proof, platform, downgrade and trial checks still apply; approval never permits interruption of trials.
+
+An unfinished pre-stop maintenance run (`verified`, `quiescing`, `captured`, `stopping`) must satisfy the same gate.
+Before `stopping`, rejection safely cancels the pending run and returns the existing served worker's permit where it
+had been fenced, without poisoning the candidate. A `stopping` journal might already have acted, so rejection leaves
+it unchanged for explicit `rollback` recovery. A first deployment, a genuine no-op, explicit rollback/emergency recovery,
+post-stop recovery from `snapshotted` onwards and post-open completion keep their existing paths. No approval is
+needed to recover an outage that already occurred. These exceptions supply no live online delivery path.
+
+During managed staging rollback, after database snapshot swaps and before the previous control API/console or worker
+can start, the driver compares all recorded `public.schema_migrations` versions against the migration filenames of
+that exact previous checkout. It repeats the check before restarting private services on interrupted rollback endings.
+The query uses a read-only transaction, statement/lock timeouts and a bounded host command. Unknown/malformed/missing
+inventories halt as `control_restart_schema_unknown`; missing, unexpected or future database versions halt as
+`control_restart_schema_incompatible`, with old writers fenced. The check happens after the swap so a candidate DB at
+113 can restore a matching old snapshot at 109; an old 109 checkout cannot start against a database still at 113.
+Historical SQL is unchanged. This is a host-side recovery guard, not permission for code-only rollback after user writes.
+Fake-host regression evidence lives in `test_staging_maintenance.py`; live Linux/psql acceptance remains separate.
 
 `run` remains the service-stopping maintenance driver. It has no online activation path and never substitutes
 maintenance for an online claim. A fresh valid `online` manifest is already refused as `document_invalid` by the source
@@ -987,7 +1013,36 @@ enters customer workloads. Provider/service and cost approval, privacy/transfer 
 safeguards precede deployment. See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
 Conversion creates a brand-new clean paid Saudi workspace and transfers no demo content.
 
-The destructive behavior below is the **current co-located implementation**, not standalone packaging or a hosting selector.
+Ordinary `run --environment staging` now refuses `staging_trials_present` before fencing the worker or stopping anything
+when read-only inventory finds an active/undropped session, pending `demo_requests.intake_state`, pending `demo.intake` or
+`demo.quote` outbox delivery, a live demo database or a published registry target. The inventory reads aggregate counts and
+database names only, never visitor/receipt content. A missing or unreadable schema, missing/malformed registry, pending
+registry publication or failed/malformed query refuses `staging_trials_unknown`; an absent registry is not empty evidence.
+It reads the served checkout's control database, using a bounded read-only transaction, after configuration, rendering and
+runtime-role validation but before product image pulls, before the first worker fence, after worker/effects drain and immediately
+before maintenance. A verified resume repeats validation first; a maintenance resume takes its required backup hold before
+inventory statements, and a same-release no-op does not check trial inventory. Healthy post-open commit/cleanup resumes do not repeat admission checks or interrupt an already permitted
+worker's new trials. An interrupted ingress or older admission journal is checked before any recovery fence/restart. A refusal during
+pre-snapshot quiescence returns the previous worker's permit. An interrupted later phase stays recorded for recovery and
+does not turn a trial refusal into destructive rollback. Only pre-opening bootstrap on a first deployment skips inventory:
+trial admission has not occurred and the control schema may not exist yet. That exemption ends at `opened`; an unfinished first-ever `committed`/`cleanup`
+run can already have admitted trials through its permitted worker, so interrupting recovery enforces the same inventory guard.
+
+Forward `upgrading` and `starting` remain protected, including a canary start. Only actual `rolling_back`/`rolled_back`
+execution and explicit emergency/rebuild recovery use the destructive recovery exception. Automatic failure/resume checks
+trials before entering rollback; ordinary repeated `run` cannot silently delete a trial left by a refused forward step.
+A failed post-open ingress probe checks trial inventory before proxy recovery or entering maintenance/fencing/stopping the
+worker. A trial refusal leaves the existing permit, marker and journal intact, including on repeated invocations.
+
+Staging forward delivery never calls demo drain, registry reset, database drop or demo-file removal, even when a late trial
+appears. Empty inventory still permits separately authorized simulated maintenance. **This is not admission closure or an
+online release implementation:** polling cannot exclude a public registration arriving after a check. The release controller
+must close/coordinate admissions for the complete maintenance window before operational use; these local checks alone
+prove no uninterrupted release. Do not deploy through this guard while that exclusion is unproven.
+
+The destructive behavior below remains the **co-located non-staging maintenance and explicit emergency/rollback recovery
+implementation**, not standalone packaging or a hosting selector. Recovery keeps its existing destructive guarantees;
+this guard grants no new authorization for it.
 Staging is on-demand isolated acceptance only, and can simulate the service with synthetic data. Existing protected staging
 trials and sessions on any old destination finish in place until actual expiry and cleanup are confirmed. Close admissions
 there before a destination switch, keep one destination for new admissions and verify the old drain before deletion. Do not
@@ -996,7 +1051,7 @@ use these release paths or idle-stop snapshots to interrupt active trials or clo
 A demo is a disposable database `liwan_demo_<12 hex>`, cloned from a golden template by the control plane's worker
 ([design](../../docs/superpowers/specs/2026-12-21-disposable-24h-demo-design.md)). It is no tenant: the tenant registry does not
 bind it, and it is never captured, snapshotted or upgraded. While one is alive the runtime role holds `CONNECT` on it, which the
-database role check refuses (`unbound_database_granted`), so the release drops every demo once the worker is drained and before
+database role check refuses (`unbound_database_granted`), so those destructive paths drop every demo once the worker is drained and before
 that check: in step 3, when it starts a database, in a rollback and in `emergency-restore`.
 
 | Subject | Rule |
