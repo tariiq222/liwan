@@ -123,9 +123,14 @@ suite('host manual reconfigure retry (private scratch PostgreSQL)', () => {
   it.each(['running', 'verified', 'failed', 'queued'])('refuses %s jobs without a matching retry audit', async state => {
     const r = await seed()
     await pool.query('UPDATE shared_jobs SET state=$2 WHERE id=$1', [r.id, state])
-    const before = await snapshot(r.control_tenant_id)
-    await expect(retry(r)).rejects.toThrow('manual_reconfigure_not_quarantined')
-    expect(await snapshot(r.control_tenant_id)).toBe(before)
+    try {
+      const before = await snapshot(r.control_tenant_id)
+      await expect(retry(r)).rejects.toThrow('manual_reconfigure_not_quarantined')
+      expect(await snapshot(r.control_tenant_id)).toBe(before)
+    } finally {
+      // This case only simulates a running worker; restore its original quarantine after the no-write assertion.
+      if (state === 'running') await pool.query("UPDATE shared_jobs SET state='needs_intervention' WHERE id=$1 AND state='running'", [r.id])
+    }
   })
 
   it.each(['operations', 'status', 'hosting', 'binding', 'retired', 'maintenance', 'deletion'])('refuses an unavailable tenant (%s), even on a dry run', async change => {
