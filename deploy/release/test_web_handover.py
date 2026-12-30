@@ -1,7 +1,12 @@
 """Isolated web handover contracts; no host or external service."""
 import copy
+import gzip
 import importlib
 import json
+import os
+import random
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import time
@@ -365,6 +370,221 @@ class WebHandover(unittest.TestCase):
         (self.root / 'assets' / 'releases' / 'r2.json').unlink()
         publish_assets(str(public), str(self.root / 'assets'), 'r2')
         self.refused()
+
+    @staticmethod
+    def compressed(data, suffix, *, alternate=False):
+        if suffix == '.gz':
+            return gzip.compress(data, compresslevel=1 if alternate else 9, mtime=1 if alternate else 2)
+        return subprocess.run([shutil.which('node'), '-e',
+            "const z=require('node:zlib');process.stdout.write(z.brotliCompressSync("
+            "require('node:fs').readFileSync(0),{params:{[z.constants.BROTLI_PARAM_QUALITY]:"
+            + ('1' if alternate else '6') + '}}));'], input=data, capture_output=True,
+            check=True, timeout=5, env={'PATH': os.defpath}).stdout
+
+    def republish(self, release_id):
+        (self.root / 'assets' / 'releases' / (release_id + '.json')).unlink()
+        return publish_assets(str(self.root / ('public-' + release_id)), str(self.root / 'assets'), release_id)
+
+    def static_originals(self):
+        for release_id in ('r1', 'r2'):
+            public = self.root / ('public-' + release_id)
+            for name in ('favicon.svg', 'robots.txt', 'fonts/LICENSE.txt', 'fonts/LICENSE-Rubik.txt',
+                         '_nuxt/mark.abcdefgh.svg', 'email/mark.png'):
+                path = public / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'unchanged static original ' * 10)
+            self.republish(release_id)
+
+    def static_refused(self, **kwargs):
+        proof = self.root / 'tenant_a.web-readiness.json'
+        before = proof.read_bytes() if proof.exists() else None
+        self.refused(**kwargs)
+        self.assertEqual(proof.read_bytes() if proof.exists() else None, before)
+
+    def test_optional_static_encodings_preflight_switch_reverse_preserve_complete_sources(self):
+        self.static_originals()
+        for release_id in ('r1', 'r2'):
+            public = self.root / ('public-' + release_id)
+            for name in ('favicon.svg', 'fonts/LICENSE.txt', 'fonts/LICENSE-Rubik.txt', '_nuxt/mark.abcdefgh.svg'):
+                plain = public / name
+                for suffix in ('.gz', '.br'):
+                    # Models 28/30: extra companions, differing streams and one absent variant.
+                    if release_id == 'r1' and name != 'favicon.svg' and (
+                            name != 'fonts/LICENSE.txt' or suffix != '.gz'):
+                        continue
+                    (public / (name + suffix)).write_bytes(self.compressed(plain.read_bytes(), suffix,
+                        alternate=release_id == 'r1'))
+            receipt = self.republish(release_id)
+            self.assertIn('/favicon.svg.gz', receipt['unsupported'])
+            self.assertIn('/fonts/LICENSE.txt', receipt['unsupported'])
+        before = {path: path.read_bytes() for release in ('r1', 'r2')
+                  for path in (self.root / ('public-' + release)).rglob('*') if path.is_file()}
+        self.assertEqual(self.invoke(dry_run=True)['poolId'], 'green')
+        self.assertFalse((self.root / 'tenant_a.web-readiness.json').exists())
+        next_route = self.invoke()
+        proof = (self.root / 'tenant_a.web-readiness.json').read_bytes()
+        back = self.invoke(source=self.target, target=self.source, expected=self.pin(next_route), reverse=True)
+        self.assertEqual(back['poolId'], 'blue')
+        self.assertEqual((self.root / 'tenant_a.web-readiness.json').read_bytes(), proof)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    def test_invalid_static_encodings_refuse_preflight_switch_and_reverse_without_publication(self):
+        self.static_originals()
+        plain = (self.root / 'public-r1' / 'favicon.svg').read_bytes()
+        for suffix in ('.gz', '.br'):
+            valid = self.compressed(plain, suffix)
+            cases = {'corrupt': b'not compressed', 'truncated': valid[:-1],
+                     'wrong_payload': self.compressed(b'different', suffix),
+                     'oversized': self.compressed(b'x' * (1024 * 1024), suffix),
+                     'trailing': valid + b'junk', 'duplicate': valid + valid,
+                     'empty_second_stream': valid + self.compressed(b'', suffix)}
+            for case, payload in cases.items():
+                with self.subTest(suffix=suffix, case=case):
+                    # Equal corrupt companions on both releases must still refuse.
+                    for release in ('r1', 'r2'):
+                        (self.root / ('public-' + release) / ('favicon.svg' + suffix)).write_bytes(payload)
+                        self.republish(release)
+                    self.static_refused(dry_run=True)
+                    self.static_refused()
+                    for release in ('r1', 'r2'):
+                        (self.root / ('public-' + release) / ('favicon.svg' + suffix)).write_bytes(valid)
+                        self.republish(release)
+                    next_route = self.invoke()
+                    for release in ('r1', 'r2'):
+                        (self.root / ('public-' + release) / ('favicon.svg' + suffix)).write_bytes(payload)
+                        self.republish(release)
+                    self.static_refused(source=self.target, target=self.source,
+                        expected=self.pin(next_route), reverse=True)
+                    write_json(self.root / 'tenant_a.json', self.route)
+                    (self.root / 'tenant_a.web-readiness.json').unlink()
+                    for release in ('r1', 'r2'):
+                        (self.root / ('public-' + release) / ('favicon.svg' + suffix)).unlink()
+                        self.republish(release)
+
+    def test_static_encoding_requires_plain_original_known_path_and_untampered_receipt(self):
+        self.static_originals()
+        public = self.root / 'public-r2'
+        plain = (public / 'favicon.svg').read_bytes()
+        for name in ('absent.svg.gz', 'favicon.svg.gz.br', 'unhashed.js.gz'):
+            with self.subTest(name=name):
+                path = public / name
+                path.write_bytes(self.compressed(plain, '.gz'))
+                if name == 'favicon.svg.gz.br':
+                    (public / 'favicon.svg.gz').write_bytes(self.compressed(plain, '.gz'))
+                if name == 'unhashed.js.gz':
+                    (public / 'unhashed.js').write_bytes(plain)
+                self.republish('r2')
+                self.static_refused(dry_run=True)
+                self.static_refused()
+                path.unlink()
+                for extra in ('favicon.svg.gz', 'unhashed.js'):
+                    (public / extra).unlink(missing_ok=True)
+                self.republish('r2')
+        (public / 'favicon.svg.gz').write_bytes(self.compressed(plain, '.gz'))
+        self.republish('r2')
+        (public / 'favicon.svg.gz').write_bytes(self.compressed(plain, '.gz', alternate=True))
+        self.static_refused(dry_run=True)
+        self.static_refused()
+        self.republish('r2')
+        (public / 'favicon.svg').write_bytes(b'changed original')
+        (public / 'favicon.svg.gz').write_bytes(self.compressed(b'changed original', '.gz'))
+        self.republish('r2')
+        self.static_refused(dry_run=True)
+        self.static_refused()
+
+    def test_brotli_codec_absence_timeout_and_failure_refuse_without_publication(self):
+        self.static_originals()
+        public = self.root / 'public-r2'
+        (public / 'favicon.svg.br').write_bytes(self.compressed((public / 'favicon.svg').read_bytes(), '.br'))
+        self.republish('r2')
+        checker = importlib.import_module('deploy.release.web_readiness')
+        with patch.object(checker.shutil, 'which', return_value=None):
+            self.static_refused(dry_run=True)
+            self.static_refused()
+        for failure in (OSError('codec unavailable'), subprocess.TimeoutExpired('node', 5)):
+            with self.subTest(failure=type(failure).__name__):
+                with patch.object(checker.subprocess, 'run', side_effect=failure):
+                    self.static_refused(dry_run=True)
+                    self.static_refused()
+        # Gzip needs no external codec, and must still work on a Python-only host.
+        (public / 'favicon.svg.br').unlink()
+        (public / 'favicon.svg.gz').write_bytes(self.compressed((public / 'favicon.svg').read_bytes(), '.gz'))
+        self.republish('r2')
+        with patch.object(checker.shutil, 'which', return_value=None):
+            self.assertEqual(self.invoke(dry_run=True)['poolId'], 'green')
+
+    def test_expired_static_decode_budget_refuses_without_publication(self):
+        self.static_originals()
+        public = self.root / 'public-r2'
+        checker = importlib.import_module('deploy.release.web_readiness')
+        for suffix in ('.gz', '.br'):
+            with self.subTest(suffix=suffix):
+                path = public / ('favicon.svg' + suffix)
+                path.write_bytes(self.compressed((public / 'favicon.svg').read_bytes(), suffix))
+                self.republish('r2')
+                with patch.object(checker, 'STATIC_DECODE_SECONDS', 0):
+                    self.static_refused(dry_run=True)
+                    self.static_refused()
+                path.unlink()
+                self.republish('r2')
+
+    def test_brotli_batch_ignores_node_environment_and_immutable_sidecar_count(self):
+        self.static_originals()
+        for release in ('r1', 'r2'):
+            public = self.root / ('public-' + release)
+            for number in range(1000):
+                name = '_nuxt/chunk.' + f'{number:08x}' + '.js'
+                (public / name).write_bytes(b'immutable chunk')
+                # Immutable sidecars retain their existing behavior: no decoder calls.
+                (public / (name + '.br')).write_bytes(b'existing opaque immutable sidecar')
+            for name in ('favicon.svg', 'robots.txt', 'fonts/LICENSE.txt', 'fonts/LICENSE-Rubik.txt',
+                         '_nuxt/mark.abcdefgh.svg', 'email/mark.png'):
+                (public / (name + '.br')).write_bytes(self.compressed((public / name).read_bytes(), '.br'))
+            self.republish(release)
+        marker = self.root / 'inherited-node-options'
+        preload = self.root / 'preload.cjs'
+        preload.write_text("require('node:fs').writeFileSync(" + json.dumps(str(marker)) + ", 'unsafe')")
+        checker = importlib.import_module('deploy.release.web_readiness')
+        with patch.dict(os.environ, {'NODE_OPTIONS': '--require=' + str(preload), 'NODE_PATH': str(self.root)}):
+            with patch.object(checker.subprocess, 'run', wraps=checker.subprocess.run) as codec:
+                ready = {**self.readiness(), 'rollbackBytes': 100000, 'diskAvailableBytes': 100000}
+                self.assertEqual(self.invoke(dry_run=True, ready=ready)['poolId'], 'green')
+                # Four build verifications (two before and two after probing), not
+                # one process per optional encoding or per immutable sidecar.
+                self.assertEqual(codec.call_count, 4)
+        self.assertFalse(marker.exists())
+
+    def test_empty_and_multichunk_static_originals_use_exact_output_limits(self):
+        for plain in (b'', random.Random(0).randbytes(128 * 1024)):
+            with self.subTest(size=len(plain)):
+                for release in ('r1', 'r2'):
+                    public = self.root / ('public-' + release)
+                    (public / 'favicon.svg').write_bytes(plain)
+                    for suffix in ('.gz', '.br'):
+                        (public / ('favicon.svg' + suffix)).write_bytes(self.compressed(plain, suffix))
+                    self.republish(release)
+                self.assertEqual(self.invoke(dry_run=True)['poolId'], 'green')
+
+    def test_static_companion_tamper_after_probe_refuses_before_proof_or_route_publication(self):
+        self.static_originals()
+        checker = importlib.import_module('deploy.release.web_readiness')
+        probe = checker.probe_sessions
+        for suffix in ('.gz', '.br'):
+            for dry_run in (True, False):
+                with self.subTest(suffix=suffix, dry_run=dry_run):
+                    public = self.root / 'public-r2'
+                    path = public / ('favicon.svg' + suffix)
+                    path.write_bytes(self.compressed((public / 'favicon.svg').read_bytes(), suffix))
+                    self.republish('r2')
+                    def tamper(*args, **kwargs):
+                        probe(*args, **kwargs)
+                        path.write_bytes(b'corrupted after probe')
+                        # Even a complete newly published receipt cannot hide corruption.
+                        self.republish('r2')
+                    with patch.object(checker, 'probe_sessions', side_effect=tamper):
+                        self.static_refused(dry_run=dry_run)
+                    path.unlink()
+                    self.republish('r2')
 
     def test_unknown_unsupported_script_and_source_symlink_refuse(self):
         public = self.root / 'public-r2'

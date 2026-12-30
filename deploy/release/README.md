@@ -147,7 +147,16 @@ fixture. The probe uses standard HTTP headers only. Probes use no proxies or red
 and 16 KiB per response.
 The forward probe proves source-to-candidate-to-source session continuity. Both releases' immutable assets must exist
 under the fixed private `root/assets` store with publication receipts and matching byte hashes. Missing/stale evidence or
-identity/route/registry changes refuse before route publication. Use only synthetic session identities, never real tokens.
+identity/route/registry changes refuse before route publication. Complete source receipts still cover every physical
+public file. Allowed static originals (images, favicon, robots and font licenses) must remain byte-identical between
+builds; optional `.gz` and `.br` companions may be absent or use different compression streams only when each decodes
+exactly to its own build's plain original. Verification rejects missing originals, compression chains, corrupt/truncated
+or trailing/multiple streams and output exceeding the original size. Gzip uses bounded Python stdlib decoding; static
+Brotli uses one batched Node builtin-zlib process per build verification, a clean process environment and the remaining
+five-second static-validation budget. Node must be available on `PATH` when static Brotli companions exist (verified
+with Node 22.24.0 and 24.22.1); unavailable or failed codecs refuse. Immutable asset sidecars and Nuxt `latest.json`
+keep their existing rules. No physical files or receipt entries are removed by comparison. Use only synthetic session
+identities, never real tokens.
 
 An actual forward switch records private per-tenant readiness proof before publishing its route; preflight creates no
 such proof. Reversal requires this exact forward proof, bound to the old/new generation pins, tenant identity, canonical

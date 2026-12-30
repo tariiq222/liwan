@@ -13,9 +13,12 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import socket
 import stat
+import subprocess
 import time
+import zlib
 from urllib.parse import urlsplit
 
 from deploy.shared.assets import asset_receipt, snapshot_assets
@@ -29,6 +32,7 @@ FIXTURE = '.web-readiness-session.json'
 MAX_SAMPLE_AGE_MS = 15_000
 PROBE_SECONDS = 2
 MAX_RESPONSE = 16 * 1024
+STATIC_DECODE_SECONDS = 5
 
 
 def _require(condition):
@@ -86,9 +90,46 @@ def _static_path(name):
             or re.fullmatch(r'fonts/LICENSE(?:-[A-Za-z0-9_-]{1,64})?\.txt', name) is not None)
 
 
+def _gzip_original(encoded, original, deadline):
+    """Accept exactly one complete gzip member, with output bounded by its original."""
+    decoder, offset = zlib.decompressobj(16 + zlib.MAX_WBITS), 0
+    try:
+        for start in range(0, len(encoded), 64 * 1024):
+            _remaining(deadline)
+            decoded = decoder.decompress(encoded[start:start + 64 * 1024], len(original) - offset + 1)
+            _require(not decoder.unused_data and not decoder.unconsumed_tail
+                     and decoded == original[offset:offset + len(decoded)]
+                     and offset + len(decoded) <= len(original))
+            offset += len(decoded)
+        _require(decoder.eof and offset == len(original))
+        _remaining(deadline)
+    except zlib.error:
+        raise ReleaseError('web_rehearsal_refused', EXIT_REFUSED) from None
+
+
+def _brotli_originals(variants, deadline):
+    """One bounded codec process per build, only when static Brotli companions exist."""
+    if not variants:
+        return
+    node = shutil.which('node')
+    _require(node is not None)
+    payload = b''.join(len(encoded).to_bytes(4, 'big') + len(original).to_bytes(4, 'big')
+                       + encoded + original for encoded, original in variants)
+    try:
+        result = subprocess.run([node, '--no-addons', '--no-global-search-paths',
+            str(Path(__file__).with_name('static_brotli.mjs').resolve())], input=payload,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=_remaining(deadline),
+            env={'PATH': os.defpath})
+        _require(result.returncode == 0)
+        _remaining(deadline)
+    except (OSError, subprocess.SubprocessError):
+        raise ReleaseError('web_rehearsal_refused', EXIT_REFUSED) from None
+
+
 def _unsupported(files, receipt):
     """Classify paths that the immutable store deliberately leaves on each web."""
-    stable = {}
+    stable, brotli = {}, []
+    deadline = time.monotonic() + STATIC_DECODE_SECONDS
     for url in receipt['unsupported']:
         name = url[1:]
         if name.endswith(('.br', '.gz')):
@@ -98,7 +139,12 @@ def _unsupported(files, receipt):
                 _require(receipt['assets']['/' + original]['immutable'] is True)
             else:
                 _require(_static_path(original))
-                stable[name] = files[name]
+                # Encodings are optional transport representations, never facts
+                # compared between builds. Each must prove its own plain bytes.
+                if name.endswith('.gz'):
+                    _gzip_original(files[name], files[original], deadline)
+                else:
+                    brotli.append((files[name], files[original]))
         elif name == '_nuxt/builds/latest.json':
             latest = json.loads(files[name], object_pairs_hook=unique_json_pairs)
             _require(isinstance(latest, dict) and isinstance(latest.get('id'), str)
@@ -109,6 +155,7 @@ def _unsupported(files, receipt):
             # while identical across complete builds. Scripts/other JSON refuse.
             _require(_static_path(name))
             stable[name] = files[name]
+    _brotli_originals(brotli, deadline)
     return stable
 
 
