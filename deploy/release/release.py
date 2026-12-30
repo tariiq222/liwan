@@ -94,7 +94,7 @@ from deploy.image_pins import VENDOR_SUFFIX  # noqa: E402 - the rule that names 
 from deploy.backup.manifest import CONTROL_PLANE_SOURCE, KIND_HOURLY  # noqa: E402
 from deploy.backup.recover import PinnedArtifact, strict_json  # noqa: E402
 from deploy.backup.reports import REPORT_DIR_ENV  # noqa: E402
-from deploy.release import databases, demo_state, demo_template, image_prune, kept_copies, pools, proof, rebuild_recovery, tenant_template, tenant_upgrade  # noqa: E402
+from deploy.release import control_schema, databases, demo_state, demo_template, image_prune, kept_copies, pools, proof, rebuild_recovery, tenant_template, tenant_upgrade  # noqa: E402
 from deploy.release.common import (  # noqa: E402
     EXIT_FAILED, EXIT_HALTED, EXIT_OK, EXIT_REFUSED, EXIT_ROLLBACK_FAILED, FAILURE_TAIL_LINES, TIMED_OUT, CommandFailed, Lock,
     ReleaseError, Runner, free_bytes, make_log, now, read_env_file, read_json, replace_synced, sensitive_values,
@@ -124,6 +124,7 @@ CONTROL_DB_USER = 'liwan_control'
 CONTROL_OWNER_ROLE = 'liwan_control_owner'
 CONTROL_PROJECT = 'liwan-control'
 CONTROL_MIGRATE_SERVICE = 'control-migrate'
+STAGING_MAINTENANCE_COMMIT_KEY = 'LIWAN_RELEASE_STAGING_MAINTENANCE_COMMIT'
 # Creates the roles and hands the database to its owner before every migration, from the files init-host.sh writes.
 ENSURE_ROLES_SCRIPT = 'deploy/control-plane/ensure-roles.sh'
 CONTROL_PRIVATE_DIR_KEY = 'LIWAN_CONTROL_PRIVATE_DIR'
@@ -749,6 +750,17 @@ class Releaser:
             return self.finish(EXIT_HALTED, f'halted {halted.get("reason", "unknown")}')
         if unfinished is not None and (code := self.finish_ended(unfinished)) is not None:
             return code
+        if (unfinished is not None and unfinished['phase'] in (*PRE_SNAPSHOT_PHASES, 'stopping')
+                and not unfinished.get('emergency') and not rebuilding(unfinished)
+                and unfinished.get('document', {}).get('release', {}).get('mode') != 'online'):
+            try:
+                self.require_staging_maintenance(unfinished['commit'], unfinished['previous'])
+            except ReleaseError as error:
+                if unfinished['phase'] in PRE_SNAPSHOT_PHASES:
+                    # Before the stop, cancellation can safely return the served worker's permit.
+                    # A stopping journal may already have stopped services: leave it for explicit recovery.
+                    return self.cancel_pending(unfinished, error.reason, error.exit_code)
+                raise
         staging_resume = (unfinished is not None and self.protects_staging_trials(unfinished)
                           and unfinished.get('document', {}).get('release', {}).get('mode') != 'online')
         if staging_resume and unfinished['previous'] is not None and unfinished['phase'] in ('snapshotted', 'upgrading', 'starting'):
@@ -766,22 +778,51 @@ class Releaser:
                                                                    or unfinished.get('foundingAdmissionVersion') != FOUNDING_ADMISSION_VERSION):
             # A healthy post-open resume may already have admitted trials with its committed worker. It only completes
             # the journal; inventory is required when recovery would fence that worker or restart private services.
-            self.require_staging_trials_clear(unfinished)
+            self.require_bound(unfinished)  # an old journal must bind its data before even read-only inventory
+            try:
+                self.require_staging_trials_clear(unfinished)
+            except ReleaseError as error:
+                if (unfinished['phase'] in PRE_SNAPSHOT_PHASES
+                        and error.reason not in ('staging_trials_present', 'staging_trials_unknown')):
+                    return self.fail(unfinished, unfinished['phase'], error.reason, error.exit_code)
+                raise
         self.open_source(tag, credential)
         if unfinished is not None:  # an unfinished emergency restore needs its snapshots, expired or not
             return self.resume(unfinished)
-        self.settle_expired()
+        if self.environment != 'staging':
+            self.settle_expired()
         served = read_json(self.file('served.json'))
         candidate = self.source.candidate()
         if candidate is None:
+            if self.environment == 'staging':
+                self.settle_expired()
             return self.finish(EXIT_OK, 'nothing to do: no release tag exists')
         if served is not None and served['commit'] == candidate['commit']:
+            if self.environment == 'staging':
+                self.settle_expired()
             return self.finish(EXIT_OK, f'nothing to do: serving {served["commit"]}')
+        self.require_staging_maintenance(candidate['commit'], served)
+        if self.environment == 'staging':
+            self.settle_expired()
         if (failed := self.failed_before(candidate)) is not None:
             return failed
         run = self.candidate_run(candidate, served)
         self.set_phase(run, 'verified')
         return self.forward(run)
+
+    def require_staging_maintenance(self, commit: str, previous: dict | None) -> None:
+        """Only the protected host config grants separately authorized maintenance for this exact candidate.
+
+        There is no CLI or inherited-environment alternative. Bootstrap and actual post-stop recovery use their
+        existing paths; a no-op never reaches this gate. This permission never weakens the independent trial guard.
+        """
+        if self.environment != 'staging' or previous is None:
+            return
+        approved = self.config.get(STAGING_MAINTENANCE_COMMIT_KEY, '')
+        if not COMMIT.fullmatch(approved) or approved != commit:
+            raise ReleaseError('staging_maintenance_not_authorized', EXIT_REFUSED,
+                               'serving staging requires separately authorized maintenance for the exact full candidate SHA '
+                               f'in protected staging.env ({STAGING_MAINTENANCE_COMMIT_KEY}); no services were stopped by this refusal')
 
     def open_source(self, tag: str | None, credential: Credential) -> None:
         """The pool's state directory and private docker config, and the source of this command, logged in to the registry."""
@@ -2600,10 +2641,29 @@ SELECT json_build_object('existing', ARRAY(SELECT datname FROM pg_catalog.pg_dat
     def start_private(self, checkout: Path, run: dict) -> None:
         command = self.compose(checkout)
         self.start_database(run, checkout, self.run_bound(run))
+        if (self.environment == 'staging' and run.get('previous') is not None
+                and checkout == self.checkout(run['previous']['commit'])
+                and run['phase'] in ('rolling_back', 'rolled_back')):
+            self.require_control_restart_schema(checkout)
         # The control project creates three networks the shared stack joins as external.
         self.run_command(self.control_compose(checkout) + [*UP, *CONTROL_SERVICES])
         self.run_command(command + [*UP, *APP_SERVICES])
         self.run_command(command + [*UP, '--no-deps', EDGE_SERVICE])
+
+    def require_control_restart_schema(self, checkout: Path) -> None:
+        """After snapshot swaps, and again on interrupted recovery, prove the old build fits the actual database."""
+        try:
+            expected = control_schema.checkout_versions(checkout)
+            _, output = self.run_command(self.psql_command(checkout, control=True, database=CONTROL_DB) + ['-q'],
+                                         stdin=control_schema.INVENTORY_SQL, timeout=CHECK_SCRIPT_TIMEOUT_SECONDS)
+            actual = control_schema.recorded_versions(output)
+        except (CommandFailed, OSError, ValueError):
+            raise ReleaseError('control_restart_schema_unknown', EXIT_REFUSED,
+                               'cannot prove the restored control database migration inventory; old writers remain fenced') from None
+        if actual != expected:
+            raise ReleaseError('control_restart_schema_incompatible', EXIT_REFUSED,
+                               'restored control database migrations differ from the exact previous checkout; '
+                               'old writers remain fenced')
 
     def start(self, run: dict) -> None:
         checkout = self.checkout(run['commit'])
@@ -3412,7 +3472,7 @@ SELECT json_build_object('existing', ARRAY(SELECT datname FROM pg_catalog.pg_dat
         if reason:
             self.alert('deploy_failed', run['commit'], phase, reason)
             if ((phase != 'verified' or reason == 'runtime_role_rejected')
-                    and reason not in ('staging_trials_present', 'staging_trials_unknown')):
+                    and reason not in ('staging_trials_present', 'staging_trials_unknown', 'staging_maintenance_not_authorized')):
                 # A host role refusal repeats until the volume changes; alert once per candidate.
                 self.record_failure(run['commit'], reason)
         if code == EXIT_REFUSED:
