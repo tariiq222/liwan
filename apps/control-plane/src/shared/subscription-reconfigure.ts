@@ -11,7 +11,7 @@ import { assertReleaseAuthority } from '../entitlements/authority.js'
 import { releaseSink } from '../entitlements/providers.js'
 import { completeRequiredFeatures } from '../entitlements/required-features.js'
 import { appliedRevision, customerOfTenant, markApplied, releaseOf } from '../entitlements/store.js'
-import { findBlockingJob, lockTenantJobs, reconfigureJobIdentity } from './job-store.js'
+import { hasHeavyJobCapacity, findBlockingJob, lockTenantJobs, reconfigureJobIdentity } from './job-store.js'
 import { auditQuarantine, logQuarantine, quarantineCode } from './job-quarantine.js'
 import type { ObserveRunner } from './subscription-reconcile.js'
 
@@ -88,6 +88,7 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
     if(row.payload_digest!==reconfigureJobIdentity(queuedJob).digest)throw Error('shared_job_identity_corrupt')
     const job=queuedJob
     await lockTenantJobs(client,job.controlTenantId)
+    if(!await hasHeavyJobCapacity(client,id))return null
     if(await findBlockingJob(client,job.controlTenantId,{id,aiPush:Boolean(job.authority.ai_push)}))throw Error('shared_reconciliation_required')
     if(job.authority.ai_push){
       // The customer is read without a lock: this transaction holds the tenant's job lock, and a payment or a pack credit
@@ -117,6 +118,7 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
     await client.query("UPDATE shared_jobs SET state='running',attempt_id=$2,fence=$3,lease_until=clock_timestamp()+interval '120 seconds' WHERE id=$1",[id,attemptId,fence])
     return {job:live,attemptId,fence,sink:release&&releaseSink(release.source)}
   })
+  if(!claim)return {state:'contended',reason:'one_off_capacity'}
   if('failed' in claim)throw Error(claim.failed)
   if('superseded' in claim)return {state:'verified',receipt:claim.superseded}
   const owned=async <T>(action:(client:PoolClient)=>Promise<T>)=>transaction(pool,async client=>{
