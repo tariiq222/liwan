@@ -18,7 +18,7 @@
 #                  release tag fetched; read-only
 #   check          decide what this run does and write it as `state=` to $GITHUB_OUTPUT: `published` (the document of
 #                  the commit is final, see below: nothing is rebuilt, so the digests a host may have pulled stay
-#                  valid and the caller only tells the environment again) or `build`. The ref must be a release tag
+#                  valid and notification still requires check-staging) or `build`. The ref must be a release tag
 #                  whose commit is in origin/main, the full ci run of that commit on main must be green, and its
 #                  migration versions must run on a database left by any earlier release tag
 #   build          build every image for the platform of this machine (uname -m: x86_64 is linux/amd64, aarch64 or
@@ -32,6 +32,9 @@
 #                  document (deploy/ci/lib/release_manifest.py) and push it as <registry>/liwan-release:<commit>, a
 #                  scratch linux/amd64 image holding exactly one file, /release.json. `platforms` records both digests
 #                  of every image; `images` names the linux/amd64 digest.
+#   check-staging  read back the published document and current remote highest tag; refuse unless it is an explicitly
+#                  reviewed, compatible online web-only release with both platforms and the exact supported image set.
+#                  This step has no hook credentials. Current generated maintenance documents are held.
 # A document is final once a host could use it: valid for the commit and recording linux/amd64, the platform of the
 # carrier image. A final document is never rebuilt or rewritten, whichever platforms it records (one written before arm64
 # was added records amd64 alone and stays as it is; it needs a new commit to gain arm64). A host requires only its own
@@ -254,7 +257,7 @@ check() {
   require_full_ci
   require_release_migrations
   if document_final; then
-    echo "publish: $(registry)/liwan-release:$GITHUB_SHA is already published and final: not rebuilding, staging is told again"
+    echo "publish: $(registry)/liwan-release:$GITHUB_SHA is already published and final: not rebuilding, staging notification still requires admission"
     set_output state published
   else
     set_output state build
@@ -361,8 +364,40 @@ json.dump(platforms, open(sys.argv[3], "w"))
   rm -rf "$work"
 }
 
+# This read-only step runs after both fresh publication and the already-final path. Hook secrets are absent.
+# Its temporary document and remote listing are private to this process and removed on any outcome.
+check_staging() (
+  local work anchor inspection checkout_status
+  : "${GITHUB_SHA:?}" "${GITHUB_REF:?}"
+  require_ref
+  require_in_main
+  checkout_status="$(git --no-optional-locks status --porcelain --untracked-files=normal --ignore-submodules=none)" \
+    || fail "staging admission refused: checkout status could not be verified"
+  [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] && [ -z "$checkout_status" ] \
+    || fail "staging admission refused: checkout must be the clean release commit"
+  (packages) 2>/dev/null || fail "staging admission registry read failed: package privacy could not be confirmed"
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  anchor="$(registry)/liwan-release:$GITHUB_SHA"
+  if ! inspection="$(docker buildx imagetools inspect "$anchor" --format '{{json .Manifest}}' 2>&1)"; then
+    if grep -qiE 'not found|manifest unknown' <<< "$inspection"; then
+      fail "staging admission refused: release document is missing"
+    fi
+    fail "staging admission registry read failed: release document existence is unconfirmed"
+  fi
+  fetch_document "$anchor" > "$work/document.json" 2>/dev/null \
+    || fail "staging admission registry read failed: cannot read the published release document"
+  git ls-remote origin 'refs/tags/release/*' > "$work/tags" 2>/dev/null \
+    || fail "staging admission registry/source read failed: cannot confirm the current highest tag"
+  PYTHONPATH=. python3 -B deploy/ci/lib/release_manifest.py --staging-check --read "$work/document.json" \
+    --commit "$GITHUB_SHA" --tags "$work/tags" --ref "$GITHUB_REF" \
+    || fail "staging admission refused: notification held; do not start the staging job manually"
+  echo "publish: staging admission passed for the published release document and current highest tag"
+)
+
 case "${1:-}" in
   verify-ci) shift; verify_ci "$@" ;;
+  check-staging) check_staging ;;
   plan|packages|login|check|build|push|release) "$@" ;;
-  *) echo "usage: publish.sh plan | packages | login | verify-ci SHA | check | build | push | release" >&2; exit 2 ;;
+  *) echo "usage: publish.sh plan | packages | login | verify-ci SHA | check | build | push | release | check-staging" >&2; exit 2 ;;
 esac
