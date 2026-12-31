@@ -9,7 +9,9 @@ import { loadShared, renderShared } from '../../../packages/ui/test/helpers/rend
 import * as choices from '../app/components/platform-center/customers/moduleChoices'
 import * as limits from '../app/components/platform-center/customers/moduleLimits'
 import * as pricing from '../app/components/platform-center/customers/modulePricing'
+import { PLATFORM_SUBSCRIPTION_HOLDS } from '@liwan/commercial-contracts/platform/read'
 import ar from '../i18n/locales/ar/platformCenterModules.json'
+import en from '../i18n/locales/en/platformCenterModules.json'
 
 const filename = resolve(import.meta.dirname, '../app/components/platform-center/customers/CustomerModuleLine.vue')
 const passthrough = Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })
@@ -74,7 +76,7 @@ const card = resolve(import.meta.dirname, '../app/components/platform-center/cus
 const limitsFile = resolve(import.meta.dirname, '../app/components/platform-center/customers/CustomerModuleLimits.vue')
 const flatten = (value: object, prefix: string): [string, string][] => Object.entries(value).flatMap(([key, entry]) => typeof entry === 'string' ? [[`${prefix}.${key}`, entry] as [string, string]] : flatten(entry, `${prefix}.${key}`))
 const messages = Object.fromEntries(flatten(ar.platformCenterModules, 'platformCenterModules'))
-const say = (key: keyof typeof ar.platformCenterModules | `limits.${keyof typeof ar.platformCenterModules.limits}`) => messages[`platformCenterModules.${key}`]!
+const say = (key: keyof typeof ar.platformCenterModules | `limits.${keyof typeof ar.platformCenterModules.limits}` | 'hold.title' | `hold.reasons.${keyof typeof ar.platformCenterModules.hold.reasons}`) => messages[`platformCenterModules.${key}`]!
 // `v-show` writes to `style`, which the object tree does not have.
 Object.getPrototypeOf(createHostNode()).style = {}
 const FormField = Vue.defineComponent({
@@ -105,20 +107,27 @@ const APPLICATION = { id: 'inbox', name_ar: 'رسائل العملاء', name_en
 type Line = { id: number; product_id: number; product_code: string; product_name: string; quantity: number; unit_price: number; free_until: null; usage_used: number; usage_limit: number; options?: string[]; limits?: Record<string, number> }
 const LINE: Line = { id: 1, product_id: 10, product_code: 'APP', product_name: 'Application', quantity: 1, unit_price: 5, free_until: null, usage_used: 0, usage_limit: 0, options: ['inbox.team', 'inbox.whatsapp'], limits: { 'inbox.channels': 3 } }
 
-function mountCard({ lines = [LINE], application = APPLICATION, registry = REGISTRY, grants = ['subscriptions.manage', 'settings.company.read'] }: { lines?: Line[]; application?: typeof APPLICATION; registry?: typeof REGISTRY; grants?: string[] } = {}) {
+type RegistryStatus = 'pending' | 'error' | 'success'
+function mountCard({ lines = [LINE], application = APPLICATION, registry = REGISTRY, grants = ['subscriptions.manage', 'settings.company.read'], registryStatus = 'success', hold = null }: { lines?: Line[]; application?: typeof APPLICATION; registry?: typeof REGISTRY; grants?: string[]; registryStatus?: RegistryStatus; hold?: { reason: string; held_since: string } | null } = {}) {
   const subscription = { id: 1, revision: 4, status: 'active', customer: { id: 7 }, currency: 'SAR', amount: 5, lines, charges: [] }
   const state = {
-    subscription_id: 1, revision: 4, source: 'billing_source', mapping_available: true,
+    subscription_id: 1, revision: 4, hold, source: 'billing_source', mapping_available: true,
     applied: { features: { 'inbox.channels': 2, 'inbox.messages_out': null } },
     product_lines: lines.map(line => ({ product_code: line.product_code, quantity: line.quantity, kind: 'app', application: application.id })), module_catalog: { applications: [application] },
   }
   const sent: { id: number; action: string; body: { lines: Record<string, unknown>[]; reason: string; expected_revision: number } }[] = []
   const granted = Vue.ref(grants)
+  const registryRead = Vue.ref<RegistryStatus>(registryStatus)
+  let registryRetries = 0
   const options = {
     messages,
     globals: { useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1 } }) }), useAccess: () => ({ can: (key: string) => granted.value.includes(key) }), useApi: () => ({ $api: async () => subscription }) },
     modules: {
-      '@tanstack/vue-query': { useQuery: ({ queryKey }: { queryKey: Vue.Ref<unknown[]> }) => ({ data: Vue.ref(queryKey.value[1] === 'module-features' ? { items: registry } : []), isSuccess: Vue.ref(true), isError: Vue.ref(false), isFetching: Vue.ref(false) }) },
+      '@tanstack/vue-query': { useQuery: ({ queryKey, enabled }: { queryKey: Vue.Ref<unknown[]>; enabled: Vue.Ref<boolean> }) => {
+        if (queryKey.value[1] !== 'module-features') return { data: Vue.ref([]), isSuccess: Vue.ref(true), isError: Vue.ref(false), isFetching: Vue.ref(false) }
+        const is = (status: RegistryStatus) => Vue.computed(() => (enabled.value ? registryRead.value : 'pending') === status)
+        return { data: Vue.computed(() => is('success').value ? { items: registry } : undefined), isSuccess: is('success'), isError: is('error'), isFetching: Vue.computed(() => enabled.value && registryRead.value === 'pending'), refetch: () => { registryRetries++ } }
+      } },
       '@liwan/contracts': { PlatformFeatureListSchema, ProductPickListSchema, SUBSCRIPTION_LIMITS, SubscriptionLineSchema, SubscriptionSchema, SubscriptionSetLinesSchema },
       '~/composables/subscriptions/useSubscriptions': { useSubscriptionAction: () => ({ mutateAsync: async (value: typeof sent[number]) => { sent.push(value); return subscription } }) },
       '~/composables/subscriptions/subscriptionsDraft': { SUBSCRIPTION_REASON_MAX: 500, subscriptionLinesReview },
@@ -133,7 +142,7 @@ function mountCard({ lines = [LINE], application = APPLICATION, registry = REGIS
   const app = hostRenderer.createApp({ render: () => Vue.h('div', { dir: 'rtl' }, [Vue.h(component, { subscription, state })]) })
   app.config.warnHandler = () => undefined
   const Button = Vue.defineComponent({ props: ['label', 'disabled', 'loading'], setup: props => () => Vue.h('button', { label: props.label, disabled: props.disabled }) })
-  for (const tag of ['SharedRecordSection', 'SharedStatusBadge', 'SharedUnsavedChanges', 'SharedSubCard', 'SharedFormActions', 'SharedEmptyState', 'UAlert']) app.component(tag, tag === 'UAlert' ? Vue.defineComponent({ props: ['title', 'description'], setup: props => () => Vue.h('p', `${props.title} ${props.description ?? ''}`) }) : passthrough)
+  for (const tag of ['SharedRecordSection', 'SharedStatusBadge', 'SharedUnsavedChanges', 'SharedSubCard', 'SharedFormActions', 'SharedEmptyState', 'UAlert']) app.component(tag, tag === 'UAlert' ? Vue.defineComponent({ props: ['title', 'description'], setup: (props, { slots }) => () => Vue.h('div', [`${props.title} ${props.description ?? ''}`, slots.actions?.()]) }) : passthrough)
   for (const [tag, stub] of Object.entries({ UFormField: FormField, UInput: TextInput, UTextarea: TextInput, UCheckbox: CheckInput, UButton: Button, SharedInlineConfirm: Confirm })) app.component(tag, stub)
   const root = createHostNode()
   app.mount(root)
@@ -146,7 +155,8 @@ function mountCard({ lines = [LINE], application = APPLICATION, registry = REGIS
     for (let turn = 0; turn < 10; turn++) await Vue.nextTick()
   }
   return {
-    sent, granted, button,
+    sent, granted, button, registryRead,
+    registryRetries: () => registryRetries,
     text: () => text(root),
     limitInputs: () => all(node => node.type === 'input' && node.props.inputmode === 'numeric'),
     alert: () => all(node => node.props.role === 'alert')[0],
@@ -157,6 +167,7 @@ function mountCard({ lines = [LINE], application = APPLICATION, registry = REGIS
     type: (index: number, value: string) => act(all(node => node.type === 'input' && node.props.inputmode === 'numeric')[index], 'onInput', value),
     toggle: (label: string, checked: boolean) => act(all(node => node.props['aria-label'] === label)[0], 'onChange', checked),
     reason: (value: string) => act(all(node => node.type === 'input' && node.props.rows === 2)[0], 'onInput', value),
+    retryRegistry: () => act(button(say('retryRegistry')), 'onClick'),
     unmount: () => app.unmount(),
   }
 }
@@ -264,14 +275,60 @@ test('removing a module names its Arabic warning in the confirmation and keeps t
   assert.equal(Object.hasOwn(view.sent[0]!.body.lines[0]!, 'limits'), false)
 })
 
-test('without a readable registry the confirmation names the module by key and invents no warning', async () => {
+test('managing subscriptions alone reads the registry, so removing a module shows its warning', async () => {
   const view = mountCard({ grants: ['subscriptions.manage'] })
-  assert.ok(view.text().includes(say('registryUnavailable')))
+  assert.ok(!view.text().includes(say('registryUnavailable')))
   await view.edit()
-  await view.toggle('وحدة inbox.whatsapp', false)
+  await view.toggle('واتساب', false)
   await view.reason('سبب')
   await view.save()
   const items = findNodes(view.alert()!, node => node.type === 'li').map(node => view.textOf(node).replace(/\s+/g, ' ').trim())
-  assert.deepEqual(items, ['وحدة inbox.whatsapp'])
-  assert.ok(!view.text().includes(WARNING))
+  assert.deepEqual(items, [`واتساب ${WARNING}`])
+})
+
+test('a module removal waits for the registry and then shows its warning', async () => {
+  for (const registryStatus of ['pending', 'error'] as const) {
+    const view = mountCard({ registryStatus })
+    await view.edit()
+    assert.ok(!view.text().includes(say('removalBlocked')), registryStatus)
+    await view.toggle('وحدة inbox.whatsapp', false)
+    await view.reason('سبب')
+    assert.ok(view.text().includes(say('removalBlocked')), registryStatus)
+    assert.equal(view.button(say('save'))?.props.disabled, true, registryStatus)
+    await view.retryRegistry()
+    assert.equal(view.registryRetries(), 1, registryStatus)
+    view.registryRead.value = 'success'
+    await Vue.nextTick()
+    assert.ok(!view.text().includes(say('removalBlocked')), registryStatus)
+    await view.save()
+    assert.ok(view.textOf(view.alert()!).includes(WARNING), registryStatus)
+    // The registry is lost while the confirmation is open: there is nothing left to confirm.
+    view.registryRead.value = 'error'
+    await Vue.nextTick()
+    assert.equal(Boolean(view.alert()), false, registryStatus)
+    assert.equal(view.button(say('save'))?.props.disabled, true, registryStatus)
+    assert.equal(view.sent.length, 0, registryStatus)
+  }
+})
+
+test('a limit is saved without the registry because nothing is removed', async () => {
+  const view = mountCard({ registryStatus: 'error' })
+  await view.edit()
+  await view.type(0, '5')
+  await view.reason('سبب')
+  await view.save()
+  assert.equal(view.sent.length, 1)
+})
+
+test('a held delivery shows its reason in the card and a delivered one shows nothing', () => {
+  assert.ok(!mountCard().text().includes(say('hold.title')))
+  for (const reason of PLATFORM_SUBSCRIPTION_HOLDS) {
+    const text = mountCard({ hold: { reason, held_since: '2026-12-30T12:00:00Z' } }).text()
+    assert.ok(text.includes(say('hold.title')), reason)
+    assert.ok(text.includes(say(`hold.reasons.${reason}`)), reason)
+  }
+})
+
+test('every hold of the platform contract is worded in both languages and no other one is', () => {
+  for (const locale of [ar, en]) assert.deepEqual(Object.keys(locale.platformCenterModules.hold.reasons).sort(), [...PLATFORM_SUBSCRIPTION_HOLDS].sort())
 })

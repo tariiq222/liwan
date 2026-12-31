@@ -51,7 +51,7 @@ async function assertAiPushRelease(client: PoolClient, job: SharedReconfigureJob
   if (row.applied_revision_id !== authority.target_revision_id || authority.previous_revision_id !== authority.target_revision_id) throw Error('stale_target')
   if (row.entitlement.digest !== authority.entitlement.digest) throw Error('observed_mismatch')
   if (!sameExceptAi(row.entitlement, authority.entitlement)) throw Error('ai_push_invalid')
-  if (authority.trial_ends_at !== undefined || authority.post_trial_features || authority.post_trial_modules || authority.post_trial_digest || authority.excess_settle || authority.branches.apply.length || authority.branches.archive.length || authority.branches.restore?.length || Object.hasOwn(authority, 'commercial_valid_until') || Object.hasOwn(authority, 'commercial_valid_until_revision')) throw Error('ai_push_invalid')
+  if (authority.trial_ends_at !== undefined || authority.post_trial_features || authority.post_trial_modules || authority.post_trial_digest || authority.excess_settle || authority.accept_application_excess || authority.branches.apply.length || authority.branches.archive.length || authority.branches.restore?.length || Object.hasOwn(authority, 'commercial_valid_until') || Object.hasOwn(authority, 'commercial_valid_until_revision')) throw Error('ai_push_invalid')
 }
 
 /**

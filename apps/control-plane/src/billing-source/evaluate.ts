@@ -182,7 +182,8 @@ async function appliedRelease(client: Queryable, state: TenantState): Promise<Re
 /** Decides, from the compiled digest, whether the tenant already has it, is getting it, or needs a fresh release. */
 async function deliver(client: PoolClient, row: SubscriptionRow, tenantId: string, state: TenantState, applied: Release | undefined, entitlement: ReleaseEntitlement, ctx: BillingSourceContext): Promise<Hold | null> {
   if (applied?.entitlement.digest === entitlement.digest) {
-    await retireUnapplied(client, tenantId)
+    const reached = await retireUnapplied(client, tenantId)
+    if (reached) return reached
     await resolveIssue(client, 'delivery_failed', subjectOf(row))
     await client.query('UPDATE billing_source_subscriptions SET delivery_attempts=0,delivery_attempts_key=NULL WHERE subscription_id=$1', [row.subscription_id])
     return null
