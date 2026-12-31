@@ -4,7 +4,7 @@ import InboxMetaLinkFields from '@/components/inbox/InboxMetaLinkFields.vue'
 import { connectionOptionLabel, resetChannelConnection, selectableAccounts } from '@/composables/inbox/inboxChannelConnection'
 import { channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
 import { useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
-import { useCreateInboxChannel, useInboxChannelAccounts, useInboxDepartments } from '@/composables/inbox/useInboxSettings'
+import { useCreateInboxChannel, useInboxChannelAccounts, useInboxTeams } from '@/composables/inbox/useInboxSettings'
 
 // Creates a channel on an account that is already connected at /settings/integrations: the form picks that account and
 // holds no credential. The accounts come from the inbox's own route, so a holder of the channels capability needs no
@@ -15,7 +15,7 @@ const emit = defineEmits<{ saved: [channel: InboxChannel] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const { can } = useAccess()
-const departments = useInboxDepartments()
+const teams = useInboxTeams()
 const teamWritable = useInboxTeamWritable()
 const { mutateAsync: create, isPending } = useCreateInboxChannel()
 const NONE = 'none'
@@ -25,7 +25,7 @@ const providerItems = computed(() => (['meta', 'twilio'] as const).map(value => 
   label: t(`integrations.provider.${value}`),
 })))
 const form = reactive({
-  name: '', kind: props.kinds[0] ?? 'whatsapp', department: NONE, connection: '', phone_number_id: '',
+  name: '', kind: props.kinds[0] ?? 'whatsapp', team: NONE, connection: '', phone_number_id: '',
   meta_connection_id: NONE, meta_phone_number_id: '',
 })
 const attempted = ref(false)
@@ -34,9 +34,9 @@ const isWhatsapp = computed(() => form.kind === 'whatsapp')
 const provider = computed(() => isWhatsapp.value ? whatsappProvider.value : 'tiktok')
 const isTwilio = computed(() => provider.value === 'twilio')
 const kindItems = computed(() => props.kinds.map(kind => ({ value: kind, label: t(channelKindLabelKey(kind)) })))
-const departmentItems = computed(() => [
-  { value: NONE, label: t('inbox.settings.channels.noDepartment') },
-  ...(departments.data.value?.items ?? []).map(department => ({ value: String(department.id), label: department.name })),
+const teamItems = computed(() => [
+  { value: NONE, label: t('inbox.settings.channels.noTeam') },
+  ...(teams.data.value?.items ?? []).map(team => ({ value: String(team.id), label: team.name })),
 ])
 const accountsQuery = useInboxChannelAccounts(() => form.kind)
 const availableAccounts = computed(() => accountsQuery.data.value?.items ?? [])
@@ -62,7 +62,7 @@ watch(() => form.connection, (connection, previous) => {
 const payload = computed(() => ({
   name: form.name.trim(),
   kind: form.kind,
-  ...(teamWritable.value ? { department_id: form.department === NONE ? null : Number(form.department) } : {}),
+  ...(teamWritable.value ? { team_id: form.team === NONE ? null : Number(form.team) } : {}),
   connection_id: Number(form.connection),
   ...(isWhatsapp.value ? { phone_number_id: form.phone_number_id.trim() } : {}),
   ...(isTwilio.value && form.meta_connection_id !== NONE ? {
@@ -86,7 +86,7 @@ const visibleErrorFields = computed(() => new Set([
   ...(isTwilio.value ? ['meta_connection_id'] : []),
   ...(isTwilio.value && form.meta_connection_id !== NONE ? ['meta_phone_number_id'] : []),
 ]))
-const FIELD_KEY: Record<string, string> = { department: 'department_id', connection: 'connection_id' }
+const FIELD_KEY: Record<string, string> = { team: 'team_id', connection: 'connection_id' }
 function fieldError(field: keyof typeof form) {
   const wire = FIELD_KEY[field] ?? field
   if (serverError.value?.field === wire) return serverError.value.message
@@ -123,8 +123,8 @@ async function submit() {
         <UFormField name="name" :label="t('inbox.settings.name')" required :error="fieldError('name')">
           <UInput v-model="form.name" class="w-full" maxlength="128" :disabled="!hydrated || isPending" data-testid="inbox-channel-name" />
         </UFormField>
-        <UFormField v-if="teamWritable" name="department" :label="t('inbox.settings.channels.department')" :description="t('inbox.settings.channels.departmentHint')">
-          <USelect v-model="form.department" :items="departmentItems" class="w-full" :disabled="!hydrated || isPending" data-testid="inbox-channel-department" />
+        <UFormField v-if="teamWritable" name="team" :label="t('inbox.settings.channels.team')" :description="t('inbox.settings.channels.teamHint')">
+          <USelect v-model="form.team" :items="teamItems" class="w-full" :disabled="!hydrated || isPending" data-testid="inbox-channel-team" />
         </UFormField>
         <SharedLoadingSkeleton v-if="accountsQuery.isLoading.value" />
         <SharedPageState v-else-if="accountsQuery.error.value" :error="accountsQuery.error.value" @retry="accountsQuery.refetch()" />

@@ -189,7 +189,7 @@ export const hasAnswered = (totals: Pick<InboxReportMetrics, 'messages_out' | 'm
 /** The value axis of a horizontal bar chart needs its upper end: the largest bar, at least 1. */
 const axisMax = (values: readonly number[]) => Math.max(1, ...values)
 
-/** Conversations resolved per department (or any breakdown), the largest first; the unattributed row gets `unassigned`. */
+/** Conversations resolved per team (or any breakdown), the largest first; the unattributed row gets `unassigned`. */
 export function resolvedByChart(rows: readonly InboxReportBreakdownRow[], seriesLabel: string, unassigned: string): DashboardBarChart {
   const shown = rows.filter(row => row.metrics.conversations_resolved > 0)
   return {

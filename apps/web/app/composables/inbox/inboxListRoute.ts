@@ -17,7 +17,7 @@ export interface InboxListRoute {
   priority: InboxPriority | ''
   channel: InboxChannelKind | ''
   channelId: number | null
-  departmentId: number | null
+  teamId: number | null
   csat: CsatScore | ''
   unreadOnly: boolean
   q: string
@@ -25,7 +25,7 @@ export interface InboxListRoute {
   offset: number
 }
 
-export const DEFAULT_INBOX_LIST_ROUTE: InboxListRoute = { assignee: 'all', state: '', priority: '', channel: '', channelId: null, departmentId: null, csat: '', unreadOnly: false, q: '', sort: 'recent', offset: 0 }
+export const DEFAULT_INBOX_LIST_ROUTE: InboxListRoute = { assignee: 'all', state: '', priority: '', channel: '', channelId: null, teamId: null, csat: '', unreadOnly: false, q: '', sort: 'recent', offset: 0 }
 
 function single(value: LocationQuery[string] | undefined): string {
   return (Array.isArray(value) ? value[0] : value) ?? ''
@@ -53,7 +53,7 @@ export function parseInboxListRoute(query: LocationQuery): InboxListRoute {
     priority: priority.success ? priority.data : '',
     channel: channel.success ? channel.data : '',
     channelId: positiveInt(single(query.channel_id)),
-    departmentId: positiveInt(single(query.department_id)),
+    teamId: positiveInt(single(query.team_id)),
     csat: csat ?? '',
     unreadOnly: single(query.unread) === 'true',
     q: single(query.q).trim(),
@@ -70,7 +70,7 @@ export function serializeInboxListRoute(route: InboxListRoute): Record<string, s
     ...(route.priority ? { priority: route.priority } : {}),
     ...(route.channel ? { channel: route.channel } : {}),
     ...(route.channelId ? { channel_id: String(route.channelId) } : {}),
-    ...(route.departmentId ? { department_id: String(route.departmentId) } : {}),
+    ...(route.teamId ? { team_id: String(route.teamId) } : {}),
     ...(route.csat ? { csat: route.csat } : {}),
     ...(route.unreadOnly ? { unread: 'true' } : {}),
     ...(route.q ? { q: route.q } : {}),
@@ -87,7 +87,7 @@ export function inboxListQuery(route: InboxListRoute): Record<string, string | n
     ...(route.priority ? { priority: route.priority } : {}),
     ...(route.channel ? { channel_kind: route.channel } : {}),
     ...(route.channelId ? { channel_id: route.channelId } : {}),
-    ...(route.departmentId ? { department_id: route.departmentId } : {}),
+    ...(route.teamId ? { team_id: route.teamId } : {}),
     ...(route.csat ? { csat: route.csat } : {}),
     ...(route.unreadOnly ? { unread: 'true' } : {}),
     ...(route.q ? { q: route.q } : {}),

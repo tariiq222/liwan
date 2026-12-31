@@ -125,10 +125,10 @@ class TestWelcomeAndAway(AutomationCase):
         other, _event = self.deliver('Hi again', wa_id='966500000099')
         self.assertFalse(self.automated(other.conversation_id))
 
-    def test_a_department_hours_replace_the_company_ones(self):
+    def test_a_team_hours_replace_the_company_ones(self):
         self.set_company_hours(self.open_hours_now())
-        self.env['liwan.inbox.working.hours']._liwan_write(self.department, self.closed_hours_now())
-        self.channel.department_id = self.department
+        self.env['liwan.inbox.working.hours']._liwan_write(self.team, self.closed_hours_now())
+        self.channel.team_id = self.team
         self.set_text('away', 'Support is closed')
         message, _event = self.deliver('Hi')
         self.assertEqual(self.automated(message.conversation_id).mapped('body'), ['Support is closed'])
@@ -158,12 +158,12 @@ class TestRules(AutomationCase):
         tag = self.env['liwan.inbox.tag'].create({'name': 'Booking'})
         self.make_rule(
             name='Menu book', match_kind='option', option_id='menu_book', reply={'body': 'Send your name'},
-            department_id=self.department.id, tag_ids=[(6, 0, tag.ids)], priority='high',
+            team_id=self.team.id, tag_ids=[(6, 0, tag.ids)], priority='high',
         )
         message, _event = self.deliver('', option=('menu_book', 'Book'))
         conversation = message.conversation_id
         self.assertEqual(self.automated(conversation).mapped('body'), ['Send your name'])
-        self.assertEqual((conversation.department_id, conversation.tag_ids, conversation.priority), (self.department, tag, 'high'))
+        self.assertEqual((conversation.team_id, conversation.tag_ids, conversation.priority), (self.team, tag, 'high'))
         self.assertEqual(len(self.notes(conversation)), 4)
         other, _event = self.deliver('', option=('other', 'Other'), wa_id='966500000097')
         self.assertFalse(self.automated(other.conversation_id))

@@ -47,7 +47,7 @@ def dump_rule(rule):
         'stop': rule.stop,
         'reply': dump_content(rule.reply_ids),
         'resolve': rule.resolve,
-        'department': dump_ref(rule.department_id),
+        'team': dump_ref(rule.team_id),
         'assignee': dump_ref(rule.assignee_id),
         'tags': [dump_ref(tag) for tag in rule.tag_ids],
         'priority': rule.priority or None,

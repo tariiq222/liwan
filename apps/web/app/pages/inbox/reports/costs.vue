@@ -17,7 +17,7 @@ const hydrated = useHydrated()
 const filters = computed(() => parseInboxReportRoute(route.query))
 const range = computed(() => reportRange(filters.value))
 function setFilters(next: InboxReportRoute) {
-  if (hydrated.value) void router.replace({ path: route.path, query: serializeInboxReportRoute({ ...next, departmentId: null, agentId: null }) })
+  if (hydrated.value) void router.replace({ path: route.path, query: serializeInboxReportRoute({ ...next, teamId: null, agentId: null }) })
 }
 
 const report = useInboxCostReport(() => costQuery(filters.value), hydrated)

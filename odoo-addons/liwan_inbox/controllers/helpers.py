@@ -98,12 +98,12 @@ def find_agent(user_id, field, company=None):
     return user.id
 
 
-def require_team_for_department(department_id, current_id):
-    """403 `feature_not_included` when a request links a department other than the stored one while the team module is off.
+def require_team_module(team_id, current_id):
+    """403 `feature_not_included` when a request links a team other than the stored one while the team module is off.
 
     Clearing the link, or sending the stored one back, never needs the module.
     """
-    if department_id and department_id != current_id:
+    if team_id and team_id != current_id:
         request.env['liwan.entitlement.service'].require(TEAM_FEATURE)
 
 

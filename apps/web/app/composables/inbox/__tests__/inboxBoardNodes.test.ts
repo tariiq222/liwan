@@ -18,7 +18,7 @@ const WHATSAPP = { id: 1, name: 'Support', kind: 'whatsapp' } as const
 const TIKTOK = { id: 2, name: 'Shop', kind: 'tiktok' } as const
 const rule = (id: number, extra: Partial<InboxRule> = {}): InboxRule => ({
   id, company_id: 1, sequence: id * 10, channel: null, flow: null, name: `rule ${id}`, active: true, match_kind: 'any', keywords: [], option_id: null,
-  flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true, department: null, assignee: null, tags: [],
+  flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true, team: null, assignee: null, tags: [],
   priority: null, ...extra,
 })
 
@@ -56,17 +56,17 @@ describe('the units of the message journey', () => {
   })
 
   it('names the end step after the channel\'s team, and after the general inbox without one or with teams off', () => {
-    const channel = { ...WHATSAPP, department: { id: 4, name: 'Reception' } }
+    const channel = { ...WHATSAPP, team: { id: 4, name: 'Reception' } }
     const end = (options?: Parameters<typeof context>[0]) => find(draw(options), 'general')
     expect(end({ channel })).toMatchObject({ label: 'Reception', condition: 'inboxBoard.general.teamCondition' })
-    for (const options of [{}, { channel: { ...WHATSAPP, department: null } }, { channel, off: ['inbox.team'] }]) expect(end(options).label).toBe('inboxBoard.units.general.title')
+    for (const options of [{}, { channel: { ...WHATSAPP, team: null } }, { channel, off: ['inbox.team'] }]) expect(end(options).label).toBe('inboxBoard.units.general.title')
   })
 
   it('changes nothing that had a settings page for a demo tenant', () => {
     const units = draw({ demo: true })
     for (const id of ['start', 'hours', 'distribution', 'general', 'survey']) expect(find(units, id).state, id).toBe('readonly')
     expect(find(units, 'rule-1').state).toBe('open')
-    expect(find(units, 'general').stops).toEqual(['general', 'department-4'])
+    expect(find(units, 'general').stops).toEqual(['general', 'team-4'])
   })
 
   it('lets a demo tenant move what it could move otherwise', () => {
@@ -115,7 +115,7 @@ describe('the units of the message journey', () => {
     expect(ids(units)).toEqual(ids(draw()))
     expect(new Set(units.map(unit => unit.state))).toEqual(new Set(['readonly']))
     expect(units.every(unit => unit.fixed)).toBe(true)
-    expect(find(units, 'general').stops).toEqual(['general', 'department-4'])
+    expect(find(units, 'general').stops).toEqual(['general', 'team-4'])
   })
 
   it('marks a unit readonly without its manage capability and locked without its read capability', () => {
@@ -164,7 +164,7 @@ describe('the units of the message journey', () => {
 describe('the words on the board', () => {
   it.each([['ar', { ...arCommon, ...arInbox, ...arBoard }], ['en', { ...enCommon, ...enInbox, ...enBoard }]] as const)('asks only for messages the %s locale has', (_locale, messages) => {
     const asked = new Set<string>()
-    const ctx = context({ channel: { ...TIKTOK, department: { id: 4, name: 'Reception' } }, draftAfter: 1, t: (key) => { asked.add(key); return key } })
+    const ctx = context({ channel: { ...TIKTOK, team: { id: 4, name: 'Reception' } }, draftAfter: 1, t: (key) => { asked.add(key); return key } })
     boardEdges(boardUnits(ctx), ctx)
     boardUnits({ ...ctx, can: () => false })
     const has = (key: string) => typeof key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], messages) === 'string'
@@ -214,9 +214,9 @@ describe('the connections', () => {
 describe('links to a step', () => {
   const parse = (query: Record<string, string>, options?: Parameters<typeof context>[0]) => parseNodeQuery(query, draw(options))
 
-  it('parses rule-2.when, department-4, new with after', () => {
+  it('parses rule-2.when, team-4, new with after', () => {
     expect(parse({ node: 'rule-2.when' }).stop).toBe('rule-2.when')
-    expect(parse({ node: 'department-4' }).stop).toBe('department-4')
+    expect(parse({ node: 'team-4' }).stop).toBe('team-4')
     expect(parse({ node: 'new', after: '1' }, { draftAfter: 1 })).toEqual({ stop: 'new', after: 1 })
     expect(parse({ node: 'new' }, { draftAfter: null })).toEqual({ stop: 'new', after: null })
     expect(parse({})).toEqual({ stop: null, after: null })
@@ -227,9 +227,9 @@ describe('links to a step', () => {
   it.each([
     ['a rule that does not exist', { node: 'rule-999.when' }, {}],
     ['a rule of another channel', { node: 'rule-1.when' }, { rules: [rule(1, { channel: { id: 2, name: 'Shop' } })] }],
-    ['a team while teams are off', { node: 'department-4' }, { off: ['inbox.team'] }],
-    ['a team that does not exist', { node: 'department-5' }, {}],
-    ['a new team without the right to add one', { node: 'department-new' }, { capabilities: ['inbox.automation.manage'] }],
+    ['a team while teams are off', { node: 'team-4' }, { off: ['inbox.team'] }],
+    ['a team that does not exist', { node: 'team-5' }, {}],
+    ['a new team without the right to add one', { node: 'team-new' }, { capabilities: ['inbox.automation.manage'] }],
     ['the welcome on TikTok', { node: 'welcome' }, { channel: TIKTOK }],
     ['a step the user may not read', { node: 'survey' }, { capabilities: ['inbox.settings.manage'] }],
     ['a rule without its part', { node: 'rule-1' }, {}],
@@ -241,12 +241,12 @@ describe('links to a step', () => {
   it('finds the unit, the panel and the draft of a stop', () => {
     const units = draw({ draftAfter: null })
     const panel = (stop: string) => panelOfStop(stop, find(units, unitOfStop(stop)))
-    expect(['rule-1.then', 'welcome', 'away', 'department-4', 'department-new', 'survey'].map(unitOfStop)).toEqual(['rule-1', 'hours', 'hours', 'general', 'general', 'survey'])
-    expect(['rule-1.then', 'new', 'hours', 'welcome', 'away', 'general', 'department-4', 'survey'].map(panel)).toEqual(['Rule', 'Rule', 'Hours', 'AutoMessage', 'AutoMessage', 'General', 'Team', 'Survey'])
+    expect(['rule-1.then', 'welcome', 'away', 'team-4', 'team-new', 'survey'].map(unitOfStop)).toEqual(['rule-1', 'hours', 'hours', 'general', 'general', 'survey'])
+    expect(['rule-1.then', 'new', 'hours', 'welcome', 'away', 'general', 'team-4', 'survey'].map(panel)).toEqual(['Rule', 'Rule', 'Hours', 'AutoMessage', 'AutoMessage', 'General', 'Team', 'Survey'])
     // The three parts of a rule are one draft; two messages or two teams are not.
     expect(draftOfStop('rule-1.when')).toBe(draftOfStop('rule-1.after'))
     expect(draftOfStop('welcome')).not.toBe(draftOfStop('away'))
-    expect(draftOfStop('department-4')).not.toBe(draftOfStop('department-5'))
+    expect(draftOfStop('team-4')).not.toBe(draftOfStop('team-5'))
   })
 })
 

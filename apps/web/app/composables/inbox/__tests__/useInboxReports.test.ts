@@ -89,7 +89,7 @@ describe('inbox report queries', () => {
     expect($api).toHaveBeenCalledWith('/api/v1/inbox/reports/options', expect.objectContaining({ query: { by: 'channel', kind: 'whatsapp', limit: 200, offset: 0 } }))
   })
 
-  it.each(['department', 'agent'] as const)('reads only report references for the %s filter', async (by) => {
+  it.each(['team', 'agent'] as const)('reads only report references for the %s filter', async (by) => {
     $api.mockResolvedValueOnce({ items: [{ id: 2, name: 'Reference' }], total: 1 })
     hooks.useInboxReportOptions(by)
     expect(await last().queryFn!({})).toEqual([{ id: 2, name: 'Reference' }])
@@ -106,7 +106,7 @@ describe('inbox report export', () => {
 
   it('falls back to a name of its own when the server sends none', async () => {
     $download.mockResolvedValueOnce({ blob: new Blob(['x']), filename: null })
-    await hooks.useInboxReportExport()('department', RANGE)
-    expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), 'inbox-department.csv')
+    await hooks.useInboxReportExport()('team', RANGE)
+    expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), 'inbox-team.csv')
   })
 })

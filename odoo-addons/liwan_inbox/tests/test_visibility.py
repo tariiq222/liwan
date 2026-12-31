@@ -38,11 +38,11 @@ class TestVisibilityPolicy(LiwanInboxCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.mine = cls.make_conversation(assignee_id=cls.agent.id)
-        cls.in_department = cls.make_conversation(department_id=cls.department.id)
+        cls.in_team = cls.make_conversation(team_id=cls.team.id)
         cls.unassigned = cls.make_conversation()
-        cls.others = cls.make_conversation(assignee_id=cls.agent2.id, department_id=cls.other_department.id)
-        cls.other_department_free = cls.make_conversation(department_id=cls.other_department.id)
-        cls.everything = cls.mine | cls.in_department | cls.unassigned | cls.others | cls.other_department_free
+        cls.others = cls.make_conversation(assignee_id=cls.agent2.id, team_id=cls.other_team.id)
+        cls.other_team_free = cls.make_conversation(team_id=cls.other_team.id)
+        cls.everything = cls.mine | cls.in_team | cls.unassigned | cls.others | cls.other_team_free
 
     def set_policy(self, policy):
         self.settings.visibility_policy = policy
@@ -59,10 +59,10 @@ class TestVisibilityPolicy(LiwanInboxCase):
         self.login(self.agent)
         self.assertEqual(self.listed(), self.expected(self.mine))
 
-    def test_department(self):
-        self.set_policy('department')
+    def test_team(self):
+        self.set_policy('team')
         self.login(self.agent)
-        self.assertEqual(self.listed(), self.expected(self.mine, self.in_department, self.unassigned))
+        self.assertEqual(self.listed(), self.expected(self.mine, self.in_team, self.unassigned))
 
     def test_all(self):
         self.set_policy('all')
@@ -71,7 +71,7 @@ class TestVisibilityPolicy(LiwanInboxCase):
 
     def test_a_user_who_can_assign_sees_everything_in_every_mode(self):
         self.login(self.supervisor)
-        for policy in ('assigned_only', 'department', 'all'):
+        for policy in ('assigned_only', 'team', 'all'):
             self.set_policy(policy)
             self.assertEqual(self.listed(), set(self.everything.ids), policy)
 
@@ -116,13 +116,13 @@ class TestVisibilityPolicy(LiwanInboxCase):
         )
 
     def test_a_mixed_batch_sends_each_reader_only_their_visible_ids(self):
-        self.set_policy('department')
+        self.set_policy('team')
         self.everything._liwan_notify_bus()
         self.env.cr.flush()
         notices = dict(conversation_notices(self.env))
         self.assertEqual(
             set(notices[self.agent.partner_id.id]['ids']),
-            {self.mine.id, self.in_department.id, self.unassigned.id},
+            {self.mine.id, self.in_team.id, self.unassigned.id},
         )
         self.assertEqual(
             set(notices[self.agent2.partner_id.id]['ids']),
@@ -223,7 +223,7 @@ class TestVisibilityPolicy(LiwanInboxCase):
 
         expectations = {
             'assigned_only': (self.agent, [self.mine]),
-            'department': (self.agent, [self.mine, self.in_department, self.unassigned]),
+            'team': (self.agent, [self.mine, self.in_team, self.unassigned]),
             'all': (self.agent, list(self.everything)),
         }
         for policy, (user, visible) in expectations.items():
@@ -238,7 +238,7 @@ class TestVisibilityPolicy(LiwanInboxCase):
                 else:
                     self.assertError(response, 404, 'not_found')
         self.login(self.supervisor)
-        for policy in ('assigned_only', 'department', 'all'):
+        for policy in ('assigned_only', 'team', 'all'):
             self.set_policy(policy)
             self.assertEqual(listed(), set(self.everything.ids), policy)
 
@@ -433,11 +433,11 @@ class TestBranchVisibility(LiwanInboxCase):
         """The alert names the customer, so its recipients are resolved in the conversation's own company.
 
         Both branch conversations alert the branch's available agent: the assigned one through its assignee, the
-        unassigned one through the branch's readers, which the branch's `department` policy admits. The manager holds no
+        unassigned one through the branch's readers, which the branch's `team` policy admits. The manager holds no
         reply capability and the tenant company's agents hold theirs in the tenant company only, so neither is a
         recipient; resolved with the session company the alert would name them instead.
         """
-        self.branch_settings.visibility_policy = 'department'
+        self.branch_settings.visibility_policy = 'team'
         recipients = self.branch_others._liwan_alert_recipients()
         self.assertEqual(recipients, self.branch_agent)
         self.assertNotIn(self.manager, recipients)

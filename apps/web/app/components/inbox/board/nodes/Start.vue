@@ -9,7 +9,7 @@ defineOptions({ inheritAttrs: false })
 const props = defineProps<{ unit: InboxBoardUnit; channel: InboxBoardChannel | null; stop: (id: string) => Record<string, unknown> }>()
 const { t } = useI18n()
 const { features } = useInboxBoardGate()
-const showsTeam = computed(() => inboxModuleOpen(features, 'inbox.team') && props.channel?.department !== undefined)
+const showsTeam = computed(() => inboxModuleOpen(features, 'inbox.team') && props.channel?.team !== undefined)
 </script>
 
 <template>
@@ -22,7 +22,7 @@ const showsTeam = computed(() => inboxModuleOpen(features, 'inbox.team') && prop
       </p>
       <p v-if="showsTeam" class="flex items-center gap-2">
         <UIcon name="i-lucide-users" class="size-4 shrink-0 text-muted" aria-hidden="true" />
-        <span class="min-w-0 wrap-anywhere">{{ props.channel.department?.name ?? t('inboxBoard.rule.noTeam') }}</span>
+        <span class="min-w-0 wrap-anywhere">{{ props.channel.team?.name ?? t('inboxBoard.rule.noTeam') }}</span>
       </p>
     </div>
   </div>

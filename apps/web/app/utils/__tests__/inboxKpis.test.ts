@@ -22,8 +22,8 @@ const t = (key: string) => `t:${key}`
 
 describe('conversation KPI counts and links', () => {
   it('builds the counts query from the scope without state, assignee or limit', () => {
-    const query = inboxConversationCountsQuery({ q: 'سعر', priority: 'high', channel: 'whatsapp', channelId: 4, departmentId: 2, csat: 'bad', unreadOnly: true })
-    expect(query).toEqual({ q: 'سعر', priority: 'high', channel_kind: 'whatsapp', channel_id: 4, department_id: 2, csat: 'bad', unread: 'true' })
+    const query = inboxConversationCountsQuery({ q: 'سعر', priority: 'high', channel: 'whatsapp', channelId: 4, teamId: 2, csat: 'bad', unreadOnly: true })
+    expect(query).toEqual({ q: 'سعر', priority: 'high', channel_kind: 'whatsapp', channel_id: 4, team_id: 2, csat: 'bad', unread: 'true' })
     expect(inboxConversationCountsQuery({})).toEqual({})
     expect(inboxConversationCountsKey(query)).toEqual(['inbox', 'conversations', 'counts', query])
   })
@@ -49,11 +49,11 @@ describe('conversation KPI counts and links', () => {
     const query = inboxConversationCountsQuery({ channel: 'whatsapp' })
     expect(query.state).toBeUndefined()
     expect(query.assignee).toBeUndefined()
-    const links = inboxConversationKpiLinks({ channel: 'whatsapp', departmentId: 3 })
-    expect(links.base).toBe('/inbox?channel=whatsapp&department_id=3')
-    expect(links.open).toBe('/inbox?channel=whatsapp&department_id=3&state=open')
-    expect(links.unassigned).toBe('/inbox?channel=whatsapp&department_id=3&state=open&assignee=unassigned')
-    expect(links.mine).toBe('/inbox?channel=whatsapp&department_id=3&state=open&assignee=me')
+    const links = inboxConversationKpiLinks({ channel: 'whatsapp', teamId: 3 })
+    expect(links.base).toBe('/inbox?channel=whatsapp&team_id=3')
+    expect(links.open).toBe('/inbox?channel=whatsapp&team_id=3&state=open')
+    expect(links.unassigned).toBe('/inbox?channel=whatsapp&team_id=3&state=open&assignee=unassigned')
+    expect(links.mine).toBe('/inbox?channel=whatsapp&team_id=3&state=open&assignee=me')
     expect(links).not.toHaveProperty('channel_kind')
   })
 })

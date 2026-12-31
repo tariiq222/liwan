@@ -3,12 +3,12 @@ import type { InboxRef } from '@liwan/contracts'
 import { inboxReportRangeDays } from '@liwan/contracts'
 import { DEFAULT_REPORT_PERIOD, reportRange, type InboxReportRoute, type ReportPeriod } from '@/composables/inbox/inboxReportRoute'
 
-// The report filters: a quick period (7/30/90 days) or a custom date pair, then the channel, department and agent. The
+// The report filters: a quick period (7/30/90 days) or a custom date pair, then the channel, team and agent. The
 // parent keeps them in the URL query; this component only reads the route state and emits the next one.
 const props = withDefaults(defineProps<{
   route: InboxReportRoute
   channels?: readonly InboxRef[]
-  departments?: readonly InboxRef[]
+  teams?: readonly InboxRef[]
   agents?: readonly InboxRef[]
   /** The longest range one request may cover, in days. */
   maxDays?: number
@@ -17,7 +17,7 @@ const props = withDefaults(defineProps<{
   /** A channel must be chosen (template analytics is per channel): no "all channels" entry. */
   channelRequired?: boolean
   disabled?: boolean
-}>(), { channels: undefined, departments: undefined, agents: undefined, maxDays: 366, custom: true, channelRequired: false, disabled: false })
+}>(), { channels: undefined, teams: undefined, agents: undefined, maxDays: 366, custom: true, channelRequired: false, disabled: false })
 const emit = defineEmits<{ 'update:route': [route: InboxReportRoute] }>()
 const { t } = useI18n()
 const ALL = 'all'
@@ -36,10 +36,10 @@ const periodItems = computed(() => [
 ])
 const options = (items: readonly InboxRef[] | undefined, all: string) => [{ value: ALL, label: all }, ...(items ?? []).map(item => ({ value: String(item.id), label: item.name }))]
 const channelItems = computed(() => props.channelRequired ? options(props.channels, '').slice(1) : options(props.channels, t('inbox.reports.filters.allChannels')))
-const departmentItems = computed(() => options(props.departments, t('inbox.reports.filters.allDepartments')))
+const teamItems = computed(() => options(props.teams, t('inbox.reports.filters.allTeams')))
 const agentItems = computed(() => options(props.agents, t('inbox.reports.filters.allAgents')))
 
-const activeCount = computed(() => Number(props.route.period !== DEFAULT_REPORT_PERIOD) + Number(!!props.route.channelId && !props.channelRequired) + Number(!!props.route.departmentId) + Number(!!props.route.agentId))
+const activeCount = computed(() => Number(props.route.period !== DEFAULT_REPORT_PERIOD) + Number(!!props.route.channelId && !props.channelRequired) + Number(!!props.route.teamId) + Number(!!props.route.agentId))
 const next = (patch: Partial<InboxReportRoute>) => emit('update:route', { ...props.route, ...patch })
 const idOf = (value: unknown) => (value === ALL || value === undefined ? null : Number(value))
 
@@ -53,7 +53,7 @@ function pickDate(edge: 'from' | 'to', value: string | null) {
   if (draftValid.value) next({ period: 'custom', from: draftFrom.value, to: draftTo.value })
 }
 function clear() {
-  emit('update:route', { period: DEFAULT_REPORT_PERIOD, from: '', to: '', channelId: null, departmentId: null, agentId: null })
+  emit('update:route', { period: DEFAULT_REPORT_PERIOD, from: '', to: '', channelId: null, teamId: null, agentId: null })
 }
 </script>
 
@@ -72,7 +72,7 @@ function clear() {
         </SharedFilterField>
       </template>
       <USelect v-if="props.channels" :model-value="props.route.channelId ? String(props.route.channelId) : ALL" :items="channelItems" :aria-label="t('inbox.reports.filters.channel')" :disabled="props.disabled" data-testid="inbox-report-channel" @update:model-value="next({ channelId: idOf($event) })" />
-      <USelect v-if="props.departments" :model-value="props.route.departmentId ? String(props.route.departmentId) : ALL" :items="departmentItems" :aria-label="t('inbox.reports.filters.department')" :disabled="props.disabled" data-testid="inbox-report-department" @update:model-value="next({ departmentId: idOf($event) })" />
+      <USelect v-if="props.teams" :model-value="props.route.teamId ? String(props.route.teamId) : ALL" :items="teamItems" :aria-label="t('inbox.reports.filters.team')" :disabled="props.disabled" data-testid="inbox-report-team" @update:model-value="next({ teamId: idOf($event) })" />
       <USelect v-if="props.agents" :model-value="props.route.agentId ? String(props.route.agentId) : ALL" :items="agentItems" :aria-label="t('inbox.reports.filters.agent')" :disabled="props.disabled" data-testid="inbox-report-agent" @update:model-value="next({ agentId: idOf($event) })" />
     </SharedFilterBar>
     <p v-if="showError" role="alert" class="mt-2 text-sm text-error" data-testid="inbox-report-range-error">{{ t('inbox.reports.period.invalid', { max: props.maxDays }) }}</p>

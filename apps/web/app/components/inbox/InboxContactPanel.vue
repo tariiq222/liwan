@@ -11,14 +11,14 @@ import { useCustomerConflict } from '@/composables/customers/useCustomerConflict
 import { isCustomerAlreadyLinked } from '@/composables/customers/customerErrors'
 import { useInboxAgents, useInboxContact, useLinkInboxContactCustomer, usePatchInboxContact, useInboxTags } from '@/composables/inbox/useInbox'
 import { useInboxConversationSave } from '@/composables/inbox/useInboxConversationSave'
-import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
+import { useInboxTeams } from '@/composables/inbox/useInboxSettings'
 import { isWhatsAppChannel } from '@/composables/inbox/inboxChannelKind'
 import { inboxAgentOptionName } from '@/composables/inbox/inboxAgents'
 import { inboxContactName } from '@/composables/inbox/inboxContactName'
 import { useInboxFlowsEnabled, useInboxTeamEnabled, useInboxTeamWritable, useInboxWritable } from '@/composables/inbox/inboxFeatures'
 import { CONVERSATION_STATES, PRIORITIES } from '@/composables/inbox/inboxPresentation'
 
-// The contact and the conversation controls. Assignment and department need the assign capability (`can_assign`), the
+// The contact and the conversation controls. Assignment and team need the assign capability (`can_assign`), the
 // rest need the reply capability (`can_reply`); a control the user may not use is shown disabled with its current value.
 const props = defineProps<{ conversation: InboxConversationDetail }>()
 const { t } = useI18n()
@@ -38,7 +38,7 @@ const { mutate: patchContact, isPending: savingContact } = usePatchInboxContact(
 const contactId = computed(() => props.conversation.contact.id)
 const contactDetail = useInboxContact(contactId)
 const { mutateAsync: linkContact, isPending: linking } = useLinkInboxContactCustomer(contactId)
-const departments = useInboxDepartments()
+const teams = useInboxTeams()
 const tags = useInboxTags()
 const agents = useInboxAgents(() => props.conversation.can_assign)
 const lockedReply = computed(() => !hydrated.value || patching.value || !props.conversation.can_reply)
@@ -47,12 +47,12 @@ const lockedAssign = computed(() => !hydrated.value || patching.value || !props.
 const stateItems = computed(() => CONVERSATION_STATES.map(value => ({ value, label: t(`inbox.states.${value}`) })))
 const priorityItems = computed(() => PRIORITIES.map(value => ({ value, label: t(`inbox.priorities.${value}`) })))
 const NONE = 'none'
-const departmentItems = computed(() => [
-  { value: NONE, label: t('inbox.panel.noDepartment') },
-  ...(departments.data.value?.items ?? []).map(department => ({ value: String(department.id), label: department.name })),
-  // The current department stays selectable when the list is not available to this user.
-  ...(props.conversation.department && !(departments.data.value?.items ?? []).some(item => item.id === props.conversation.department!.id)
-    ? [{ value: String(props.conversation.department.id), label: props.conversation.department.name }]
+const teamItems = computed(() => [
+  { value: NONE, label: t('inbox.panel.noTeam') },
+  ...(teams.data.value?.items ?? []).map(team => ({ value: String(team.id), label: team.name })),
+  // The current team stays selectable when the list is not available to this user.
+  ...(props.conversation.team && !(teams.data.value?.items ?? []).some(item => item.id === props.conversation.team!.id)
+    ? [{ value: String(props.conversation.team.id), label: props.conversation.team.name }]
     : []),
 ])
 const tagItems = computed(() => tags.data.value?.items ?? props.conversation.tags)
@@ -148,14 +148,14 @@ function saveContact() {
             />
           </div>
         </UFormField>
-        <UFormField v-if="teamReadable || props.conversation.department" :label="t('inbox.panel.department')">
+        <UFormField v-if="teamReadable || props.conversation.team" :label="t('inbox.panel.team')">
           <USelect
-            :model-value="props.conversation.department ? String(props.conversation.department.id) : NONE"
-            :items="departmentItems"
+            :model-value="props.conversation.team ? String(props.conversation.team.id) : NONE"
+            :items="teamItems"
             class="w-full"
             :disabled="lockedAssign || !teamWritable"
-            data-testid="inbox-contact-department"
-            @update:model-value="save({ department_id: $event === NONE ? null : Number($event) })"
+            data-testid="inbox-contact-team"
+            @update:model-value="save({ team_id: $event === NONE ? null : Number($event) })"
           />
         </UFormField>
         <UFormField :label="t('inbox.panel.state')">

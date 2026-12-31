@@ -70,7 +70,7 @@ describe.each(kinds)('a %s conversation', (kind, feature) => {
       data: {
         useInboxChannel: {
           id: 4, name: 'Support', kind, state, connection: { id: 2, provider: kind === 'tiktok' ? 'tiktok' : 'meta', state: 'connected', label: 'x' },
-          department: null, last_event_at: null, last_error: null, needs_reconnect: false, tiktok_welcome_audit: null,
+          team: null, last_event_at: null, last_error: null, needs_reconnect: false, tiktok_welcome_audit: null,
         },
         useInboxChannelAccounts: { items: [] },
       },
@@ -128,14 +128,14 @@ describe.each(kinds)('the entries to the automatic messages of a %s channel', (k
     (await renderGated({ ...gated, retained }, writable)).control(id)
   const section: GatedCase = {
     file: 'components/inbox/InboxChannelsSection.vue', capabilities: ['inbox.automation.manage'],
-    data: { useInboxChannelWork: { items: [{ id: 4, name: 'Support', kind, department: null }], total: 1 } },
+    data: { useInboxChannelWork: { items: [{ id: 4, name: 'Support', kind, team: null }], total: 1 } },
   }
   const page: GatedCase = {
     file: 'pages/settings/apps/inbox/channels/[id]/index.vue', params: { id: '4' },
     data: {
       useInboxChannel: {
         id: 4, name: 'Support', kind, state: 'connected', connection: { id: 2, provider: kind === 'tiktok' ? 'tiktok' : 'meta', state: 'connected', label: 'x' },
-        department: null, last_event_at: null, last_error: null, needs_reconnect: false, tiktok_welcome_audit: null,
+        team: null, last_event_at: null, last_error: null, needs_reconnect: false, tiktok_welcome_audit: null,
       },
       useInboxChannelAccounts: { items: [] },
     },
@@ -269,9 +269,9 @@ describe('the Meta account of a Twilio channel while WhatsApp is off', () => {
       data: {
         useInboxChannel: {
           id: 4, name: 'Support', kind: 'whatsapp', state: 'connected', connection: { id: 2, provider: 'twilio', state: 'connected', label: 'x' },
-          meta_connection: linked ? account : null, meta_phone_number_id: linked ? '123' : null, department: null,
+          meta_connection: linked ? account : null, meta_phone_number_id: linked ? '123' : null, team: null,
         },
-        useInboxDepartments: { items: [] },
+        useInboxTeams: { items: [] },
       },
       hooks: {
         useInboxProviderError: () => ({ providerText: String }), useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }),
@@ -320,8 +320,8 @@ describe('the Meta account of a Twilio channel while WhatsApp is off', () => {
       inboxTikTokErrorKey: () => null,
       InboxChannelPatchSchema: { safeParse: (data: unknown) => ({ success: true, data }) },
       useRoute: () => ({ params: { id: '4' } }), useInboxProviderError: () => ({ providerText: String }),
-      useInboxChannel: () => ({ data: Vue.ref({ id: 4, name: 'Support', kind: 'whatsapp', state: 'connected', connection: { provider: 'twilio' }, meta_connection: account, meta_phone_number_id: '123', department: null }), error: Vue.ref(null), isPending: Vue.ref(false) }),
-      useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }), useInboxDepartments: () => ({ data: Vue.ref({ items: [] }) }),
+      useInboxChannel: () => ({ data: Vue.ref({ id: 4, name: 'Support', kind: 'whatsapp', state: 'connected', connection: { provider: 'twilio' }, meta_connection: account, meta_phone_number_id: '123', team: null }), error: Vue.ref(null), isPending: Vue.ref(false) }),
+      useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }), useInboxTeams: () => ({ data: Vue.ref({ items: [] }) }),
       usePatchInboxChannel: idle, useTestInboxChannel: idle, useSyncInboxTemplates: idle, useDeleteInboxChannel: idle,
       useInboxChannelAccounts: () => ({ data: Vue.ref(undefined) }), useInboxTeamWritable: () => Vue.ref(false), useInboxTeamEnabled: () => Vue.ref(false),
       useInboxBoardGate: () => ({ features: () => true }), openChannels: () => [],

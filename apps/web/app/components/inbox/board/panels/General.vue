@@ -2,7 +2,7 @@
 import InboxBoardPanelFrame from '@/components/inbox/board/InboxBoardPanelFrame.vue'
 import { NEW_TEAM_STOP, inboxModuleOpen, readsTeamMembers, teamStop, type InboxBoardChannel } from '@/composables/inbox/inboxBoardNodes'
 import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
-import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
+import { useInboxTeams } from '@/composables/inbox/useInboxSettings'
 import { joinList } from '@/utils/listFormat'
 
 // Where a conversation that no rule moved is, and the company's teams, each of which opens its own settings. It holds no
@@ -14,16 +14,16 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const gate = useInboxBoardGate()
 const teamsOpen = computed(() => inboxModuleOpen(gate.features, 'inbox.team'))
-const teams = useInboxDepartments(teamsOpen)
+const teams = useInboxTeams(teamsOpen)
 const items = computed(() => teams.data.value?.items ?? [])
 const showsMembers = computed(() => readsTeamMembers(gate))
 
 /** Known only with teams on, from a channel list that says it. */
-const landing = computed(() => (teamsOpen.value && props.channel?.department !== undefined ? props.channel : null))
+const landing = computed(() => (teamsOpen.value && props.channel?.team !== undefined ? props.channel : null))
 const landingText = computed(() => {
   if (!landing.value) return t('inboxBoard.units.general.condition')
-  const { name, department } = landing.value
-  return department ? t('inboxBoard.general.landsTeam', { channel: name, team: department.name }) : t('inboxBoard.general.landsGeneral', { channel: name })
+  const { name, team } = landing.value
+  return team ? t('inboxBoard.general.landsTeam', { channel: name, team: team.name }) : t('inboxBoard.general.landsGeneral', { channel: name })
 })
 const membersText = (members: { name: string }[]) => (members.length ? joinList(members.map(({ name }) => name), t) : t('inboxBoard.team.noMembers'))
 </script>

@@ -24,7 +24,7 @@ const missing = (screen: Screen) => (screen.byId('inbox-rule-problem-open')?.pro
 describe('a rule group on the board', () => {
   it('the group shows when, then, after and a team card; an empty card opens the then tab', async () => {
     const screen = await mountBoard({ rules: [
-      rule(1, null, { ...TEXT, name: 'Prices', keywords: ['price', 'cost'], hours: 'outside', department: { id: 4, name: 'Reception' }, tags: [{ id: 1, name: 'lead' }], priority: 'high' }),
+      rule(1, null, { ...TEXT, name: 'Prices', keywords: ['price', 'cost'], hours: 'outside', team: { id: 4, name: 'Reception' }, tags: [{ id: 1, name: 'lead' }], priority: 'high' }),
       rule(2, null, { stop: false, active: false }),
     ] })
     expect(screen.errors).toEqual([])
@@ -43,7 +43,7 @@ describe('a rule group on the board', () => {
 
     expect(text(screen, 'inbox-board-rule-1-team')).toBe('Reception')
     await screen.click('inbox-board-rule-1-team')
-    expect(screen.query()).toEqual({ node: 'department-4' })
+    expect(screen.query()).toEqual({ node: 'team-4' })
     expect(text(screen, 'inbox-board-rule-2-team')).toBe('inboxBoard.rule.noTeam')
     await screen.click('inbox-board-rule-2-team')
     expect(screen.query()).toEqual({ node: 'rule-2.then' })
@@ -62,7 +62,7 @@ describe('a rule group on the board', () => {
   })
 
   it('shows no team card with the team module off, and names the stored team among the actions', async () => {
-    const screen = await mountBoard({ off: ['inbox.team'], rules: [rule(1, null, { department: { id: 4, name: 'Reception' } })] })
+    const screen = await mountBoard({ off: ['inbox.team'], rules: [rule(1, null, { team: { id: 4, name: 'Reception' } })] })
     expect(text(screen, 'inbox-board-rule-1.then')).toContain('actions.team Reception')
     expect(screen.byId('inbox-board-rule-1-team')).toBeFalsy()
   })
@@ -158,7 +158,7 @@ describe('the panel of a rule', () => {
     expect(screen.query()).toEqual({ node: 'new', after: '1' })
     await save(screen)
     const [post, reorder] = screen.writes()
-    expect(post).toEqual(['POST', '/rules', expect.objectContaining({ name: 'Prices', match_kind: 'contains', keywords: ['price'], reply: null, resolve: true, channel_id: null, department_id: null })])
+    expect(post).toEqual(['POST', '/rules', expect.objectContaining({ name: 'Prices', match_kind: 'contains', keywords: ['price'], reply: null, resolve: true, channel_id: null, team_id: null })])
     expect(reorder).toEqual(['POST', '/rules/reorder', { ids: [1, 93, 2, 3] }])
     expect(screen.writes()).toHaveLength(2)
     expect(screen.query()).toEqual({ node: 'rule-93.then' })
@@ -316,7 +316,7 @@ describe('the panel of a rule', () => {
 
   it('readonly shows every field disabled and no Save', async () => {
     const screen = await open({ writable: false })
-    const fields = ['name', 'channel', 'active', 'match', 'keywords', 'hours', 'reply-enabled', 'reply', 'assignee', 'department', 'tags', 'priority', 'resolve', 'stop']
+    const fields = ['name', 'channel', 'active', 'match', 'keywords', 'hours', 'reply-enabled', 'reply', 'assignee', 'team', 'tags', 'priority', 'resolve', 'stop']
     expect(fields.filter(field => screen.byId(`inbox-rule-${field}`)!.props.disabled !== true)).toEqual([])
     for (const control of ['inbox-board-panel-save', 'inbox-board-panel-cancel', 'inbox-rule-delete', 'inbox-rule-up', 'inbox-tag-name', 'inbox-rule-problem']) expect(screen.byId(control), control).toBeFalsy()
     // The tabs still open.
@@ -326,26 +326,26 @@ describe('the panel of a rule', () => {
 })
 
 describe('the team of a rule while the team module is off', () => {
-  const moved = rule(1, null, { ...TEXT, department: { id: 4, name: 'Reception' } })
+  const moved = rule(1, null, { ...TEXT, team: { id: 4, name: 'Reception' } })
   const off = { path: '/inbox/rules?node=rule-1.then', off: ['inbox.team'] }
 
   it('names the stored team, locks it, and leaves it out of an edit', async () => {
     const screen = await open({ ...off, rules: [moved] })
-    expect(screen.byId('inbox-rule-department')!.props).toMatchObject({ 'model-value': '4', 'disabled': true })
-    expect(screen.byId('inbox-rule-department')!.props.items).toContainEqual({ value: '4', label: 'Reception' })
+    expect(screen.byId('inbox-rule-team')!.props).toMatchObject({ 'model-value': '4', 'disabled': true })
+    expect(screen.byId('inbox-rule-team')!.props.items).toContainEqual({ value: '4', label: 'Reception' })
     await screen.set('inbox-rule-name', 'Renamed')
     await save(screen)
-    expect(screen.writes()[0]![2]).not.toHaveProperty('department_id')
-    expect(screen.server.rules[0]!.department).toEqual({ id: 4, name: 'Reception' })
+    expect(screen.writes()[0]![2]).not.toHaveProperty('team_id')
+    expect(screen.server.rules[0]!.team).toEqual({ id: 4, name: 'Reception' })
   })
 
   it('offers no team to a rule without one, and names none on a new rule', async () => {
     const stored = await open(off)
-    expect(stored.byId('inbox-rule-department')).toBeFalsy()
+    expect(stored.byId('inbox-rule-team')).toBeFalsy()
     const screen = await draftNew({ off: ['inbox.team'] })
     await complete(screen)
     await save(screen)
-    expect(screen.writes()[0]![2].department_id).toBeNull()
+    expect(screen.writes()[0]![2].team_id).toBeNull()
   })
 })
 
@@ -422,7 +422,7 @@ describe('what a channel carries', () => {
   it('holds a reply to the limits of a Twilio channel, and a rule of every channel to none', async () => {
     const long = { body: 'a'.repeat(1601) }
     const screen = await open({ rules: [rule(1, null, { ...TEXT, reply: long })] })
-    screen.server.channels = [{ id: 5, name: 'Twilio', kind: 'whatsapp', department: null, provider: 'twilio', has_meta: false }, ...screen.server.channels]
+    screen.server.channels = [{ id: 5, name: 'Twilio', kind: 'whatsapp', team: null, provider: 'twilio', has_meta: false }, ...screen.server.channels]
     await screen.queries.invalidateQueries({ queryKey: ['inbox', 'automation-channels'] })
     await settle()
     expect(screen.byId('inbox-rule-problem')).toBeFalsy()

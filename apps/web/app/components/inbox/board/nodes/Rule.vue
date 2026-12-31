@@ -7,7 +7,7 @@ import { useInboxFlowsEnabled } from '@/composables/inbox/inboxFeatures'
 import { useInboxRules } from '@/composables/inbox/useInboxAutomation'
 import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
 import { useInboxFlow } from '@/composables/inbox/useInboxFlows'
-import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
+import { useInboxTeams } from '@/composables/inbox/useInboxSettings'
 
 // A rule group: when it runs, what it does and what comes after, each one opening its tab in the panel, and the team it
 // moves the conversation to in its corner. A rule that is not saved yet is its title alone.
@@ -24,18 +24,18 @@ const condition = computed(() => rule.value && ruleCondition(rule.value, t, flow
 
 const { features } = useInboxBoardGate()
 const showsTeam = computed(() => inboxModuleOpen(features, 'inbox.team'))
-const teams = useInboxDepartments(showsTeam)
+const teams = useInboxTeams(showsTeam)
 /** The rule's team as listed; a team of another company is not, and has no settings here. */
-const listedTeam = computed(() => teams.data.value?.items.find(({ id }) => id === rule.value?.department?.id))
+const listedTeam = computed(() => teams.data.value?.items.find(({ id }) => id === rule.value?.team?.id))
 
 const reply = computed(() => (rule.value?.reply ? ruleReplyPreview(rule.value.reply) : null))
 const actions = computed(() => {
   if (!rule.value) return []
-  const { department, assignee, tags, priority, resolve } = rule.value
+  const { team, assignee, tags, priority, resolve } = rule.value
   return [
     reply.value && t(`inboxBoard.rule.reply.${reply.value.kind}`),
     // The corner names it already.
-    department && !showsTeam.value && t('inboxBoard.rule.actions.team', { name: department.name }),
+    team && !showsTeam.value && t('inboxBoard.rule.actions.team', { name: team.name }),
     assignee && t('inboxBoard.rule.actions.assignee', { name: assignee.name }),
     ...tags.map(({ name }) => t('inboxBoard.rule.actions.tag', { name })),
     priority && t('inboxBoard.rule.actions.priority', { name: t(`inbox.priorities.${priority}`) }),
@@ -53,7 +53,7 @@ const openTeam = () => props.open(listedTeam.value ? teamStop(listedTeam.value.i
     <div class="flex flex-wrap items-center gap-2">
       <p class="min-w-0 max-w-80 text-sm font-semibold wrap-anywhere text-highlighted">{{ rule.name }}</p>
       <UBadge v-if="!rule.active" color="neutral" variant="subtle" size="sm" :label="t('inboxBoard.rule.paused')" />
-      <InboxBoardTeamCard v-if="showsTeam" class="ms-auto" :team="rule.department" :listed="listedTeam" :data-testid="`inbox-board-${props.unit.id}-team`" @click="openTeam" />
+      <InboxBoardTeamCard v-if="showsTeam" class="ms-auto" :team="rule.team" :listed="listedTeam" :data-testid="`inbox-board-${props.unit.id}-team`" @click="openTeam" />
     </div>
     <div class="flex flex-col gap-2 md:flex-row">
       <div v-for="part in RULE_PARTS" v-bind="props.stop(partStop(part))" :key="part" class="flex min-w-0 flex-col gap-1.5 rounded-control border border-default p-3 md:w-52" :data-testid="`inbox-board-${partStop(part)}`">

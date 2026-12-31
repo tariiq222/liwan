@@ -10,8 +10,8 @@ import {
   InboxChannelProviderRefSchema,
   InboxEventListSchema,
   InboxEventSchema,
-  InboxDepartmentListSchema,
-  InboxDepartmentSchema,
+  InboxTeamListSchema,
+  InboxTeamSchema,
   InboxAttachmentSchema,
   InboxPresetPreviewSchema,
   InboxSettingsSchema,
@@ -25,7 +25,7 @@ import {
   type InboxChannelKind,
   type InboxEventState,
   type InboxChannelPatch,
-  type InboxDepartmentWrite,
+  type InboxTeamWrite,
   type InboxPresetKey,
   type InboxSettingsPatch,
   type InboxTagWrite,
@@ -40,7 +40,7 @@ import { useInboxTeamEnabled } from './inboxFeatures'
 // Same 'inbox' root as the staff keys, so the bus invalidation of ['inbox'] refreshes the settings too.
 export const inboxSettingsKeys = {
   settings: ['inbox', 'settings'] as const,
-  departments: ['inbox', 'departments'] as const,
+  teams: ['inbox', 'teams'] as const,
   channels: ['inbox', 'channels'] as const,
   workChannels: ['inbox', 'channels', 'work'] as const,
   channel: (id: number) => ['inbox', 'channel', id] as const,
@@ -82,7 +82,7 @@ export function useInboxPresetPreview(key: MaybeRefOrGetter<InboxPresetKey | nul
   })
 }
 
-/** A sector preset adds its missing departments, tags and canned replies and sets the policy; every list is reloaded. */
+/** A sector preset adds its missing teams, tags and canned replies and sets the policy; every list is reloaded. */
 export function useApplyInboxPreset() {
   const { $api } = useApi()
   const qc = useQueryClient()
@@ -92,44 +92,44 @@ export function useApplyInboxPreset() {
   })
 }
 
-/** The departments belong to the team module: while it is off the server refuses the list, so it is not asked for. */
-export function useInboxDepartments(enabled: MaybeRefOrGetter<boolean> = true) {
+/** The teams belong to the team module: while it is off the server refuses the list, so it is not asked for. */
+export function useInboxTeams(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   const teamOn = useInboxTeamEnabled()
   return useQuery({
-    queryKey: inboxSettingsKeys.departments,
+    queryKey: inboxSettingsKeys.teams,
     enabled: computed(() => teamOn.value && toValue(enabled)),
     retry: false,
     // Every page: a picker needs them all, and so does telling who is in no team.
-    queryFn: () => fetchAllPages(offset => $api('/api/v1/inbox/departments', { query: { limit: 200, offset }, schema: InboxDepartmentListSchema })),
+    queryFn: () => fetchAllPages(offset => $api('/api/v1/inbox/teams', { query: { limit: 200, offset }, schema: InboxTeamListSchema })),
   })
 }
 
-/** The channels and the rules carry the name of their department, and lose a deleted one. */
-const refreshDepartments = (qc: QueryClient) => Promise.all(
-  [inboxSettingsKeys.departments, inboxSettingsKeys.channels, inboxAutomationKeys.rules].map(queryKey => qc.invalidateQueries({ queryKey })),
+/** The channels and the rules carry the name of their team, and lose a deleted one. */
+const refreshTeams = (qc: QueryClient) => Promise.all(
+  [inboxSettingsKeys.teams, inboxSettingsKeys.channels, inboxAutomationKeys.rules].map(queryKey => qc.invalidateQueries({ queryKey })),
 )
 
-export function useSaveInboxDepartment() {
+export function useSaveInboxTeam() {
   const { $api } = useApi()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, body }: { id?: number; body: InboxDepartmentWrite | Partial<InboxDepartmentWrite> }) => id
-      ? $api(`/api/v1/inbox/departments/${id}`, { method: 'PATCH', body, schema: InboxDepartmentSchema })
-      : $api('/api/v1/inbox/departments', { method: 'POST', body, schema: InboxDepartmentSchema }),
-    onSuccess: () => refreshDepartments(qc),
+    mutationFn: ({ id, body }: { id?: number; body: InboxTeamWrite | Partial<InboxTeamWrite> }) => id
+      ? $api(`/api/v1/inbox/teams/${id}`, { method: 'PATCH', body, schema: InboxTeamSchema })
+      : $api('/api/v1/inbox/teams', { method: 'POST', body, schema: InboxTeamSchema }),
+    onSuccess: () => refreshTeams(qc),
   })
 }
 
 /** `accepted` runs before the lists change on the screen, so that a form stops guarding its draft first. */
-export function useDeleteInboxDepartment(accepted: () => void) {
+export function useDeleteInboxTeam(accepted: () => void) {
   const { $api } = useApi()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (id: number) => $api(`/api/v1/inbox/departments/${id}`, { method: 'DELETE' }),
+    mutationFn: (id: number) => $api(`/api/v1/inbox/teams/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
       accepted()
-      return refreshDepartments(qc)
+      return refreshTeams(qc)
     },
   })
 }

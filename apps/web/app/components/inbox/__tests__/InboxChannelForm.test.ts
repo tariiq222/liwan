@@ -12,7 +12,7 @@ function mountForm(teamOn = true) {
     InboxChannelCreateSchema, InboxMetaPhoneNumberIdSchema, InboxTwilioPhoneNumberSchema,
     channelKindLabelKey, connectionOptionLabel, resetChannelConnection, selectableAccounts,
     useCreateInboxChannel: () => ({ mutateAsync: create, isPending: ref(false) }),
-    useInboxDepartments: () => ({ data: ref({ items: [] }) }),
+    useInboxTeams: () => ({ data: ref({ items: [] }) }),
     useInboxTeamWritable: () => ref(teamOn),
     useInboxChannelAccounts: () => ({ data: ref({ items: [
       { id: 1, provider: 'meta', state: 'connected', label: 'Meta' },
@@ -45,7 +45,7 @@ describe('InboxChannelForm', () => {
     state.form.meta_phone_number_id = '100000000001'
     await state.submit()
     expect(create).toHaveBeenCalledWith({
-      name: 'Customer support', kind: 'whatsapp', connection_id: 2, department_id: null,
+      name: 'Customer support', kind: 'whatsapp', connection_id: 2, team_id: null,
       phone_number_id: '+966500000000', meta_connection_id: 1, meta_phone_number_id: '100000000001',
     })
 
@@ -57,7 +57,7 @@ describe('InboxChannelForm', () => {
     stop()
   })
 
-  it('sends no department while the team module is off', async () => {
+  it('sends no team while the team module is off', async () => {
     const { create, state, stop } = mountForm(false)
     state.form.name = 'Customer support'
     state.form.phone_number_id = '100000000001'

@@ -35,14 +35,14 @@ const rangeWithin = (maximum: number) => (query: { from: string; to: string }) =
 // ---------------------------------------------------------------- queries
 
 export const InboxReportGranularitySchema = z.enum(['day', 'week', 'month'])
-export const InboxReportBreakdownBySchema = z.enum(['agent', 'department', 'channel'])
+export const InboxReportBreakdownBySchema = z.enum(['agent', 'team', 'channel'])
 
 // The local days of the report timezone (the inbox working-hours timezone), both ends included.
 export const InboxReportQuerySchema = z.object({
   from: IsoDate,
   to: IsoDate,
   channel_id: Id.optional(),
-  department_id: Id.optional(),
+  team_id: Id.optional(),
   agent_id: Id.optional(),
 }).strict().refine(rangeWithin(INBOX_REPORT_MAX_DAYS), {
   message: `the range runs forward and covers at most ${INBOX_REPORT_MAX_DAYS} days`, path: ['to'],
@@ -53,7 +53,7 @@ export const InboxReportBreakdownQuerySchema = z.object({
   from: IsoDate,
   to: IsoDate,
   channel_id: Id.optional(),
-  department_id: Id.optional(),
+  team_id: Id.optional(),
 }).strict().refine(rangeWithin(INBOX_REPORT_MAX_DAYS), {
   message: `the range runs forward and covers at most ${INBOX_REPORT_MAX_DAYS} days`, path: ['to'],
 })
@@ -152,7 +152,7 @@ export const InboxReportOverviewSchema = z.object({
   computed_at: UtcDateTime.nullable(),
 }).strict()
 
-// `subject` is the agent, department or channel; null is the unattributed row (automation, no department).
+// `subject` is the agent, team or channel; null is the unattributed row (automation, no team).
 export const InboxReportBreakdownRowSchema = z.object({
   subject: InboxRefSchema.nullable(),
   metrics: InboxReportMetricsSchema,

@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import type { InboxDepartment, InboxRef } from '@liwan/contracts'
+import type { InboxTeam, InboxRef } from '@liwan/contracts'
 
 // The team a rule moves a conversation to, in the corner of the rule's group. It is for the pointer: the keyboard opens
 // the same settings from the rule's action and from the team list of the end step.
 const props = defineProps<{
   team: InboxRef | null
   /** The team as listed, for its members. */
-  listed?: InboxDepartment
+  listed?: InboxTeam
 }>()
 const { t } = useI18n()
 </script>

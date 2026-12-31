@@ -1,6 +1,6 @@
 // Definition/configuration facts are not changed by conversation or template producers.
 const STATIC_FAMILIES = new Set([
-  'canned-replies', 'tags', 'agents', 'settings', 'departments', 'channel-ref',
+  'canned-replies', 'tags', 'agents', 'settings', 'teams', 'channel-ref',
   'campaign-channels', 'campaign-settings', 'automation-channels', 'working-hours', 'automation', 'rules',
   'catalogs', 'catalog', 'catalog-items', 'catalog-item', 'channel-commerce', 'catalog-pick',
 ])
@@ -38,7 +38,7 @@ export function inboxEventAffectsQuery(
     // Preview renders template parameters, not consent/eligibility; ordinary conversation changes do not affect it.
     return template && matchesOrUnknown(templateIds, (key[3] as { template_id?: unknown } | undefined)?.template_id)
   }
-  // The report filters name channels, departments and agents: definitions, like the static families above.
+  // The report filters name channels, teams and agents: definitions, like the static families above.
   if (key[1] === 'reports' && key[2] === 'options') return false
   if (key[1] === 'reports' && key[2] === 'template') return conversation || matchesOrUnknown(templateIds, key[3])
   if (key[1] === 'tiktok-shortcuts' || key[1] === 'tiktok-sync') return conversation

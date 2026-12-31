@@ -37,7 +37,7 @@ class TestReportBuild(ReportCase):
         self.assertEqual(self.rows().day, DAY)
 
     def test_outbound_is_attributed_to_the_author_and_automation_to_nobody(self):
-        conversation = self.make_conversation(department_id=self.department.id)
+        conversation = self.make_conversation(team_id=self.team.id)
         at = datetime(2026, 10, 10, 9)
         self.message(conversation, 'out', at, author_id=self.agent.id)
         self.message(conversation, 'out', at, author_id=self.agent.id, kind='template', template_name='t')
@@ -53,14 +53,14 @@ class TestReportBuild(ReportCase):
             (3, 1, 1, 1, 1),
         )
         automated = by_agent[self.env['res.users']]
-        self.assertEqual((automated.messages_automated, automated.department_id), (1, self.department))
+        self.assertEqual((automated.messages_automated, automated.team_id), (1, self.team))
 
     def test_cycle_facts_land_on_their_own_days_with_buckets_and_sums(self):
-        conversation = self.make_conversation(department_id=self.department.id)
+        conversation = self.make_conversation(team_id=self.team.id)
         opened = datetime(2026, 10, 10, 8)
         cycle = self.env['liwan.inbox.conversation.cycle'].create({
             'company_id': conversation.company_id.id, 'conversation_id': conversation.id, 'channel_id': self.channel.id,
-            'department_id': self.department.id, 'opened_at': opened, 'first_response_at': opened + timedelta(minutes=10),
+            'team_id': self.team.id, 'opened_at': opened, 'first_response_at': opened + timedelta(minutes=10),
             'responder_id': self.agent.id, 'ended_at': opened + timedelta(days=1, hours=2), 'end_reason': 'resolved',
             'resolver_id': self.agent2.id, 'csat_score': 'bad', 'csat_at': opened + timedelta(days=1, hours=3),
         })

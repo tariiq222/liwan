@@ -14,7 +14,7 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const { mutateAsync: saveSettings } = useUpdateInboxSettings()
-const POLICIES: readonly InboxVisibilityPolicy[] = ['assigned_only', 'department', 'all']
+const POLICIES: readonly InboxVisibilityPolicy[] = ['assigned_only', 'team', 'all']
 type PolicyDraft = Pick<InboxSettings, 'visibility_policy' | 'retention_months' | 'report_retention_months'>
 
 const { draft, state, save, revert, reload } = useSettingsForm<InboxSettings, PolicyDraft>({

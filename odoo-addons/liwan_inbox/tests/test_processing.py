@@ -25,13 +25,13 @@ class TestEventProcessing(LiwanInboxCase):
         return self.env['liwan.inbox.message'].search([('provider_message_id', '=', provider_id)])
 
     def test_an_inbound_text_creates_contact_identity_conversation_and_message(self):
-        self.channel.department_id = self.department
+        self.channel.team_id = self.team
         event = self.deliver(wa.inbound_text())
         self.assertEqual((event.state, event.attempts), ('done', 0))
         message = self.message('wamid.IN1')
         conversation = message.conversation_id
         self.assertEqual((message.direction, message.body, message.delivery_state), ('in', 'Hello', 'received'))
-        self.assertEqual((conversation.state, conversation.unread, conversation.department_id), ('open', True, self.department))
+        self.assertEqual((conversation.state, conversation.unread, conversation.team_id), ('open', True, self.team))
         self.assertEqual((conversation.contact_id.name, conversation.contact_id.phone), ('Sara', '+966501112222'))
         self.assertEqual(conversation.identity_id.address, '966501112222')
         self.assertEqual(conversation.last_message_preview, 'Hello')

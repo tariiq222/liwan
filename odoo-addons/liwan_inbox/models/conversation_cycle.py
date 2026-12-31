@@ -15,7 +15,7 @@ class LiwanInboxConversationCycle(models.Model):
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     conversation_id = fields.Many2one('liwan.inbox.conversation', required=True, index=True, ondelete='cascade')
     channel_id = fields.Many2one('liwan.inbox.channel', required=True, index=True, ondelete='cascade')
-    department_id = fields.Many2one('liwan.inbox.department', ondelete='set null')
+    team_id = fields.Many2one('liwan.inbox.team', ondelete='set null')
     opened_at = fields.Datetime(required=True, index=True)
     first_response_at = fields.Datetime(index=True)
     responder_id = fields.Many2one('res.users', ondelete='set null')
@@ -48,7 +48,7 @@ class LiwanInboxConversationCycle(models.Model):
             return
         self.create({
             'company_id': conversation.company_id.id, 'conversation_id': conversation.id, 'channel_id': conversation.channel_id.id,
-            'department_id': conversation.department_id.id, 'opened_at': at,
+            'team_id': conversation.team_id.id, 'opened_at': at,
         })
 
     @api.model

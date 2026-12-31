@@ -132,7 +132,7 @@ class TestInboxCompanyIsolation(CompanyIsolationCase):
                 'template': template, 'channel': channel, 'contact': contact, 'conversation': conversation, 'message': message,
                 'attachment': attachment, 'flow': flow, 'audience': audience, 'campaign': campaign,
                 'rule': cls.env['liwan.inbox.rule'].create({'name': f'Rule {tag}', 'company_id': company.id}),
-                'department': cls.env['liwan.inbox.department'].create({'name': f'Department {tag}', 'company_id': company.id}),
+                'team': cls.env['liwan.inbox.team'].create({'name': f'Team {tag}', 'company_id': company.id}),
             }
 
     @staticmethod
@@ -148,7 +148,7 @@ class TestInboxCompanyIsolation(CompanyIsolationCase):
             'download': f'/api/v1/inbox/messages/{rec["message"].id}/attachments/{rec["attachment"].id}/download',
             'audience': f'/api/v1/inbox/audiences/{rec["audience"].id}',
             'members': f'/api/v1/inbox/audiences/{rec["audience"].id}/members',
-            'department_hours': f'/api/v1/inbox/departments/{rec["department"].id}/working-hours',
+            'team_hours': f'/api/v1/inbox/teams/{rec["team"].id}/working-hours',
             'automation': f'/api/v1/inbox/channels/{rec["channel"].id}/automation',
             'rule': f'/api/v1/inbox/rules/{rec["rule"].id}',
             'campaign': f'/api/v1/inbox/campaigns/{rec["campaign"].id}',
@@ -179,7 +179,7 @@ class TestInboxCompanyIsolation(CompanyIsolationCase):
         return {
             'channel': rec['channel'], 'ref': rec['channel'], 'templates': rec['channel'], 'template': rec['template'], 'conversation': rec['conversation'],
             'messages': rec['conversation'], 'contact': rec['contact'], 'download': rec['message'],
-            'audience': rec['audience'], 'members': rec['audience'], 'department_hours': rec['department'], 'automation': rec['channel'],
+            'audience': rec['audience'], 'members': rec['audience'], 'team_hours': rec['team'], 'automation': rec['channel'],
             'rule': rec['rule'], 'campaign': rec['campaign'], 'recipients': rec['campaign'], 'alerts': rec['channel'], 'events': rec['channel'],
             'profile': rec['channel'], 'sending': rec['channel'], 'marketing': rec['contact'], 'flows': rec['channel'],
             'flow': rec['flow'], 'flow_preview': rec['flow'], 'flow_submissions': rec['flow'],
@@ -541,7 +541,7 @@ cover_isolation_routes((
     '/api/v1/inbox/conversations/export.csv',
     '/api/v1/inbox/audiences/<int:audience_id>',
     '/api/v1/inbox/audiences/<int:audience_id>/members',
-    '/api/v1/inbox/departments/<int:department_id>/working-hours',
+    '/api/v1/inbox/teams/<int:team_id>/working-hours',
     '/api/v1/inbox/channels/<int:channel_id>/automation',
     '/api/v1/inbox/rules/<int:rule_id>',
     '/api/v1/inbox/campaigns/<int:campaign_id>',

@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Sector presets: the departments, tags, replies, welcome menu and campaign words a tenant of that sector starts with."""
+"""Sector presets: the teams, tags, replies, welcome menu and campaign words a tenant of that sector starts with."""
 from .campaign_constants import START_KEYWORD
 
 # Stands for the sentence built from the company's working hours (hours_text.py) in any text of a preset.
@@ -16,14 +16,14 @@ def _buttons(body, *options):
     }
 
 
-def _rule(name, option_id, reply, department=None, tags=()):
+def _rule(name, option_id, reply, team=None, tags=()):
     """A menu rule: the customer chose `option_id` of the welcome buttons."""
-    return {'name': name, 'option_id': option_id, 'reply': {'body': reply}, 'department': department, 'tags': list(tags)}
+    return {'name': name, 'option_id': option_id, 'reply': {'body': reply}, 'team': team, 'tags': list(tags)}
 
 
 PRESETS = {
     'clinic': {
-        'departments': ['الاستقبال', 'المواعيد', 'الحسابات'],
+        'teams': ['الاستقبال', 'المواعيد', 'الحسابات'],
         'tags': ['استفسار', 'حجز موعد', 'تغيير موعد', 'شكوى'],
         'canned_replies': [
             ('hello', 'أهلًا بك في عيادتنا، كيف نخدمك؟'),
@@ -50,7 +50,7 @@ PRESETS = {
         },
     },
     'store': {
-        'departments': ['المبيعات', 'الدعم', 'الشحن'],
+        'teams': ['المبيعات', 'الدعم', 'الشحن'],
         'tags': ['استفسار عن منتج', 'طلب جديد', 'تتبع الشحنة', 'استرجاع'],
         'canned_replies': [
             ('hello', 'أهلًا بك في متجرنا، كيف نساعدك؟'),
@@ -76,7 +76,7 @@ PRESETS = {
         },
     },
     'public_service': {
-        'departments': ['خدمة المستفيدين', 'الشكاوى'],
+        'teams': ['خدمة المستفيدين', 'الشكاوى'],
         'tags': ['استفسار', 'شكوى', 'طلب خدمة', 'متابعة معاملة'],
         'canned_replies': [
             ('hello', 'مرحبًا بك، كيف يمكننا خدمتك؟'),

@@ -7,8 +7,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { channelCanManageMeta } from '../../../composables/inbox/inboxChannelConnection'
 
 const filename = new URL('../InboxChannelPicker.vue', import.meta.url).pathname
-const WHATSAPP = (id: number) => ({ id, name: `رقم ${id}`, kind: 'whatsapp', department: null })
-const TIKTOK = { id: 9, name: 'حساب', kind: 'tiktok', department: null }
+const WHATSAPP = (id: number) => ({ id, name: `رقم ${id}`, kind: 'whatsapp', team: null })
+const TIKTOK = { id: 9, name: 'حساب', kind: 'tiktok', team: null }
 
 function mountPicker(section: 'templates' | 'flows', capabilities: string[], items: unknown[], loading = false) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-channel-picker' }).content

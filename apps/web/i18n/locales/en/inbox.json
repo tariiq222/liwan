@@ -254,8 +254,8 @@
       "agent": "Agent",
       "anyAgent": "All agents",
       "unreadOnly": "Unread only",
-      "department": "Team",
-      "anyDepartment": "Any team",
+      "team": "Team",
+      "anyTeam": "Any team",
       "empty": "No conversations yet",
       "emptyDescriptionAnyChannel": "Customer messages appear here once a channel is connected and starts receiving.",
       "emptyDescription": "Customer messages appear here once a WhatsApp channel is connected and receiving.",
@@ -437,8 +437,8 @@
       "assignToMe": "Assign to me",
       "unassign": "Unassign",
       "assignDenied": "Assigning needs the assign permission.",
-      "department": "Team",
-      "noDepartment": "No team",
+      "team": "Team",
+      "noTeam": "No team",
       "state": "Status",
       "priority": "Priority",
       "tags": "Tags",
@@ -458,12 +458,12 @@
         "visibilityDescription": "Anyone with the assign permission always sees every conversation.",
         "visibility": {
           "assigned_only": "Assignee only",
-          "department": "Team members",
+          "team": "Team members",
           "all": "All staff"
         },
         "visibilityHint": {
           "assigned_only": "A staff member sees only the conversations assigned to them.",
-          "department": "Staff see their own conversations, their team's, and unassigned ones without a team.",
+          "team": "Staff see their own conversations, their team's, and unassigned ones without a team.",
           "all": "Everyone with the read permission sees every conversation."
         },
         "retention": "Retention (months)",
@@ -483,7 +483,7 @@
       "presets": {
         "title": "Sector presets",
         "hint": "Each preset sets up tags, canned replies, a welcome menu, routing rules, an away message and marketing stop words. Choose \"View details\" to see what will be added before you apply it.",
-        "hintDepartments": "It also adds the teams of the sector.",
+        "hintTeams": "It also adds the teams of the sector.",
         "apply": "Apply",
         "applied": "{name} preset applied",
         "confirmTitle": "Apply the {name} preset?",
@@ -495,7 +495,7 @@
           "exists": "Already there",
           "willAdd": "Will be added",
           "appliedBefore": "This preset was applied before, so items you deleted or renamed are not brought back.",
-          "departments": "Teams",
+          "teams": "Teams",
           "tags": "Tags",
           "canned": "Canned replies",
           "welcome": "Welcome message and buttons",
@@ -503,7 +503,7 @@
           "rules": "Rules",
           "rulesNote": "Each rule runs when the customer taps a welcome button, and is added switched off.",
           "ruleButton": "Button: {button}",
-          "ruleDepartment": "Team: {department}",
+          "ruleTeam": "Team: {team}",
           "ruleTags": "Tags: {tags}",
           "away": "Away message",
           "awayNote": "Added to channels that have no away message, and follows the saved working hours.",
@@ -518,21 +518,21 @@
         },
         "clinic": {
           "name": "Clinic",
-          "departments": "Adds the reception, appointments and accounts teams.",
+          "teams": "Adds the reception, appointments and accounts teams.",
           "description": "Tags for booking, changing and complaints, canned replies for the welcome, hours and booking, a welcome menu with three buttons and routing rules, an away message, and stop words for reminders."
         },
         "store": {
           "name": "Store",
-          "departments": "Adds the sales, support and shipping teams.",
+          "teams": "Adds the sales, support and shipping teams.",
           "description": "Tags for inquiries, orders, tracking and returns, canned replies for tracking and returns, a welcome menu with three buttons and routing rules, an away message, and stop words for offers."
         },
         "public_service": {
           "name": "Public service",
-          "departments": "Adds the beneficiary service and complaints teams.",
+          "teams": "Adds the beneficiary service and complaints teams.",
           "description": "Tags for requests, follow-up and complaints, canned replies for transactions, a welcome menu with three buttons and routing rules, an away message, and stop words for notices. It also limits visibility to the assignee and keeps conversations for 60 months."
         }
       },
-      "departments": {
+      "teams": {
         "title": "Teams",
         "hint": "Each team's members, working hours and distribution, among the auto-reply steps."
       },
@@ -569,9 +569,9 @@
         "connectHint": "Add a WhatsApp number or a TikTok account that is already connected in Integrations.",
         "tiktokNotice": "TikTok processes the message data outside the Kingdom of Saudi Arabia; connecting is optional and can be disconnected at any time.",
         "create": "Add channel",
-        "department": "Default team",
-        "departmentHint": "Conversations of this channel reach this team.",
-        "noDepartment": "No team",
+        "team": "Default team",
+        "teamHint": "Conversations of this channel reach this team.",
+        "noTeam": "No team",
         "provider": "WhatsApp provider",
         "metaLink": {
           "label": "Optional Meta account",
@@ -941,7 +941,7 @@
         "active": "Rule is active",
         "replyAction": "Send a reply",
         "productReplyDropped": "This rule's saved reply is products, and TikTok does not send products. Write a new reply.",
-        "department": "Move to a team",
+        "team": "Move to a team",
         "assignee": "Assign to an agent",
         "tags": "Add tags",
         "priority": "Set the priority",
@@ -1353,10 +1353,10 @@
       "filters": {
         "title": "Filters",
         "channel": "Channel",
-        "department": "Team",
+        "team": "Team",
         "agent": "Agent",
         "allChannels": "All channels",
-        "allDepartments": "All teams",
+        "allTeams": "All teams",
         "allAgents": "All agents",
         "clear": "Clear filters"
       },
@@ -2448,7 +2448,7 @@
   },
   "errors": {
     "reasons": {
-      "inbox_department_name_taken": "A team with this name already exists.",
+      "inbox_team_name_taken": "A team with this name already exists.",
       "inbox_tag_name_taken": "A tag with this name already exists.",
       "inbox_flow_name_taken": "A form with this name already exists on the channel.",
       "inbox_audience_name_taken": "An audience with this name already exists.",

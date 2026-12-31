@@ -108,7 +108,7 @@ describe('the auto-reply board', () => {
   it.each([
     ['a missing rule', '/inbox/rules?node=rule-999.when&q=kept', { q: 'kept' }],
     ['a rule of another channel', '/inbox/rules?channel=1&node=rule-3.when', { channel: '1' }],
-    ['a missing team', '/inbox/rules?node=department-9', {}],
+    ['a missing team', '/inbox/rules?node=team-9', {}],
     ['an unknown channel', '/inbox/rules?channel=99&node=hours', { node: 'hours' }],
   ])('a link to %s opens no panel for it and cleans the query', async (_name, path, query) => {
     const screen = await mount({ path })
@@ -296,7 +296,7 @@ describe('the auto-reply board', () => {
   it('keeps the shown channel and the draft when the list comes back in another order', async () => {
     const screen = await mount({ path: '/inbox/rules?node=hours' })
     await screen.makeDirty()
-    screen.server.channels = [{ id: 7, name: 'New', kind: 'whatsapp', department: null }, ...screen.server.channels]
+    screen.server.channels = [{ id: 7, name: 'New', kind: 'whatsapp', team: null }, ...screen.server.channels]
     await screen.queries.invalidateQueries({ queryKey: ['inbox', 'channels'] })
     await settle()
     expect(screen.byId('inbox-board-channel')!.props.items).toHaveLength(3)
@@ -345,7 +345,7 @@ describe('the auto-reply board', () => {
     await screen.act('update:selected', 'start')
     expect(screen.query()).toEqual({})
     // It reads neither the rules nor a channel list, which would answer 403.
-    expect(screen.requests.map(([, path]) => path).sort()).toEqual(['/board/layout', '/departments'])
+    expect(screen.requests.map(([, path]) => path).sort()).toEqual(['/board/layout', '/teams'])
     expect(screen.byId('inbox-rule-test')).toBeFalsy()
   })
 

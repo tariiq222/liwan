@@ -11,7 +11,7 @@ const policyFile = new URL('../InboxPolicyCard.vue', import.meta.url).pathname
 const campaignFile = new URL('../campaigns/InboxCampaignSettingsCard.vue', import.meta.url).pathname
 
 const policy = (overrides: Partial<InboxSettings> = {}): InboxSettings => ({
-  visibility_policy: 'department', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0,
+  visibility_policy: 'team', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0,
   report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep', ...overrides,
 })
 /** What the card holds: every other inbox setting is edited on the board. */

@@ -15,7 +15,7 @@ import { useInboxRules, useReorderInboxRules } from '@/composables/inbox/useInbo
 import { useInboxBoardChannels } from '@/composables/inbox/useInboxBoardChannels'
 import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
 import { useInboxBoardLayout } from '@/composables/inbox/useInboxBoardLayout'
-import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
+import { useInboxTeams } from '@/composables/inbox/useInboxSettings'
 import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { firstQuery } from '@/utils/routeQuery'
 import { parsePositiveId } from '@/utils/routeParams'
@@ -47,7 +47,7 @@ const readsRules = computed(() => can('inbox.automation.manage') && inboxModuleO
 const readsTeams = computed(() => inboxModuleOpen(features, 'inbox.team'))
 const channels = useInboxBoardChannels({ features, can })
 const rules = useInboxRules(readsRules)
-const teams = useInboxDepartments(readsTeams)
+const teams = useInboxTeams(readsTeams)
 const layout = useInboxBoardLayout(say(t('inboxBoard.moveFailed')))
 const { mutate: reorder, isPending: reordering } = useReorderInboxRules()
 

@@ -40,7 +40,7 @@ const contactName = computed(() => (data.value ? inboxContactName(data.value.con
 const { data: conversations } = useInboxConversations(() => routeState.value)
 const { mutate: markRead } = useMarkInboxConversationRead()
 watch(() => data.value, conversation => { if (writable.value && conversation?.unread) markRead(conversation.id) }, { immediate: true })
-const hasConversations = computed(() => (conversations.value?.total ?? 0) > 0 || !!routeState.value.q || routeState.value.assignee !== 'all' || !!routeState.value.state || !!routeState.value.priority || !!routeState.value.channel || !!routeState.value.channelId || !!routeState.value.departmentId || !!routeState.value.csat || routeState.value.unreadOnly)
+const hasConversations = computed(() => (conversations.value?.total ?? 0) > 0 || !!routeState.value.q || routeState.value.assignee !== 'all' || !!routeState.value.state || !!routeState.value.priority || !!routeState.value.channel || !!routeState.value.channelId || !!routeState.value.teamId || !!routeState.value.csat || routeState.value.unreadOnly)
 const hasSelection = computed(() => !!props.conversationId)
 const infoOpen = computed(() => !!props.infoOpen && hasSelection.value)
 // Products and orders exist only with the catalog feature: the channel's commerce answer says whether it has a catalog.
@@ -76,7 +76,7 @@ const status = computed(() => error.value instanceof ApiError ? error.value.stat
 // and the thread's own height, and asks for no counts.
 const { shown: kpisShown } = useKpiVisibility()
 const kpis = useInboxConversationKpis(
-  () => ({ q: routeState.value.q, priority: routeState.value.priority, channel: routeState.value.channel, channelId: routeState.value.channelId, departmentId: routeState.value.departmentId, csat: routeState.value.csat, unreadOnly: routeState.value.unreadOnly }),
+  () => ({ q: routeState.value.q, priority: routeState.value.priority, channel: routeState.value.channel, channelId: routeState.value.channelId, teamId: routeState.value.teamId, csat: routeState.value.csat, unreadOnly: routeState.value.unreadOnly }),
   computed(() => hydrated.value && kpisShown.value && !hasSelection.value),
 )
 // Escape leaves the open contact panel for the thread, or returns to the orders list when opened from /inbox/orders.

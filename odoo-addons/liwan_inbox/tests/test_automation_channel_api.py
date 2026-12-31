@@ -97,8 +97,8 @@ class TestChannelAutomationApi(AutomationCase):
         self.assertEqual(body['total'], len(body['items']))
         self.assertIn({'id': self.channel.id, 'name': self.channel.name, 'kind': self.channel.kind, 'state': self.channel.state}, body['items'])
 
-    def test_departments_tags_and_agents_can_be_listed_for_the_rule_forms(self):
-        for path in ('departments', 'tags', 'agents'):
+    def test_teams_tags_and_agents_can_be_listed_for_the_rule_forms(self):
+        for path in ('teams', 'tags', 'agents'):
             self.assertEqual(self.get(f'{BASE}/{path}').status_code, 200, path)
 
 

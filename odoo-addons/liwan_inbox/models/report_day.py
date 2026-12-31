@@ -14,7 +14,7 @@ COUNTERS = (
 
 
 class LiwanInboxReportDay(models.Model):
-    """The counters of one local day, channel, department and agent. Rebuilt from the messages and cycles, never incremented."""
+    """The counters of one local day, channel, team and agent. Rebuilt from the messages and cycles, never incremented."""
     _name = 'liwan.inbox.report.day'
     _description = 'Customer Messages daily report row'
     _order = 'day desc, id'
@@ -23,7 +23,7 @@ class LiwanInboxReportDay(models.Model):
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     day = fields.Date(required=True, index=True)
     channel_id = fields.Many2one('liwan.inbox.channel', required=True, index=True, ondelete='cascade')
-    department_id = fields.Many2one('liwan.inbox.department', ondelete='cascade')
+    team_id = fields.Many2one('liwan.inbox.team', ondelete='cascade')
     # Empty for what no agent did: inbound messages, automation, conversations that opened.
     agent_id = fields.Many2one('res.users', ondelete='cascade')
     messages_in = fields.Integer()
@@ -51,8 +51,8 @@ class LiwanInboxReportDay(models.Model):
     computed_at = fields.Datetime(required=True)
 
     _row_unique = models.UniqueIndex(
-        '(company_id, day, channel_id, COALESCE(department_id, 0), COALESCE(agent_id, 0))',
-        'A report row is unique per day, channel, department and agent.',
+        '(company_id, day, channel_id, COALESCE(team_id, 0), COALESCE(agent_id, 0))',
+        'A report row is unique per day, channel, team and agent.',
     )
     _counters_check = models.Constraint(
         'CHECK(' + ' AND '.join(f'{name} >= 0' for name in COUNTERS) + ')', 'Report counters are not negative.',

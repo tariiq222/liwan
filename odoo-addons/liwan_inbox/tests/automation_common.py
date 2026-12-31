@@ -14,12 +14,12 @@ WA_ID = '966501112222'
 # Every key of the contract's InboxRuleSchema and InboxChannelAutomationSchema blocks.
 RULE_KEYS = {
     'id', 'company_id', 'sequence', 'channel', 'name', 'active', 'match_kind', 'keywords', 'option_id', 'flow', 'flow_field_key',
-    'flow_answer_value', 'hours', 'stop', 'reply', 'resolve', 'department', 'assignee', 'tags', 'priority',
+    'flow_answer_value', 'hours', 'stop', 'reply', 'resolve', 'team', 'assignee', 'tags', 'priority',
 }
 RULE_BODY = {
     'channel_id': None, 'name': 'Prices', 'active': True, 'match_kind': 'contains', 'keywords': ['price'], 'option_id': None, 'flow_id': None,
     'flow_field_key': None, 'flow_answer_value': None, 'hours': 'any', 'stop': True, 'reply': {'body': 'See our price list'}, 'resolve': False,
-    'department_id': None, 'assignee_id': None, 'tag_ids': [], 'priority': None,
+    'team_id': None, 'assignee_id': None, 'tag_ids': [], 'priority': None,
 }
 
 
@@ -38,7 +38,7 @@ class AutomationCase(LiwanInboxCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.automation_user = cls.custom_user('automation_only', 'inbox.automation.manage')
-        cls.channel.department_id = False
+        cls.channel.team_id = False
 
     @classmethod
     def custom_user(cls, login, *permissions):

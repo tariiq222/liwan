@@ -19,10 +19,10 @@ class LiwanInboxConversationAutomation(models.Model):
     _inherit = 'liwan.inbox.conversation'
 
     def _liwan_agents(self):
-        """Active users who can reply in the conversation's company: its department's members, else every agent."""
+        """Active users who can reply in the conversation's company: its team's members, else every agent."""
         self.ensure_one()
         service = self.env['liwan.access.service']
-        users = self.department_id.member_ids or self.env.ref('liwan_inbox.group_cap_inbox_conversations_reply').all_user_ids
+        users = self.team_id.member_ids or self.env.ref('liwan_inbox.group_cap_inbox_conversations_reply').all_user_ids
         return users.filtered(lambda user: user.active and service._liwan_has_capability(user, REPLY, company=self.company_id))
 
     def _liwan_notify_assigned(self, actor=None):

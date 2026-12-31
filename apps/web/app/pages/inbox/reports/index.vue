@@ -11,7 +11,7 @@ import { REPORTS_PATH } from '@/composables/inbox/inboxReportNav'
 import { useInboxReportBreakdown, useInboxReportChannels, useInboxReportOptions, useInboxReportExport, useInboxReportOverview } from '@/composables/inbox/useInboxReports'
 
 // The inbox overview report: KPI strip with the change against the previous period, five charts and the agent table. The
-// filters (period, channel, department, agent) live in the address, so a direct link, a refresh and Back keep them.
+// filters (period, channel, team, agent) live in the address, so a direct link, a refresh and Back keep them.
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
@@ -19,24 +19,24 @@ const hydrated = useHydrated()
 const { shown: kpisShown } = useKpiVisibility()
 const toast = useToast()
 
-// Departments belong to the team module: without it the address's department narrows nothing, since no control shows it.
+// Teams belong to the team module: without it the address's team narrows nothing, since no control shows it.
 const teamOn = useInboxTeamEnabled()
 const whatsApp = useInboxWhatsAppEnabled()
 const filters = computed(() => {
   const parsed = parseInboxReportRoute(route.query)
-  return teamOn.value ? parsed : { ...parsed, departmentId: null }
+  return teamOn.value ? parsed : { ...parsed, teamId: null }
 })
-const departmentsAsked = computed(() => hydrated.value && teamOn.value)
+const teamsAsked = computed(() => hydrated.value && teamOn.value)
 const range = computed(() => reportRange(filters.value))
 function setFilters(next: InboxReportRoute) {
   if (hydrated.value) void router.replace({ path: route.path, query: serializeInboxReportRoute(next) })
 }
 
 const overview = useInboxReportOverview(() => overviewQuery(filters.value), hydrated)
-const departmentRows = useInboxReportBreakdown('department', () => breakdownQuery(filters.value), departmentsAsked)
+const teamRows = useInboxReportBreakdown('team', () => breakdownQuery(filters.value), teamsAsked)
 const agentRows = useInboxReportBreakdown('agent', () => breakdownQuery(filters.value), hydrated)
 const channels = useInboxReportChannels(hydrated)
-const departments = useInboxReportOptions('department', departmentsAsked)
+const teams = useInboxReportOptions('team', teamsAsked)
 const agents = useInboxReportOptions('agent', hydrated)
 
 const data = computed(() => overview.data.value)
@@ -68,7 +68,7 @@ async function exportCsv() {
       <div class="flex min-w-0 flex-col gap-3">
         <InboxReportTabs />
         <InboxReportFilters
-          :route="filters" :channels="channels.data.value" :departments="teamOn ? departments.data.value : undefined" :agents="agents.data.value"
+          :route="filters" :channels="channels.data.value" :teams="teamOn ? teams.data.value : undefined" :agents="agents.data.value"
           :disabled="!hydrated" @update:route="setFilters"
         />
       </div>
@@ -78,7 +78,7 @@ async function exportCsv() {
     <template v-else>
       <SharedKpiStrip v-if="hydrated && kpisShown" class="col-span-full" :tiles="tiles" :loading="!hydrated || !data" :skeleton-count="8" :label="t('inbox.reports.kpiLabel')" data-testid="inbox-reports-kpis" />
       <SharedLoadingSkeleton v-if="!data" variant="cards" :count="4" class="col-span-full" />
-      <InboxReportCharts v-else :overview="data" :departments="teamOn ? departmentRows.data.value?.items ?? [] : undefined" />
+      <InboxReportCharts v-else :overview="data" :teams="teamOn ? teamRows.data.value?.items ?? [] : undefined" />
       <InboxAgentTable
         class="col-span-full" :rows="agentRows.data.value?.items ?? []" :loading="!hydrated || agentRows.isPending.value" :error="agentRows.error.value"
         :exporting="exporting" @export="exportCsv" @retry="agentRows.refetch()"

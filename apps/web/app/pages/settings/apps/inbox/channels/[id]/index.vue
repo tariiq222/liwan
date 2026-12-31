@@ -16,7 +16,7 @@ import { channelCanManageMeta, connectionOptionLabel, connectionPagePath, select
 import { inboxTikTokErrorKey } from '@/composables/inbox/inboxTikTok'
 import { SHORTCUT_AUDIT_TONE } from '@/composables/inbox/inboxTikTokShortcuts'
 import {
-  useDeleteInboxChannel, useInboxChannel, useInboxChannelAccounts, useInboxDepartments, usePatchInboxChannel, useSyncInboxTemplates, useTestInboxChannel,
+  useDeleteInboxChannel, useInboxChannel, useInboxChannelAccounts, useInboxTeams, usePatchInboxChannel, useSyncInboxTemplates, useTestInboxChannel,
 } from '@/composables/inbox/useInboxSettings'
 import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 
@@ -35,9 +35,9 @@ const backTo = '/settings/apps/inbox#channels'
 const query = useInboxChannel(id)
 const channel = query.data
 const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
-// Support may name a channel's first department, but neither change one it has nor delete that channel.
-const departmentLocked = computed(() => supportLocked.value && !!channel.value?.department)
-const departments = useInboxDepartments()
+// Support may name a channel's first team, but neither change one it has nor delete that channel.
+const teamLocked = computed(() => supportLocked.value && !!channel.value?.team)
+const teams = useInboxTeams()
 const teamReadable = useInboxTeamEnabled()
 const teamWritable = useInboxTeamWritable()
 const { mutate: patch, isPending: patching } = usePatchInboxChannel(() => id.value ?? 0)
@@ -73,7 +73,7 @@ const busy = computed(() => !hydrated.value || patching.value || testing.value |
 
 const NONE = 'none'
 const name = ref('')
-const department = ref(NONE)
+const team = ref(NONE)
 const metaConnection = ref(NONE)
 const metaPhone = ref('')
 const metaError = ref<{ field: string; message: string }>()
@@ -81,11 +81,11 @@ const confirmingDelete = ref(false)
 watch(() => channel.value?.id, () => {
   metaError.value = undefined
 })
-watch([() => channel.value?.id, () => channel.value?.name, () => channel.value?.department?.id], () => {
+watch([() => channel.value?.id, () => channel.value?.name, () => channel.value?.team?.id], () => {
   const value = channel.value
   if (!value) return
   name.value = value.name
-  department.value = value.department ? String(value.department.id) : NONE
+  team.value = value.team ? String(value.team.id) : NONE
 }, { immediate: true })
 const savedMetaConnection = computed(() => String(channel.value?.meta_connection?.id ?? NONE))
 const savedMetaPhone = computed(() => channel.value?.meta_phone_number_id ?? '')
@@ -98,12 +98,12 @@ watch([metaConnection, metaPhone], () => { metaError.value = undefined })
 watch(metaConnection, (value) => {
   if (!kindWritable.value && value === savedMetaConnection.value) metaPhone.value = savedMetaPhone.value
 })
-const departmentItems = computed(() => [
-  { value: NONE, label: t('inbox.settings.channels.noDepartment') },
-  ...(departments.data.value?.items ?? []).map(item => ({ value: String(item.id), label: item.name })),
-  // The stored department stays named when the list is not available.
-  ...(channel.value?.department && !(departments.data.value?.items ?? []).some(item => item.id === channel.value!.department!.id)
-    ? [{ value: String(channel.value.department.id), label: channel.value.department.name }]
+const teamItems = computed(() => [
+  { value: NONE, label: t('inbox.settings.channels.noTeam') },
+  ...(teams.data.value?.items ?? []).map(item => ({ value: String(item.id), label: item.name })),
+  // The stored team stays named when the list is not available.
+  ...(channel.value?.team && !(teams.data.value?.items ?? []).some(item => item.id === channel.value!.team!.id)
+    ? [{ value: String(channel.value.team.id), label: channel.value.team.name }]
     : []),
 ])
 const metaDirty = computed(() => {
@@ -111,10 +111,10 @@ const metaDirty = computed(() => {
   if (!kindWritable.value) return metaConnection.value === NONE && savedMetaConnection.value !== NONE
   return metaConnection.value !== savedMetaConnection.value || metaPhone.value.trim() !== savedMetaPhone.value
 })
-const detailsDirty = computed(() => !!channel.value && (metaDirty.value || name.value.trim() !== channel.value.name || department.value !== String(channel.value.department?.id ?? NONE)))
+const detailsDirty = computed(() => !!channel.value && (metaDirty.value || name.value.trim() !== channel.value.name || team.value !== String(channel.value.team?.id ?? NONE)))
 const details = computed(() => InboxChannelPatchSchema.safeParse({
   name: name.value.trim(),
-  ...(!teamWritable.value || departmentLocked.value ? {} : { department_id: department.value === NONE ? null : Number(department.value) }),
+  ...(!teamWritable.value || teamLocked.value ? {} : { team_id: team.value === NONE ? null : Number(team.value) }),
   ...(metaDirty.value ? {
     meta_connection_id: metaConnection.value === NONE ? null : Number(metaConnection.value),
     meta_phone_number_id: metaConnection.value === NONE ? null : metaPhone.value.trim(),
@@ -231,8 +231,8 @@ function confirmDelete() {
             <UFormField :label="t('inbox.settings.name')" required>
               <UInput v-model="name" class="w-full" maxlength="128" :disabled="busy" data-testid="inbox-channel-edit-name" />
             </UFormField>
-            <UFormField v-if="teamReadable || channel.department" :label="t('inbox.settings.channels.department')" :description="departmentLocked ? supportReason : t('inbox.settings.channels.departmentHint')">
-              <USelect v-model="department" :items="departmentItems" class="w-full" :disabled="busy || departmentLocked || !teamWritable" data-testid="inbox-channel-edit-department" />
+            <UFormField v-if="teamReadable || channel.team" :label="t('inbox.settings.channels.team')" :description="teamLocked ? supportReason : t('inbox.settings.channels.teamHint')">
+              <USelect v-model="team" :items="teamItems" class="w-full" :disabled="busy || teamLocked || !teamWritable" data-testid="inbox-channel-edit-team" />
             </UFormField>
             <template v-if="showMetaLink">
               <SharedLoadingSkeleton v-if="accountsQuery.isLoading.value" />
@@ -258,8 +258,8 @@ function confirmDelete() {
             <UButton type="button" color="neutral" variant="outline" :disabled="busy" :label="channel.state === 'disabled' ? t('inbox.settings.channels.enable') : t('inbox.settings.channels.disable')" data-testid="inbox-channel-toggle" @click="toggleEnabled" />
           </div>
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <p class="min-w-0 flex-1 text-sm text-muted">{{ departmentLocked ? supportReason : t('inbox.settings.channels.deleteHint') }}</p>
-            <UButton type="button" color="error" variant="outline" :disabled="busy || confirmingDelete || departmentLocked" :label="t('inbox.settings.channels.delete')" data-testid="inbox-channel-delete" @click="confirmingDelete = true" />
+            <p class="min-w-0 flex-1 text-sm text-muted">{{ teamLocked ? supportReason : t('inbox.settings.channels.deleteHint') }}</p>
+            <UButton type="button" color="error" variant="outline" :disabled="busy || confirmingDelete || teamLocked" :label="t('inbox.settings.channels.delete')" data-testid="inbox-channel-delete" @click="confirmingDelete = true" />
           </div>
           <SharedInlineConfirm
             v-if="confirmingDelete"
@@ -283,7 +283,7 @@ function confirmDelete() {
           <NuxtLink v-if="canOpenConnection" :to="connectionPath" class="text-primary hover:underline" data-testid="inbox-channel-connection-link"><bdi dir="auto">{{ connectionLabel }}</bdi></NuxtLink>
           <bdi v-else dir="auto">{{ connectionLabel }}</bdi>
         </SharedPropertyRow>
-        <SharedPropertyRow :label="t('inbox.settings.channels.department')" :value="channel.department?.name ?? t('inbox.settings.channels.noDepartment')" />
+        <SharedPropertyRow :label="t('inbox.settings.channels.team')" :value="channel.team?.name ?? t('inbox.settings.channels.noTeam')" />
         <SharedPropertyRow :label="t('inbox.settings.channels.lastEvent')" :value="lastEvent" />
       </SharedPropertiesPanel>
     </template>

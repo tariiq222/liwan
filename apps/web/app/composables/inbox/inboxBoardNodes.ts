@@ -13,8 +13,8 @@ import { ruleCondition } from './inboxAutomation'
  * its modules, so it sees the same steps and changes none (as `useInboxModuleOff` has it). The server gates every route.
  */
 
-/** `department`: the team its conversations start with; not said by the channel list of a campaigns manager. */
-export type InboxBoardChannel = Pick<InboxChannelWork, 'id' | 'name' | 'kind'> & Partial<Pick<InboxChannelWork, 'department'>>
+/** `team`: the team its conversations start with; not said by the channel list of a campaigns manager. */
+export type InboxBoardChannel = Pick<InboxChannelWork, 'id' | 'name' | 'kind'> & Partial<Pick<InboxChannelWork, 'team'>>
 
 export interface InboxBoardContext {
   t: (key: string, values?: Record<string, unknown>) => string
@@ -56,7 +56,7 @@ const CHANNELS = 'inbox.channels.manage'
 /** The stop of a rule that is not saved yet. */
 export const DRAFT_STOP = 'new'
 /** The stop of a team that is not saved yet. */
-export const NEW_TEAM_STOP = 'department-new'
+export const NEW_TEAM_STOP = 'team-new'
 /** The parts of a rule group, in the order they are drawn. */
 export const RULE_PARTS = ['when', 'then', 'after'] as const
 
@@ -98,9 +98,9 @@ export function boardChannelSource(ctx: InboxBoardGate): keyof typeof CHANNEL_LI
 /** Whether the server names the members of a team to this user; a channel manager only gets its name. */
 export const readsTeamMembers = ({ can }: Pick<InboxBoardGate, 'can'>) => ['inbox.conversations.read', SETTINGS, AUTOMATION].some(can)
 
-export const teamStop = (teamId: number) => `department-${teamId}`
+export const teamStop = (teamId: number) => `team-${teamId}`
 /** Null for a new team. */
-export const teamIdOfStop = (stop: string) => parsePositiveId(stop.slice('department-'.length))
+export const teamIdOfStop = (stop: string) => parsePositiveId(stop.slice('team-'.length))
 export const ruleUnitId = (ruleId: number) => `rule-${ruleId}`
 export const ruleIdOfUnit = (unitId: string) => (unitId.startsWith('rule-') ? parsePositiveId(unitId.slice('rule-'.length)) : null)
 
@@ -165,7 +165,7 @@ function ruleUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
 
 function generalUnit(ctx: InboxBoardContext, teams: boolean): InboxBoardUnit {
   const step = settingsStep(ctx, ctx.can(SETTINGS) ? stateOf(ctx, true) : 'readonly')
-  const landing = teams ? ctx.channel?.department : null
+  const landing = teams ? ctx.channel?.team : null
   return unit(ctx, {
     id: 'general', icon: landing ? 'i-lucide-users' : 'i-lucide-inbox', component: 'General', ...step,
     ...(landing && { label: landing.name, condition: ctx.t('inboxBoard.general.teamCondition') }),
@@ -220,7 +220,7 @@ export const CHANNEL_STOPS: readonly string[] = ['start', 'tiktok', 'opportunity
 /** The unit a stop belongs to. */
 export function unitOfStop(stop: string): string {
   if (stop === 'welcome' || stop === 'away') return 'hours'
-  if (stop.startsWith('department-')) return 'general'
+  if (stop.startsWith('team-')) return 'general'
   return draftOfStop(stop)
 }
 
@@ -230,7 +230,7 @@ export const draftOfStop = (stop: string) => stop.split('.')[0]!
 /** The panel file of a stop. */
 export function panelOfStop(stop: string, owner: InboxBoardUnit): string {
   if (stop === 'welcome' || stop === 'away') return 'AutoMessage'
-  return stop.startsWith('department-') ? 'Team' : owner.component
+  return stop.startsWith('team-') ? 'Team' : owner.component
 }
 
 /** The stop a link opens and the rule a new one goes after; null for either when it is not on the board or not open to the user. */

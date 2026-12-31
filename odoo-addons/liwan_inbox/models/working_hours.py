@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Working hours of the inbox: weekly ranges and holidays in a timezone, owned by the company settings or a department."""
+"""Working hours of the inbox: weekly ranges and holidays in a timezone, owned by the company settings or a team."""
 from datetime import date, timezone
 from zoneinfo import ZoneInfo
 
@@ -22,7 +22,7 @@ def minutes_of(value):
 
 
 class LiwanInboxHoursRange(models.Model):
-    """One weekly range (Monday is 0) of the working hours of the company settings or a department, or of an agent's shifts."""
+    """One weekly range (Monday is 0) of the working hours of the company settings or a team, or of an agent's shifts."""
     _name = 'liwan.inbox.hours.range'
     _description = 'Customer Messages working hours range'
     _order = 'weekday, start_minute, id'
@@ -30,14 +30,14 @@ class LiwanInboxHoursRange(models.Model):
 
     company_id = fields.Many2one('res.company', compute='_compute_company', store=True, index=True)
     settings_id = fields.Many2one('liwan.inbox.settings', index=True, ondelete='cascade')
-    department_id = fields.Many2one('liwan.inbox.department', index=True, ondelete='cascade')
+    team_id = fields.Many2one('liwan.inbox.team', index=True, ondelete='cascade')
     agent_id = fields.Many2one('liwan.inbox.agent', index=True, ondelete='cascade')
     weekday = fields.Integer(required=True)
     start_minute = fields.Integer(required=True)
     end_minute = fields.Integer(required=True)
 
     _owner_check = models.Constraint(
-        'CHECK((settings_id IS NOT NULL)::int + (department_id IS NOT NULL)::int + (agent_id IS NOT NULL)::int = 1)',
+        'CHECK((settings_id IS NOT NULL)::int + (team_id IS NOT NULL)::int + (agent_id IS NOT NULL)::int = 1)',
         'A range has one owner.',
     )
     _range_check = models.Constraint(
@@ -45,10 +45,10 @@ class LiwanInboxHoursRange(models.Model):
         'A range is within one day and ends after it starts.',
     )
 
-    @api.depends('settings_id.company_id', 'department_id.company_id', 'agent_id.company_id')
+    @api.depends('settings_id.company_id', 'team_id.company_id', 'agent_id.company_id')
     def _compute_company(self):
         for row in self:
-            row.company_id = row.settings_id.company_id or row.department_id.company_id or row.agent_id.company_id
+            row.company_id = row.settings_id.company_id or row.team_id.company_id or row.agent_id.company_id
 
 
 class LiwanInboxHoursHoliday(models.Model):
@@ -60,22 +60,22 @@ class LiwanInboxHoursHoliday(models.Model):
 
     company_id = fields.Many2one('res.company', compute='_compute_company', store=True, index=True)
     settings_id = fields.Many2one('liwan.inbox.settings', index=True, ondelete='cascade')
-    department_id = fields.Many2one('liwan.inbox.department', index=True, ondelete='cascade')
+    team_id = fields.Many2one('liwan.inbox.team', index=True, ondelete='cascade')
     name = fields.Char(required=True)
     date_from = fields.Date(required=True)
     date_to = fields.Date(required=True)
 
-    _owner_check = models.Constraint('CHECK((settings_id IS NULL) <> (department_id IS NULL))', 'A holiday has one owner.')
+    _owner_check = models.Constraint('CHECK((settings_id IS NULL) <> (team_id IS NULL))', 'A holiday has one owner.')
     _dates_check = models.Constraint('CHECK(date_from <= date_to)', 'A holiday ends on or after its start.')
 
-    @api.depends('settings_id.company_id', 'department_id.company_id')
+    @api.depends('settings_id.company_id', 'team_id.company_id')
     def _compute_company(self):
         for row in self:
-            row.company_id = row.settings_id.company_id or row.department_id.company_id
+            row.company_id = row.settings_id.company_id or row.team_id.company_id
 
 
 class LiwanInboxWorkingHours(models.AbstractModel):
-    """Reads, stores and evaluates the working hours of an owner (company settings or department)."""
+    """Reads, stores and evaluates the working hours of an owner (company settings or team)."""
     _name = 'liwan.inbox.working.hours'
     _description = 'Customer Messages working hours'
     _liwan_scope = 'global'
@@ -106,7 +106,7 @@ class LiwanInboxWorkingHours(models.AbstractModel):
 
     @api.model
     def _liwan_write(self, owner, data):
-        """Replace the working hours of `owner` with validated contract `data`; a department then has hours of its own."""
+        """Replace the working hours of `owner` with validated contract `data`; a team then has hours of its own."""
         values = {
             'hours_timezone': data['timezone'],
             'hours_range_ids': self._liwan_range_commands(data['days']),
@@ -119,9 +119,9 @@ class LiwanInboxWorkingHours(models.AbstractModel):
         owner.write(values)
 
     @api.model
-    def _liwan_clear(self, department):
-        """Drop the department's own hours: it follows the company's again."""
-        department.write({
+    def _liwan_clear(self, team):
+        """Drop the team's own hours: it follows the company's again."""
+        team.write({
             'hours_own': False, 'hours_range_ids': [(5, 0, 0)], 'holiday_ids': [(5, 0, 0)],
             'hours_timezone': DEFAULT_TIMEZONE,
         })

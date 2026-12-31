@@ -9,7 +9,7 @@ import { openChannels } from '@/composables/inbox/useInboxBoardChannels'
 import { useInboxChannels, useInboxChannelWork } from '@/composables/inbox/useInboxSettings'
 
 // The channels, one row each by kind: a WhatsApp number or a TikTok account. A channel opens its own page (status, name,
-// department); adding one, of either kind, is the route-backed create panel at /settings/apps/inbox/channels/new on an
+// team); adding one, of either kind, is the route-backed create panel at /settings/apps/inbox/channels/new on an
 // account already connected at /settings/integrations.
 // A templates, forms or automation manager has no channel administration: the same card gives them the channels they
 // may work on and the entry to their own section, never the channel page, its secrets or its connect buttons.
@@ -62,7 +62,7 @@ const refetch = () => (administers.value ? admin.refetch() : work.refetch())
               <bdi v-if="channel.kind === 'tiktok' && channel.connection.label" dir="ltr">@{{ channel.connection.label }}</bdi>
               <bdi v-else-if="channel.phone_number_id" dir="ltr">{{ channel.phone_number_id }}</bdi>
               <template v-if="channel.kind === 'whatsapp'"> · {{ t(`integrations.provider.${channel.connection.provider}`) }}</template>
-              <template v-if="channel.department"> · {{ channel.department.name }}</template>
+              <template v-if="channel.team"> · {{ channel.team.name }}</template>
             </span>
           </span>
         </span>
@@ -77,7 +77,7 @@ const refetch = () => (administers.value ? admin.refetch() : work.refetch())
           <span class="min-w-0">
             <span class="block truncate text-sm font-medium text-highlighted">{{ channel.name }}</span>
             <span class="block truncate text-xs text-muted">
-              {{ t(channelKindLabelKey(channel.kind)) }}<template v-if="channel.department"> · {{ channel.department.name }}</template>
+              {{ t(channelKindLabelKey(channel.kind)) }}<template v-if="channel.team"> · {{ channel.team.name }}</template>
             </span>
           </span>
         </span>

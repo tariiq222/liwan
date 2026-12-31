@@ -45,10 +45,10 @@ from odoo.addons.liwan_inbox.models.settings import (
 )
 from odoo.addons.liwan_inbox.serializers.settings import (
     dump_canned_reply,
-    dump_department,
     dump_preset_preview,
     dump_settings,
     dump_tag,
+    dump_team,
 )
 
 SETTINGS_FIELDS = {
@@ -86,7 +86,7 @@ def parse_settings(payload):
     return values
 
 
-def parse_department(payload, partial=False):
+def parse_team(payload, partial=False):
     check_fields(
         payload,
         {'name', 'member_ids', 'assignment_policy'},
@@ -156,14 +156,14 @@ class SettingsController(http.Controller):
         team = entitlement._liwan_feature_write(TEAM_FEATURE)
         return dump_settings(settings._liwan_apply_preset(key, automation=automation, flows=flows, team=team))
 
-    # departments
+    # teams
 
-    @http.route('/api/v1/inbox/departments', type='json2', auth='user', methods=['GET'], readonly=True)
+    @http.route('/api/v1/inbox/teams', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('inbox.enabled', TEAM_FEATURE, operation='read')
     @requires_capability(READ, MANAGE_SETTINGS, MANAGE_AUTOMATION, MANAGE_CHANNELS, match='any')
-    def list_departments(self, **_):
-        """The departments to pick from; a channel manager reads them for the channel form and writes none.
+    def list_teams(self, **_):
+        """The teams to pick from; a channel manager reads them for the channel form and writes none.
 
         A channel-only role needs the id and name, not the staff list: the member references are returned only to a
         reader with a settings, automation or conversation right.
@@ -172,36 +172,36 @@ class SettingsController(http.Controller):
             holds(capability, request.env.company) for capability in (READ, MANAGE_SETTINGS, MANAGE_AUTOMATION)
         )
         return list_page(
-            'liwan.inbox.department', lambda department: dump_department(department, members=include_members),
+            'liwan.inbox.team', lambda team: dump_team(team, members=include_members),
         )
 
-    @http.route('/api/v1/inbox/departments', type='json2', auth='user', methods=['POST'], readonly=False)
+    @http.route('/api/v1/inbox/teams', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature('inbox.enabled', TEAM_FEATURE, operation='write')
     @requires_capability(MANAGE_SETTINGS)
-    def create_department(self, **payload):
-        values = parse_department(payload)
-        with unique_as_invalid('name', 'a department with this name exists', 'inbox_department_name_taken'):
-            department = request.env['liwan.inbox.department'].create(values)
-        return dump_department(department)
+    def create_team(self, **payload):
+        values = parse_team(payload)
+        with unique_as_invalid('name', 'a team with this name exists', 'inbox_team_name_taken'):
+            team = request.env['liwan.inbox.team'].create(values)
+        return dump_team(team)
 
-    @http.route('/api/v1/inbox/departments/<int:department_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
+    @http.route('/api/v1/inbox/teams/<int:team_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
     @requires_feature('inbox.enabled', TEAM_FEATURE, operation='write')
     @requires_capability(MANAGE_SETTINGS)
-    def patch_department(self, department_id, **payload):
-        department = get_record('liwan.inbox.department', department_id)
-        values = parse_department(payload, partial=True)
-        with unique_as_invalid('name', 'a department with this name exists', 'inbox_department_name_taken'):
-            department.write(values)
-        return dump_department(department)
+    def patch_team(self, team_id, **payload):
+        team = get_record('liwan.inbox.team', team_id)
+        values = parse_team(payload, partial=True)
+        with unique_as_invalid('name', 'a team with this name exists', 'inbox_team_name_taken'):
+            team.write(values)
+        return dump_team(team)
 
-    @http.route('/api/v1/inbox/departments/<int:department_id>', type='json2', auth='user', methods=['DELETE'], readonly=False)
+    @http.route('/api/v1/inbox/teams/<int:team_id>', type='json2', auth='user', methods=['DELETE'], readonly=False)
     @api_handler
     @requires_feature('inbox.enabled', TEAM_FEATURE, operation='write')
     @requires_capability(MANAGE_SETTINGS)
-    def delete_department(self, department_id, **_):
-        get_record('liwan.inbox.department', department_id).unlink()
+    def delete_team(self, team_id, **_):
+        get_record('liwan.inbox.team', team_id).unlink()
         return no_content()
 
     # tags

@@ -7,7 +7,7 @@ import * as Vue from 'vue'
 import * as VueRouter from 'vue-router'
 import * as contracts from '@liwan/contracts'
 import { afterEach, vi } from 'vitest'
-import type { InboxAgentShifts, InboxChannelAutomation, InboxDepartment, InboxRule, InboxSettings, InboxTikTokShortcut, InboxWorkingHours } from '@liwan/contracts'
+import type { InboxAgentShifts, InboxChannelAutomation, InboxTeam, InboxRule, InboxSettings, InboxTikTokShortcut, InboxWorkingHours } from '@liwan/contracts'
 import { DEFAULT_STUBS, pageStateStub } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, findNode, findNodes, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
 import { canReach } from '../../../../utils/accessPolicy'
@@ -51,7 +51,7 @@ export const MANAGE = ['inbox.automation.manage', 'inbox.settings.manage', 'inbo
 export const rule = (id: number, channel: number | null = null, extra: Partial<InboxRule> = {}): InboxRule => ({
   id, company_id: 1, sequence: id * 10, channel: channel === null ? null : { id: channel, name: `channel ${channel}` }, flow: null, name: `rule ${id}`, active: true,
   match_kind: 'any', keywords: [], option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: true,
-  department: null, assignee: null, tags: [], priority: null, ...extra,
+  team: null, assignee: null, tags: [], priority: null, ...extra,
 })
 export const FORM = {
   id: 6, name: 'Visit', channel: { id: 1, name: 'WhatsApp' },
@@ -69,11 +69,11 @@ const list = <T>(items: T[]) => ({ items, total: items.length })
 const named = (id: unknown, label: string) => (typeof id === 'number' ? { id, name: `${label} ${id}` } : null)
 /** What the server stores for the write body of a rule. */
 function storedRule(body: Record<string, any>, before: InboxRule): InboxRule {
-  const { channel_id, flow_id, department_id, assignee_id, tag_ids, ...fields } = body
+  const { channel_id, flow_id, team_id, assignee_id, tag_ids, ...fields } = body
   return {
     ...before, ...fields,
     ...('channel_id' in body && { channel: named(channel_id, 'channel') }), ...('flow_id' in body && { flow: named(flow_id, 'form') }),
-    ...('department_id' in body && { department: named(department_id, 'team') }), ...('assignee_id' in body && { assignee: named(assignee_id, 'agent') }),
+    ...('team_id' in body && { team: named(team_id, 'team') }), ...('assignee_id' in body && { assignee: named(assignee_id, 'agent') }),
     ...('tag_ids' in body && { tags: (tag_ids as number[]).map(id => named(id, 'tag')!) }),
   }
 }
@@ -89,7 +89,7 @@ export const AUTOMATION: InboxChannelAutomation = {
 }
 
 export const SETTINGS: InboxSettings = {
-  visibility_policy: 'department', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0,
+  visibility_policy: 'team', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0,
   report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep',
 }
 
@@ -105,9 +105,9 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
   const server = {
     hours: structuredClone(HOURS),
     automation: { 1: structuredClone(AUTOMATION), 2: structuredClone(AUTOMATION) } as Record<number, InboxChannelAutomation>,
-    channels: [{ id: 1, name: 'WhatsApp', kind: 'whatsapp', department: null }, { id: 2, name: 'TikTok', kind: 'tiktok', department: null }] as Record<string, unknown>[],
-    departments: [{ id: 4, name: 'Reception', members: [{ id: 8, name: 'Sara' }, { id: 9, name: 'Omar' }], assignment_policy: null }] as InboxDepartment[],
-    departmentHours: {} as Record<number, InboxWorkingHours | null>,
+    channels: [{ id: 1, name: 'WhatsApp', kind: 'whatsapp', team: null }, { id: 2, name: 'TikTok', kind: 'tiktok', team: null }] as Record<string, unknown>[],
+    teams: [{ id: 4, name: 'Reception', members: [{ id: 8, name: 'Sara' }, { id: 9, name: 'Omar' }], assignment_policy: null }] as InboxTeam[],
+    teamHours: {} as Record<number, InboxWorkingHours | null>,
     settings: { ...SETTINGS },
     shifts: {} as Record<number, InboxAgentShifts>,
     agents: [{ id: 8, name: 'Sara', available: true, in_shift: true }] as { id: number; name: string; available: boolean; in_shift: boolean }[],
@@ -149,9 +149,9 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
     if (/^\/channels\/\d+\/automation$/.test(path)) {
       return method === 'PATCH' ? (server.automation[id] = { ...server.automation[id]!, ...body }) : server.automation[id]
     }
-    if (/^\/departments\/\d+\/working-hours$/.test(path)) {
-      if (method === 'PUT') server.departmentHours[id] = body!.working_hours
-      return { working_hours: server.departmentHours[id] ?? null }
+    if (/^\/teams\/\d+\/working-hours$/.test(path)) {
+      if (method === 'PUT') server.teamHours[id] = body!.working_hours
+      return { working_hours: server.teamHours[id] ?? null }
     }
     if (/^\/agents\/\d+\/shifts$/.test(path)) return method === 'PUT' ? (server.shifts[id] = body as InboxAgentShifts) : server.shifts[id] ?? { ranges: [] }
     if (path === '/api/v1/settings/inbox') return method === 'PATCH' ? (server.settings = { ...server.settings, ...body }) : server.settings
@@ -163,26 +163,26 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
       }
       case 'GET /channels':
       case 'GET /channels/work': return list(server.channels.map(channel => ({ ...channel })))
-      case 'GET /automation/channels': return list(server.channels.map(({ department: _department, ...channel }) => channel))
+      case 'GET /automation/channels': return list(server.channels.map(({ team: _team, ...channel }) => channel))
       case 'PATCH /channels/id': {
         const channel = server.channels.find(item => item.id === id)!
-        channel.department = server.departments.find(item => item.id === body!.department_id) ?? null
+        channel.team = server.teams.find(item => item.id === body!.team_id) ?? null
         return { ...channel, connection: { provider: 'meta' } }
       }
-      case 'GET /departments': {
+      case 'GET /teams': {
         // The server's page: 50 teams unless more are asked for, and never over 200.
         const { limit = 50, offset = 0 } = request.query ?? {}
-        return { items: server.departments.slice(offset, offset + Math.min(limit, 200)), total: server.departments.length }
+        return { items: server.teams.slice(offset, offset + Math.min(limit, 200)), total: server.teams.length }
       }
-      case 'POST /departments':
-      case 'PATCH /departments/id': {
+      case 'POST /teams':
+      case 'PATCH /teams/id': {
         const { member_ids, ...fields } = body!
-        const before = server.departments.find(item => item.id === id) ?? { id: 40 + server.departments.length, name: '', members: [], assignment_policy: null }
+        const before = server.teams.find(item => item.id === id) ?? { id: 40 + server.teams.length, name: '', members: [], assignment_policy: null }
         const saved = { ...before, ...fields, ...(member_ids && { members: (member_ids as number[]).map(member => named(member, 'agent')!) }) }
-        server.departments = [...server.departments.filter(item => item.id !== saved.id), saved]
+        server.teams = [...server.teams.filter(item => item.id !== saved.id), saved]
         return saved
       }
-      case 'DELETE /departments/id': return void (server.departments = server.departments.filter(item => item.id !== id))
+      case 'DELETE /teams/id': return void (server.teams = server.teams.filter(item => item.id !== id))
       case 'GET /agents': return list(server.agents)
       case 'GET /tags': return list(server.tags)
       case 'POST /tags': {

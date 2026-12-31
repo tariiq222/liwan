@@ -54,14 +54,14 @@ class TestAutomationPresets(AutomationCase):
         conversation = first.conversation_id
         self.assertEqual(len(self.automated(conversation)), 1)
         self.deliver('', option=('menu_book', 'حجز موعد'))
-        self.assertEqual(conversation.department_id.name, 'المواعيد')
+        self.assertEqual(conversation.team_id.name, 'المواعيد')
         self.assertEqual(conversation.tag_ids.mapped('name'), ['حجز موعد'])
         self.assertEqual(len(self.automated(conversation)), 2)
 
     def test_a_menu_rule_names_only_the_tags_the_company_has(self):
         tag = self.env['liwan.inbox.tag'].create({'name': 'real tag', 'company_id': self.env.company.id})
         self.settings._liwan_seed_automation({'rules': [{
-            'name': 'rule with a missing tag', 'option_id': 'menu_x', 'reply': {'body': 'Hi'}, 'department': None,
+            'name': 'rule with a missing tag', 'option_id': 'menu_x', 'reply': {'body': 'Hi'}, 'team': None,
             'tags': ['missing tag', 'real tag'],
         }]}, team=True)
         rule = self.rules().filtered(lambda row: row.name == 'rule with a missing tag')
@@ -78,7 +78,7 @@ class TestAutomationPresets(AutomationCase):
         self.apply('store', user)
         self.assertFalse(self.rules())
         self.assertFalse(self.reload(self.channel)._liwan_auto_message('welcome'))
-        self.assertTrue(self.env['liwan.inbox.department'].search([('name', '=', 'الشحن')]))
+        self.assertTrue(self.env['liwan.inbox.team'].search([('name', '=', 'الشحن')]))
 
     def test_the_hours_reply_and_the_menu_reply_follow_the_working_hours(self):
         self.env['liwan.inbox.working.hours']._liwan_write(self.settings, hours([

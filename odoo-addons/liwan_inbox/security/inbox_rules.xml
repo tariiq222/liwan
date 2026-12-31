@@ -5,9 +5,9 @@
         <field name="model_id" ref="model_liwan_inbox_settings"/>
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
-    <record id="liwan_inbox_department_company_rule" model="ir.rule">
-        <field name="name">liwan.inbox.department: multi-company</field>
-        <field name="model_id" ref="model_liwan_inbox_department"/>
+    <record id="liwan_inbox_team_company_rule" model="ir.rule">
+        <field name="name">liwan.inbox.team: multi-company</field>
+        <field name="model_id" ref="model_liwan_inbox_team"/>
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
     <record id="liwan_inbox_tag_company_rule" model="ir.rule">
@@ -294,7 +294,7 @@
         <field name="groups" eval="[Command.link(ref('group_cap_inbox_conversations_assign')), Command.link(ref('group_cap_inbox_settings_manage'))]"/>
         <field name="perm_read" eval="False"/>
     </record>
-    <!-- Ranges and holidays: a settings manager writes the company hours and agent shifts; department hours stay with the
+    <!-- Ranges and holidays: a settings manager writes the company hours and agent shifts; team hours stay with the
          automation manager, who writes every row. Reads are not narrowed. -->
     <record id="liwan_inbox_hours_range_shift_rule" model="ir.rule">
         <field name="name">liwan.inbox.hours.range: settings managers write company hours and agent shifts</field>
