@@ -10,6 +10,7 @@ import io
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -635,6 +636,66 @@ class InventoryTests(unittest.TestCase):
                              (1201, 1202, 1203))
             with self.assertRaises(ReleaseError):
                 self.probes.writer_ids({'LIWAN_CONTROL_UID': '1204', 'LIWAN_CONTROL_GID': '1202'})
+
+    def test_large_registered_database_query_reaches_child_privately(self):
+        original = subprocess.Popen
+        calls = []
+        def child(argv, **kwargs):
+            info = os.fstat(kwargs['stdin'].fileno())
+            self.assertTrue(stat.S_ISREG(info.st_mode))
+            self.assertEqual(stat.S_IMODE(info.st_mode), 0o600)
+            self.assertEqual(info.st_nlink, 0)
+            calls.append((argv, kwargs['stdin']))
+            return original([sys.executable, '-c',
+                'import sys;data=sys.stdin.buffer.read();print(len(data))'], **kwargs)
+        names = ['liwan_scratch_' + format(index, '032x') for index in range(100)]
+        worst = ['a' + format(index, '04x') + 'b' * 58 for index in range(1024)]
+        for bound in (names, worst):
+            sql = staging._database_inventory_sql(bound)
+            with self.subTest(tenants=len(bound)), patch.object(staging.subprocess, 'Popen', side_effect=child):
+                result = staging._command(['/usr/bin/docker', 'exec'], stdin=sql)
+                self.assertEqual(result, str(len(sql.encode('ascii'))) + '\n')
+        self.assertEqual(calls[0][0], ['/usr/bin/docker', 'exec'])
+        self.assertTrue(all(stream.closed for _, stream in calls))
+        self.assertEqual(len(staging._database_inventory_sql(worst).encode('ascii')), staging.MAX_DATABASE_SQL_BYTES)
+
+    def test_above_query_bound_or_unrelated_large_input_refuses_before_file_or_child(self):
+        worst = ['a' + format(index, '04x') + 'b' * 58 for index in range(1024)]
+        oversized = staging._database_inventory_sql(worst) + 'x'
+        for text in (oversized, 'x' * 4097):
+            with self.subTest(length=len(text)), \
+                 patch.object(staging.tempfile, 'TemporaryFile') as temporary, \
+                 patch.object(staging.subprocess, 'Popen') as popen:
+                with self.assertRaises(ReleaseError): staging._command(['/usr/bin/docker', 'exec'], stdin=text)
+                temporary.assert_not_called()
+                popen.assert_not_called()
+        with self.assertRaises(ReleaseError):
+            staging._database_inventory_sql(worst + ['z'])
+
+    def test_child_not_reading_large_stdin_cannot_block_deadline_and_private_file_closes(self):
+        original = subprocess.Popen
+        calls = []
+        def child(argv, **kwargs):
+            process = original([sys.executable, '-c', 'import time;time.sleep(60)'], **kwargs)
+            calls.append((process, kwargs['stdin']))
+            return process
+        sql = staging._database_inventory_sql(['liwan_scratch_' + format(index, '032x') for index in range(100)])
+        with patch.object(staging.subprocess, 'Popen', side_effect=child), \
+             patch.object(staging.time, 'monotonic', side_effect=[0, 0, 16]):
+            with self.assertRaises(ReleaseError): staging._command(['/usr/bin/docker', 'exec'], stdin=sql)
+        self.assertIsNotNone(calls[0][0].poll())
+        self.assertTrue(calls[0][1].closed)
+
+    def test_null_nonstring_pinned_image_ids_refuse_without_attribute_error(self):
+        original = self.probes.run
+        for malformed in (None, False, 7, [], {}, ['sha256:' + 'a' * 64]):
+            def response(argv, *, stdin=None):
+                if argv[1:3] == ['image', 'inspect'] and '.Id' in argv[-2]:
+                    return json.dumps(malformed)
+                return original(argv, stdin=stdin)
+            self.probes.run = response
+            with self.subTest(kind=type(malformed).__name__), self.assertRaises(ReleaseError):
+                self.probes.inventory('synthetic', self.pins, [])
 
     def test_command_output_is_bounded_and_environment_has_no_inherited_tokens(self):
         original = subprocess.Popen

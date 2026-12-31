@@ -69,9 +69,17 @@ ROLLBACK;
 """
 
 
+MAX_REGISTERED_DATABASES = 1024
+MAX_DATABASE_NAME_BYTES = 63
+# Each name adds two quotes and a comma; the last name has no trailing comma.
+MAX_DATABASE_SQL_BYTES = (len(DATABASES_SQL.replace('__BOUND__', '').encode('ascii'))
+                          + MAX_REGISTERED_DATABASES * (MAX_DATABASE_NAME_BYTES + 3) - 1)
+SMALL_STDIN_BYTES = 4096
+
+
 def _database_inventory_sql(bound):
-    _require(type(bound) is list and len(bound) <= 1024 and len(set(bound)) == len(bound)
-             and all(type(name) is str and re.fullmatch('[a-z][a-z0-9_]{0,62}', name) for name in bound))
+    _require(type(bound) is list and len(bound) <= MAX_REGISTERED_DATABASES and len(set(bound)) == len(bound)
+             and all(type(name) is str and re.fullmatch('[a-z][a-z0-9_]{0,' + str(MAX_DATABASE_NAME_BYTES - 1) + '}', name) for name in bound))
     return DATABASES_SQL.replace('__BOUND__', ','.join("'" + name + "'" for name in sorted(bound)))
 
 
@@ -232,35 +240,44 @@ def _command(argv, *, stdin=None, docker_config=None):
     if docker_config is not None:
         env['DOCKER_CONFIG'] = str(docker_config)
     encoded = None if stdin is None else stdin.encode('ascii')
-    _require(encoded is None or len(encoded) <= 4096)
-    process = subprocess.Popen(argv, stdin=subprocess.DEVNULL if encoded is None else subprocess.PIPE,
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
-    deadline, result = time.monotonic() + 15, bytearray()
-    try:
+    if encoded is not None and len(encoded) > SMALL_STDIN_BYTES:
+        _require(len(encoded) <= MAX_DATABASE_SQL_BYTES)
+        prefix, _, suffix = DATABASES_SQL.partition('__BOUND__')
+        _require(stdin.startswith(prefix) and stdin.endswith(suffix))
+        quoted = stdin[len(prefix):-len(suffix)].split(',')
+        _require(all(len(name) >= 3 and name[0] == name[-1] == "'" for name in quoted))
+        _require(stdin == _database_inventory_sql([name[1:-1] for name in quoted]))
+    deadline = time.monotonic() + 15
+    with contextlib.ExitStack() as inputs:
+        child_stdin = subprocess.DEVNULL
         if encoded is not None:
-            process.stdin.write(encoded)
-            process.stdin.close()
-        with selectors.DefaultSelector() as selector:
-            selector.register(process.stdout, selectors.EVENT_READ)
-            while True:
-                remaining = deadline - time.monotonic()
-                _require(remaining > 0)
-                if not selector.select(min(remaining, 0.5)):
-                    continue
-                block = os.read(process.stdout.fileno(), min(65536, MAX_FILE + 1 - len(result)))
-                if not block:
-                    break
-                result.extend(block)
-                _require(len(result) <= MAX_FILE)
-        _require(process.wait(timeout=max(0.001, deadline - time.monotonic())) == 0)
-        return result.decode('utf-8')
-    finally:
-        if process.poll() is None:
-            process.kill()
-        process.wait(timeout=5)
-        process.stdout.close()
-        if process.stdin is not None and not process.stdin.closed:
-            process.stdin.close()
+            child_stdin = inputs.enter_context(tempfile.TemporaryFile(mode='w+b'))
+            child_stdin.write(encoded)
+            child_stdin.seek(0)
+        _require(time.monotonic() < deadline)
+        process = subprocess.Popen(argv, stdin=child_stdin,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        result = bytearray()
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    _require(remaining > 0)
+                    if not selector.select(min(remaining, 0.5)):
+                        continue
+                    block = os.read(process.stdout.fileno(), min(65536, MAX_FILE + 1 - len(result)))
+                    if not block:
+                        break
+                    result.extend(block)
+                    _require(len(result) <= MAX_FILE)
+            _require(process.wait(timeout=max(0.001, deadline - time.monotonic())) == 0)
+            return result.decode('utf-8')
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=5)
+            process.stdout.close()
 
 
 
@@ -323,7 +340,8 @@ class _HostProbes:
                          and type(item['image']) is str and re.fullmatch('sha256:[a-f0-9]{64}', item['image']))
                 pinned_id = _json(self.run(['/usr/bin/docker', 'image', 'inspect', '--format',
                                             '{{json .Id}}', expected['digest']]))
-                _require(_hex(pinned_id.removeprefix('sha256:'), 64) and pinned_id == item['image'])
+                _require(type(pinned_id) is str and _hex(pinned_id.removeprefix('sha256:'), 64)
+                         and pinned_id == item['image'])
                 if wanted == CONTROL_PROJECT and service in TERMINAL_HELPERS:
                     _require(item['state'] == 'exited' and type(item['exitCode']) is int and item['exitCode'] == 0
                              and item['health'] in (None, 'healthy'))
@@ -444,7 +462,7 @@ class StagingGuard:
         _require(type(registry) is dict and set(registry) == {'schemaVersion', 'snapshotRevision', 'targets'}
                  and type(registry['schemaVersion']) is int and registry['schemaVersion'] == 1
                  and _integer(registry['snapshotRevision'], 1) and type(registry['targets']) is list
-                 and 0 < len(registry['targets']) <= 1024)
+                 and 0 < len(registry['targets']) <= MAX_REGISTERED_DATABASES)
         unique = {field: set() for field in ('host', 'tenantId', 'database', 'filestore')}
         for row in registry['targets']:
             _require(type(row) is dict and set(row) == TENANT_FIELDS
