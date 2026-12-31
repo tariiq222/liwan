@@ -23,6 +23,23 @@
       "status": "Module changes are not allowed in this subscription state.",
       "modules": "There are no optional modules that can be safely edited in this catalog."
     },
+    "hold": {
+      "title": "Changes have not reached the workspace yet",
+      "reasons": {
+        "unbound": "No workspace is linked to this subscription yet.",
+        "other_source": "The workspace takes its entitlements from another source, so changes to this subscription do not reach it.",
+        "unmapped_code": "The subscription has a product the system does not know as an application or add-on. Map the product code to resume delivery.",
+        "compile_refused": "The subscription lines do not match the published application catalog, or include a module or limit that is not accepted. Review the chosen modules and limits.",
+        "awaiting_pull": "The system is waiting to confirm the subscription status before it suspends or ends the workspace.",
+        "awaiting_status_push": "The workspace becomes read-only before it ends, and the system is waiting for that to be confirmed.",
+        "delivery_in_flight": "The latest change is being delivered to the workspace now.",
+        "delivery_failed": "The latest change could not be delivered, and the workspace keeps the last settings applied to it. Open Operations to see the cause.",
+        "tenant_unavailable": "The workspace is not available for delivery: it may be being deleted, or its link may be disabled.",
+        "founding": "The workspace is being created or is waiting its turn.",
+        "founding_held": "The workspace cannot be created with the current details. Check the company name, the administrator account and the workspace address, and that the customer has no other workspace.",
+        "founding_failed": "The workspace could not be created and needs the technical team."
+      }
+    },
     "choice": {
       "whole": "Modules not chosen · whole application",
       "base": "Base only",
@@ -45,6 +62,8 @@
     "unknownModule": "Module {key}",
     "stale": "The subscription or catalog changed while you were editing. Cancel and open the editor again before saving.",
     "registryUnavailable": "Module names and presets are unavailable with the current access or connection. Catalog keys remain visible.",
+    "removalBlocked": "A module removal cannot be saved until the module names and switch-off warnings are loaded.",
+    "retryRegistry": "Reload module details",
     "confirmTitle": "Confirm module removal",
     "confirmHint": "The following modules and affected dependencies will lose access immediately. Their existing data stays readable. A reason is required.",
     "status": {
