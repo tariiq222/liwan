@@ -9192,6 +9192,66 @@ ROLLBACK;
         with databases.opened_folder(copy.parent) as folder:
             self.assertEqual(databases.renamed_by_deletion(folder, copy.name), [f'{copy.name}.deleting-{request}'])
 
+    def test_a_deletion_scan_refreshes_the_open_directory_description(self):
+        """OverlayFS can keep an old listing on the held description, including descriptors duplicated from it."""
+        parent = self.root / 'scan'
+        parent.mkdir()
+        name = 'tenant_two.pre.deleting-11111111-2222-4333-8444-555555555555'
+        (parent / name).mkdir()
+        listdir, duplicate = os.listdir, os.dup
+        with databases.opened_folder(parent) as folder:
+            stale = {folder}
+            identity = os.fstat(folder)
+
+            def duplicated(fd):
+                copied = duplicate(fd)
+                if fd in stale:
+                    stale.add(copied)
+                return copied
+
+            def cached(fd):
+                if fd in stale:
+                    return []
+                scanned = os.fstat(fd)
+                self.assertEqual((scanned.st_dev, scanned.st_ino), (identity.st_dev, identity.st_ino))
+                return listdir(fd)
+
+            with mock.patch.object(os, 'listdir', cached), mock.patch.object(os, 'dup', duplicated):
+                self.assertEqual(databases.renamed_by_deletion(folder, 'tenant_two.pre'), [name])
+            remaining = os.fstat(folder)
+            self.assertEqual((remaining.st_dev, remaining.st_ino), (identity.st_dev, identity.st_ino))
+
+    def test_a_deletion_scan_stays_in_the_open_folder_when_its_path_is_replaced(self):
+        parent, elsewhere = self.root / 'scan', self.root / 'elsewhere'
+        parent.mkdir()
+        elsewhere.mkdir()
+        wanted = 'tenant_two.pre.deleting-11111111-2222-4333-8444-555555555555'
+        planted = 'tenant_two.pre.deleting-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+        (parent / wanted).mkdir()
+        (elsewhere / planted).mkdir()
+        with databases.opened_folder(parent) as folder:
+            parent.rename(self.root / 'moved')
+            parent.symlink_to(elsewhere)
+            self.assertEqual(databases.renamed_by_deletion(folder, 'tenant_two.pre'), [wanted])
+        self.assertTrue((elsewhere / planted).is_dir())
+
+    def test_a_deletion_scan_closes_its_scan_descriptor_when_listing_fails(self):
+        parent = self.root / 'scan'
+        parent.mkdir()
+        scanned = []
+
+        def denied(fd):
+            scanned.append(fd)
+            raise PermissionError(errno.EACCES, 'scan denied')
+
+        with databases.opened_folder(parent) as folder:
+            with mock.patch.object(os, 'listdir', denied), self.assertRaisesRegex(PermissionError, 'scan denied'):
+                databases.renamed_by_deletion(folder, 'tenant_two.pre')
+            self.assertEqual(len(scanned), 1)
+            os.fstat(folder)  # listing failure must leave the caller's descriptor usable
+            with self.assertRaises(OSError):
+                os.fstat(scanned[0])
+
     def test_a_partial_copy_of_files_is_never_removed_through_a_linked_folder(self):
         """The Odoo user owns the data folder: with a link in place of ``filestore`` root would remove what the link leads to."""
         rollback = ('rollback', '--environment', 'staging')
