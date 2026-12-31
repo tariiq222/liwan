@@ -4,6 +4,7 @@ from odoo.exceptions import AccessError, LockError, UserError
 
 from .access_service import ORDERS_READ, REFUND, administers_links
 from .payer_service import needs_a_person
+from odoo.addons.liwan_api.controllers.common import ApiError
 
 OPEN_STATES = ('draft', 'sent')
 # Context key of the recording of a refund by who finishes it in the same call (``_liwan_finish_refund``): it does not wait for the cron.
@@ -21,6 +22,14 @@ class NoGateway(UserError):
 
 class NotInvoiceable(UserError):
     """A payment of the document could not be recorded: it is not invoiceable as the tenant set it up."""
+
+
+class InvoicingRefused(ApiError):
+    """A payment of a new online order could not be invoiced. ``details.reason`` tells staff why; a public route answers its own
+    generic refusal instead, since the reason describes the tenant's tax setup."""
+
+    def __init__(self, reason, message):
+        super().__init__(422, 'invalid', message, details={'reason': reason})
 
 
 class OrderHeld(UserError):
@@ -58,6 +67,12 @@ class LiwanPaymentsService(models.AbstractModel):
         return records.sudo()
 
     @api.model
+    def _liwan_require_order_invoicing(self, company, partner):
+        """Extension point: raise ``InvoicingRefused`` for a new online order of ``company`` for ``partner`` (empty while unknown)
+        whose payment could not be invoiced. It is asked before anything is created; an order that exists keeps its link and
+        its payments."""
+
+    @api.model
     def _liwan_new_order(self, company, partner, prepayment_percent=1.0):
         """A new online order of ``company`` for ``partner``, cancelled if it is still unpaid after the company's expiry.
 
@@ -65,6 +80,7 @@ class LiwanPaymentsService(models.AbstractModel):
         deposit. It asks for no signature. Nobody is its salesperson: everyone who reads online orders shares it, and
         stock would give it to the employee responsible for the customer.
         """
+        self._liwan_require_order_invoicing(company, partner)
         elevated = self._liwan_elevated(self).env
         expiry = elevated['liwan.payments.settings']._liwan_expiry(company)
         order = elevated['sale.order'].with_company(company).create({

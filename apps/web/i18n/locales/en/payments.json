@@ -428,5 +428,11 @@
         "revoked": "Revoked"
       }
     }
+  },
+  "errors": {
+    "reasons": {
+      "zatca_not_linked": "The business is registered for VAT and its sales journal is not linked to ZATCA. Link it in the Finance app first, then take online payments.",
+      "tax_invoicing_needs_finance": "The business is registered for VAT, and tax invoicing needs the Finance app. New online payments cannot be taken without it."
+    }
   }
 }

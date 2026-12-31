@@ -134,12 +134,17 @@ class LiwanOSPaymentsBuyLink(models.Model):
         product = self.product_id
         self._liwan_commercial_ready()
         if not self.env['liwan.payments.service']._liwan_buy_product_eligible(self.company_id, product) or product.default_code != self.product_code:
-            raise ValidationError(self.env._('This product is not available for purchase.'))
+            raise self._liwan_unavailable()
         if not self.partner_id and not self._liwan_public_product(product):
             raise ValidationError(self.env._('This product requires a named customer.'))
         customer = partner or self.partner_id
         if customer and (not self._liwan_buyer_eligible(customer) or (self.partner_id and self.partner_id != customer)):
             raise ValidationError(self.env._('This customer is not available for purchase.'))
+
+    @api.model
+    def _liwan_unavailable(self):
+        """The refusal of a link that sells nothing now, which tells a buyer no more than that."""
+        return ValidationError(self.env._('This product is not available for purchase.'))
 
     def _liwan_commercial_ready(self):
         company = self.company_id
@@ -152,6 +157,7 @@ class LiwanOSPaymentsBuyLink(models.Model):
             ('company_id', '=', company.id), ('type', '=', 'sale'),
         ], limit=1)):
             raise ValidationError(self.env._('Set up invoicing and a live payment gateway before issuing buy links.'))
+        self.env['liwan.payments.service']._liwan_require_order_invoicing(company, self.partner_id)
 
     @api.model
     def _liwan_public_product(self, product):

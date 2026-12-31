@@ -23,6 +23,7 @@ from odoo.addons.liwan_payments.models.access_service import (
 from odoo.addons.liwan_payments.models.buy_link import BuyLinkConflict
 from odoo.addons.liwan_payments.models.buy_verification import BuyVerificationRefused
 from odoo.addons.liwan_payments.models.order_service import (
+    InvoicingRefused,
     NoGateway,
     NotInvoiceable,
     NotPayable,
@@ -42,6 +43,17 @@ def no_store(method):
         response.headers['Cache-Control'] = 'no-store'
         response.headers['Referrer-Policy'] = 'no-referrer'
         return response
+    return wrapped
+
+
+def answers_buyer(method):
+    """Answer a buyer that the link is unavailable where staff would read why the order cannot be invoiced."""
+    @functools.wraps(method)
+    def wrapped(*args, **kwargs):
+        try:
+            return method(*args, **kwargs)
+        except InvoicingRefused as error:
+            raise request.env['liwan.payments.buy.link']._liwan_unavailable() from error
     return wrapped
 
 
@@ -131,6 +143,7 @@ class BuyLinksController(http.Controller):
     @no_store
     @api_handler
     @requires_feature(FEATURE, 'payments.buy_links', operation='read')
+    @answers_buyer
     def preview(self, **payload):
         link = public_link(payload, set())
         return {'product_name': link.product_id.name, 'min_quantity': link.min_quantity, 'max_quantity': link.max_quantity,
@@ -140,6 +153,7 @@ class BuyLinksController(http.Controller):
     @no_store
     @api_handler
     @requires_feature(FEATURE, 'payments.buy_links', operation='write')
+    @answers_buyer
     def challenge(self, **payload):
         link = public_link(payload, {'email'})
         return link.env['liwan.payments.buy.verification']._liwan_challenge(link, payload.get('email'))
@@ -148,6 +162,7 @@ class BuyLinksController(http.Controller):
     @no_store
     @api_handler
     @requires_feature(FEATURE, 'payments.buy_links', operation='write')
+    @answers_buyer
     def verify(self, **payload):
         link = public_link(payload, {'challenge_id', 'code'})
         result = link.env['liwan.payments.buy.verification']._liwan_verify(link, payload.get('challenge_id'), payload.get('code'))
@@ -159,6 +174,7 @@ class BuyLinksController(http.Controller):
     @no_store
     @api_handler
     @requires_feature(FEATURE, 'payments.buy_links', operation='write')
+    @answers_buyer
     def quote(self, **payload):
         link = public_link(payload, {'buyer_token', 'quantity'})
         try:
@@ -170,6 +186,7 @@ class BuyLinksController(http.Controller):
     @no_store
     @api_handler
     @requires_feature(FEATURE, 'payments.buy_links', operation='write')
+    @answers_buyer
     def order(self, **payload):
         link = public_link(payload, {'buyer_token', 'quote_token', 'quantity'})
         try:

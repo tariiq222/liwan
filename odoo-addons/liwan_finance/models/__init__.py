@@ -51,6 +51,7 @@ from . import (
     payment_reminder,
     payment_statement,
     payment_transaction,
+    payments_tax_gate,
     posting_gate,
     posting_policy,
     posting_source,

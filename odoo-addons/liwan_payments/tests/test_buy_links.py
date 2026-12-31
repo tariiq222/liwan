@@ -24,7 +24,10 @@ from odoo.addons.liwan_payments.models.buy_product_policy import (
     public_product,
 )
 from odoo.addons.liwan_payments.models.buy_verification import BuyVerificationRefused
+from odoo.addons.liwan_payments.models.order_service import InvoicingRefused
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
+
+REFUSED_REASON = 'tax_setup'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -167,6 +170,45 @@ class TestBuyLinks(LiwanOrderCase):
         self.env['ir.config_parameter'].set_param('sale.automatic_invoice', 'False')
         self.link._liwan_commercial_ready()
         self.assertIn('/pay/order/', self.order(self.quote())['path'])
+
+    def test_a_company_that_cannot_invoice_an_order_sells_through_no_link(self):
+        """What an addon refuses in ``_liwan_require_order_invoicing`` closes the link and every new order, before anything is made.
+        Staff read the reason; a buyer reads that the product is unavailable, on every step."""
+        quote = self.quote()
+        before = self.env['sale.order'].search_count([])
+
+        def refuse(_service, company, _partner):
+            raise InvoicingRefused(REFUSED_REASON, f'{company.name} has no tax invoicing')
+        self.patch(type(self.env['liwan.payments.service']), '_liwan_require_order_invoicing', refuse)
+        for sell in (self.link._liwan_eligible, self.online_order, lambda: self.order(quote)):
+            with self.assertRaises(InvoicingRefused) as caught:
+                sell()
+            self.assertEqual(caught.exception.details, {'reason': REFUSED_REASON})
+        for action, body in (
+            ('preview', {}), ('challenge', {'email': 'payer@example.test'}), ('verify', {'challenge_id': 'c', 'code': '000000'}),
+            ('quote', {'buyer_token': 'buyer', 'quantity': 1}),
+            ('order', {'buyer_token': 'buyer', 'quantity': 1, 'quote_token': quote['quote_token']}),
+        ):
+            with self.subTest(action=action):
+                answer = self.api('POST', f'/api/v1/public/payments/buy-links/{action}', json={'access_token': self.token, **body})
+                self.assertEqual((answer.status_code, answer.json()), (422, {
+                    'code': 'invalid', 'message': 'This product is not available for purchase.',
+                }))
+        self.assertEqual(self.env['sale.order'].search_count([]), before)
+
+    def test_a_refusal_after_the_link_opened_is_as_generic(self):
+        quote = self.quote()
+
+        def refuse(_service, _company, partner):
+            if partner:
+                raise InvoicingRefused(REFUSED_REASON, 'no tax invoicing')
+        self.patch(type(self.env['liwan.payments.service']), '_liwan_require_order_invoicing', refuse)
+        answer = self.api('POST', '/api/v1/public/payments/buy-links/order', json={
+            'access_token': self.token, 'buyer_token': 'buyer', 'quantity': 1, 'quote_token': quote['quote_token'],
+        })
+        self.assertEqual((answer.status_code, answer.json()), (422, {
+            'code': 'invalid', 'message': 'This product is not available for purchase.',
+        }))
 
     def test_export_classifies_credentials_without_removing_business_records(self):
         technical = self.env['liwan.tenant.export.hooks']._liwan_export_technical_models()

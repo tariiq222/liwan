@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A captured online receipt, and a refund of it, is always recorded: its sales journal not linked to ZATCA, its sales period
 locked, or the invoice it paid withdrawn before. What the payment flow makes of it is posted without a person."""
+from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from odoo import Command, fields
@@ -14,8 +16,17 @@ from .zatca_common import LiwanZatcaCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.models.payment_transaction import generated_document
+from odoo.addons.liwan_finance.models.payments_tax_gate import (
+    TAX_INVOICING_NEEDS_FINANCE,
+    ZATCA_NOT_LINKED,
+)
 from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
-from odoo.addons.liwan_payments.models.order_service import RefundRefused
+from odoo.addons.liwan_payments.models.buy_link import token_digest
+from odoo.addons.liwan_payments.models.order_service import (
+    InvoicingRefused,
+    NotInvoiceable,
+    RefundRefused,
+)
 from odoo.addons.liwan_payments.tests.common import PAYMOB_CREDENTIALS
 from odoo.addons.liwan_payments.tests.receipt_common import (
     LOGGER,
@@ -46,6 +57,15 @@ class FinanceReceiptCase(ReceiptMoves, PaidEventMixin, LiwanZatcaCase):
         service._liwan_add_line(order, self.visit)
         order = self.env['sale.order'].with_company(company).browse(order.id)
         self.assertEqual(order.amount_total, 115.0)
+        return order
+
+    def earlier_order(self, percent=1.0, company=None):
+        """An online order opened before its sales journal owed ZATCA anything: a new one is refused now (``TestTaxInvoicingGate``)."""
+        journal = self._journal(company or self.company, 'sale')
+        formats = journal.edi_format_ids
+        journal.edi_format_ids = False
+        order = self.online_order(percent, company)
+        journal.edi_format_ids = formats
         return order
 
     def receipt(self, amount, **link):
@@ -109,7 +129,7 @@ class FinanceReceiptCase(ReceiptMoves, PaidEventMixin, LiwanZatcaCase):
 class TestFinanceReceipts(FinanceReceiptCase):
 
     def assert_invoiced_once_linked(self, percent, amount):
-        order = self.online_order(percent)
+        order = self.earlier_order(percent)
         tx = self.pay(order, amount)
         self.assert_waiting(order, tx, amount)
         self.finish_due()
@@ -141,7 +161,7 @@ class TestFinanceReceipts(FinanceReceiptCase):
                 self.assertTrue(self.sale_journal._l10n_sa_ready_to_submit_einvoices())
                 self.assertIs(self.sale_journal._liwan_zatca_linked(), False)
                 self.assertIs(self.sale_journal._liwan_zatca_test_link(), True)
-                order = self.online_order()
+                order = self.earlier_order()
                 tx = self.visitor_pays(order, 115.0)
                 self.assert_waiting(order, tx, 115.0)
                 payment = tx.payment_id
@@ -177,7 +197,7 @@ class TestFinanceReceipts(FinanceReceiptCase):
 
     @mute_logger(LOGGER)
     def test_two_waiting_receipts_are_each_matched_with_their_own_invoice(self):
-        order = self.online_order(0.3)
+        order = self.earlier_order(0.3)
         first, second = self.pay(order, 34.5), self.pay(order, 40.0)
         self.onboarded_journal()
         self.finish_due()
@@ -213,7 +233,7 @@ class TestFinanceReceipts(FinanceReceiptCase):
     @mute_logger(LOGGER)
     def test_without_finance_a_company_not_linked_keeps_the_payment_and_the_order(self):
         set_probe_feature(self, 'finance.enabled', False)
-        order = self.online_order()
+        order = self.earlier_order()
         tx = self.visitor_pays(order, 115.0)
         self.assert_waiting(order, tx, 115.0)
         self.past_deadline(order)
@@ -266,7 +286,7 @@ class TestFinanceReceipts(FinanceReceiptCase):
 
     @mute_logger(LOGGER)
     def test_the_refund_of_a_receipt_whose_staff_draft_was_cancelled_with_the_order_is_recorded(self):
-        order = self.online_order()
+        order = self.earlier_order()
         tx = self.pay(order, 115.0)
         self.assert_waiting(order, tx, 115.0)
         order._force_lines_to_invoice_policy_order()
@@ -345,6 +365,98 @@ class TestFinanceReceipts(FinanceReceiptCase):
                 self.assertEqual((foreign.state, foreign.amount_residual, foreign.payment_state, foreign.company_id), before)
                 self.assertEqual((tx.invoice_ids, self.left_open(refund)), (invoice | foreign, -tx.amount))
                 self.assertFalse(foreign.line_ids.matched_debit_ids | foreign.line_ids.matched_credit_ids)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestTaxInvoicingGate(FinanceReceiptCase):
+    """A new online order is refused exactly when the invoice of its payment would be refused as ``not_linked``."""
+
+    def setUp(self):
+        super().setUp()
+        set_probe_feature(self, 'payments.buy_links')
+        self.provider.write({'state': 'enabled', 'is_published': True})
+        self.orders_before = self.env['sale.order'].search_count([])
+
+    def assert_no_new_order(self):
+        self.assertEqual(self.env['sale.order'].search_count([]), self.orders_before)
+
+    def assert_refused(self, reason, company=None):
+        with self.assertRaises(InvoicingRefused) as caught:
+            self.online_order(company=company)
+        error = caught.exception
+        self.assertEqual((error.status, error.code, error.details), (422, 'invalid', {'reason': reason}))
+        self.assert_no_new_order()
+
+    def buy_link(self, token):
+        """A link to buy the visit; its product and its verified buyer are what the owning bridges answer."""
+        self.patch(self.registry['liwan.payments.service'], '_liwan_buy_product_eligible', lambda _service, _company, product: product == self.visit)
+        self.patch(self.registry['liwan.payments.buy.link'], '_liwan_buyer_eligible', lambda _link, partner: partner == self.b2c_buyer)
+        self.patch(self.registry['liwan.payments.buy.link'], '_liwan_public_product', lambda _link, _product: True)
+        self.patch(
+            self.registry['liwan.payments.buy.verification'], '_liwan_proof',
+            lambda _service, _link, _token: SimpleNamespace(partner_id=self.b2c_buyer),
+        )
+        return self.env['liwan.payments.buy.link'].with_company(self.company).create({
+            'company_id': self.company.id, 'product_id': self.visit.id, 'product_code': self.visit.default_code,
+            'min_quantity': 1, 'max_quantity': 3, 'expires_at': fields.Datetime.now() + timedelta(days=1),
+            'token_digest': token_digest(token),
+        })
+
+    def test_the_refusal_names_the_missing_link_or_the_missing_application(self):
+        self.assert_refused(ZATCA_NOT_LINKED)
+        set_probe_feature(self, 'finance.enabled', False)
+        self.assert_refused(TAX_INVOICING_NEEDS_FINANCE)
+
+    def test_a_linked_company_and_an_unregistered_one_sell_online(self):
+        self.onboarded_journal()
+        self.online_order()
+        self.assertEqual(self.sale_journal.edi_format_ids.mapped('code'), ['sa_zatca'])
+        self.sale_journal.sudo().l10n_sa_production_csid_json = False
+        self.orders_before += 1
+        self.assert_refused(ZATCA_NOT_LINKED)
+        self.company.liwan_vat_registered = False
+        service = self.env['liwan.payments.service']
+        for finance in (True, False):
+            set_probe_feature(self, 'finance.enabled', finance)
+            self.assertTrue(service._liwan_new_order(self.company, self.b2c_buyer))
+
+    def test_a_link_to_a_test_environment_that_does_not_count_is_refused(self):
+        self.onboarded_journal()
+        with zatca_test_documents(''):
+            self.assert_refused(ZATCA_NOT_LINKED)
+        self.online_order()
+
+    def test_a_company_without_a_sales_journal_is_left_to_the_refusal_of_its_pay_link(self):
+        self.env['account.journal'].search([('company_id', '=', self.company.id), ('type', '=', 'sale')]).active = False
+        order = self.online_order()
+        with self.assertRaises(NotInvoiceable):
+            self.env['liwan.payments.service']._liwan_payment_path(order)
+
+    @mute_logger(LOGGER)
+    def test_an_order_opened_before_keeps_its_pay_link_and_its_payment(self):
+        order = self.earlier_order()
+        self.assertIn(f'/pay/order/{order.id}', self.env['liwan.payments.service']._liwan_payment_path(order))
+        self.assert_waiting(order, self.visitor_pays(order, 115.0), 115.0)
+
+    def test_a_public_buy_link_is_unavailable_until_the_journal_is_linked(self):
+        token, prefix = 'g' * 43, '/api/v1/public/payments/buy-links/'
+        link = self.buy_link(token)
+        purchase = {'access_token': token, 'buyer_token': 'buyer', 'quantity': 1}
+        for finance in (True, False):
+            set_probe_feature(self, 'finance.enabled', finance)
+            for action, body in (
+                ('preview', {'access_token': token}), ('quote', purchase), ('order', {**purchase, 'quote_token': 'q' * 43}),
+            ):
+                with self.subTest(finance=finance, action=action):
+                    answer = self.api('POST', prefix + action, json=body)
+                    self.assertEqual((answer.status_code, answer.json()), (422, {
+                        'code': 'invalid', 'message': 'This product is not available for purchase.',
+                    }))
+        self.assert_no_new_order()
+        set_probe_feature(self, 'finance.enabled', True)
+        self.onboarded_journal()
+        quote = link._liwan_quote('buyer', 1)
+        self.assertIn('/pay/order/', link._liwan_order('buyer', quote['quote_token'], 1)['path'])
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -530,7 +642,7 @@ class TestBranchReceipts(FinanceReceiptCase):
         zatca = self.env.ref('l10n_sa_edi.edi_sa_zatca')
         (self.sale_journal | self.branch_journal).edi_format_ids = [Command.link(zatca.id)]
         self.onboarded_journal()
-        order = self.online_order(company=self.branch)
+        order = self.earlier_order(company=self.branch)
         tx = self.branch_pays(order)
         self.assert_waiting(order, tx, 115.0)
         self.branch_journal.edi_format_ids = [Command.unlink(zatca.id)]
