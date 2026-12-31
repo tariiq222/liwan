@@ -88,6 +88,58 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.calls.count("git/ref/heads/main"), 2)
         self.assertEqual(self.calls.count(f"actions/workflows/ci.yml/runs?branch=main&head_sha={SHA}&per_page=100"), 2)
 
+    def test_required_web_jobs_must_finish_strictly_before_main_creation(self):
+        rows = self.data["actions/runs/2/attempts/1/jobs?per_page=100"]["jobs"]
+        # One late required job is sufficient, even if all other jobs finished.
+        for finish in ("2027-01-01T00:04:30Z", self.main["created_at"]):
+            with self.subTest(finish=finish):
+                rows[-1]["completed_at"] = finish
+                self.refuse()
+
+    def test_web_selected_attempt_must_start_before_main_creation(self):
+        self.web["run_started_at"] = "2027-01-01T00:05:00Z"
+        self.data["actions/runs/2/attempts/1"] = copy.deepcopy(self.web)
+        for row in self.data["actions/runs/2/attempts/1/jobs?per_page=100"]["jobs"]:
+            row.update(started_at="2027-01-01T00:05:01Z", completed_at="2027-01-01T00:06:00Z")
+        self.refuse()
+
+    def test_missing_or_ambiguous_web_chronology_refuses(self):
+        row = self.data["actions/runs/2/attempts/1/jobs?per_page=100"]["jobs"][0]
+        for finish in (None, "", "2027-01-01T00:02:30"):
+            with self.subTest(finish=finish):
+                row["completed_at"] = finish
+                self.refuse()
+        row["completed_at"] = "2027-01-01T00:02:30Z"
+        for start in (None, self.main["created_at"]):
+            self.web["run_started_at"] = start
+            self.data["actions/runs/2/attempts/1"] = copy.deepcopy(self.web)
+            if start is not None:
+                for job in self.data["actions/runs/2/attempts/1/jobs?per_page=100"]["jobs"]:
+                    job.update(started_at=start, completed_at="2027-01-01T00:03:30Z")
+            with self.subTest(start=start):
+                self.refuse()
+
+    def test_ordered_selected_retry_succeeds_without_mixing_old_attempt_jobs(self):
+        self.web.update(run_attempt=2, run_started_at="2027-01-01T00:02:31Z")
+        self.data["actions/runs/2/attempts/2"] = copy.deepcopy(self.web)
+        rows = jobs(self.web, True)
+        for row in rows["jobs"]:
+            row.update(run_attempt=2, started_at="2027-01-01T00:02:32Z",
+                       completed_at="2027-01-01T00:02:45Z")
+        self.data["actions/runs/2/attempts/2/jobs?per_page=100"] = rows
+        self.assertEqual(self.collect()["webCi"]["attempt"], 2)
+        rows["jobs"][0]["run_attempt"] = 1
+        self.refuse()
+
+    def test_skipped_nonbinding_alert_needs_no_completion_timestamps(self):
+        for number in (2, 3):
+            document = self.data[f"actions/runs/{number}/attempts/1/jobs?per_page=100"]
+            document["jobs"].append({"id": number * 1000, "name": "main-alert", "run_id": number,
+                                     "run_attempt": 1, "head_sha": SHA, "status": "completed",
+                                     "conclusion": "skipped", "started_at": None, "completed_at": None})
+            document["total_count"] += 1
+        self.assertEqual(self.collect()["webCi"]["runId"], 2)
+
     def test_hash_is_canonical_and_changes_with_attempt_identity_or_completion(self):
         first = self.collect()["mainCi"]["jobsSha256"]
         row = self.data["actions/runs/3/attempts/1/jobs?per_page=100"]["jobs"]

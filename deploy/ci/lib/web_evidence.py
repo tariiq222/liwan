@@ -157,6 +157,16 @@ def _proof(run, jobs, sha, expected):
     return {"runId": run["id"], "attempt": run["run_attempt"], "jobsSha256": digest}
 
 
+def _chronology(main, web, jobs, required):
+    """The selected web attempt must finish before ordinary CI is requested."""
+    created = ci_gate.timestamp(main.get("created_at"))
+    started = ci_gate.timestamp(web.get("run_started_at"))
+    finishes = [ci_gate.timestamp(job.get("completed_at")) for job in jobs if job["name"] in required]
+    _require(created is not None and started is not None and started < created
+             and all(finished is not None and finished < created for finished in finishes),
+             "web attempt must finish strictly before ordinary main CI is created")
+
+
 def collect(repo: Path, *, environ, api=None):
     """Validate controller context before requests; use injected API only in tests."""
     git, sha = web_checkout._context(repo, environ)
@@ -184,6 +194,7 @@ def collect(repo: Path, *, environ, api=None):
     checkout = web_checkout.checkout_source(repo, expected=pin, environ=environ)
     expected_web = _expected(checkout["checkoutCommit"], git) - {"ci-result"} | {"staging-web-result"}
     web_proof = _proof(web, web_jobs, sha, expected_web)
+    _chronology(main, web, web_jobs, expected_web)
     after = api(runs_path)
     _select(after, workflow_id, sha)
     _require(after == before, "workflow run list changed during evidence evaluation")
