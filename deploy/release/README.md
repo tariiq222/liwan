@@ -279,6 +279,34 @@ Check the [two separate verdicts](../../docs/agents/integration-rules.md#indepen
 before building for delivery. The check cannot push images, sign a release or wake OpenShip.
 The lab commands remain private, and `run` retains its maintenance boundary.
 
+### Signed web image and host verification
+
+`staging-web-publish.yml` is separate from the whole-release publisher. For each accepted
+manual run, the two native runners repeat the controller and candidate checks, retain an
+alias of the selected shared customer web image during the smoke and security checks, and
+verify immutable image identities in the existing private `liwan-web` package. The image
+check builds ancillary images locally. Only the web images and the document carrier are
+eligible for upload. An architecture mismatch, failed scan or missing proof blocks delivery.
+
+The signing step binds both digest references, both CI receipts, source and lockfile,
+controller SHA, publisher run and opaque audience to a dedicated Ed25519 signature.
+The envelope has a 900-second lifetime measured from issuance. The private
+`liwan-release:staging-web-<run-id>` carrier holds `/staging-web.json`. The receiver
+reads the file from a container that it never starts, then removes the container. It checks
+the latest first-attempt publisher on the current GitHub main branch, private registry
+identity, the pinned public key and the host's independently established permit. A replay,
+tag change, missing condition or ambiguous response refuses. Public GitHub API reads can be
+rate limited. A receiver refusal must be investigated before issuing a new approval.
+
+The dedicated staging controller exposes two operator checks under the existing release locks.
+Run them only on the [prepared host](../../docs/operations/environment-bringup.md#internal-staging-web-job)
+using the reviewed controller installed at its exact SHA. The fixed `preflight` argument checks
+local authority, live status, trials and capacity. The fixed `verify` argument additionally
+requires current signed delivery evidence. Neither command switches the serving route,
+claims a deployment or consumes the operator permit. A hook acknowledgement records a job
+request only. Verify the serving route, returned web generation and independent rollback
+readiness before reporting deployment. Never attach a hook to a lab command.
+
 ## Who builds and how each environment starts
 
 GitHub is the only system for source, CI, image build and release. The GitHub Actions workflow

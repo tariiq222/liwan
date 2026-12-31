@@ -341,6 +341,38 @@ An interrupted restore and the shared Odoo service. A backup capture runs with O
 
 Three things only a real Linux host proves, and none is verified yet: the effect unit's `IPAddressDeny=any` with `IPAddressAllow=localhost` and `MemoryDenyWriteExecute=true` against the S3 upload of an effect (the off-site purge stays a direct child of the worker, but any effect that reaches S3 from the gate would fail under them); `docker compose` run with a read-only `DOCKER_CONFIG` (`/etc/liwan/docker`) and `HOME=/nonexistent`; and the ownership of the state subdirectories that an older host left behind (step 4). Record what each one does on the first staging run.
 
+### Internal staging web job
+
+Use only the [independent staging web flow](../agents/integration-rules.md#independent-staging-web-checks-owner-decision-2027-01-01)
+for this limited update. The following are prerequisites to prove, not evidence of completed setup.
+
+1. Confirm the designated canary is the owner's internal staging workspace. The registry must
+   identify one exact enabled tenant under `stg.liwanos.com`. Leave the shared wildcard, other
+   tenants, prospect hosts, trials and restore routes unchanged. Keep the full release and
+   status jobs separate. The dedicated web job is manual with no schedule or automatic retry.
+2. After both source checks pass, restrict the GitHub environment `staging-web` to the
+   `main` branch only. Verify the restriction before provisioning the separate
+   `LIWAN_STAGING_WEB_SIGNING_KEY` and the dedicated job's
+   `LIWAN_STAGING_WEB_HOOK_URL` and `LIWAN_STAGING_WEB_HOOK_TOKEN`. The opaque
+   `LIWAN_STAGING_WEB_AUDIENCE` variable binds one local target. Never use a tenant name or
+   credentials as the audience. Protect the signer separately from the build and the hook.
+3. On the staging host, pin only the public half at
+   `/etc/liwan-release/staging-web/public.pem` and the independent root-only
+   `permit.json` beside it. The permit identifies staging and the internal canary, the
+   audience, exact reviewed evidence, tenant row, registry and served-proof digests and
+   expiry. Keep the monotonic last accepted run ID in `web-staging.json` in the default
+   pool state directory. Initialize it once on a proven fresh installation, never reset it
+   to make a stale authorization work. Do not accept identities or choices from the hook.
+4. Use a short-lived private read-only GHCR Docker config under
+   `/run/liwan-release/staging-web/docker-config`. Require the system Docker and Buildx
+   clients to work without a user plugin directory. Do not log or copy existing credentials
+   into the source tree. The protected publisher must verify existing private packages.
+5. Before any wake-up, verify [the controller checks](../../deploy/release/README.md#signed-web-image-and-host-verification),
+   a real isolated switch and reversal, sufficient capacity and a trusted exact-host activation
+   path. No maintenance fallback is allowed. Confirm the served version on the internal host and
+   verify unaffected traffic separately. If notification is ambiguous, inspect the exact run
+   before any manual recovery. A published carrier alone does not mean a web version is serving.
+
 ### A7. Openship job and hook
 
 Publisher admission (owner decision 2026-12-30): `notify-staging` checks the actual GHCR release document for the exact
