@@ -8,7 +8,7 @@ No objects, refs, index or worktree files are written to the source repository.
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 import hashlib
 import io
 import json
@@ -16,9 +16,9 @@ import os
 from pathlib import Path
 import re
 import selectors
+import secrets
 import subprocess
 import tarfile
-import tempfile
 import time
 import unicodedata
 
@@ -320,7 +320,7 @@ def _alignment_view(source: str) -> tuple[str, list[str]]:
             _fail("unsupported Vue structure")
         if closing:
             tail = re.match(r"\s*>", body[cursor:])
-            if not tail or not stack or stack.pop() != name:
+            if not tail or not stack or stack.pop()[0] != name:
                 _fail("unsupported Vue structure")
             index = cursor + tail.end()
             continue
@@ -342,14 +342,17 @@ def _alignment_view(source: str) -> tuple[str, list[str]]:
                 _fail("unsupported Vue structure")
             attrs.append((attr, quote, value, cursor + attribute.start(3) if value is not None else 0))
             cursor += attribute.end()
-        # Only literal native HTML attributes on a directive-free element qualify.
-        if name in NATIVE and not any(a[0].startswith((":", "@", "#", "v-")) or a[0].casefold().startswith("on") for a in attrs):
+        namespace = name.lower() in {"svg", "math"} or any(a[0].casefold().split(":")[0] == "xmlns" for a in attrs)
+        # Vue property shorthand, `is` and namespaces can reinterpret native tags.
+        ambiguous = any(a[0].startswith((".", ":", "@", "#", "v-")) or ":" in a[0]
+                        or a[0].casefold() == "is" or a[0].casefold().startswith("on") for a in attrs)
+        if name in NATIVE and not namespace and not ambiguous and not any(item[1] for item in stack):
             for attr, quote, value, start in attrs:
                 if attr == "class" and quote and len(ALIGN.findall(value)) == 1:
                     positions.append((offset + start, offset + start + len(value)))
                     values.append(value)
         if not self_closing and name not in VOID:
-            stack.append(name)
+            stack.append((name, namespace))
         index = cursor
     if stack:
         _fail("unsupported Vue structure")
@@ -396,6 +399,47 @@ def _tree_id(entries: dict[str, tuple[str, str]]) -> str:
         return hashlib.sha1(b"tree " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
 
     return digest(root)
+
+
+def _check_destination(directory: int, parent: Path, requested: Path):
+    if requested.resolve(strict=True) != parent or parent.resolve(strict=True) != parent:
+        _fail("source destination changed")
+    actual, pinned = parent.stat(follow_symlinks=False), os.fstat(directory)
+    if (actual.st_dev, actual.st_ino) != (pinned.st_dev, pinned.st_ino):
+        _fail("source destination changed")
+
+
+@contextmanager
+def _destination(git: _Git, output: Path):
+    """Pin a non-source directory; all later writes use its descriptor only."""
+    directory = None
+    try:
+        roots = []
+        for option in ("--show-toplevel", "--git-common-dir", "--absolute-git-dir"):
+            path = Path(os.fsdecode(git.read("rev-parse", option, limit=4096).strip()))
+            roots.append((path if path.is_absolute() else git.repo / path).resolve(strict=True))
+        parent = output.parent.resolve(strict=True)
+        if any(parent.is_relative_to(root) for root in roots):
+            _fail("output must be outside source repository")
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        directory = os.open(parent.anchor, flags)
+        for part in parent.parts[1:]:
+            child = os.open(part, flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        _check_destination(directory, parent, output.parent)
+        try:
+            os.stat(output.name, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            _fail("output must be new")
+        yield directory, parent
+    except (OSError, RuntimeError):
+        _fail("invalid source destination")
+    finally:
+        if directory is not None:
+            os.close(directory)
 
 
 def compose_candidate(repo: Path, *, base: str, change: str, main: str, output: Path) -> dict:
@@ -463,34 +507,40 @@ def compose_candidate(repo: Path, *, base: str, change: str, main: str, output: 
     lock_digest = hashlib.sha256(git.blob(base_entries["package-lock.json"][1])).hexdigest()
     base_tree = _tree_id(base_entries)
     result_tree = _tree_id(entries)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(prefix=".web-candidate-", dir=output.parent, delete=False) as stream:
-            temporary = Path(stream.name)
-            with tarfile.open(fileobj=stream, mode="w", format=tarfile.PAX_FORMAT) as archive:
-                ordered = sorted(entries.items())
-                with closing(git.blobs(value[1] for _, value in ordered)) as blobs:
-                    for (path, (mode, _)), raw in zip(ordered, blobs, strict=True):
-                        info = tarfile.TarInfo(path)
-                        info.mode = 0o755 if mode == "100755" else 0o644
-                        info.size = len(raw)
-                        archive.addfile(info, io.BytesIO(raw))
-            stream.flush()
-            os.fsync(stream.fileno())
-        archive_digest = hashlib.sha256()
-        with temporary.open("rb") as stream:
-            for block in iter(lambda: stream.read(1024 * 1024), b""):
-                archive_digest.update(block)
-        receipt = validate_source({"baseCommit": base, "baseTree": base_tree, "changeCommit": change,
-                                   "parentCommit": parent, "mainCommit": main, "candidateTree": result_tree,
-                                   "lockSha256": lock_digest, "paths": paths, "archiveSha256": archive_digest.hexdigest()})
-        os.link(temporary, output)
-        return receipt
-    except OSError:
-        _fail("source archive failed")
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    with _destination(git, output) as (directory, destination):
+        temporary = None
+        try:
+            name = ".web-candidate-" + secrets.token_hex(16)
+            _check_destination(directory, destination, output.parent)
+            descriptor = os.open(name, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW,
+                                 0o600, dir_fd=directory)
+            temporary = name
+            with os.fdopen(descriptor, "w+b") as stream:
+                with tarfile.open(fileobj=stream, mode="w", format=tarfile.PAX_FORMAT) as archive:
+                    ordered = sorted(entries.items())
+                    with closing(git.blobs(value[1] for _, value in ordered)) as blobs:
+                        for (path, (mode, _)), raw in zip(ordered, blobs, strict=True):
+                            info = tarfile.TarInfo(path)
+                            info.mode = 0o755 if mode == "100755" else 0o644
+                            info.size = len(raw)
+                            archive.addfile(info, io.BytesIO(raw))
+                stream.flush()
+                os.fsync(stream.fileno())
+                archive_digest = hashlib.sha256()
+                stream.seek(0)
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    archive_digest.update(block)
+                receipt = validate_source({"baseCommit": base, "baseTree": base_tree, "changeCommit": change,
+                                           "parentCommit": parent, "mainCommit": main, "candidateTree": result_tree,
+                                           "lockSha256": lock_digest, "paths": paths, "archiveSha256": archive_digest.hexdigest()})
+                _check_destination(directory, destination, output.parent)
+                os.link(temporary, output.name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+            return receipt
+        except OSError:
+            _fail("source archive failed")
+        finally:
+            if temporary is not None:
+                os.unlink(temporary, dir_fd=directory)
 
 
 class _Parser(argparse.ArgumentParser):

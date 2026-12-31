@@ -9,6 +9,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from deploy.ci.lib import web_candidate as candidate
 
@@ -92,6 +93,86 @@ class WebCandidateTests(unittest.TestCase):
             self.compose(**overrides)
         self.assertLess(len(str(error.exception)), 100)
         self.assertFalse(self.output.exists())
+
+    @staticmethod
+    def snapshot(root):
+        return {str(path.relative_to(root)): (path.lstat().st_mode,
+                os.readlink(path) if path.is_symlink() else
+                hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None)
+                for path in root.rglob("*")}
+
+    def test_output_inside_worktree_git_or_symlink_parent_is_refused_without_writes(self):
+        for number, relative in enumerate(("source.tar", ".git/shallow", ".git/info/source.tar", "apps/source.tar")):
+            with self.subTest(relative=relative):
+                root = self.root / str(number)
+                root.mkdir()
+                h = History(root)
+                h.merge({LOCALE: EDITED})
+                alias = root / "alias"
+                alias.symlink_to(h.repo, target_is_directory=True)
+                output = (alias if number == 3 else h.repo) / relative
+                before = self.snapshot(h.repo)
+                with self.assertRaises(ValueError):
+                    candidate.compose_candidate(h.repo / "apps/web", base=h.base, change=h.change,
+                                                main=h.change, output=output)
+                self.assertEqual(self.snapshot(h.repo), before)
+
+    def test_linked_worktree_output_cannot_modify_common_or_private_git_directory(self):
+        h = self.history
+        h.merge({LOCALE: EDITED})
+        linked = self.root / "linked"
+        h.git("worktree", "add", "--detach", str(linked), h.change)
+        private = h.repo / ".git/worktrees/linked"
+        before = self.snapshot(h.repo), self.snapshot(linked)
+        for output in (h.repo / ".git/info/source.tar", private / "source.tar", linked / "source.tar"):
+            with self.subTest(output=output):
+                with self.assertRaises(ValueError):
+                    candidate.compose_candidate(linked / "apps/web", base=h.base, change=h.change,
+                                                main=h.change, output=output)
+                self.assertEqual((self.snapshot(h.repo), self.snapshot(linked)), before)
+
+    def test_destination_parent_swap_cannot_redirect_archive_or_cleanup_into_git(self):
+        h = self.history
+        h.merge({LOCALE: EDITED})
+        destination = self.root / "destination"
+        destination.mkdir()
+        original = self.root / "original-destination"
+        self.output = destination / "source.tar"
+        before = self.snapshot(h.repo)
+        real_blobs = candidate._Git.blobs
+
+        def swapping_blobs(git, oids):
+            destination.rename(original)
+            destination.symlink_to(h.repo / ".git/info", target_is_directory=True)
+            yield from real_blobs(git, oids)
+
+        with patch.object(candidate._Git, "blobs", swapping_blobs):
+            with self.assertRaises(ValueError):
+                self.compose()
+        self.assertEqual(self.snapshot(h.repo), before)
+        self.assertEqual(list(original.iterdir()), [])
+
+    def test_vue_prop_shorthand_and_customized_native_elements_do_not_qualify(self):
+        originals = [
+            '<template><div .class="computedClass" class="text-start">Title</div></template>',
+            '<template><div is="vue:Widget" class="text-start">Title</div></template>',
+            '<template><button is="custom-button" class="text-start">Title</button></template>',
+            '<template><div xmlns="urn:custom" class="text-start">Title</div></template>',
+            '<template><svg><div class="text-start">Title</div></svg></template>',
+            '<template><section xmlns="urn:custom"><div class="text-start">Title</div></section></template>',
+        ]
+        for number, text in enumerate(originals):
+            with self.subTest(number=number):
+                root = self.root / str(number)
+                root.mkdir()
+                h = History(root)
+                h.write(PAGE, text)
+                h.base = h.commit()
+                h.merge({PAGE: text.replace("text-start", "text-end")})
+                with self.assertRaises(ValueError):
+                    candidate.compose_candidate(h.repo, base=h.base, change=h.change, main=h.change,
+                                                output=root / "source.tar")
+                self.assertFalse((root / "source.tar").exists())
 
     def test_complete_base_context_is_exact_and_repeatable_without_checkout_mutation(self):
         h = self.history

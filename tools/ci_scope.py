@@ -60,6 +60,7 @@ STATIC_ONLY_TOOLS = (
 STATIC_ONLY_DEPLOY = (
     'deploy/test_*.py', 'deploy/ci/contract-fixtures.sh', 'deploy/ci/main-alert.sh', 'deploy/ci/publish.sh', 'deploy/ci/static.sh',
     'deploy/ci/lib/ci_gate.py', 'deploy/ci/lib/docs-static.sh', 'deploy/ci/lib/release_manifest.py',
+    'deploy/ci/lib/web_candidate.py', 'deploy/ci/lib/web_qualification.py',
     'deploy/.env.example', 'deploy/branding.example.json', 'deploy/check_isolated.py', 'deploy/control-plane-outage/*', 'deploy/db/*',
     'deploy/demo/*', 'deploy/edge_recover.py', 'deploy/host_checks.py', 'deploy/idle_stop.py', 'deploy/loadtest/*',
     'deploy/recovery_bundle.py', 'deploy/rpo_rto_drill.py', 'deploy/seed_branding.py', 'deploy/seed_first_admin.py',

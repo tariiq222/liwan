@@ -101,6 +101,13 @@ class StagesForTest(unittest.TestCase):
             self.assert_stages(pattern.replace('*', 'x'), ('static',))
         self.assert_stages('tools/test_ci_scope.py', ('static',))
 
+    def test_web_qualification_helpers_select_static_by_exact_path(self):
+        for path in ('deploy/ci/lib/web_candidate.py', 'deploy/ci/lib/web_qualification.py'):
+            self.assert_stages(path, ('static',))
+        for path in ('deploy/ci/lib/web_candidate_extra.py', 'deploy/ci/lib/web_qualification_extra.py'):
+            with self.subTest(path=path), self.assertRaises(ci_scope.ScopeError):
+                ci_scope.require_rules([path])
+
     def test_inventory_register_and_scenario_coverage_select_static(self):
         # Read by tools/test_test_inventory.py and by e2e/scenarios; no image, stage script or application opens them.
         for path in ('tools/ci_not_run.json', 'tools/e2e_scenario_coverage.py', 'tools/test_test_inventory.py',
