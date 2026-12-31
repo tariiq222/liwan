@@ -332,7 +332,7 @@ for (const [reason, revoke] of Object.entries(streamRevocations)) test(`verified
 
 test('verified web-only websocket still loses its expired session envelope', { timeout: 5000 }, async t => {
   const f = await streamFixture(t)
-  const ageing = sessionCodec(keys, 'first', () => Math.floor(Date.now() / 1000) - 3597).seal('stream_session', f.tenant)
+  const ageing = sessionCodec(keys, 'first', () => Math.floor(Date.now() / 1000) - 8 * 60 * 60 + 3).seal('stream_session', f.tenant)
   const { socket, exchange } = await f.open(`__Host-session_id=${ageing}`)
   await exchange('admitted'); f.route(f.forward)
   await eventually(() => socket.destroyed, 'an expired envelope must still close an admitted websocket', 4000)

@@ -118,10 +118,12 @@ sign-in logo, the auth routes or sign-out. Odoo opens a session for anonymous ca
 the request carried a cookie that passes its check, or is the web server's own `POST /web/session/authenticate`. The
 only requests without a cookie that are answered with one are `POST /api/auth/login` with the right password and, by
 design, demo entry (`POST /api/commercial/demo/enter`), which its one-time link and the demo admission bound. A sealed
-cookie keeps passing the guard until it expires (an hour, 24 hours on a demo), even after its Odoo session ended. The
+cookie keeps passing the guard until it expires (eight hours without use and, renewed by use, seven days after the sign-in;
+24 hours on a demo), even after its Odoo session ended. The
 web server still has to ask Odoo whether that session is signed in, and what bounds those questions is the check budget
 of the client address in the web server, described below. Odoo may set the cookie again on such a request (the bus
-handshake always does), and the guard seals that one too, for a new hour.
+handshake always does), and the guard seals that one too, for a new eight hours
+within the same seven days.
 
 The numbers come from measurement M1 (2026-12-25/26, a real browser on eleven staff pages, one account with many roles, no
 incoming live traffic):

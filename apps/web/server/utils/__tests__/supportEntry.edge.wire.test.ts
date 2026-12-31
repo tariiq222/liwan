@@ -18,7 +18,7 @@ type Answer = { status: number; headers: http.IncomingHttpHeaders; text: string 
 let root: string
 let registryPath: string
 let guardUrl = ''
-let codec: { seal(sid: string, tenant: object): string; open(value: string, tenant: object): string }
+let codec: { seal(sid: string, tenant: object): string; open(value: string, tenant: object): { sid: string } }
 let calls: Call[] = []
 let redeemed = false
 let revoked = false
@@ -104,7 +104,7 @@ describe('support entry through the shared edge', () => {
       expect(entered.headers['set-cookie']![0]).toMatch(/^__Host-session_id=[\w-]+\.[\w-]+; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=\d+$/)
       const pair = cookiePair(entered)
       const sealed = pair.slice('__Host-session_id='.length)
-      expect(codec.open(sealed, tenant)).toBe(RAW_SID)
+      expect(codec.open(sealed, tenant).sid).toBe(RAW_SID)
       expect(entered.text + JSON.stringify(entered.headers)).not.toContain(RAW_SID)
       expect(calls).toHaveLength(1)
       expect(calls[0]).toMatchObject({ path: '/api/v1/auth/support/enter', headers: { host: tenant.database, 'x-liwan-support-entry': 'server-to-server' } })

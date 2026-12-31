@@ -133,10 +133,13 @@ export function hostPrefixedCookie(cookie) {
   const lifetime = attributes.filter(part => /^(?:max-age|expires)=/i.test(part))
   return [`${HOST_PREFIX}${first}`, 'Path=/', 'HttpOnly', 'Secure', 'SameSite=Lax', ...lifetime].join('; ')
 }
-// How long a sealed session and its cookie live. A demo workspace lasts one day and its visitor enters it once, by a one-time link.
-const SESSION_TTL = 3600
-const DEMO_SESSION_TTL = 86400
-const sessionTtl = tenant => isDemoTarget(tenant) ? DEMO_SESSION_TTL : SESSION_TTL
+// How long a sealed session and its cookie live, in seconds, for every tenant (owner decision 2026-12-31): without use, and from the
+// sign-in whatever its use. A demo workspace lasts one day and its visitor enters it once, by a one-time link.
+const SESSION_IDLE_TTL = 8 * 60 * 60
+const SESSION_ABSOLUTE_TTL = 7 * 24 * 60 * 60
+const DEMO_SESSION_TTL = 24 * 60 * 60
+/** The second a session sealed at `now` ends. */
+const sessionEnd = (tenant, startedAt, now) => isDemoTarget(tenant) ? now + DEMO_SESSION_TTL : Math.min(now + SESSION_IDLE_TTL, startedAt + SESSION_ABSOLUTE_TTL)
 const sessionCookie = (prefix, value, maxAge) => `${prefix}${sessionCookieName}${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`
 const clearedSessionCookie = prefix => sessionCookie(prefix, '', 0)
 const deviceToken = /^[A-Za-z0-9_-]{20,256}$/
@@ -165,21 +168,58 @@ export function parseSessionKeys(raw) {
   if (keys === null || typeof keys !== 'object' || Array.isArray(keys)) throw Error('invalid_session_keys: LIWAN_SESSION_KEYS must be a JSON object mapping key id to a secret, e.g. {"k1":"<32+ random bytes>"}')
   return keys
 }
+const ENVELOPE_VERSION = 2
+const ENVELOPE_FIELDS = 7
+/** Seals an Odoo session id for one tenant as a signed `[version, kid, tenantId, registryRevision, startedAt, expiresAt, sid]`. */
 export function sessionCodec(keys, activeKid, now = () => Math.floor(Date.now() / 1000)) {
   if (!keys[activeKid] || Object.values(keys).some(k => typeof k !== 'string' || Buffer.byteLength(k) < 32)) throw Error('invalid_session_keyring')
   const mac = (payload, kid) => createHmac('sha256', keys[kid]).update(payload).digest('base64url')
   return {
-    seal(sid, tenant) {
+    /** `startedAt` is the sign-in time of the session this one continues; a sign-in starts now. */
+    seal(sid, tenant, startedAt = now()) {
       if (!/^[a-zA-Z0-9_-]{1,256}$/.test(sid)) throw Error('invalid_sid')
-      const payload = Buffer.from(JSON.stringify([1, activeKid, tenant.tenantId, tenant.registryRevision, now() + sessionTtl(tenant), sid])).toString('base64url')
+      const payload = Buffer.from(JSON.stringify([ENVELOPE_VERSION, activeKid, tenant.tenantId, tenant.registryRevision, startedAt, sessionEnd(tenant, startedAt, now()), sid])).toString('base64url')
       return `${payload}.${mac(payload, activeKid)}`
     },
+    /** The session of an envelope with the seconds it has left, or a throw. No envelope may last longer than one sealed now would. */
     open(value, tenant) {
       if (typeof value !== 'string' || value.length > 2048 || !/^[\w-]+\.[\w-]+$/.test(value)) throw Error('invalid_session')
       const [payload, sig] = value.split('.')
       const data = JSON.parse(Buffer.from(payload, 'base64url').toString())
-      if (!Array.isArray(data) || data.length !== 6 || data[0] !== 1 || !Object.hasOwn(keys, data[1]) || !equal(sig, mac(payload, data[1])) || data[2] !== tenant.tenantId || data[3] !== tenant.registryRevision || !Number.isSafeInteger(data[4]) || data[4] <= now() || data[4] > now() + sessionTtl(tenant) || !/^[a-zA-Z0-9_-]{1,256}$/.test(data[5])) throw Error('invalid_session')
-      return data[5]
+      if (!Array.isArray(data) || data.length !== ENVELOPE_FIELDS) throw Error('invalid_session')
+      const [version, kid, tenantId, registryRevision, startedAt, expiresAt, sid] = data
+      if (version !== ENVELOPE_VERSION || !Object.hasOwn(keys, kid) || !equal(sig, mac(payload, kid)) || tenantId !== tenant.tenantId || registryRevision !== tenant.registryRevision || !/^[a-zA-Z0-9_-]{1,256}$/.test(sid)) throw Error('invalid_session')
+      const time = now()
+      if (!Number.isSafeInteger(startedAt) || startedAt > time || !Number.isSafeInteger(expiresAt) || expiresAt <= time || expiresAt > sessionEnd(tenant, startedAt, time)) throw Error('invalid_session')
+      return { sid, startedAt, remaining: expiresAt - time }
+    },
+    /** A new envelope for an open session past half its idle life, or null when it is too early or the absolute limit leaves nothing to add. */
+    renew({ sid, startedAt, remaining }, tenant) {
+      const time = now()
+      if (isDemoTarget(tenant) || remaining >= SESSION_IDLE_TTL / 2 || sessionEnd(tenant, startedAt, time) - time <= remaining) return null
+      return this.seal(sid, tenant, startedAt)
+    },
+  }
+}
+// Longer than any request that still carries a replaced session can take: 5 minutes to arrive (Node's request timeout), then about 2
+// of waiting and 2 of work in the web server (upstreamDeadlines.ts, ai/upstream.ts).
+const RETIRED_SESSION_AGE_MS = 15 * 60 * 1000
+const RETIRED_SESSIONS_LIMIT = 10_000
+/** The Odoo session ids this guard process saw replaced or ended, for a while: a late reply to a request that held one must not renew it.
+ * One process is enough, because the stack runs one guard and the web server reaches Odoo through it too. */
+export function createRetiredSessions({ limit = RETIRED_SESSIONS_LIMIT, ageMs = RETIRED_SESSION_AGE_MS } = {}) {
+  const retiredAt = new Map()
+  const has = sid => retiredAt.has(sid) && Date.now() - retiredAt.get(sid) < ageMs
+  return {
+    has,
+    add(sid) {
+      // Entries stand in order of age, so the first ones are the expired ones and the next to give way.
+      retiredAt.delete(sid)
+      for (const oldest of retiredAt.keys()) {
+        if (retiredAt.size < limit && has(oldest)) break
+        retiredAt.delete(oldest)
+      }
+      retiredAt.set(sid, Date.now())
     },
   }
 }
@@ -476,12 +516,12 @@ export function requestPlan(req, registry, token, codec) {
   // The namespace never takes a cookie: a stale session cookie on it neither throws nor reaches a hop.
   const cookies = integration ? [] : hopCookies(headers.cookie, internal)
   const sessions = sessionPairs(cookies)
-  let rawSid = null
+  let session = null
   let clearSession = false
   if (sessions.length) {
     try {
       if (sessions.length > 1) throw Error('ambiguous_session')
-      rawSid = codec.open(sessions[0].slice(sessionCookieName.length), tenant)
+      session = codec.open(sessions[0].slice(sessionCookieName.length), tenant)
     } catch (error) {
       // Recovery never authenticates the rejected identity or bypasses the tenant boundary.
       const method = req.method ?? 'GET'
@@ -497,7 +537,7 @@ export function requestPlan(req, registry, token, codec) {
   const method = req.method ?? 'GET'
   const websocket = url.pathname === '/websocket'
   // The bus is a browser's upgrade of a signed-in session and nothing else: no other method, no plain request, no anonymous socket.
-  if (websocket && (method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || !rawSid)) throw Error('forbidden_websocket')
+  if (websocket && (method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || !session)) throw Error('forbidden_websocket')
   const exact = req.url.split('?')[0] === url.pathname && !req.url.includes('#')
   const devicePath = internal ? '/api/v1/auth/device' : '/api/auth/device'
   const forgetPath = internal ? '/api/v1/me/devices' : devicePath
@@ -509,7 +549,7 @@ export function requestPlan(req, registry, token, codec) {
   const device = readDevice ? devicePair(cookies) : null
   // Keep the signed envelope on the Nuxt hop; unwrap ONLY at the Odoo hop.
   if (odoo) {
-    headers.cookie = odooCookieHeader(rawSid && `${sessionCookieName}${rawSid}`, device)
+    headers.cookie = odooCookieHeader(session && `${sessionCookieName}${session.sid}`, device)
   } else {
     headers.cookie = cookies.filter(value =>
       !(clearSession && value.startsWith(sessionCookieName)) && (device || !value.startsWith(deviceCookieName))).join('; ')
@@ -529,15 +569,25 @@ export function requestPlan(req, registry, token, codec) {
     headers['x-liwan-proxy-token'] = token
     headers['x-liwan-tenant-revision'] = String(tenant.registryRevision)
   }
-  const signedIn = Boolean(rawSid)
+  const signedIn = Boolean(session)
   // Odoo answers any request with a session of its own, an anonymous one too. Only a request that already held a session, or the
   // trusted hop's sign-in or successful support exchange on its exact target, gets it sealed.
-  const sealSession = signedIn || supportInternal || (internal && method === 'POST' && req.url === SIGN_IN_ROUTE)
+  const signIn = internal && method === 'POST' && req.url === SIGN_IN_ROUTE
+  const sealSession = signedIn || supportInternal || signIn
   const signOut = odoo && url.pathname === SIGN_OUT_ROUTE
-  return { tenant, demo, internal, odoo, websocket, download: isExportDownloadRequest(req.url), signedIn, sealSession, signOut, headers, path: url.pathname + url.search, clearSession, writeDevice, supportEntry }
+  return { tenant, demo, internal, odoo, websocket, download: isExportDownloadRequest(req.url), session, signedIn, sealSession, signIn, signOut, headers, path: url.pathname + url.search, clearSession, writeDevice, supportEntry }
 }
+/** The Set-Cookie of an envelope for the rest of its life, or null when it does not open: it is no session of this tenant, or its time is up. */
+function envelopeCookie(prefix, envelope, codec, tenant) {
+  try { return sessionCookie(prefix, envelope, codec.open(envelope, tenant).remaining) } catch { return null }
+}
+const clearsSession = cookie => /^session_id=(?:;|$)|max-age=0(?:;|$)/i.test(cookie)
+/** Whether Odoo's reply ends the session its request held: it signs out, clears the cookie or names another id. A sign-in ends it even
+ * under the same id, which starts a new life there. */
+const replacesSession = (cookies, { odoo, session, signIn, signOut }) => odoo && session !== null && cookies.some(cookie =>
+  cookie.startsWith(sessionCookieName) && (signIn || signOut || clearsSession(cookie) || cookie.split(';')[0] !== `${sessionCookieName}${session.sid}`))
 /** The Set-Cookie list of the reply to one planned request: prefixed for a browser, Odoo's own names for the web server's trusted hop. */
-function cookiesForBrowser(cookies, codec, { tenant, odoo, internal, writeDevice, sealSession, signOut }) {
+function cookiesForBrowser(cookies, codec, { tenant, odoo, internal, writeDevice, session, sealSession, signIn, signOut }) {
   const prefix = internal ? '' : HOST_PREFIX
   const deviceCount = cookies.filter(cookie => cookie.startsWith(deviceCookieName)).length
   return cookies.map(cookie => {
@@ -549,17 +599,27 @@ function cookiesForBrowser(cookies, codec, { tenant, odoo, internal, writeDevice
       if (!deletion && !deviceToken.test(token)) return null
       return `${prefix}${first}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${deletion ? 0 : isDemoTarget(tenant) ? DEMO_SESSION_TTL : deviceMaxAge}`
     }
-    const session = first.startsWith(sessionCookieName)
-    if (!odoo && !session) return cookie
-    if (!session) return null // no unreviewed Odoo cookie scope
+    const isSession = first.startsWith(sessionCookieName)
+    if (!odoo && !isSession) return cookie
+    if (!isSession) return null // no unreviewed Odoo cookie scope
     const value = first.slice(sessionCookieName.length)
     // Sign-out answers with a fresh anonymous session: the caller only loses the one it had.
-    if (signOut || !value || /max-age=0(?:;|$)/i.test(cookie)) return clearedSessionCookie(prefix)
-    if (odoo) return sealSession ? sessionCookie(prefix, codec.seal(value, tenant), sessionTtl(tenant)) : null
+    if (signOut || clearsSession(cookie)) return clearedSessionCookie(prefix)
+    // Odoo rotating the id does not restart the session's life; a sign-in does, over the session its request still held too.
+    if (odoo) return sealSession ? envelopeCookie(prefix, codec.seal(value, tenant, signIn ? undefined : session?.startedAt), codec, tenant) : null
     // The web server relays the envelope this guard sealed on its Odoo hop; anything else it sets under that name is not a session.
-    try { codec.open(value, tenant) } catch { return null }
-    return sessionCookie(prefix, value, sessionTtl(tenant))
+    return envelopeCookie(prefix, value, codec, tenant)
   }).filter(Boolean)
+}
+/** Whether a reply may carry a renewed session: its `Cache-Control` keeps it out of every shared cache (`private` or `no-store`, without
+ * a field list), or it has none and the guard adds `private`. */
+const admitsRenewal = cacheControl => cacheControl === undefined || cacheControl.toLowerCase().split(',').some(directive => ['private', 'no-store'].includes(directive.trim()))
+/** The renewed cookie of the session a browser's request was admitted with, or null. A reply that sets or clears the session itself wins,
+ * and a session Odoo has replaced or ended since is not put back. The web server's hop is left alone: the browser's own reply renews. */
+function renewalCookie(replyHeaders, cookies, codec, retired, { tenant, internal, session }) {
+  if (!session || internal || retired.has(session.sid) || !admitsRenewal(replyHeaders['cache-control']) || cookies.some(cookie => cookie.startsWith(HOST_PREFIX + sessionCookieName))) return null
+  const envelope = codec.renew(session, tenant)
+  return envelope && envelopeCookie(HOST_PREFIX, envelope, codec, tenant)
 }
 // One audit line per refused request: reason code, method, path and tenant host only.
 // Header values, cookies, tokens and the query string are never logged; a path segment is kept only as a short lowercase word or a numeric id, any other segment (a token) becomes `*`.
@@ -608,6 +668,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
     validateAssetStore(releaseAssetsDir)
   }
   const codec = sessionCodec(keys, activeKid)
+  const retired = createRetiredSessions()
   // The bus and the export download need Odoo's evented port. No fallback to the worker port: a long download would be killed there with its worker.
   if (!wsUrl) throw Error("evented_upstream_required: set LIWAN_GUARD_WS_URL to Odoo's evented port, not its HTTP worker port")
   const upstreams = [odooUrl, webUrl, wsUrl].map(v => new URL(v))
@@ -645,8 +706,13 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
     return { ...p, release: lease.context, closeLease: lease.release }
   }
   /** A reply's headers with its cookies as the caller must hold them. */
-  const browserReplyHeaders = (headers, p) => headers['set-cookie']
-    ? { ...headers, 'set-cookie': cookiesForBrowser(headers['set-cookie'], codec, p) } : { ...headers }
+  const browserReplyHeaders = (headers, p) => {
+    const issued = headers['set-cookie'] ?? []
+    if (replacesSession(issued, p)) retired.add(p.session.sid)
+    const cookies = cookiesForBrowser(issued, codec, p)
+    const renewal = renewalCookie(headers, cookies, codec, retired, p)
+    return renewal ? { ...headers, 'cache-control': headers['cache-control'] ?? 'private', 'set-cookie': [...cookies, renewal] } : { ...headers, 'set-cookie': cookies }
+  }
   const refuse = (req, res, error) => {
     auditRefusal(req, error)
     const refusal = refusalResponse(error)
@@ -669,7 +735,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', demoRegist
       return route.drainMode === 'web-only' && sameBackend(selectReleaseRoute(current, route, pools))
     } catch { return false }
   }
-  // An open socket also needs a session envelope that still opens. A download does not: the envelope lives an hour and the file may take longer.
+  // An open socket also needs a session envelope that still opens. A download does not: the file may take longer than the envelope has left.
   const socketStillAllowed = (req, p) => stillAdmitted(req, p, registry => requestPlan(req, registry, proxyToken, codec).tenant)
   const downloadStillServed = (req, p) => stillAdmitted(req, p, registry => resolveTenantHost(req.headers.host, registry.targets))
   const server = http.createServer(async (req, res) => {

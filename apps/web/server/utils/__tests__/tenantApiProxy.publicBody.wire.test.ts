@@ -109,7 +109,7 @@ async function fixture(mode: 'shared' | 'dedicated', guarded = false) {
     guard.prependListener('request', req => observe(guardRequests, req))
     url = await listen(guard)
     configuredUpstream = url
-    if (mode === 'shared') openCookie = value => sessionCodec(keys, 'test').open(value, { tenantId: 'a', registryRevision: 1 })
+    if (mode === 'shared') openCookie = value => sessionCodec(keys, 'test').open(value, { tenantId: 'a', registryRevision: 1 }).sid
   }
   const headers: Record<string, string> = guarded ? { host: 'a.example.test' } : mode === 'shared'
     ? { host: 'a.example.test', 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' } : {}

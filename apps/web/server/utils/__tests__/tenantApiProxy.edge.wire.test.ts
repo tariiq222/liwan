@@ -152,7 +152,7 @@ it.each(['shared', 'dedicated'] as const)('%s public API reaches actual Nuxt adm
     expect(result.headers.etag).toBe('"edge-bytes"')
     const [issuedName, issued] = result.headers['set-cookie']![0]!.split(';')[0]!.split('=') as [string, string]
     expect(issuedName).toBe('__Host-session_id')
-    expect(mode === 'shared' ? wire.codec.open(issued, tenant) : issued).toBe('verified')
+    expect(mode === 'shared' ? wire.codec.open(issued, tenant).sid : issued).toBe('verified')
     expect((await wire.call('/api/v1/branding')).status).toBe(200)
     // The second step is a public API route: a visitor with only a pre-login session reaches it.
     expect((await wire.call('/api/v1/auth/verify', undefined, Buffer.from('{"code":"123456"}'), { 'content-type': 'application/json' })).status).toBe(200)

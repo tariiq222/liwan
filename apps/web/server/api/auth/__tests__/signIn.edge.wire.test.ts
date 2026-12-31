@@ -2,7 +2,7 @@ import http from 'node:http'
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   appendResponseHeader, createApp, createError, createRouter, defineEventHandler, deleteCookie, getCookie, getHeader, getMethod, getRequestHeader, getRequestProtocol,
   getRequestURL, readBody, setCookie, setResponseHeader, setResponseStatus, toNodeListener,
@@ -11,7 +11,7 @@ import {
 // Every flow that gives a browser a session, on the wire: browser -> real shared guard -> real tenant boundary, auth handlers
 // and API proxy -> real guard -> an Odoo stub that answers every request it serves with a session cookie of its own. Odoo sets
 // none on a raised error or a `save_session=False` route; the stub sends one anyway, the hard case for the guard. Only the
-// refused sign-out answers as Odoo does.
+// refused sign-out answers as Odoo does, and every route once `quiet` is set: no cookie for a session that did not change.
 type Answer = { status: number; headers: http.IncomingHttpHeaders; cookies: string[]; body: any }
 type State = 'pending' | 'signed' | 'anonymous'
 
@@ -32,10 +32,13 @@ const actor = {
 const sessions = new Map<string, State>()
 let calls: { path: string; method: string; cookie: string }[] = []
 let rotateOn = ''
+let quiet = false
+let heldCall: { path: string; entered: () => void; resume: Promise<void> } | undefined
 let serial = 0
+let browsers = 0
 let guardUrl = ''
 let controlUrl = ''
-let codec: { seal: (sid: string, target: object) => string; open: (value: string, target: object) => string }
+let codec: { seal: (sid: string, target: object, startedAt?: number) => string; open: (value: string, target: object) => { sid: string; startedAt: number; remaining: number } }
 let expiredCodec: typeof codec
 const servers: http.Server[] = []
 // An upgraded socket is no longer the HTTP server's: each one is tracked so the suite can close it.
@@ -55,7 +58,7 @@ function odooAnswer(method: string, path: string, cookie: string, body: string):
       rotateOn = ''
       own = open('signed')
     }
-    return { status, body: answer, cookies: [sessionLine(own), ...extra] }
+    return { status, body: answer, cookies: [...(quiet && own === held ? [] : [sessionLine(own)]), ...extra] }
   }
   const rotate = (extra: string[] = []) => { sessions.delete(held); return reply(200, { ...actor, remembered: extra.length > 0 }, open('signed'), extra) }
   if (route === '/web/session/authenticate') {
@@ -126,6 +129,7 @@ beforeAll(async () => {
     for await (const chunk of req) chunks.push(Buffer.from(chunk))
     const cookie = req.headers.cookie ?? ''
     calls.push({ path: req.url!, method: req.method!, cookie })
+    if (heldCall && heldCall.path === req.url) { heldCall.entered(); await heldCall.resume }
     const answer = odooAnswer(req.method!, req.url!, cookie, Buffer.concat(chunks).toString())
     res.writeHead(answer.status, { 'content-type': 'application/json', 'set-cookie': answer.cookies })
     res.end(JSON.stringify(answer.body))
@@ -165,17 +169,22 @@ afterAll(async () => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
-beforeEach(() => { calls = []; rotateOn = '' })
+beforeEach(() => { calls = []; rotateOn = ''; quiet = false; heldCall = undefined })
+afterEach(() => { vi.useRealTimers() })
 
-/** A browser: it keeps what the edge sets, drops what the edge clears and sends the rest back. */
+/** A browser: it keeps what the edge sets for the lifetime it is given, drops what the edge clears and sends the rest back. */
 class Browser {
   jar = new Map<string, string>()
+  expiry = new Map<string, number>()
+  // An address of its own: a test that lives through a week in a second spends the session checks of its address.
+  readonly address = `198.51.100.${++browsers}`
   constructor(readonly host = tenant.host) {}
   send(method: string, path: string, options: { body?: unknown; cookie?: string; headers?: Record<string, string> } = {}): Promise<Answer> {
+    this.dropExpired()
     const body = options.body === undefined ? undefined : JSON.stringify(options.body)
     const cookie = options.cookie ?? [...this.jar].map(([name, value]) => `${name}=${value}`).join('; ')
     const headers = {
-      host: this.host, 'sec-fetch-site': 'same-origin', 'x-liwan-client-ip': '203.0.113.7',
+      host: this.host, 'sec-fetch-site': 'same-origin', 'x-liwan-client-ip': this.address,
       ...(cookie ? { cookie } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) }), ...options.headers,
     }
     return new Promise((resolve, reject) => {
@@ -200,10 +209,15 @@ class Browser {
       const name = first.slice(0, first.indexOf('='))
       if (/;\s*max-age=0(?:;|$)/i.test(line)) this.jar.delete(name)
       else this.jar.set(name, first.slice(name.length + 1))
+      const maxAge = /;\s*max-age=(\d+)/i.exec(line)?.[1]
+      if (maxAge) this.expiry.set(name, Date.now() + Number(maxAge) * 1000)
     }
   }
+  dropExpired() { for (const [name, end] of this.expiry) if (end <= Date.now()) { this.jar.delete(name); this.expiry.delete(name) } }
+  /** What the browser's envelope opens to. */
+  session() { const held = this.jar.get('__Host-session_id'); return held ? codec.open(held, this.host === demo.host ? demo : tenant) : undefined }
   /** The Odoo session the browser's envelope names. */
-  sid() { const held = this.jar.get('__Host-session_id'); return held ? codec.open(held, this.host === demo.host ? demo : tenant) : undefined }
+  sid() { return this.session()?.sid }
   login(password = PASSWORD) { return this.send('POST', '/api/auth/login', { body: { login: 'user@acme.com.sa', password } }) }
   verify(remember = false) { return this.send('POST', '/api/auth/verify', { body: { code: '123456', ...(remember ? { remember: true, label: 'Chrome' } : {}) } }) }
   logout() { return this.send('POST', '/api/auth/logout', { body: {} }) }
@@ -224,7 +238,7 @@ class Browser {
   }
 }
 
-const SEALED = /^__Host-session_id=[\w-]+\.[\w-]+; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=3600$/
+const SEALED = /^__Host-session_id=[\w-]+\.[\w-]+; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=(?:28800|2879\d)$/
 const CLEARED = '__Host-session_id=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'
 const sessionLines = (answer: Answer) => answer.cookies.filter(line => /session_id/i.test(line))
 
@@ -379,6 +393,123 @@ describe('flows that give a browser a session', () => {
         }
       }
     }
+  })
+})
+
+describe('how long a session lasts', () => {
+  const HOUR = 60 * 60
+  const DAY = 24 * HOUR
+  const SIGNED_IN_AT = 1_800_000_000
+  /** Moves every clock of the test to the given number of seconds after the sign-in. */
+  const wait = (seconds: number) => vi.setSystemTime((SIGNED_IN_AT + seconds) * 1000)
+  const ask = (browser: Browser) => browser.send('GET', '/api/v1/projects')
+  const signedInBrowser = async (host = tenant.host) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: SIGNED_IN_AT * 1000 })
+    quiet = true
+    const browser = new Browser(host)
+    if (host === demo.host) await browser.send('POST', '/api/commercial/demo/enter', { body: { token: 't'.repeat(43) } })
+    else await browser.signIn()
+    return browser
+  }
+
+  it('a browser idle for eight hours is asked to sign in again', async () => {
+    const browser = await signedInBrowser()
+    wait(8 * HOUR - 1)
+    expect((await ask(browser)).status).toBe(200)
+    const idle = await signedInBrowser()
+    wait(8 * HOUR)
+    expect((await ask(idle)).status).toBe(401)
+  })
+
+  it('a browser in use stays signed in through rotations until day seven, and its sign-in time never moves', async () => {
+    const browser = await signedInBrowser()
+    const sids = new Set([browser.sid()])
+    for (let at = 3 * HOUR; at < 7 * DAY; at += 3 * HOUR) {
+      wait(at)
+      if (at % (24 * HOUR) === 0) rotateOn = '/api/v1/projects'
+      expect((await ask(browser)).status, `${at / HOUR} hours`).toBe(200)
+      expect(browser.session()!.startedAt).toBe(SIGNED_IN_AT)
+      sids.add(browser.sid())
+    }
+    // One rotation on each of the six full days; the hours between them live on the guard's own renewals.
+    expect(sids.size).toBe(7)
+    wait(7 * DAY - 1)
+    expect((await ask(browser)).status).toBe(200)
+    wait(7 * DAY)
+    expect((await ask(browser)).status).toBe(401)
+    await browser.signIn()
+    expect(browser.session()!.startedAt).toBe(SIGNED_IN_AT + 7 * DAY)
+  })
+
+  it('a sign-in over an envelope that still opens starts seven new days; a wrong password changes nothing', async () => {
+    const browser = await signedInBrowser()
+    const old = browser.sid()!
+    const startedAt = SIGNED_IN_AT - 6 * DAY - 17 * HOUR
+    browser.jar.set('__Host-session_id', codec.seal(old, tenant, startedAt))
+    expect((await browser.login('wrong')).status).toBe(401)
+    expect(browser.session()).toMatchObject({ sid: old, startedAt })
+    calls = []
+    await browser.login()
+    // Odoo is told which session the sign-in replaces.
+    expect(calls.map(call => [call.path, call.cookie])).toEqual([['/web/session/authenticate', `session_id=${old}`]])
+    await browser.verify()
+    expect(browser.session()!.startedAt).toBe(SIGNED_IN_AT)
+    wait(8 * HOUR - 1)
+    expect((await ask(browser)).status).toBe(200)
+  })
+
+  /** A public call that never names the session to Odoo, held there until `finish`: the late reply of a tab that woke up. */
+  const lateReply = async (browser: Browser) => {
+    let entered!: () => void
+    let resume!: () => void
+    const reached = new Promise<void>(resolve => { entered = resolve })
+    heldCall = { path: '/api/v1/public/account/password/forgot', entered, resume: new Promise<void>(resolve => { resume = resolve }) }
+    const reply = browser.send('POST', heldCall.path, { body: { email: 'user@acme.com.sa' } })
+    await reached
+    return { finish: () => { resume(); return reply } }
+  }
+
+  it('a late reply does not put back the session Odoo rotated meanwhile', async () => {
+    const browser = await signedInBrowser()
+    const old = browser.sid()
+    wait(5 * HOUR)
+    const late = await lateReply(browser)
+    rotateOn = '/api/v1/projects'
+    await ask(browser)
+    const rotated = browser.sid()
+    expect(rotated).not.toBe(old)
+    const reply = await late.finish()
+    expect([reply.status, sessionLines(reply), browser.sid()]).toEqual([200, [], rotated])
+  })
+
+  it('the same reply before the rotation renews the session, and the rotated one replaces it', async () => {
+    const browser = await signedInBrowser()
+    const old = browser.sid()
+    wait(5 * HOUR)
+    const reply = await (await lateReply(browser)).finish()
+    expect([reply.status, sessionLines(reply).length, browser.sid()]).toEqual([200, 1, old])
+    rotateOn = '/api/v1/projects'
+    await ask(browser)
+    expect(browser.sid()).not.toBe(old)
+    expect(browser.session()!.startedAt).toBe(SIGNED_IN_AT)
+  })
+
+  it('a late reply does not bring back a session that signed out', async () => {
+    const browser = await signedInBrowser()
+    wait(5 * HOUR)
+    const late = await lateReply(browser)
+    expect((await browser.logout()).status).toBe(204)
+    const reply = await late.finish()
+    expect([reply.status, sessionLines(reply), browser.sid()]).toEqual([200, [], undefined])
+  })
+
+  it('a demo session keeps its one day', async () => {
+    const browser = await signedInBrowser(demo.host)
+    wait(DAY - 1)
+    expect((await ask(browser)).status).toBe(200)
+    const visitor = await signedInBrowser(demo.host)
+    wait(DAY)
+    expect((await ask(visitor)).status).toBe(401)
   })
 })
 
