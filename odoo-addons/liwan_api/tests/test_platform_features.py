@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import Command
 from odoo.tests import new_test_user, tagged
 
 from .common import LiwanApiCase
@@ -84,6 +85,26 @@ class TestPlatformFeatures(LiwanApiCase):
         response = self.api('GET', URL)
         self.assertEqual(response.status_code, 403, response.text)
         self.assertEqual(response.json()['code'], 'forbidden')
+
+    def test_a_capability_an_addon_registers_opens_the_registry_and_nothing_else(self):
+        registry = type(self.env['liwan.feature.registry'])
+        readers = registry._liwan_registry_reader_capabilities
+        self.assertIn('settings.company.read', self.env['liwan.feature.registry']._liwan_registry_reader_capabilities())
+        user = new_test_user(
+            self.env, login='features_reader', password='features_reader_pass_123', groups='liwan_core.group_employee',
+        )
+        role = self.env['liwan.access.role'].create({
+            'key': 'features_reader', 'name_ar': 'قارئ', 'name_en': 'Reader', 'type': 'custom',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([('key', '=', 'access.roles.read')]).ids)],
+        })
+        self.env['liwan.access.service']._liwan_replace_assignments(
+            user, [{'role_id': role.id, 'company_id': self.env.company.id}],
+        )
+        self.authenticate('features_reader', 'features_reader_pass_123')
+        self.assertEqual(self.api('GET', URL).status_code, 403)
+        self.patch(registry, '_liwan_registry_reader_capabilities', lambda model: (*readers(model), 'access.roles.read'))
+        self.assertEqual(self.api('GET', URL).status_code, 200)
+        self.assertEqual(self.api('GET', '/api/v1/admin/company').status_code, 403)
 
     def test_anonymous_is_refused(self):
         self.assertEqual(self.api('GET', URL).status_code, 401)
