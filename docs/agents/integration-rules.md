@@ -357,6 +357,22 @@ change does not modify GitHub settings or prove the live rules match this policy
 Report mismatches and obtain any required settings authorization; do not add a
 required context whose producer no longer exists or bypass a stale gate.
 
+### Independent staging web checks (owner decision 2027-01-01)
+
+The first web release is limited to a reviewed presentation change on the served 30 base for one
+verified internal staging tenant. The existing whole-release tag ladder, production, other tenants,
+demos and restores retain their current behavior. The web delivery needs a separate signed image,
+a dedicated OpenShip job, tenant-specific permission and verified reversal before routing. No
+maintenance approval follows from a web release.
+
+For the same protected main commit, run the [pinned web check](../testing.md#what-each-event-runs)
+and then a fresh ordinary full main check. Both attempts must pass completely. The pinned check uses
+a different tree, so its `staging-web-result` cannot satisfy the ordinary `ci-result` requirement.
+As the latest dispatch it deliberately blocks whole-release evidence until a newer complete ordinary
+run succeeds. Never relabel a check, launch the full-stack tag to deliver a web change, or substitute
+a lab receipt. See [the source check](../../deploy/release/README.md#independent-staging-web-source)
+for the operational boundary.
+
 ## Release numbers
 
 Publishing a `release/19.0.X.Y.Z` tag requires explicit owner authorization. Under the
