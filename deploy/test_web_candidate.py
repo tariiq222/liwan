@@ -210,6 +210,80 @@ class WebCandidateTests(unittest.TestCase):
         result = self.compose()
         self.assertEqual(result["candidateTree"], h.git("rev-parse", h.change + "^{tree}").decode())
 
+    def test_existing_lower_initial_camelcase_locales_compose_with_exact_receipt_paths(self):
+        for language in ("ar", "en"):
+            for namespace in ("findWorkspace", "taskLifecycle"):
+                path = f"apps/web/i18n/locales/{language}/{namespace}.json"
+                with self.subTest(path=path):
+                    root = self.root / language / namespace
+                    root.mkdir(parents=True)
+                    self.history = h = History(root)
+                    self.output = root / "source.tar"
+                    h.write(path, ORIGINAL)
+                    h.base = h.commit()
+                    h.merge({path: EDITED})
+                    before = self.snapshot(h.repo)
+                    source = self.compose()
+                    self.assertEqual(source["paths"], [path])
+                    self.assertEqual(candidate.validate_source(source), source)
+                    self.assertEqual(source["candidateTree"], h.git("rev-parse", h.change + "^{tree}").decode())
+                    with tarfile.open(self.output) as archive:
+                        self.assertEqual(archive.extractfile(path).read(), EDITED.encode())
+                        self.assertNotIn(path.lower(), archive.getnames())
+                    self.assertEqual(self.snapshot(h.repo), before)
+
+    def test_locale_path_aliases_are_refused_in_composition_and_receipts(self):
+        self.history.merge({LOCALE: EDITED})
+        source = self.compose()
+        aliases = [
+            "apps/web/i18n/locales/ar/FindWorkspace.json",
+            "apps/web/i18n/locales/AR/findWorkspace.json",
+            "apps/web/i18n/locales/fr/findWorkspace.json",
+            "apps/Web/i18n/locales/ar/findWorkspace.json",
+            "apps/web/i18n/locales/ar/findWorkspace.JSON",
+            "apps/web/i18n/locales/ar/nested/findWorkspace.json",
+            "apps/web/i18n/locales/ar/find.Workspace.json",
+            "apps/web/i18n/locales/ar/findWorkspace.json/extra",
+        ]
+        for number, path in enumerate(aliases):
+            with self.subTest(path=path):
+                with self.assertRaises(ValueError):
+                    candidate.validate_source({**source, "paths": [path]})
+                root = self.root / str(number)
+                root.mkdir()
+                self.history = h = History(root)
+                self.output = root / "source.tar"
+                # Pin the spelling in Git even on a case-insensitive filesystem.
+                old = h.git("hash-object", "-w", "--stdin", input=ORIGINAL.encode()).decode()
+                h.git("update-index", "--add", "--cacheinfo", f"100644,{old},{path}")
+                tree = h.git("write-tree").decode()
+                h.base = h.git("commit-tree", tree, "-p", h.base, "-m", "alias base").decode()
+                new = h.git("hash-object", "-w", "--stdin", input=EDITED.encode()).decode()
+                h.git("update-index", "--cacheinfo", f"100644,{new},{path}")
+                tree = h.git("write-tree").decode()
+                side = h.git("commit-tree", tree, "-p", h.base, "-m", "reviewed alias").decode()
+                h.change = h.git("commit-tree", tree, "-p", h.base, "-p", side,
+                                 "-m", "alias merge").decode()
+                self.refused()
+
+    def test_camelcase_locale_eligibility_keeps_addition_preimage_and_whole_review_guards(self):
+        path = "apps/web/i18n/locales/ar/findWorkspace.json"
+        for scenario in ("addition", "preimage", "mixed"):
+            with self.subTest(scenario=scenario):
+                root = self.root / scenario
+                root.mkdir()
+                self.history = h = History(root)
+                self.output = root / "source.tar"
+                if scenario != "addition":
+                    h.write(path, ORIGINAL)
+                    h.base = h.commit()
+                edits = {path: EDITED}
+                if scenario == "mixed":
+                    edits["README.md"] = "outside reviewed presentation scope\n"
+                before = (lambda h: h.write(path, ORIGINAL.replace("Save", "Send"))) if scenario == "preimage" else None
+                h.merge(edits, before=before)
+                self.refused()
+
     def test_static_native_alignment_swap_with_existing_sfc_script(self):
         self.history.merge({PAGE: VUE.replace("text-start", "text-center")})
         self.assertEqual(self.compose()["paths"], [PAGE])
