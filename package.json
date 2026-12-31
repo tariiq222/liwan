@@ -35,7 +35,7 @@
       "zod": "^4.6.7"
     },
     "tailwind-variants": "3.3.1",
-    "tar": "^8.1.4"
+    "tar": "^8.2.2"
   },
   "devDependencies": {
     "@ai-sdk/openai": "^4.0.130",
