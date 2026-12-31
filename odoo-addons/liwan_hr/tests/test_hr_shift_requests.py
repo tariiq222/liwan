@@ -4,10 +4,12 @@ from datetime import date
 from psycopg2.errors import CheckViolation
 
 from odoo.exceptions import ValidationError
+from odoo.fields import Command
 from odoo.tests import new_test_user, tagged
 from odoo.tools import mute_logger
 
 from .common import LiwanHrCase, live_support_user, make_archivable, set_hr_feature
+from odoo.addons.liwan_api.tests.common import SWITCH
 
 REQUEST = 'liwan.hr.shift.request'
 KIND = 'hr.shift_change_requested'
@@ -54,6 +56,14 @@ class TestHrShiftRequests(LiwanHrCase):
             'role_id': cls.env.ref('liwan_hr.role_hr_manager').id,
             'company_id': cls.company.id,
         }])
+        return user
+
+    def _homed_elsewhere(self, user):
+        """``user`` with another home company, still a member of this one: the manager's own rules hide the account."""
+        user.write({
+            'company_id': self.other_company.id, 'company_ids': [Command.set((self.company | self.other_company).ids)],
+        })
+        self.assertFalse(user.with_user(self.manager).with_company(self.company).has_access('read'))
         return user
 
     def _login(self, user):
@@ -134,7 +144,9 @@ class TestHrShiftRequests(LiwanHrCase):
         request = self._submit()
         foreign = self.env['resource.calendar'].create({'name': 'Foreign', 'company_id': self.other_company.id})
         self._login(self.manager)
-        self.assert_refused(self._apply(request, foreign), 422, 'invalid', 'schedule_id')
+        archived = self.schedule.copy({'name': 'Archived Shift', 'active': False})
+        for schedule in (foreign, archived):
+            self.assert_refused(self._apply(request, schedule), 422, 'shift_request_schedule_unavailable', 'schedule_id')
         self.assert_refused(self.api('POST', f'{ROUTE}/{request.id}/apply', {}), 422, 'invalid', 'schedule_id')
         extra = self.api('POST', f'{ROUTE}/{request.id}/apply', {'schedule_id': self.schedule.id, 'date_start': '2026-11-03'})
         self.assert_refused(extra, 422, 'invalid', 'date_start')
@@ -145,7 +157,7 @@ class TestHrShiftRequests(LiwanHrCase):
         make_archivable(self.env, self.worker).active = False
         before = self._planning()
         self._login(self.manager)
-        self.assert_refused(self._apply(request), 422, 'invalid', 'employee_id')
+        self.assert_refused(self._apply(request), 422, 'shift_request_employee_unavailable', 'employee_id')
         self.assert_pending(request)
         self.assertEqual(self._planning(), before)
         self.assertEqual(self._reject(request).status_code, 200)
@@ -182,14 +194,48 @@ class TestHrShiftRequests(LiwanHrCase):
         self.assertEqual(request.rejection_reason, 'Not enough cover')
         self.assertEqual(self._planning(), before)
 
+    def test_a_requester_homed_in_another_company_is_named_and_answered(self):
+        requester = self._homed_elsewhere(self.requester)
+        applied, rejected = self._submit(user=requester), self._submit(user=requester)
+        self._login(self.manager)
+        for response in (
+            self.api('GET', f'{ROUTE}/{applied.id}'), self._apply(applied), self._reject(rejected),
+        ):
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()['requested_by'], {'id': requester.id, 'name': 'Request Asker'})
+        listed = self.api('GET', ROUTE)
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(
+            [(item['state'], item['requested_by']['name']) for item in listed.json()['items']],
+            [('rejected', 'Request Asker'), ('applied', 'Request Asker')],
+        )
+
+    def test_a_decider_homed_in_another_company_is_named(self):
+        decider = self._homed_elsewhere(self.second_manager)
+        applied, rejected = self._submit(), self._submit()
+        self._login(decider)
+        self.assertEqual(self.api('POST', SWITCH, {'company_id': self.company.id}).status_code, 200)
+        named = {'id': decider.id, 'name': 'Second Manager'}
+        for response in (self._apply(applied), self._reject(rejected)):
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()['decided_by'], named)
+        self._login(self.manager)
+        for path in (f'{ROUTE}/{applied.id}', f'{ROUTE}/{rejected.id}'):
+            response = self.api('GET', path)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()['decided_by'], named)
+        listed = self.api('GET', ROUTE)
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual([item['decided_by'] for item in listed.json()['items']], [named, named])
+
     def test_the_requester_the_employee_and_support_decide_nothing(self):
         own_record = self.env['hr.employee'].create({
             'name': 'Second Manager', 'user_id': self.second_manager.id, 'company_id': self.company.id,
         })
         support = live_support_user(self.env, 'hr_request_support')
         for user, request, code in (
-            (self.manager, self._submit(user=self.manager), 'forbidden'),
-            (self.second_manager, self._submit(own_record), 'forbidden'),
+            (self.manager, self._submit(user=self.manager), 'shift_request_own_decision'),
+            (self.second_manager, self._submit(own_record), 'shift_request_own_decision'),
             (support, self._submit(), 'support_cannot_decide'),
         ):
             self._login(user)

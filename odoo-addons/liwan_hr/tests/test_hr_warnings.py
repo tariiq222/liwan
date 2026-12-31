@@ -3,6 +3,7 @@ from datetime import timedelta
 
 from odoo import fields
 from odoo.exceptions import AccessError, ValidationError
+from odoo.fields import Command
 from odoo.tests import new_test_user, tagged
 
 from .common import LiwanHrCase, set_hr_feature
@@ -343,6 +344,30 @@ class TestHrWarnings(LiwanHrCase):
         self.assert_status(self.call(self.report_user, 'POST', f"{WARNINGS}/me/{issued['id']}/acknowledge", {
             'revision': withdrawn['revision'],
         }), 409, 'conflict')
+
+    def test_an_issuer_homed_in_another_company_is_named(self):
+        issuer = self._user('warn_visitor', ['liwan_core.role_employee', 'liwan_hr.role_hr_manager'])
+        warnings = []
+        for employee in (self.report_emp, self.other_emp):
+            draft = self.draft(issuer, employee)
+            res = self.call(issuer, 'POST', f"{WARNINGS}/{draft['id']}/issue", {'revision': draft['revision']})
+            warnings.append(self.assert_status(res, 200).json())
+        kept, withdrawn = warnings
+        self.assert_status(self.call(issuer, 'POST', f"{WARNINGS}/{withdrawn['id']}/withdraw", {
+            'revision': withdrawn['revision'], 'reason': 'Mistake',
+        }), 200)
+        elsewhere = self.env['res.company'].create({'name': 'Warn Elsewhere'})
+        issuer.write({'company_id': elsewhere.id, 'company_ids': [Command.set((self.company | elsewhere).ids)]})
+        self.assertFalse(issuer.with_user(self.hr).with_company(self.company).has_access('read'))
+        named = {'id': issuer.id, 'name': 'warn_visitor'}
+        read = self.assert_status(self.call(self.hr, 'GET', f"{WARNINGS}/{withdrawn['id']}"), 200).json()
+        self.assertEqual((read['issued_by'], read['withdrawn_by']), (named, named))
+        listed = self.assert_status(self.call(self.hr, 'GET', WARNINGS), 200).json()['items']
+        self.assertEqual([item['issued_by'] for item in listed], [named, named])
+        body = self.assert_status(self.call(self.hr, 'POST', f"{WARNINGS}/{kept['id']}/withdraw", {
+            'revision': kept['revision'], 'reason': 'Mistake',
+        }), 200).json()
+        self.assertEqual((body['issued_by'], body['withdrawn_by']['id']), (named, self.hr.id))
 
     def test_answers_are_off_when_the_company_turns_them_off(self):
         self.policy(acknowledgement='off')
