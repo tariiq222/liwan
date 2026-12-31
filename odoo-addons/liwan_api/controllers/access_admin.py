@@ -275,7 +275,7 @@ class AccessAdminRolesController(http.Controller):
     def permissions(self):
         service = request.env['liwan.access.service']
         service._liwan_require_capability('access.roles.read')
-        records = request.env['liwan.access.permission'].search([], order='key')
+        records = request.env['liwan.entitlement.service']._liwan_listed_permissions()
         scope_kinds = service._liwan_scope_kind_map()
         return {'items': [dump_permission(item, scope_kinds) for item in records], 'total': len(records), 'version': 'access-catalog-v1'}
 
@@ -287,6 +287,7 @@ class AccessAdminRolesController(http.Controller):
         domain = [
             '|', ('company_id', '=', False),
             ('company_id', '=', request.env.company.id),
+            ('id', 'not in', request.env['liwan.entitlement.service']._liwan_unlisted_roles().ids),
         ]
         if filters.get('q'):
             domain += ['|', ('name_ar', 'ilike', filters['q']), ('name_en', 'ilike', filters['q'])]

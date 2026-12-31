@@ -23,6 +23,8 @@ function mountUsersNew(over: {
   grantEmployee?: () => Promise<unknown>
   employeeId?: string
   bridgeAvailable?: boolean
+  catalog?: unknown[]
+  rolePermissions?: string[]
 } = {}) {
   const modal = {
     next: vi.fn(),
@@ -50,8 +52,8 @@ function mountUsersNew(over: {
     useRecordListPaths: () => Vue.ref(['/settings/team/users']),
     useEmployeeAccountBridge: () => ({ available: Vue.ref(over.bridgeAvailable ?? true) }),
     useAdminRoles: () => ({ ...idle(), data: Vue.ref({ items: [{ id: 4, name: { ar: 'موظف', en: 'Employee' }, active: true, assignable: true }] }) }),
-    useAdminPermissionCatalog: idle,
-    useAdminRoleDetails: idle,
+    useAdminPermissionCatalog: () => ({ ...idle(), data: Vue.ref(over.catalog && { items: over.catalog }) }),
+    useAdminRoleDetails: () => ({ ...idle(), data: Vue.ref(over.rolePermissions && [{ id: 4, permissions: over.rolePermissions }]) }),
     useAdminUser: idle,
     useAdminUserSeats: () => ({ data: Vue.ref({ used: 2, limit: 10, read_only: 0 }) }),
     useGrantAdminAccount: () => mutation(grant),
@@ -184,5 +186,15 @@ describe('/settings/team/users/new stepped flow', () => {
     expect(state.step.value).toBe('account')
     expect(state.nameError.value).toBe('settings.teamUsers.nameRequired')
     expect(state.loginError.value).toBe('access.users.loginInvalid')
+  })
+})
+
+describe('the resulting capabilities', () => {
+  it('leave out the permissions of closed applications', () => {
+    const { state } = mountUsersNew({
+      catalog: [{ key: 'tasks.tasks.read', label: { ar: 'قراءة المهام', en: 'Read tasks' } }],
+      rolePermissions: ['tasks.tasks.read', 'hr.employees.read'],
+    })
+    expect(state.selectedCapabilities.value).toEqual(['Read tasks'])
   })
 })

@@ -59,7 +59,8 @@ const existingUser = useAdminUser(stoppedUserId, computed(() => !forbidden.value
 const catalog = useAdminPermissionCatalog(computed(() => !forbidden.value && can('access.roles.read')))
 const permissionLabels = computed(() => new Map<string, string>((catalog.data.value?.items ?? []).map((permission) => [permission.key, permission.label[locale.value === 'ar' ? 'ar' : 'en'] ?? permission.label.ar])))
 const roleDetails = useAdminRoleDetails(selectedRoleIds, computed(() => !forbidden.value && can('access.roles.read')))
-const selectedCapabilities = computed(() => [...new Set((roleDetails.data.value ?? []).flatMap((role) => role.permissions))].map((key) => permissionLabels.value.get(key) ?? t('access.roles.unknownPermission')))
+// A key outside the catalog belongs to a closed application: it grants nothing now and is left out.
+const selectedCapabilities = computed(() => [...new Set((roleDetails.data.value ?? []).flatMap((role) => role.permissions))].flatMap((key) => permissionLabels.value.get(key) ?? []))
 const isReactivation = computed(() => stoppedUserId.value !== null)
 const employeeBlocked = computed(() => !selectedCandidate.value || (selectedCandidate.value.user_id !== null && selectedCandidate.value.access_active !== false))
 const loginInvalid = computed(() => login.value.trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(login.value.trim()))

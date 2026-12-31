@@ -14,6 +14,7 @@ from odoo.addons.liwan_api.controllers.common import (
     parse_positive_int,
 )
 from odoo.addons.liwan_api.serializers.access import role_user_count, role_user_counts
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 
 def assert_secret_absent(case, payload, secret):
@@ -490,6 +491,110 @@ class TestAccessAdminRoles(LiwanApiCase):
         detail = self.api('GET', f'/api/v1/admin/roles/{role.id}')
         self.assertEqual(detail.status_code, 200, detail.text)
         self.assertEqual(detail.json()['user_count'], after)
+
+
+@tagged('post_install', '-at_install', 'liwan', 'liwan_access')
+class TestAccessListsFollowThePlan(LiwanApiCase):
+    """The role and permission lists of a tenant whose plan opens the core applications and customer messages."""
+
+    ROLES = '/api/v1/admin/roles?limit=200'
+    CORE_AND_INBOX = ('tasks', 'chat', 'meetings', 'ai', 'payments', 'integrations', 'inbox')
+    CLOSED_ROLES = frozenset({
+        'hr_manager', 'payroll_manager', 'expense_officer', 'finance_manager', 'healthcare_manager', 'purchase_manager',
+        'crm_manager', 'pmo_manager',
+    })
+    CLOSED_DOMAINS = frozenset({'hr', 'finance', 'healthcare', 'purchase', 'crm', 'pmo'})
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.admin = new_test_user(
+            cls.env, login='plan_lists_admin', password='plan_lists_admin_pass_123',
+            groups='liwan_core.group_access_admin',
+        )
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
+        cls.registered = set(cls.env['liwan.feature.registry']._liwan_boolean_keys())
+
+    def setUp(self):
+        super().setUp()
+        for key in ('inbox.enabled', 'hr.enabled'):
+            if key not in self.registered:
+                self.skipTest(f'needs the application of {key} installed')
+        self.custom = self.env['liwan.access.role'].create({
+            'name_ar': 'دور خاص بالموارد البشرية', 'company_id': self.env.company.id,
+            'permission_ids': [(6, 0, self.env['liwan.access.permission'].search([('key', '=', 'hr.employees.read')]).ids)],
+        })
+        self.authenticate('plan_lists_admin', 'plan_lists_admin_pass_123')
+
+    def _open(self, *domains):
+        service = self.env['liwan.entitlement.service']
+        limits = {key: self.tenant_profile.features[key] for key in ('users.limit', 'storage.limit_mb', 'branches.extra_limit')}
+        opened = {f'{domain}.enabled': True for domain in domains if f'{domain}.enabled' in self.registered}
+        self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True}).write({
+            'features': service._liwan_close_unlisted_features({**limits, **opened}),
+        })
+
+    def _roles(self):
+        response = self.api('GET', self.ROLES)
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['total'], len(body['items']))
+        return {item['key'] for item in body['items']}
+
+    def _permission_domains(self):
+        response = self.api('GET', '/api/v1/admin/permissions')
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['total'], len(body['items']))
+        return {item['domain'] for item in body['items']}
+
+    def test_the_lists_hold_what_the_plan_opens(self):
+        everything = self._roles()
+        self._open(*self.CORE_AND_INBOX)
+        listed = self._roles()
+        expected = {
+            'system_admin', 'employee', 'inbox_agent', 'inbox_supervisor', 'inbox_manager', self.custom.key,
+            *(everything & {'documents_manager', 'operations_manager', 'operations_reviewer'}),
+        }
+        self.assertLessEqual(expected, listed)
+        self.assertFalse(listed & self.CLOSED_ROLES)
+        self.assertFalse([key for key in listed if key.startswith(('hr_', 'finance_', 'healthcare_', 'purchase_', 'crm_', 'pmo_'))])
+        domains = self._permission_domains()
+        self.assertLessEqual({'access', 'settings', 'inbox'}, domains)
+        self.assertFalse(domains & self.CLOSED_DOMAINS)
+
+    def test_opening_an_application_lists_its_roles_and_permissions(self):
+        self._open(*self.CORE_AND_INBOX)
+        self.assertNotIn('hr_manager', self._roles())
+        self._open(*self.CORE_AND_INBOX, 'hr')
+        self.assertIn('hr_manager', self._roles())
+        self.assertIn('hr', self._permission_domains())
+
+    def test_a_held_role_of_a_closed_application_stays_on_the_page_of_its_user(self):
+        role = self.env['liwan.access.role'].search([('key', '=', 'hr_manager')])
+        self.env['liwan.access.assignment'].create({
+            'user_id': self.employee.id, 'role_id': role.id, 'company_id': self.env.company.id,
+        })
+        self._open(*self.CORE_AND_INBOX)
+        self.assertNotIn('hr_manager', self._roles())
+        user = self.api('GET', f'/api/v1/admin/users/{self.employee.id}')
+        self.assertEqual(user.status_code, 200, user.text)
+        self.assertIn('hr_manager', {item['role']['key'] for item in user.json()['assignments']})
+        detail = self.api('GET', f'/api/v1/admin/roles/{role.id}')
+        self.assertEqual((detail.status_code, detail.json()['key']), (200, 'hr_manager'), detail.text)
+
+    def test_an_independent_installation_lists_everything(self):
+        # Fixture-only conversion; production ORM conversion is deliberately forbidden.
+        self.env.cr.execute(
+            "UPDATE liwan_tenant_profile SET commercial_mode='non_saas', entitlement_source='local_policy', "
+            'valid_until=NULL, commercial_valid_until=NULL WHERE id=%s', [self.tenant_profile.id],
+        )
+        self.tenant_profile.invalidate_recordset()
+        every_role = self.env['liwan.access.role'].with_context(active_test=False).search([
+            '|', ('company_id', '=', False), ('company_id', '=', self.env.company.id),
+        ])
+        self.assertEqual(self._roles(), set(every_role.mapped('key')))
+        self.assertEqual(self._permission_domains(), set(self.env['liwan.access.permission'].search([]).mapped('domain')))
 
 
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')

@@ -213,6 +213,15 @@ describe('the roles form of one member', () => {
   })
 })
 
+describe('a held role the plan no longer lists', () => {
+  it('stays on the member form, checked and clearable', () => {
+    const { state } = rolesForm({ roles: [{ id: 5, name: { ar: 'x', en: 'x' }, active: true, assignable: true }] })
+    expect(state.options.value.map((option: { id: number }) => option.id)).toEqual([5, 4])
+    expect(state.options.value[1]).toMatchObject({ disabled: false })
+    expect(state.roleIds.value).toEqual([4])
+  })
+})
+
 describe('the member routes', () => {
   function mountNewMember(over: { query?: Record<string, unknown>; caps?: string[]; branches?: { id: number; name: string }[] | null; branchError?: unknown; rolesError?: unknown } = {}) {
     const caps = over.caps ?? ['access.users.grant', 'access.roles.read']

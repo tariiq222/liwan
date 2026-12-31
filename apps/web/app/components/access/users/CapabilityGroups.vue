@@ -5,15 +5,17 @@ import { CAPABILITY_GROUPS_OPEN_LIMIT, groupCapabilities } from '@/components/ac
 import { permissionDomainLabel } from '@/utils/labelFallback'
 
 // A user's effective capabilities, grouped by domain with the roles that grant each one. A long list opens its groups
-// collapsed; a short one opens them all.
+// collapsed; a short one opens them all. A capability outside the catalog belongs to a closed application: it grants
+// nothing now and is left out.
 const props = defineProps<{ capabilities: EffectiveCapability[]; permissions?: PermissionDefinition[] }>()
 const { t, te, locale } = useI18n()
 const lang = computed(() => locale.value === 'ar' ? 'ar' : 'en')
 const definitions = computed(() => new Map((props.permissions ?? []).map((permission) => [permission.key, permission])))
-const capabilityLabel = (key: string) => definitions.value.get(key)?.label[lang.value] ?? definitions.value.get(key)?.label.ar ?? t('access.roles.unknownPermission')
+const listed = computed(() => props.capabilities.filter((capability) => definitions.value.has(capability.key)))
+const capabilityLabel = (key: string) => definitions.value.get(key)?.label[lang.value] ?? definitions.value.get(key)?.label.ar
 const sourcesOf = (capability: EffectiveCapability) => joinList(capability.sources.map((source) => source.role.name[lang.value] ?? source.role.name.ar), t)
-const groups = computed(() => groupCapabilities(props.capabilities, (key) => definitions.value.get(key)?.domain ?? key.split('.')[0]!))
-const collapsedByDefault = computed(() => props.capabilities.length > CAPABILITY_GROUPS_OPEN_LIMIT)
+const groups = computed(() => groupCapabilities(listed.value, (key) => definitions.value.get(key)?.domain ?? key.split('.')[0]!))
+const collapsedByDefault = computed(() => listed.value.length > CAPABILITY_GROUPS_OPEN_LIMIT)
 const toggled = ref(new Set<string>())
 const isOpen = (domain: string) => collapsedByDefault.value === toggled.value.has(domain)
 function toggle(domain: string) {

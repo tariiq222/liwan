@@ -46,7 +46,7 @@ const roleDescription = (role: RoleSummary) => builtinRoleDescription(role, t, t
 const canEdit = computed(() => companyId.value !== null && props.user.allowed_actions.includes('assign_roles') && !props.user.protected)
 const locked = computed(() => !hydrated.value || !canEdit.value || state.value.saving || state.value.reloading)
 const permissionLabels = computed(() => new Map<string, string>((props.permissions ?? []).map((permission) => [permission.key, permission.label[locale.value === 'ar' ? 'ar' : 'en'] ?? permission.label.ar])))
-const capabilityLabel = (key: string) => permissionLabels.value.get(key) ?? t('access.roles.unknownPermission')
+const capabilityLabel = (key: string) => permissionLabels.value.get(key) ?? key
 const roleLabel = (role: { name: { ar: string; en: string | null } }) => role.name[locale.value === 'ar' ? 'ar' : 'en'] ?? role.name.ar
 const originalRoleIds = computed(() => roleIdsOf(props.user))
 const previewRoleIds = computed(() => [...new Set([...originalRoleIds.value, ...selectedRoleIds.value])])
@@ -57,13 +57,15 @@ const catalogMissing = computed(() => dirty.value && !props.permissionsLoading &
 const previewLoading = computed(() => dirty.value && (roleDetails.isFetching.value || !!props.permissionsLoading))
 const previewError = computed(() => dirty.value && (!!roleDetails.error.value || !!props.permissionsError || catalogMissing.value))
 const previewReady = computed(() => catalogReady.value && !props.permissionsLoading && !props.permissionsError && !roleDetails.isFetching.value && !roleDetails.error.value)
-const roleOptions = computed<RoleOption[]>(() => props.roles.map((role) => ({
+// The list carries the roles the plan opens. A role this user holds beyond it stays here, so it can be removed.
+const unlistedRoles = computed(() => props.user.assignments.flatMap(({ role }) => role.id === null || props.roles.some((item) => item.id === role.id) ? [] : [{ id: role.id, name: role.name }]))
+const roleOptions = computed<RoleOption[]>(() => [...props.roles.map((role) => ({
   id: role.id,
   name: role.name,
   description: [roleDescription(role), t('access.roles.companyScope')],
   warning: role.active ? undefined : t('access.roles.disabledExistingAssignments'),
   disabled: (!role.active || !role.assignable) && !selectedRoleIds.value.includes(role.id),
-})))
+})), ...unlistedRoles.value.map((role) => ({ ...role, description: [t('access.roles.companyScope')], warning: t('access.roles.closedApplication') }))])
 const retainedRoleCount = computed(() => selectedRoleIds.value.filter((id) => originalRoleIds.value.includes(id)).length)
 const addedRoleCount = computed(() => selectedRoleIds.value.filter((id) => !originalRoleIds.value.includes(id)).length)
 const removedRoleCount = computed(() => originalRoleIds.value.filter((id) => !selectedRoleIds.value.includes(id)).length)
@@ -93,7 +95,9 @@ const afterCapabilities = computed<EffectiveCapability[]>(() => {
   }
   return [...byKey.values()]
 })
-const capabilityChanges = computed(() => permissionDiff(beforeCapabilities.value, afterCapabilities.value))
+// A key outside the catalog belongs to a closed application: it grants nothing now, so no change of it is shown.
+const inCatalog = (capabilities: EffectiveCapability[]) => capabilities.filter((item) => permissionLabels.value.has(item.key))
+const capabilityChanges = computed(() => permissionDiff(inCatalog(beforeCapabilities.value), inCatalog(afterCapabilities.value)))
 const changeGroups = computed(() => {
   const withSources = (item: EffectiveCapability) => `${capabilityLabel(item.key)} · ${joinList(item.sources.map((source) => roleLabel(source.role)), t)}`
   return [

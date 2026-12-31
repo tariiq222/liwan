@@ -408,6 +408,80 @@ class TestEntitlements(TransactionCase):
         self.patch(type(self.service), '_liwan_features_payload', lambda model: {gate: False})
         self.assertIn('zz_probe_role', self.service._liwan_entitled_admin_roles())
 
+    def test_the_first_administrator_is_always_an_employee_too(self):
+        minimal = {k: v for k, v in self.record.features.items() if k in ('users.limit', 'storage.limit_mb', 'branches.extra_limit')}
+        self._operator().write({'features': self.service._liwan_close_unlisted_features(minimal)})
+        keys = self.service._liwan_entitled_admin_roles()
+        self.assertEqual((keys.count('employee'), keys.count('system_admin')), (1, 1))
+
+    def _listing_probe(self):
+        """Two gated domains and an ungated one, with a permission in each; returns the permissions by domain."""
+        app = 'liwan_platform'
+        probes = tuple(
+            {'key': f'{domain}.enabled', 'type': 'boolean', 'owner': app, 'module': app} for domain in ('zz_one', 'zz_two')
+        )
+        registry = type(self.features)
+        definitions = registry._liwan_feature_definitions
+        self.patch(registry, '_liwan_feature_definitions', lambda model: (*definitions(model), *probes))
+        return {
+            domain: self.env['liwan.access.permission'].create({
+                'key': f'{domain}.items.read', 'domain': domain, 'resource': 'items', 'action': 'read',
+                'name_ar': domain, 'description_ar': domain, 'group_xmlid': 'liwan_core.group_employee',
+                'custom_role_allowed': True,
+            })
+            for domain in ('zz_one', 'zz_two', 'zz_shared')
+        }
+
+    def _grant(self, *domains):
+        payload = {f'{domain}.enabled': domain in domains for domain in ('zz_one', 'zz_two')}
+        self.patch(type(self.service), '_liwan_features_payload', lambda model: payload)
+
+    def test_a_role_is_listed_when_the_policy_opens_one_of_its_applications(self):
+        permissions = self._listing_probe()
+
+        def role(key, *domains, **values):
+            return self.env['liwan.access.role'].create({
+                'key': key, 'name_ar': key, 'type': 'built_in',
+                'permission_ids': [(6, 0, [permissions[domain].id for domain in domains])], **values,
+            })
+
+        one = role('zz_one_role', 'zz_one')
+        both = role('zz_both_role', 'zz_one', 'zz_two')
+        mixed = role('zz_mixed_role', 'zz_one', 'zz_shared')
+        shared = role('zz_shared_role', 'zz_shared')
+        disabled = role('zz_disabled_role', 'zz_one', active=False)
+        custom = role('zz_custom_role', 'zz_one', type='custom', company_id=self.record.root_company_id.id)
+        probes = one | both | mixed | shared | disabled | custom
+        always = self.env.ref('liwan_core.role_employee') | self.env.ref('liwan_core.role_system_admin')
+        for granted, unlisted in (
+            ((), one | both | mixed | disabled),
+            (('zz_two',), one | mixed | disabled),
+            (('zz_one',), self.env['liwan.access.role']),
+        ):
+            with self.subTest(granted=granted):
+                self._grant(*granted)
+                hidden = self.service._liwan_unlisted_roles()
+                self.assertEqual(hidden & probes, unlisted)
+                self.assertFalse(hidden & always)
+
+    def test_a_permission_is_listed_when_the_policy_opens_its_application(self):
+        probes = self.env['liwan.access.permission'].union(*self._listing_probe().values())
+        for granted, listed in (((), {'zz_shared'}), (('zz_two',), {'zz_shared', 'zz_two'})):
+            with self.subTest(granted=granted):
+                self._grant(*granted)
+                self.assertEqual(set((self.service._liwan_listed_permissions() & probes).mapped('domain')), listed)
+
+    def test_a_feature_kept_for_reading_only_lists_no_role_or_permission(self):
+        permissions = self._listing_probe()
+        role = self.env['liwan.access.role'].create({
+            'key': 'zz_retained_role', 'name_ar': 'zz retained', 'type': 'built_in',
+            'permission_ids': [(6, 0, permissions['zz_one'].ids)],
+        })
+        self._grant()
+        self.patch(type(self.service), '_liwan_retained', lambda model, profile=None: ('zz_one.enabled',))
+        self.assertIn(role, self.service._liwan_unlisted_roles())
+        self.assertNotIn(permissions['zz_one'], self.service._liwan_listed_permissions())
+
     def test_no_login_or_unusable_login_grants_nothing(self):
         before = self._admin_role_probe()
         inactive = new_test_user(self.env, login='inactive_admin', groups='liwan_core.group_employee')
