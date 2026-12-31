@@ -583,7 +583,7 @@ Cookie name `session_id` replaces raw SID. Value is base64url(JSON array
 integrity NOT confidentiality: SID remains decodable. Constant-time MAC verification, 2048-character
 envelope limit; any other shape or version is refused.
 
-Lifetime (owner decision 2026-12-31): 8 hours without use and 7 days from the first sign-in, one value for every tenant and no
+Lifetime (owner decision 2026-12-31): 8 hours without use and 7 days from the sign-in, one value for every tenant and no
 setting (`SESSION_IDLE_TTL` and `SESSION_ABSOLUTE_TTL` in `guard.mjs`). `startedAt` is the sign-in time and `exp` never passes
 `startedAt` + 7 days. A session id Odoo rotates is sealed with the same `startedAt`. Only the web server's own
 `POST /web/session/authenticate` starts the 7 days again, also when the browser still holds an envelope that opens: Odoo gets that old

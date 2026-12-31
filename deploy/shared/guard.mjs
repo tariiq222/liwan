@@ -134,7 +134,7 @@ export function hostPrefixedCookie(cookie) {
   return [`${HOST_PREFIX}${first}`, 'Path=/', 'HttpOnly', 'Secure', 'SameSite=Lax', ...lifetime].join('; ')
 }
 // How long a sealed session and its cookie live, in seconds, for every tenant (owner decision 2026-12-31): without use, and from the
-// first sign-in whatever its use. A demo workspace lasts one day and its visitor enters it once, by a one-time link.
+// sign-in whatever its use. A demo workspace lasts one day and its visitor enters it once, by a one-time link.
 const SESSION_IDLE_TTL = 8 * 60 * 60
 const SESSION_ABSOLUTE_TTL = 7 * 24 * 60 * 60
 const DEMO_SESSION_TTL = 24 * 60 * 60

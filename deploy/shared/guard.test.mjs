@@ -1328,11 +1328,11 @@ test('the guard adds no CORS header of its own and passes Odoo\'s through; a ref
   assert.ok(!logged.join('\n').includes('canary'), 'a refusal log line must not contain the key')
 })
 
-// Session lifetimes: eight idle hours, seven days from the first sign-in, renewed by use past half the idle life.
+// Session lifetimes: eight idle hours, seven days from the sign-in, renewed by use past half the idle life.
 const HOUR = 60 * 60
 const DAY = 24 * HOUR
 const SIGNED_IN_AT = 1_800_000_000
-/** The codec of a guard whose clock stands the given number of seconds after the first sign-in. */
+/** The codec of a guard whose clock stands the given number of seconds after the sign-in. */
 const codecAt = seconds => sessionCodec(keys, 'test', () => SIGNED_IN_AT + seconds)
 const demoTarget = { host: 'demo-0a1b2c3d4e5f.example.test', tenantId: 'demo_0a1b2c3d4e5f', database: 'liwan_demo_0a1b2c3d4e5f', filestore: 'liwan_demo_0a1b2c3d4e5f', enabled: true, registryRevision: 1 }
 /** An envelope of any payload, signed with the guard's own key. */
@@ -1340,7 +1340,7 @@ const signedEnvelope = fields => {
   const payload = Buffer.from(JSON.stringify(fields)).toString('base64url')
   return `${payload}.${createHmac('sha256', keys.test).update(payload).digest('base64url')}`
 }
-test('a sealed session ends after eight idle hours, and seven days after its first sign-in whatever its use', () => {
+test('a sealed session ends after eight idle hours, and seven days after its sign-in whatever its use', () => {
   const signIn = codecAt(0).seal('sid_a', targets[0])
   assert.deepEqual(codecAt(8 * HOUR - 1).open(signIn, targets[0]), { sid: 'sid_a', startedAt: SIGNED_IN_AT, remaining: 1 })
   assert.throws(() => codecAt(8 * HOUR).open(signIn, targets[0]), /invalid_session/)
