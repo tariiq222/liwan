@@ -124,7 +124,7 @@ returns `false` while leases still require that generation and never force-close
 
 Input is exactly one UTF-8 JSON object, at most 65,536 bytes, with EOF within two seconds. Duplicate keys at any depth,
 non-JSON constants, trailing objects, unknown fields and release/host options are refused. `--environment lab` is mandatory;
-`--action` is available only on `rehearse-web`. Repeated environment/action options are refused. Input cannot override the
+For `rehearse-web`, repeated environment/action options are refused. Input cannot override the
 internal `reverse` or `dry_run` flags.
 
 | Actions | Exact top-level input keys |
@@ -179,6 +179,88 @@ code, `RESULT: refused web_rehearsal_refused`, with no request or exception text
 exit 4 with `RESULT: failed web_rehearsal_failed`. The focused fake-host CLI tests are `deploy/release/test_web_command.py`; the measured
 handover and actual-guard tests are `deploy/release/test_web_handover.py` and `deploy/shared/web-handover.test.mjs`.
 They prove isolated code behavior only; operational bootstrap and per-environment acceptance remain separate prerequisites.
+
+### Signed private web qualification
+
+`qualify-web` admits one independently reviewed, signed presentation-only candidate into the same isolated lab CAS.
+It uses `web_admission.verify_qualification`, a distinct Ed25519 lab domain and the `web_candidate` exact source receipt. It
+does not read operational configuration, create release tags, contact GitHub/registries, start services or use a
+maintenance fallback. A successful lab command supplies no serving-environment or deployment approval.
+
+```sh
+python3 -B deploy/release/release.py qualify-web --environment lab --action preflight < wakeup.json
+python3 -B deploy/release/release.py qualify-web --environment lab --action switch < wakeup.json
+python3 -B deploy/release/release.py qualify-web --environment lab --action reverse < wakeup.json
+```
+
+Both options are required exactly once. Only these three actions and `lab` are accepted. The bounded stdin/EOF
+rules above apply. Stdin is exactly `{"root":"/absolute/canonical/private/temp/lab","id":"11111111111111111111111111111111"}`:
+the root is an operator-chosen marked temporary directory and the id is the signed 32-character lowercase hex nonce.
+It carries no token, manifest, clock, observation, key, alternate path or host argument. Repeated keys, unknown fields,
+floats and noncanonical path aliases refuse. JSON whitespace is permitted in this wake-up; the signed envelope must
+use the verifier's exact canonical bytes without a trailing newline.
+
+The independent harness owns the root (0700, current uid, canonical and strictly under the resolved temporary
+directory). It must provision both `.web-handover-lab` containing `isolated-loopback-only\n` and
+`.web-qualification-lab` containing `isolated-qualification-only\n`. The marker or any reserved `qualification-*` role
+prevents legacy rehearsal and retirement writers from touching this root, including partially marked roots; ownership
+is checked again under the route lock and before publication. The host has no private signing key; even the presence of
+`qualification-private.pem` refuses. Issuance occurs in a separate marked disposable root through
+`python3 -B -m deploy.ci.lib.web_qualification --root <issuer-root>`; independently provision the verifier's public
+key and observations, rather than treating incoming wake-up content as authority.
+
+| Fixed role in host root | Harness responsibility |
+| --- | --- |
+| `qualification-public.pem` | Pinned disposable Ed25519 verifier key; 0600. Never a product/host key. |
+| `qualification-envelope.json` | Canonical signed bytes issued separately; 0600, bounded to 128 KiB. |
+| `qualification-observed.json` | Independent exact source/build/check/approval/identity observation; 0600. |
+| `qualification-readiness.json` | Fresh existing `web_readiness.samples` object, with actual harness counts/resources; 0600. |
+| `qualification-probes.json` | Exact `blue`/`green` map of private ephemeral probe strings, each 32–128 ASCII letters, digits, `_` or `-`; 0600. |
+| `qualification-state.json` | Engine-owned durable single-operation journal; never provision/reset it to reuse a permit. |
+| `registry.json`, `pools.json`, tenant route and retained assets | Existing handover layout, provisioned independently with the exact signed pool digest and tenant identity. |
+
+Both pool web URLs must be distinct numeric loopback HTTP listeners; Odoo, websocket and optional AI destinations
+stay identical. Only `release-check.liwan.test` and the signed existing scratch tenant may be targeted. Other validated
+registry entries can serve as isolation sentinels and are never selected or written. The complete registry snapshot
+is checked across probes and retained in the journal for reversal/recovery. The independently measured full public
+receipts' `sourceDigest` values, complete original trees and every retained managed byte must match the signed pins.
+
+In addition to the existing synthetic session challenge, the command makes native direct
+`GET /_liwan/release-readiness` requests with `x-liwan-release-probe`, never a tenant cookie. No proxy, redirect or
+arbitrary path is followed. The response has exactly `releaseId`, `poolId`, `assetsId`, `aiStateVersion`, `assets` and
+must match the selected manifest/pool. Samples contain 1–3 top-level Nuxt `.js` paths and exactly one hashed i18n
+`ar/messages.json` and `en/messages.json` path. Each sample is fetched without the private header and compared byte
+for byte against the complete retained public tree and immutable receipt. Script names may start with a digit or
+hyphen; locale bodies may exceed 1 MiB. Each pool's native HTTP sequence has a two-second deadline covering trickled
+headers/body; local sample verification also rejects once that budget has elapsed. JSON is at most 16 KiB, each asset at most 64 MiB, within the existing
+256 MiB public-tree cap. Native checks and the synthetic challenge use only loopback. Reverse needs only the retained
+baseline listener, while both complete asset generations remain required.
+
+`preflight` performs qualification and probes without consuming the permit or publishing proof/route/journal. The
+operation lock serializes wake-ups. Under the existing handover writer lock, a real action checks the session challenge,
+native endpoint, signed authority, samples and retained bytes; writes durable `switching`/`reversing` intent; uses the
+existing forward proof; then rechecks authority/expiry, samples, assets, registry, pools, exact generation and idle markers
+immediately before route CAS. Existing run/halt/maintenance markers, pending registry publication, and any
+`active-jobs.json`, `uncertain-jobs.json`, `active-trials.json` or `uncertain-trials.json` marker refuse. Missing or stale
+samples never become zero activity. Journal transitions are monotone: `switching → switched → reversing → reversed`.
+The private probe map stays identical for the whole action/recovery; rotating settings after the native check refuses.
+
+This deliberately conservative lab root supports one signed operation and its reversal. Changed/reused ids, sequences,
+approval or envelopes, a second forward, and repeated completed actions refuse. There is no root reset, automatic
+retirement, lease release, pool stop or deletion. Prior generation pins, forward proof and leases remain retained.
+An interrupted intent is never replayed. Recovery succeeds only when exact current **and draining** route readback equals
+the journal's expected target and the original forward proof matches the signed pins. The harness must supply fresh
+readiness for that actual current routeRevision/fence and the original session identity. Recovery repeats native/session
+and local authority checks and records completion without republishing any route. Old-route, mixed, expired, missing-proof
+or otherwise ambiguous states remain refused with their evidence untouched; the command performs no automatic cleanup.
+
+Success emits only `{action,id,sequence,generation,recovered}`; preflight's generation is the proposed target. Refusals
+return exit 2, empty stdout and `RESULT: refused web_qualification_refused`; unexpected defects return exit 4 and
+`RESULT: failed web_qualification_failed`. Neither includes arbitrary content, exception details, tokens or key material.
+`test_web_qualification.py` covers disposable Git composition through issuance and signed loopback switch/reverse,
+concurrency, deadlines, cross-tenant/identity/asset refusals, changed activity/expiry and recovery on both sides of CAS.
+This is synthetic lab evidence; independent full-build/Odoo, operational bootstrap and per-environment acceptance remain
+separate gates.
 
 ## Who builds and how each environment starts
 

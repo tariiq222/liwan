@@ -4039,6 +4039,12 @@ class RehearsalArgumentParser(argparse.ArgumentParser):
         self.exit(EXIT_REFUSED, 'RESULT: refused web_rehearsal_refused\n')
 
 
+class QualificationArgumentParser(argparse.ArgumentParser):
+    """The qualification wake-up never carries operational options or secrets."""
+    def error(self, _message):
+        self.exit(EXIT_REFUSED, 'RESULT: refused web_qualification_refused\n')
+
+
 def reject_json_constant(_value):
     raise ValueError('non_json_constant')
 
@@ -4101,8 +4107,34 @@ def rehearse_web_command(action: str) -> int:
     return EXIT_OK
 
 
+def qualify_web_command(action: str) -> int:
+    from deploy.release import web_admission, web_qualification
+
+    try:
+        request = web_admission.parse_lab_json(rehearsal_input(), require_canonical=False)
+        result = web_qualification.qualify_web(request, action=action)
+    except (ReleaseError, OSError, ValueError, TypeError, RecursionError):
+        sys.stderr.write('RESULT: refused web_qualification_refused\n')
+        return EXIT_REFUSED
+    except Exception:
+        sys.stderr.write('RESULT: failed web_qualification_failed\n')
+        return EXIT_FAILED
+    sys.stdout.write(json.dumps(result, allow_nan=False) + '\n')
+    return EXIT_OK
+
+
 def parse_args(argv):
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == 'qualify-web':
+        parser = QualificationArgumentParser(description='Signed private loopback lab', allow_abbrev=False)
+        parser.add_argument('command', choices=('qualify-web',))
+        parser.add_argument('--environment', required=True, choices=('lab',), action='append')
+        parser.add_argument('--action', required=True, choices=('preflight', 'switch', 'reverse'), action='append')
+        args = parser.parse_args(argv)
+        if len(args.environment) != 1 or len(args.action) != 1:
+            parser.error('repeated_option')
+        args.environment, args.action = args.environment[0], args.action[0]
+        return args
     if argv and argv[0] == 'rehearse-web':
         parser = RehearsalArgumentParser(description='Isolated loopback web rehearsal', allow_abbrev=False)
         parser.add_argument('command', choices=('rehearse-web',))
@@ -4137,6 +4169,8 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
     args = parse_args(argv)
     if args.command == 'rehearse-web':
         return rehearse_web_command(args.action)
+    if args.command == 'qualify-web':
+        return qualify_web_command(args.action)
     paths = paths or Paths()
     environ = dict(os.environ) if environ is None else environ
     log = log or make_log([environ.get(name, '') for name in (USER_VAR, TOKEN_VAR, GITHUB_TOKEN_VAR)])
