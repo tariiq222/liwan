@@ -63,7 +63,7 @@ Where a row applies is part of what it decides: `company_id` and `active` of a d
 fields, unless `_liwan_approval_open` names one with the reason it changes nothing about who decides. A link that places
 the row in another way is declared like a value. Support never decides, so it may not name itself either: only the
 `res.users` fields in `_liwan_approval_self_open`, each with its reason, take it. Leaving a field it is in stays open,
-unless the model says the empty place decides something: a department of `liwan_inbox` without an active member hands its
+unless the model says the empty place decides something: a team of `liwan_inbox` without an active member hands its
 conversations to every agent, so support leaving the last place counts (`_liwan_moves_only_itself`).
 `test_approval_settings_census.py` of `liwan_api` checks the answers of every installed addon.
 
