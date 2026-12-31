@@ -121,6 +121,7 @@ policies() {
   # Every deploy/shared/*.test.mjs runs (a new one is picked up by the glob); the isolation acceptance files that need a
   # built Nuxt server (isolation-matrix, operational-ssr, build-mode) run in the e2e-mock stage (deploy/ci/lib/tenancy-isolation.sh).
   node --test tools/test_frontend_benchmark.mjs
+  node --import tsx --test deploy/demo/lab/guards.test.ts deploy/demo/lab/build.test.mjs
   node --test deploy/shared/*.test.mjs \
     tools/shared_isolation_acceptance/ssr-boundary.test.mjs tools/shared_isolation_acceptance/acceptance.test.mjs \
     tools/shared_isolation_acceptance/known-regressions.test.mjs tools/shared_isolation_acceptance/t17-image-negative.test.mjs
