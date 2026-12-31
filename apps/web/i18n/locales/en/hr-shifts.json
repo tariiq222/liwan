@@ -143,7 +143,13 @@
       "reason": "Reason",
       "ownRequest": "You cannot decide a request you raised or one about your own schedule",
       "decided": "This request was already decided",
-      "overlap": "The employee already has a schedule in this period"
+      "overlap": "The employee already has a schedule in this period",
+      "decidedBy": "Decided by",
+      "decidedAt": "Decided at",
+      "appliedSchedule": "Applied work schedule",
+      "openAssignment": "Open assignment",
+      "employeeUnavailable": "The employee is archived. Reject the request.",
+      "scheduleUnavailable": "This work schedule is no longer available. Choose another one."
     }
   }
 }

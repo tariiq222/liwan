@@ -17,7 +17,7 @@ const passthrough = (tag: string) => Vue.defineComponent({
 
 const settle = () => new Promise(resolve => setTimeout(resolve))
 
-function mount({ state = 'pending', manage = true, hydrated = true, loading = false, failure = null as Error | null } = {}) {
+function mount({ state = 'pending', manage = true, hydrated = true, loading = false, failure = null as Error | null, schedules = [{ id: 5, name: 'evenings' }] } = {}) {
   const refetch = vi.fn()
   const apply = vi.fn(async () => undefined)
   const reject = vi.fn(async () => undefined)
@@ -29,7 +29,7 @@ function mount({ state = 'pending', manage = true, hydrated = true, loading = fa
       '@/composables/useApi': { ApiError },
       '@/composables/useHrShiftRequests': { useApplyHrShiftRequest: mutation(apply), useRejectHrShiftRequest: mutation(reject) },
       '@/composables/useHrShifts': {
-        useHrShiftSchedules: () => ({ data: Vue.ref({ items: [{ id: 5, name: 'evenings' }], total: 1 }), isLoading: Vue.ref(loading), error: Vue.ref(failure), refetch }),
+        useAllHrShiftSchedules: () => ({ data: Vue.ref({ items: schedules, total: schedules.length }), isLoading: Vue.ref(loading), error: Vue.ref(failure), refetch }),
       },
     },
     globals: { useAccess: () => ({ can: (capability: string) => manage && capability === 'hr.shifts.manage' }) },
@@ -37,7 +37,7 @@ function mount({ state = 'pending', manage = true, hydrated = true, loading = fa
   const app = hostRenderer.createApp({ render: () => Vue.h(Component, { request: { id: 12, state }, onStale: stale }) })
   const stubs = {
     ...DEFAULT_STUBS, UAlert: passthrough('alert'), UButton: passthrough('button'), UFormField: passthrough('field'),
-    USelect: control('select-field'), UTextarea: control('text-area'), SharedFormSection: passthrough('section'),
+    USelectMenu: control('select-menu'), UTextarea: control('text-area'), SharedFormSection: passthrough('section'),
     SharedUnsavedChanges: passthrough('unsaved'), SharedPageState: pageStateStub,
   }
   for (const [name, stub] of Object.entries(stubs)) app.component(name, stub)
@@ -101,10 +101,36 @@ describe('ShiftRequestDecision', () => {
     expect(form.stale).toHaveBeenCalledTimes(1)
   })
 
-  it('a 403 forbidden shows the own-request text', async () => {
-    const form = await refused(new ApiError(403, 'forbidden', 'raw'))
-    expect(form.error()).toBe('hrShifts.requests.ownRequest')
+  it.each([
+    [403, 'shift_request_own_decision', 'ownRequest'],
+    [409, 'shift_request_employee_unavailable', 'employeeUnavailable'],
+    [422, 'shift_request_schedule_unavailable', 'scheduleUnavailable'],
+  ])('a %i %s shows its own text', async (status, code, key) => {
+    const form = await refused(new ApiError(status, code, 'raw'))
+    expect(form.error()).toBe(`hrShifts.requests.${key}`)
     expect(form.stale).not.toHaveBeenCalled()
+  })
+
+  // useApi has already worded these in the UI language: a generic refusal is the app's forbidden message.
+  it.each(['forbidden', 'support_cannot_decide'])('a 403 %s shows the message useApi gave it', async (code) => {
+    const form = await refused(new ApiError(403, code, 'the app forbidden text'))
+    expect(form.error()).toBe('the app forbidden text')
+  })
+
+  it('searches every active schedule in the picker, past the first page', () => {
+    const many = Array.from({ length: 201 }, (_, index) => ({ id: index + 1, name: `schedule ${index + 1}` }))
+    const picker = mount({ schedules: many }).node('schedule')
+    expect(picker.type).toBe('select-menu')
+    expect(picker.props.items).toHaveLength(201)
+    expect((picker.props.items as { value: string; label: string }[]).at(-1)).toEqual({ value: '201', label: 'schedule 201' })
+    expect(picker.props['value-key'] ?? picker.props.valueKey).toBe('value')
+  })
+
+  it('a 422 shift_request_schedule_unavailable refetches the schedules and clears the choice', async () => {
+    const form = await refused(new ApiError(422, 'shift_request_schedule_unavailable', 'raw'))
+    expect(form.refetch).toHaveBeenCalledTimes(1)
+    expect(form.node('schedule').props['model-value'] ?? form.node('schedule').props.modelValue).toBeUndefined()
+    expect(form.disabled('apply')).toBe(true)
   })
 
   it('a 422 assignment_overlap shows the overlap text and keeps the form', async () => {
