@@ -431,6 +431,10 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
   Both kinds are rows of `billing_source_activations`. There is no manual-only mode.
 - Releases are authored only while the seam status is `active`. Leaving it revokes the unapplied release,
   unless its job may have reached the tenant (section 6, step 6).
+- A suspension can wait for a running delivery. That job is no longer withdrawn, and the status is not pushed to Odoo while
+  a reconfigure job of the tenant runs (`sharedRuntimeBusy`): until it ends, at most the 30 minutes of the effect's timer
+  (`shared/odoo-adapter.ts`), the workspace keeps its access. The seam status itself changes at once.
+- Once the seam status is `ended`, `recoverDeliveries` closes every open delivery job of the workspace (section 6).
 
 ## 6. Releases, the sink, retries and the flow back
 
@@ -450,7 +454,8 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
    - it is the digest of the tenant's applied release (of this source): `retireUnapplied` revokes any unapplied release and
      fails its queued jobs; clear the hold, stop. A release whose job may have reached the tenant (it runs, it stopped in
      `needs_intervention`, or it is queued again after an attempt that may have written) is not revoked: hold as in step 7,
-     stop. It lands or is closed first, and the next evaluation then delivers what the subscription says now;
+     stop. What the subscription says now is delivered by the evaluation after that job landed or `recoverDeliveries`
+     closed it. A job that may have written and fails its three retries does neither: the hold stays for the operator;
    - an authorized unapplied release has it and its job is `queued` or `running`: `hold='delivery_in_flight'`, stop;
      its job is in `needs_intervention`: `hold='delivery_failed'`, stop (`recoverDeliveries` owns it);
    - anything else needs a fresh revision: a first release, a changed digest, a revoked release, or a job that ended
@@ -484,8 +489,11 @@ Retries, `recoverDeliveries(pool, now)`, run by the runner on each tick. It take
 release is an unapplied release of this source (`FOR UPDATE SKIP LOCKED`, the job row only). The job of a revoked release
 that may have written cannot run again: it is reported at once, as after the third retry.
 
-- The job refused before any write (`journal.may_have_written=false` and `error_code` in `PRE_WRITE_REFUSALS`): close it
-  as `failed`. It no longer blocks the tenant and step 6 authors a fresh revision under the backoff of step 7.
+- The workspace has ended: close the job as `failed`, whatever its journal says, also when it is queued, was reported or its
+  release is applied. The engine refuses it (`tenant_ended`), and an open job defers the deletion (`no_shared_job`).
+- The job refused before any write (`journal.may_have_written=false` and `error_code` in `PRE_WRITE_REFUSALS`), or refused
+  with `downgrade_below_usage` whatever an earlier attempt wrote (the effect raises it only after it observed the revision
+  before, so the target is not applied; `stale_target` proves no such thing): close it as `failed`. It no longer blocks the tenant and step 6 authors a fresh revision under the backoff of step 7.
 - Otherwise the same job is queued again (same `operation_id`: the tenant effect observes first and returns the
   existing receipt). The schedule uses `shared_jobs.recovery_attempts` and `recovery_at` (`schema_044`), as
   `commercial-recovery.ts` does for `trial-end` jobs: 5, 15, 60 minutes.

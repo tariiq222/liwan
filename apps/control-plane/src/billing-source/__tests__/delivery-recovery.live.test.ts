@@ -4,6 +4,7 @@ import { Pool } from 'pg'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { setup, url } from '../../__tests__/commercial-helpers.js'
 import { transaction } from '../../db.js'
+import { writeSourceStatus } from '../../entitlements/lifecycle.js'
 import { switchSource } from '../../entitlements/source.js'
 import { insertRelease, markApplied } from '../../entitlements/store.js'
 import { recoverDeliveries } from '../delivery-recovery.js'
@@ -22,7 +23,11 @@ suite('billing source: delivery retries and the release sink', () => {
   const at = (minutes: number) => new Date(Date.UTC(2027, 0, 1) + minutes * MINUTE)
 
   beforeAll(async () => { await setup(pool) })
-  afterAll(async () => { await pool.end() })
+  afterAll(async () => {
+    // Nothing is left open for the suites that share this database.
+    await pool.query("UPDATE shared_jobs SET state='failed',lease_until=NULL WHERE reason='recovery test' AND state IN ('queued','running','needs_intervention')")
+    await pool.end()
+  })
 
   /** A workspace this source feeds, with its Liwan subscription bound and one authorized, unapplied release. */
   async function workspace() {
@@ -93,6 +98,25 @@ suite('billing source: delivery retries and the release sink', () => {
       await recoverDeliveries(pool, at(0))
       expect((await job(id)).state).toBe('failed')
       expect((await pool.query('SELECT evaluated_at FROM billing_source_subscriptions WHERE subscription_id=$1', [w.subscription])).rows[0].evaluated_at).toBeNull()
+    })
+
+    it('closes a job refused for its use whatever an earlier attempt wrote: the tenant still runs the revision before', async () => {
+      const w = await workspace(), id = await failedJob(w, { stage: 'needs_intervention', error_code: 'downgrade_below_usage', may_have_written: true })
+      await recoverDeliveries(pool, at(0))
+      expect((await job(id)).state).toBe('failed')
+      expect(await issue(w.subscription)).toBeUndefined()
+    })
+
+    it('closes every open delivery of an ended workspace: reported already, queued again, or applied before its job was closed', async () => {
+      const reported = await workspace(), queued = await workspace(), landed = await workspace(), live = await workspace()
+      const ids = [await failedJob(reported), await failedJob(queued), await failedJob(landed)], liveJob = await failedJob(live)
+      await pool.query("UPDATE shared_jobs SET recovery_at='infinity' WHERE id=$1", [ids[0]])
+      await pool.query("UPDATE shared_jobs SET state='queued' WHERE id=ANY($1::uuid[])", [[ids[1], liveJob]])
+      await markApplied(pool, landed.release.id)
+      for (const w of [reported, queued, landed]) await transaction(pool, client => writeSourceStatus(client, 'billing_source', w.tenant, { status: 'ended' }))
+      await recoverDeliveries(pool, at(0))
+      for (const id of ids) expect((await job(id)).state).toBe('failed')
+      expect((await job(liveJob)).state).toBe('queued')
     })
 
     it('leaves a refusal that may have written to the retry schedule', async () => {

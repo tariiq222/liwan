@@ -38,7 +38,11 @@ describe.skipIf(!url)('shared backup listing (live PostgreSQL)', () => {
     return id
   }
   beforeAll(async () => { await migrate(pool); await vendorAccount(pool, ['operations'], 7); await pool.query("UPDATE vendor_accounts SET display_name='Layla Operator' WHERE id=7") })
-  afterAll(async () => { await pool.end() })
+  afterAll(async () => {
+    // A running backup would hold back every job of the suites that share this database.
+    await pool.query("UPDATE shared_jobs SET state='failed' WHERE reason='Fixture job' AND state IN ('queued','running','needs_intervention')")
+    await pool.end()
+  })
 
   it('returns nothing for an unknown workspace', async () => {
     expect(await listSharedBackups(pool, randomUUID())).toBeNull()
