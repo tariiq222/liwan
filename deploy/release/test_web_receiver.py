@@ -517,6 +517,28 @@ class DockerBoundary(unittest.TestCase):
         self.assertEqual(set(options['env']), {'PATH', 'HOME', 'LC_ALL', 'DOCKER_CONFIG'})
         self.assertTrue(options['start_new_session'])
 
+    def test_successful_create_stdout_excludes_stderr_pull_progress(self):
+        raw, captured = self.command(
+            'import sys; sys.stderr.write("Pulling carrier layer\\n"); '
+            'sys.stdout.write("a" * 64 + "\\n")')
+        self.assertEqual(raw, b'a' * 64 + b'\n')
+        self.assertEqual(captured[0][1]['stderr'], subprocess.DEVNULL)
+
+    def test_binary_stdout_is_preserved_while_stderr_is_discarded(self):
+        raw, _ = self.command(
+            'import sys; sys.stderr.write("copy progress\\n"); '
+            'sys.stdout.buffer.write(bytes(range(256)))')
+        self.assertEqual(raw, bytes(range(256)))
+
+    def test_stderr_failure_and_timeout_still_refuse(self):
+        with self.assertRaisesRegex(ValueError, '^web_registry_refused$'):
+            self.command('import sys; sys.stdout.write("a" * 64 + "\\n"); '
+                         'sys.stderr.write("synthetic private diagnostic\\n"); sys.exit(17)')
+        with patch.object(self.module, 'COMMAND_TIMEOUT', 0.05):
+            with self.assertRaisesRegex(ValueError, '^web_registry_refused$'):
+                self.command('import sys, time; sys.stderr.write("pull progress\\n"); '
+                             'sys.stderr.flush(); time.sleep(10)')
+
     def test_refuses_child_failure_excess_output_and_timeout(self):
         for script, limit in [('raise SystemExit(1)', 1024), ('print("x" * 2048)', 1024)]:
             with self.assertRaisesRegex(ValueError, '^web_registry_refused$'):

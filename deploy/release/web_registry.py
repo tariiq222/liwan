@@ -121,7 +121,7 @@ class Registry:
         try:
             process = subprocess.Popen([DOCKER, '--config', self.config,
                 '--host', 'unix:///var/run/docker.sock', *arguments], stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
                 env={'PATH': '/usr/bin:/bin', 'HOME': self.config, 'LC_ALL': 'C',
                      'DOCKER_CONFIG': self.config})
             deadline = time.monotonic() + COMMAND_TIMEOUT
