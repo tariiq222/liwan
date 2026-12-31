@@ -33,10 +33,12 @@ const sessions = new Map<string, State>()
 let calls: { path: string; method: string; cookie: string }[] = []
 let rotateOn = ''
 let quiet = false
+let heldCall: { path: string; entered: () => void; resume: Promise<void> } | undefined
 let serial = 0
+let browsers = 0
 let guardUrl = ''
 let controlUrl = ''
-let codec: { seal: (sid: string, target: object) => string; open: (value: string, target: object) => { sid: string; startedAt: number; remaining: number } }
+let codec: { seal: (sid: string, target: object, startedAt?: number) => string; open: (value: string, target: object) => { sid: string; startedAt: number; remaining: number } }
 let expiredCodec: typeof codec
 const servers: http.Server[] = []
 // An upgraded socket is no longer the HTTP server's: each one is tracked so the suite can close it.
@@ -127,6 +129,7 @@ beforeAll(async () => {
     for await (const chunk of req) chunks.push(Buffer.from(chunk))
     const cookie = req.headers.cookie ?? ''
     calls.push({ path: req.url!, method: req.method!, cookie })
+    if (heldCall && heldCall.path === req.url) { heldCall.entered(); await heldCall.resume }
     const answer = odooAnswer(req.method!, req.url!, cookie, Buffer.concat(chunks).toString())
     res.writeHead(answer.status, { 'content-type': 'application/json', 'set-cookie': answer.cookies })
     res.end(JSON.stringify(answer.body))
@@ -166,20 +169,22 @@ afterAll(async () => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
-beforeEach(() => { calls = []; rotateOn = ''; quiet = false })
+beforeEach(() => { calls = []; rotateOn = ''; quiet = false; heldCall = undefined })
 afterEach(() => { vi.useRealTimers() })
 
 /** A browser: it keeps what the edge sets for the lifetime it is given, drops what the edge clears and sends the rest back. */
 class Browser {
   jar = new Map<string, string>()
   expiry = new Map<string, number>()
+  // An address of its own: a test that lives through a week in a second spends the session checks of its address.
+  readonly address = `198.51.100.${++browsers}`
   constructor(readonly host = tenant.host) {}
   send(method: string, path: string, options: { body?: unknown; cookie?: string; headers?: Record<string, string> } = {}): Promise<Answer> {
     this.dropExpired()
     const body = options.body === undefined ? undefined : JSON.stringify(options.body)
     const cookie = options.cookie ?? [...this.jar].map(([name, value]) => `${name}=${value}`).join('; ')
     const headers = {
-      host: this.host, 'sec-fetch-site': 'same-origin', 'x-liwan-client-ip': '203.0.113.7',
+      host: this.host, 'sec-fetch-site': 'same-origin', 'x-liwan-client-ip': this.address,
       ...(cookie ? { cookie } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) }), ...options.headers,
     }
     return new Promise((resolve, reject) => {
@@ -434,6 +439,68 @@ describe('how long a session lasts', () => {
     expect((await ask(browser)).status).toBe(401)
     await browser.signIn()
     expect(browser.session()!.startedAt).toBe(SIGNED_IN_AT + 7 * DAY)
+  })
+
+  it('a sign-in over an envelope that still opens starts seven new days; a wrong password changes nothing', async () => {
+    const browser = await signedInBrowser()
+    const old = browser.sid()!
+    const startedAt = SIGNED_IN_AT - 6 * DAY - 17 * HOUR
+    browser.jar.set('__Host-session_id', codec.seal(old, tenant, startedAt))
+    expect((await browser.login('wrong')).status).toBe(401)
+    expect(browser.session()).toMatchObject({ sid: old, startedAt })
+    calls = []
+    await browser.login()
+    // Odoo is told which session the sign-in replaces.
+    expect(calls.map(call => [call.path, call.cookie])).toEqual([['/web/session/authenticate', `session_id=${old}`]])
+    await browser.verify()
+    expect(browser.session()!.startedAt).toBe(SIGNED_IN_AT)
+    wait(8 * HOUR - 1)
+    expect((await ask(browser)).status).toBe(200)
+  })
+
+  /** A public call that never names the session to Odoo, held there until `finish`: the late reply of a tab that woke up. */
+  const lateReply = async (browser: Browser) => {
+    let entered!: () => void
+    let resume!: () => void
+    const reached = new Promise<void>(resolve => { entered = resolve })
+    heldCall = { path: '/api/v1/public/account/password/forgot', entered, resume: new Promise<void>(resolve => { resume = resolve }) }
+    const reply = browser.send('POST', heldCall.path, { body: { email: 'user@acme.com.sa' } })
+    await reached
+    return { finish: () => { resume(); return reply } }
+  }
+
+  it('a late reply does not put back the session Odoo rotated meanwhile', async () => {
+    const browser = await signedInBrowser()
+    const old = browser.sid()
+    wait(5 * HOUR)
+    const late = await lateReply(browser)
+    rotateOn = '/api/v1/projects'
+    await ask(browser)
+    const rotated = browser.sid()
+    expect(rotated).not.toBe(old)
+    const reply = await late.finish()
+    expect([reply.status, sessionLines(reply), browser.sid()]).toEqual([200, [], rotated])
+  })
+
+  it('the same reply before the rotation renews the session, and the rotated one replaces it', async () => {
+    const browser = await signedInBrowser()
+    const old = browser.sid()
+    wait(5 * HOUR)
+    const reply = await (await lateReply(browser)).finish()
+    expect([reply.status, sessionLines(reply).length, browser.sid()]).toEqual([200, 1, old])
+    rotateOn = '/api/v1/projects'
+    await ask(browser)
+    expect(browser.sid()).not.toBe(old)
+    expect(browser.session()!.startedAt).toBe(SIGNED_IN_AT)
+  })
+
+  it('a late reply does not bring back a session that signed out', async () => {
+    const browser = await signedInBrowser()
+    wait(5 * HOUR)
+    const late = await lateReply(browser)
+    expect((await browser.logout()).status).toBe(204)
+    const reply = await late.finish()
+    expect([reply.status, sessionLines(reply), browser.sid()]).toEqual([200, [], undefined])
   })
 
   it('a demo session keeps its one day', async () => {

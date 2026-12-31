@@ -585,11 +585,24 @@ envelope limit; any other shape or version is refused.
 
 Lifetime (owner decision 2026-12-31): 8 hours without use and 7 days from the first sign-in, one value for every tenant and no
 setting (`SESSION_IDLE_TTL` and `SESSION_ABSOLUTE_TTL` in `guard.mjs`). `startedAt` is the sign-in time and `exp` never passes
-`startedAt` + 7 days. A browser's admitted request with less than half of the 8 hours left is answered with a new envelope of the same
-session, unless the reply sets or clears the session itself or is `Cache-Control: public`. A session id Odoo rotates is sealed with
-the same `startedAt`; only a new sign-in starts the 7 days again. The cookie's Max-Age is what the envelope has left, so the browser
+`startedAt` + 7 days. A session id Odoo rotates is sealed with the same `startedAt`. Only the web server's own
+`POST /web/session/authenticate` starts the 7 days again, also when the browser still holds an envelope that opens: Odoo gets that old
+session, to replace it, and its `startedAt` ends with it. The cookie's Max-Age is what the envelope has left, so the browser
 drops both together and the next call answers 401; an expired envelope sent anyway keeps the 403. A demo host has its own 24 hours.
 A page that polls counts as use.
+
+Renewal: a browser's admitted request with less than half of the 8 hours left is answered with a new envelope of the same session.
+Three replies carry none:
+
+- one that sets or clears the session itself;
+- one a shared cache may store: any `Cache-Control` without `private` or `no-store`. A reply without the header gets
+  `Cache-Control: private` together with the renewal;
+- a late one, whose session Odoo replaced (rotation, new sign-in) or ended (sign-out) while it was on its way. It would put the old
+  session back over the new one. The guard remembers such a session id for 15 minutes, longer than any request that held it, and at
+  most 10,000 of them, the oldest leaving first.
+
+That memory is the guard process's own. It is complete because the stack runs one guard, which sees the browser's hop and the web
+server's hop to Odoo alike; a second guard process for the same tenants would need a shared one. A restart empties it.
 
 Key rotation: retain the old verification key for 8 hours (24 while demos run). Every envelope is sealed with the active key, so by
 then the ones of the old key have expired and sessions in use have moved. Removing it earlier revokes sessions. Changing tenant

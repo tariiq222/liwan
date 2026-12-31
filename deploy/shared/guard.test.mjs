@@ -5,7 +5,7 @@ import { createHmac } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { hopCookies, sessionCodec, requestPlan, prospectPlan, createGuard, readRegistries, isIntegrationApiRequest } from './guard.mjs'
+import { createRetiredSessions, hopCookies, sessionCodec, requestPlan, prospectPlan, createGuard, readRegistries, isIntegrationApiRequest } from './guard.mjs'
 import { validateRegistry, mutateRegistry } from '../../apps/web/server/utils/tenantRegistry.ts'
 const targets = Array.from({ length: 10 }, (_, i) => ({ host: `t${i}.example.test`, tenantId: `tenant_${i}`, database: `db_${i}`, filestore: `db_${i}`, enabled: true, registryRevision: 1 }))
 const registry = { schemaVersion: 1, snapshotRevision: 1, targets }
@@ -1426,7 +1426,7 @@ test('an idle session is refused after eight hours and any session on day seven'
   assert.equal((await visit('/api/v1/me', sealedCookie(HOUR, SIGNED_IN_AT - 7 * DAY))).status, 403)
   assert.equal(seen.length, dispatched)
 })
-test('a renewal never replaces the session a reply sets or clears, and never rides on a reply a shared cache may store', async t => {
+test('a renewal never replaces the session a reply sets or clears', async t => {
   let headers = {}
   const { sealedCookie, visit } = await serveFrozen(t, (_req, res) => { for (const [name, value] of Object.entries(headers)) res.setHeader(name, value); res.end('ok') })
   const old = sealedCookie(5 * HOUR)
@@ -1435,8 +1435,6 @@ test('a renewal never replaces the session a reply sets or clears, and never rid
   assert.deepEqual(issuedSessions(await visit('/api/v1/me', old), codecAt(0)).map(([session]) => session.sid), ['sid_b'])
   headers = { 'set-cookie': ['session_id=; Path=/; Max-Age=0'] }
   assert.deepEqual(issuedSessions(await visit('/api/auth/logout', old), codecAt(0)), [[null, 0]])
-  headers = { 'cache-control': 'public, max-age=31536000, immutable' }
-  assert.equal((await visit('/_nuxt/entry.js', old)).headers['set-cookie'], undefined)
   headers = { 'cache-control': 'private, no-cache', 'set-cookie': ['locale=ar; Path=/'] }
   const page = await visit('/dashboard', old)
   assert.equal(page.headers['set-cookie'][0], 'locale=ar; Path=/')
@@ -1451,7 +1449,81 @@ test('the sign-in time survives the session Odoo rotates, on the browser hop and
   assert.deepEqual(issuedSessions(await call(url, companyLogo, { host: targets[0].host, cookie: `__Host-${sealed}` }), codecAt(0)), [[rotated, 8 * HOUR]])
   const [cookie] = (await call(url, '/api/v1/me', { ...trustedJson, cookie: sealed })).headers['set-cookie']
   assert.deepEqual(codecAt(0).open(cookie.split(';')[0].slice('session_id='.length), targets[0]), rotated)
-  // A sign-in starts a new life.
-  const [fresh] = (await call(url, '/web/session/authenticate', trustedJson, '{}')).headers['set-cookie']
-  assert.equal(codecAt(0).open(fresh.split(';')[0].slice('session_id='.length), targets[0]).startedAt, SIGNED_IN_AT)
+})
+test('a sign-in starts a new life, over an open envelope too, and Odoo still gets the session it replaces', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: SIGNED_IN_AT * 1000 })
+  const received = []
+  const old = codecAt(-HOUR).seal('sid_a', targets[0], SIGNED_IN_AT - 6 * DAY)
+  // Odoo keeps the id it was given while the second step is pending, and gives a new one otherwise.
+  for (const sid of ['sid_a', 'issued_sid']) {
+    const { url } = await serveIssuing(t, [`session_id=${sid}; Path=/`], (req, res) => { received.push(req.headers.cookie); res.end('ok') })
+    for (const cookie of ['', `session_id=${old}`]) {
+      const [issued] = (await call(url, '/web/session/authenticate', { ...trustedJson, cookie }, '{}')).headers['set-cookie']
+      assert.deepEqual(codecAt(0).open(issued.split(';')[0].slice('session_id='.length), targets[0]), { sid, startedAt: SIGNED_IN_AT, remaining: 8 * HOUR })
+      assert.equal(received.at(-1), cookie && 'session_id=sid_a')
+    }
+    // Only that exact call: every other one continues the session it was sent with.
+    const [continued] = (await call(url, '/api/v1/auth/verify', { ...trustedJson, cookie: `session_id=${old}` }, '{}')).headers['set-cookie']
+    assert.equal(codecAt(0).open(continued.split(';')[0].slice('session_id='.length), targets[0]).startedAt, SIGNED_IN_AT - 6 * DAY)
+  }
+})
+test('a session Odoo replaced or ended is not renewed again, until every request that held it is long over', async t => {
+  let issued = []
+  const { url, sealedCookie, visit } = await serveFrozen(t, (_req, res) => { res.setHeader('set-cookie', issued); res.end('ok') })
+  const held = sid => `session_id=${codecAt(-5 * HOUR).seal(sid, targets[0])}`
+  const renewals = async sid => { issued = []; return issuedSessions(await visit('/dashboard', `__Host-${held(sid)}`), codecAt(0)).map(([session]) => session.sid) }
+  const odooHop = async (sid, path, cookies, body) => { issued = cookies; assert.equal((await call(url, path, { ...trustedJson, cookie: held(sid) }, body)).status, 200) }
+  // A reply that repeats the id, or sets no session, replaces nothing.
+  for (const cookies of [[], ['session_id=kept; Path=/'], ['frontend_lang=ar_001; Path=/']]) await odooHop('kept', '/api/v1/me', cookies)
+  assert.deepEqual(await renewals('kept'), ['kept'])
+  await odooHop('rotated', '/api/v1/me', [issuedSession])
+  await odooHop('cleared', '/api/v1/me', ['session_id=; Path=/; Max-Age=0'])
+  await odooHop('signed_out', '/web/session/destroy', [issuedSession], '{}')
+  // The pending second step keeps the id under a new sign-in time, which a renewal of the old envelope would undo.
+  await odooHop('signed_in_again', '/web/session/authenticate', ['session_id=signed_in_again; Path=/'], '{}')
+  for (const sid of ['rotated', 'cleared', 'signed_out', 'signed_in_again']) assert.deepEqual(await renewals(sid), [], sid)
+  // The browser's own hop to Odoo counts as well.
+  issued = [issuedSession]
+  await visit(companyLogo, sealedCookie(5 * HOUR))
+  assert.deepEqual(await renewals('sid_a'), [])
+  assert.deepEqual(await renewals('kept'), ['kept'])
+  t.mock.timers.setTime(SIGNED_IN_AT * 1000 + 16 * 60 * 1000)
+  issued = []
+  const later = await visit('/dashboard', `__Host-${held('rotated')}`)
+  assert.equal(later.headers['set-cookie'].length, 1)
+})
+test('the memory of replaced sessions forgets by age and by number, the oldest first', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: SIGNED_IN_AT * 1000 })
+  const retired = createRetiredSessions({ limit: 2, ageMs: 1000 })
+  retired.add('a'); retired.add('b')
+  assert.deepEqual(['a', 'b', 'c'].map(retired.has), [true, true, false])
+  retired.add('a'); retired.add('c')
+  assert.deepEqual(['a', 'b', 'c'].map(retired.has), [true, false, true])
+  t.mock.timers.tick(999)
+  assert.equal(retired.has('a'), true)
+  t.mock.timers.tick(1)
+  assert.deepEqual(['a', 'c'].map(retired.has), [false, false])
+})
+test('a renewal rides only on a reply no shared cache may store', async t => {
+  let headers = {}
+  const { sealedCookie, visit } = await serveFrozen(t, (_req, res) => { for (const [name, value] of Object.entries(headers)) res.setHeader(name, value); res.end('ok') })
+  const old = sealedCookie(5 * HOUR)
+  const validators = { 'last-modified': 'Fri, 01 Jan 2027 00:00:00 GMT', etag: '"1"' }
+  for (const [cacheControl, extra, expected] of [
+    ['private', {}, 'private'], ['no-store', {}, 'no-store'], ['Private, max-age=60', validators, 'Private, max-age=60'], ['no-cache, no-store', {}, 'no-cache, no-store'],
+    // A cache may store a reply that says nothing, by its validators or its status alone: with a session on it the guard says `private`.
+    [undefined, {}, 'private'], [undefined, validators, 'private'],
+  ]) {
+    headers = { ...extra, ...(cacheControl === undefined ? {} : { 'cache-control': cacheControl }) }
+    const reply = await visit('/favicon.svg', old)
+    assert.deepEqual([issuedSessions(reply, codecAt(0)).length, reply.headers['cache-control']], [1, expected], `${cacheControl} ${Object.keys(extra)}`)
+  }
+  for (const cacheControl of ['public', 'public, max-age=31536000, immutable', 'max-age=600', 's-maxage=600', 'no-cache', 'must-revalidate', 'max-age=600, private="set-cookie"', 'x-private']) {
+    headers = { 'cache-control': cacheControl }
+    const reply = await visit('/favicon.svg', old)
+    assert.deepEqual([reply.headers['set-cookie'], reply.headers['cache-control']], [undefined, cacheControl], cacheControl)
+  }
+  // A reply without a renewal keeps its caching as it was.
+  headers = validators
+  assert.equal((await visit('/favicon.svg', sealedCookie(HOUR))).headers['cache-control'], undefined)
 })
