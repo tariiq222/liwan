@@ -331,7 +331,10 @@ test.afterAll(async () => {
   await new Promise<void>(resolveClose => stub ? stub.close(() => resolveClose()) : resolveClose())
 })
 
-test.beforeEach(() => {
+test.beforeEach(async ({ page }) => {
+  // The pages default their dates to today, and the fixtures and calendar picks assume a day after the fixtures' dates,
+  // before the young cheque matures (2027-01-02) and before the last day of its month.
+  await page.clock.install({ time: new Date('2026-12-21T12:00:00') })
   creates = []; deposits = []; bounces = []; settingPatches = []; setups = 0; previews = []; previewBlocked = false
   previewDelay = 0; previewFails = false; billDelays = {}; billFails = new Set()
   postdated = 'on'; setupState = { incoming_ready: true, outgoing_ready: true, deposit_ready: true }; current42 = posted
@@ -650,7 +653,9 @@ test('a partial amount for several bills offers to keep the first bill and sends
 test('a partial amount for several bills can be paid in full from the refusal', async ({ page }) => {
   await openBillCheque(page)
   await pickBill(page, /BILL\/2026\/0032/)
+  await expect(page.locator('#finance-cheque-amount')).toHaveValue('1500')
   await page.locator('#finance-cheque-amount').fill('1200')
+  await expect(page.getByTestId('finance-payment-withholding-blocker-withholding_split_required')).toBeVisible()
   await page.getByTestId('finance-payment-withholding-pay-in-full').click()
   await expect(page.locator('#finance-cheque-amount')).toHaveValue('1500')
   await expect(page.getByTestId('finance-payment-withholding-net')).toContainText(/1,?450\.00/)
