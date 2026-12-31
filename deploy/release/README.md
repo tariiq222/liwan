@@ -267,6 +267,18 @@ concurrency, deadlines, cross-tenant/identity/asset refusals, changed activity/e
 This is synthetic lab evidence; independent full-build/Odoo, operational bootstrap and per-environment acceptance remain
 separate gates.
 
+## Independent staging web source
+
+The controller on protected main owns `deploy/ci/staging-web-source.json`. Change the reviewed
+base and merge pins only through review. The [manual check](../../docs/testing.md#what-each-event-runs)
+reconstructs the exact tree in each disposable runner before the selected source executes. Its local
+commit is a deterministic checkout vehicle with the accepted base as parent. GitHub retains the
+controller SHA for the workflow and no remote branch is created for the composed tree.
+
+Check the [two separate verdicts](../../docs/agents/integration-rules.md#independent-staging-web-checks-owner-decision-2027-01-01)
+before building for delivery. The check cannot push images, sign a release or wake OpenShip.
+The lab commands remain private, and `run` retains its maintenance boundary.
+
 ## Who builds and how each environment starts
 
 GitHub is the only system for source, CI, image build and release. The GitHub Actions workflow

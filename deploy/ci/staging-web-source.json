@@ -1,0 +1,12 @@
+{
+  "baseCommit": "1d17cac4b4399b68f25dae38515a38fae9d3bd74",
+  "baseTree": "111b210244c878e6cdfa8abeb541f19218a6326d",
+  "changeCommit": "2d4d9889d9711343e746e9479dce923b9ff098fb",
+  "parentCommit": "b8b8a789365f085b9aa8c87a6672ea4198ce9e73",
+  "candidateTree": "1a21e7c1419bf429fcaadb0e7719c129fd4dad3b",
+  "lockSha256": "594120bbd95f3f8182c287623a3b15fbf305f6eadc0fc3bd70bd5cda53a52311",
+  "paths": [
+    "apps/web/i18n/locales/ar/findWorkspace.json"
+  ],
+  "archiveSha256": "3790982bf4d631cc1eda5e5cf3fd034570a4d50ed26479da0785ee9d1a70356e"
+}

@@ -145,7 +145,8 @@ class ConcurrencyTest(unittest.TestCase):
         self.assertEqual(
             self.block('concurrency'),
             "  group: ci-${{ github.event_name }}-${{ github.ref }}"
-            "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '-draft' || '' }}\n"
+            "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '-draft' || '' }}"
+            "${{ inputs.staging_web && '-staging-web' || '' }}\n"
             "  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}\n\n")
 
     def test_only_main_pushes_start_the_workflow(self):
@@ -564,7 +565,7 @@ class ChainedJobsTest(unittest.TestCase):
     def test_the_aggregate_reads_the_draft_condition_its_name_uses(self):
         aggregate = self.job('ci-result')
         draft = "github.event_name == 'pull_request' && github.event.pull_request.draft"
-        self.assertIn(f"name: ${{{{ {draft} && 'ci-draft' || 'ci-result' }}}}", aggregate)
+        self.assertIn(f"name: ${{{{ inputs.staging_web && 'staging-web-result' || {draft} && 'ci-draft' || 'ci-result' }}}}", aggregate)
         self.assertIn(f"IS_DRAFT: ${{{{ {draft} }}}}", aggregate)
 
 
