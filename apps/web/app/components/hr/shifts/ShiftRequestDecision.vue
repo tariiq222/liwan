@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ApiError } from '@/composables/useApi'
 import { useApplyHrShiftRequest, useRejectHrShiftRequest, type HrShiftRequest } from '@/composables/useHrShiftRequests'
-import { useHrShiftSchedules } from '@/composables/useHrShifts'
+import { useAllHrShiftSchedules } from '@/composables/useHrShifts'
 
 // The shift manager's decision on a waiting request: apply it with a schedule, or reject it with a reason. The refusal
 // stays on screen after the form is gone, so a request someone else decided says why.
@@ -12,7 +12,7 @@ const { can } = useAccess()
 const hydrated = useHydrated()
 const { mutateAsync: apply, isPending: applying } = useApplyHrShiftRequest()
 const { mutateAsync: reject, isPending: rejecting } = useRejectHrShiftRequest()
-const schedules = useHrShiftSchedules({ active: 'true', limit: 200, offset: 0 })
+const schedules = useAllHrShiftSchedules()
 const scheduleOptions = computed(() => (schedules.data.value?.items ?? []).map(schedule => ({ value: String(schedule.id), label: schedule.name })))
 
 const scheduleId = ref<string>()
@@ -24,7 +24,9 @@ const dirty = computed(() => open.value && Boolean(scheduleId.value || reason.va
 
 const REFUSALS: Record<string, string> = {
   shift_request_decided: 'hrShifts.requests.decided',
-  forbidden: 'hrShifts.requests.ownRequest',
+  shift_request_own_decision: 'hrShifts.requests.ownRequest',
+  shift_request_employee_unavailable: 'hrShifts.requests.employeeUnavailable',
+  shift_request_schedule_unavailable: 'hrShifts.requests.scheduleUnavailable',
   assignment_overlap: 'hrShifts.requests.overlap',
 }
 
@@ -41,7 +43,12 @@ async function decide(send: () => Promise<unknown>) {
     await send()
   } catch (cause) {
     error.value = refusal(cause)
-    if (cause instanceof ApiError && cause.code === 'shift_request_decided') emit('stale')
+    if (!(cause instanceof ApiError)) return
+    if (cause.code === 'shift_request_decided') emit('stale')
+    if (cause.code === 'shift_request_schedule_unavailable') {
+      scheduleId.value = undefined
+      void schedules.refetch()
+    }
   }
 }
 
@@ -65,10 +72,12 @@ function rejectRequest() {
       <SharedFormSection panel :title="t('hrShifts.requests.apply')">
         <div class="grid justify-items-start gap-4">
           <UFormField class="w-full" :label="t('hrShifts.requests.schedule')" name="hr-shift-request-schedule">
-            <USelect
+            <USelectMenu
               id="hr-shift-request-schedule"
               v-model="scheduleId"
               class="w-full"
+              value-key="value"
+              :search-input="{ icon: 'i-lucide-search' }"
               :items="scheduleOptions"
               :disabled="locked"
               data-testid="hr-shift-request-schedule"

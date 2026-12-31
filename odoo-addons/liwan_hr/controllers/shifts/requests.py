@@ -22,6 +22,8 @@ from odoo.addons.liwan_hr.serializers.shifts.request import (
     parse_state_filter,
 )
 
+SCHEDULE_UNAVAILABLE_CODE = 'shift_request_schedule_unavailable'
+
 
 def _current_request(request_id):
     """A shift request of the current company (another company's request is a 404)."""
@@ -64,7 +66,7 @@ class HrShiftRequestController(http.Controller):
     @requires_capability('hr.shifts.manage')
     def apply_request(self, request_id, **payload):
         row = _current_request(request_id)
-        row._liwan_apply(assignable_schedule(parse_apply(payload)))
+        row._liwan_apply(assignable_schedule(parse_apply(payload), SCHEDULE_UNAVAILABLE_CODE))
         return dump_shift_request(row)
 
     @http.route('/api/v1/hr/shifts/requests/<int:request_id>/reject', type='json2', auth='user', methods=['POST'])
