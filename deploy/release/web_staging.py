@@ -23,11 +23,13 @@ import stat
 import subprocess
 import sys
 import time
+import tempfile
 from dataclasses import dataclass
 
 ROOT = Path(__file__).absolute().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from deploy import image_pins as image_catalog  # noqa: E402 - isolated script entry point
 from deploy.release import demo_state, proof, web_delivery  # noqa: E402 - isolated script entry point
 from deploy.release.common import ReleaseError, parse_env_text, zoned_time  # noqa: E402 - isolated script entry point
 from deploy.release.source import release_version  # noqa: E402 - isolated script entry point
@@ -62,9 +64,37 @@ ROLLBACK;
 DATABASES_SQL = """BEGIN READ ONLY;
 SET LOCAL statement_timeout = '5000ms';
 SELECT count(*) FROM pg_database WHERE datname ~ '^liwan_demo_[a-f0-9]{12}$'
- OR datname ~ '^liwan_scratch_[a-f0-9]{32}$';
+ OR (datname ~ '^liwan_scratch_[a-f0-9]{32}$' AND NOT datname=ANY(ARRAY[__BOUND__]::text[]));
 ROLLBACK;
 """
+
+
+def _database_inventory_sql(bound):
+    _require(type(bound) is list and len(bound) <= 1024 and len(set(bound)) == len(bound)
+             and all(type(name) is str and re.fullmatch('[a-z][a-z0-9_]{0,62}', name) for name in bound))
+    return DATABASES_SQL.replace('__BOUND__', ','.join("'" + name + "'" for name in sorted(bound)))
+
+
+def _public_key_identity(key, run):
+    with tempfile.TemporaryDirectory(prefix='liwan-staging-key-') as folder:
+        der = proof.public_key_der(key, Path(folder) / 'public.der', run=run)
+    _require(type(der) is bytes and len(der) == 44
+             and der.startswith(bytes.fromhex('302a300506032b6570032100')))
+    return der
+
+
+def _service_images(catalog_raw, texts, base, pins):
+    try:
+        manifest = image_catalog.parse_manifest(_json(catalog_raw))
+        _require(not image_catalog.check(texts, manifest).findings)
+    except image_catalog.ManifestError:
+        raise ReleaseError(REFUSED, 2) from None
+    result = {}
+    for entry in manifest.entries:
+        reference = entry.reference + ('@' + entry.digest if entry.published else ':' + base)
+        _require(entry.published or reference in pins)
+        result[entry.service] = {'reference': reference, 'digest': reference if entry.published else pins[reference]}
+    return result
 
 
 def _require(value):
@@ -143,7 +173,9 @@ class _Layout:
                 traversed = traversed / part
                 if traversed in delegated:
                     owner, group, writable = delegated[traversed]
-                    _require(info.st_uid == owner and info.st_gid == group and not info.st_mode & 0o002
+                    owners = owner if isinstance(owner, frozenset) else {owner}
+                    root_demo = isinstance(owner, frozenset) and info.st_uid == self.owner
+                    _require(info.st_uid in owners and (root_demo or info.st_gid == group) and not info.st_mode & 0o002
                              and (writable or not info.st_mode & 0o020))
                     if writable and info.st_uid == self.owner and info.st_mode & 0o020:
                         _require(info.st_mode & stat.S_ISVTX)  # root's worker-writable state is sticky
@@ -232,6 +264,11 @@ def _command(argv, *, stdin=None, docker_config=None):
 
 
 
+def _proof_run(argv, **_):
+    _require(argv[0] == 'openssl')
+    return 0, _command(['/usr/bin/openssl', *argv[1:]])
+
+
 class _HostProbes:
     def __init__(self, layout):
         self.layout = layout
@@ -256,7 +293,10 @@ class _HostProbes:
                  and worker.pw_uid > 0 and effect.pw_uid > 0 and worker.pw_uid != effect.pw_uid)
         return worker.pw_uid, worker.pw_gid, effect.pw_uid
 
-    def inventory(self, project, image_pins):
+    def key_identity(self, key):
+        return _public_key_identity(key, _proof_run)
+
+    def inventory(self, project, service_images, bound):
         _require(self.run(['/usr/bin/systemctl', 'is-active', 'liwan-shared-worker.service']).strip() == 'active')
         services = {}
         # Ask only selected non-secret fields; never capture Docker environment.
@@ -277,21 +317,21 @@ class _HostProbes:
                 _require(item['id'] == identifier and item['project'] == wanted
                          and type(item['service']) is str and item['service'] not in services)
                 service = item['service']
+                _require(service in service_images)
+                expected = service_images[service]
+                _require(item['configuredImage'] == expected['reference']
+                         and type(item['image']) is str and re.fullmatch('sha256:[a-f0-9]{64}', item['image']))
+                pinned_id = _json(self.run(['/usr/bin/docker', 'image', 'inspect', '--format',
+                                            '{{json .Id}}', expected['digest']]))
+                _require(_hex(pinned_id.removeprefix('sha256:'), 64) and pinned_id == item['image'])
                 if wanted == CONTROL_PROJECT and service in TERMINAL_HELPERS:
                     _require(item['state'] == 'exited' and type(item['exitCode']) is int and item['exitCode'] == 0
                              and item['health'] in (None, 'healthy'))
-                    continue  # completed admin/migrate containers are not serving processes
+                    continue
                 allowed = CONTROL_REQUIRED if wanted == CONTROL_PROJECT else MAIN_REQUIRED | MAIN_OPTIONAL
                 _require(service in allowed and item['state'] == 'running'
                          and (item['health'] == 'healthy' or (service in NO_HEALTH and item['health'] is None))
-                         and item['oneoff'] in ('False', 'false', '')
-                         and type(item['image']) is str and re.fullmatch('sha256:[a-f0-9]{64}', item['image']))
-                configured = item['configuredImage']
-                if type(configured) is str and configured.startswith('liwan-'):
-                    _require(configured in image_pins)
-                    pinned_id = _json(self.run(['/usr/bin/docker', 'image', 'inspect', '--format',
-                                                '{{json .Id}}', image_pins[configured]]))
-                    _require(pinned_id == item['image'])
+                         and item['oneoff'] in ('False', 'false', ''))
                 services[item['service']] = item
         _require(MAIN_REQUIRED | CONTROL_REQUIRED <= set(services))
         for group in ({'ai', 'ai-egress'}, {'tenant-storage', 'tenant-storage-egress'}):
@@ -302,7 +342,7 @@ class _HostProbes:
         _require(_integer(image_size, 1))
         for service, database, user, sql, fields in (
                 ('control-db', 'liwan_control', 'liwan_control', INVENTORY_SQL, 7),
-                ('db', 'postgres', 'postgres', DATABASES_SQL, 1)):
+                ('db', 'postgres', 'postgres', _database_inventory_sql(bound), 1)):
             raw = self.run(['/usr/bin/docker', 'exec', '-i', services[service]['id'], 'psql', '-X',
                             '-U', user, '-d', database, '-v', 'ON_ERROR_STOP=1', '-qAt', '-f', '-'], stdin=sql)
             _require(re.fullmatch(r'[0-9]{1,19}(?:\|[0-9]{1,19}){' + str(fields - 1) + r'}\n?', raw)
@@ -334,11 +374,9 @@ class _HostProbes:
                 'diskBytes': shutil.disk_usage(disk).free}
 
     def verify_proof(self, raw, payload, key):
-        def run(argv, **_):
-            output = _command(['/usr/bin/openssl', *argv[1:]])
-            return 0, output
         return proof.require(raw, tag=payload['tag'], commit=payload['commit'],
-            digest=payload['releaseDocumentDigest'], public_key_files=key, run=run)
+            digest=payload['releaseDocumentDigest'], public_key_files=key, run=_proof_run)
+
 
 
 class StagingGuard:
@@ -399,6 +437,7 @@ class StagingGuard:
             directory = control_state / name
             delegated[directory] = (effect, group, True)
             delegated[directory / 'registry.json'] = (worker, group, False)
+        paths.absent(control_state / 'runtime-gate', delegated=delegated)
         paths.absent(registry_path.with_name('registry.json.pending'), delegated=delegated)
         registry_raw = paths.read(registry_path, delegated=delegated)
         registry = _json(registry_raw)
@@ -452,9 +491,9 @@ class StagingGuard:
         release_env = _env(release_env_raw)
         _require(release_env == {'LIWAN_IMAGE_TAG': base, 'ODOO_COMMIT': served['odooCommit']})
         worker_raw = paths.read(paths.path('/var/lib/liwan-release/worker-permit'))
-        worker = _json(worker_raw)
-        _require(type(worker) is dict and set(worker) == {'commit', 'state', 'at'}
-                 and worker['commit'] == base and worker['state'] == 'committed' and zoned_time(worker['at']))
+        worker_permit = _json(worker_raw)
+        _require(type(worker_permit) is dict and set(worker_permit) == {'commit', 'state', 'at'}
+                 and worker_permit['commit'] == base and worker_permit['state'] == 'committed' and zoned_time(worker_permit['at']))
         proof_raw = paths.read(paths.state / 'proof' / (base + '.json'), maximum=32768)
         _require(paths.read(paths.path('/srv/liwan-staging/release-proof') / (base + '.json'), maximum=32768) == proof_raw
                  and hashlib.sha256(proof_raw).hexdigest() == permit['servedProofSha256'])
@@ -467,11 +506,20 @@ class StagingGuard:
         key = paths.path('/etc/liwan-release/release-proof-signing.pem.pub')
         key_raw = paths.read(key, maximum=4096)
         public_raw = paths.read(paths.operator / 'public.pem', maximum=4096)
-        _require(key_raw != public_raw)
+        _require(self._probes.key_identity(key) != self._probes.key_identity(paths.operator / 'public.pem'))
         self._probes.verify_proof(proof_raw, payload, key)
         demo_dir = control_state / demo_state.REGISTRY_DIRECTORY
         # Validate trust before the existing descriptor-based read; pending/missing snapshots fail closed.
-        demo_raw = paths.read(demo_dir / demo_state.REGISTRY_FILE, delegated=delegated)
+        demo_file = demo_dir / demo_state.REGISTRY_FILE
+        delegated[demo_file] = (frozenset({worker, paths.owner}), group, False)
+        demo_raw = paths.read(demo_file, delegated=delegated)
+        descriptor = paths.open(demo_file, delegated=delegated)
+        try:
+            info = os.fstat(descriptor)
+            if info.st_uid == paths.owner:
+                _require(stat.S_IMODE(info.st_mode) == 0o644 and demo_raw == demo_state.EMPTY_SNAPSHOT.encode('ascii'))
+        finally:
+            os.close(descriptor)
         _require(not demo_state.staging_databases(demo_dir))
         restore_path = control_state / 'restore-registry/registry.json'
         paths.absent(restore_path.with_name('registry.json.pending'), delegated=delegated)
@@ -491,22 +539,25 @@ class StagingGuard:
                      and type(tag) is str and re.fullmatch(r'liwan-[a-z-]+:' + base, tag)
                      and tag not in image_pins)
             image_pins[tag] = digest
-        _require('liwan-web:' + base in image_pins)
+        catalog_raw = paths.read(expected_current / 'deploy/production-images.json')
+        compose_raw = [paths.read(expected_current / name) for name in
+                       ('deploy/stack/compose.yml', 'deploy/control-plane/compose.production.yml')]
+        service_images = _service_images(catalog_raw, {str(index): raw.decode('utf-8') for index, raw in enumerate(compose_raw)}, base, image_pins)
         os.close(paths.open(paths.docker_config, directory=True, mode=0o700))
         docker_raw = paths.read(paths.docker_config / 'config.json', mode=0o600, maximum=16384)
         Registry(paths.docker_config)  # constructor validates auth-only configuration; no Docker/registry operation
         disk = Path(config['LIWAN_RELEASE_DISK_PATH'])
         os.close(paths.open(disk, directory=True))
-        return {'permit': permit, 'replay': replay, 'project': project, 'disk': str(disk), 'imagePins': image_pins,
+        return {'permit': permit, 'replay': replay, 'project': project, 'disk': str(disk), 'serviceImages': service_images, 'bound': sorted(unique['database']),
                 'identities': [controller_raw, paths.read(paths.path('/etc/liwan-release/staging.env'), mode=0o600),
                                paths.read(shared_path), registry_raw, served_raw, release_env_raw, worker_raw,
-                               proof_raw, key_raw, public_raw, docker_raw, demo_raw, restore_raw, release_record_raw]}
+                               proof_raw, key_raw, public_raw, docker_raw, demo_raw, restore_raw, release_record_raw, catalog_raw, *compose_raw]}
 
     def recheck(self):
         _require(self._held)
         before = self._observe()
         _require(self._snapshot is None or before == self._snapshot)
-        inventory = self._probes.inventory(before['project'], before['imagePins'])
+        inventory = self._probes.inventory(before['project'], before['serviceImages'], before['bound'])
         capacity = self._probes.capacity(Path(before['disk']))
         sampled_at = time.monotonic()
         _require(type(capacity) is dict and 120 <= capacity['windowSeconds'] <= 600
@@ -516,7 +567,7 @@ class StagingGuard:
                  and capacity['availableBytes'] >= inventory['memoryBytes']
                  and _integer(capacity['diskBytes'])
                  and capacity['diskBytes'] >= max(DISK_RESERVE, 2 * inventory['imageBytes']))
-        _require(self._probes.inventory(before['project'], before['imagePins']) == inventory and self._observe() == before
+        _require(self._probes.inventory(before['project'], before['serviceImages'], before['bound']) == inventory and self._observe() == before
                  and 0 <= time.monotonic() - sampled_at <= 15)
         self._snapshot = before
         self.readiness = {'environment': 'staging', 'target': 'internal-canary', 'baseCommit': load_source()['baseCommit']}

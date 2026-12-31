@@ -38,7 +38,10 @@ class FakeProbes:
     def writer_ids(self, shared):
         return os.geteuid(), os.getegid(), os.geteuid()
 
-    def inventory(self, project, image_pins):
+    def key_identity(self, key):
+        return staging._public_key_identity(key, web_delivery._run)
+
+    def inventory(self, project, image_pins, bound):
         self.calls.append('inventory')
         staging._require(not self.busy)
         return {'services': {'web': 'synthetic-running-healthy'}, 'memoryBytes': 1024 ** 3, 'imageBytes': 1024 ** 3}
@@ -77,7 +80,8 @@ class PreflightTests(unittest.TestCase):
                        'enabled': True, 'registryRevision': 1}
         self.registry = {'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [self.tenant]}
         self.write_json(self.registry_path, self.registry)
-        self.write_json(self.demo, {'schemaVersion': 1, 'snapshotRevision': 0, 'targets': []})
+        self.write(self.demo, demo_state.EMPTY_SNAPSHOT.encode('ascii'))
+        self.demo.chmod(0o644)
         self.write_json(self.demo.parent.parent / 'restore-registry/registry.json', {'schemaVersion': 1, 'snapshotRevision': 0, 'targets': []})
         self.evidence = {'source': {**load_source(), 'mainCommit': 'c' * 40}, 'checkoutCommit': 'd' * 40,
                          'mainCi': {'runId': 12, 'attempt': 1, 'jobsSha256': '1' * 64},
@@ -90,7 +94,11 @@ class PreflightTests(unittest.TestCase):
         self.key.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         subprocess.run([web_delivery.OPENSSL, 'pkey', '-in', str(self.private), '-pubout', '-out', str(self.key)],
                        check=True, capture_output=True)
-        self.write(self.layout.operator / 'public.pem', b'synthetic distinct delivery public key')
+        second = root / 'keys/second.pem'
+        subprocess.run([web_delivery.OPENSSL, 'genpkey', '-algorithm', 'ED25519', '-out', str(second)], check=True, capture_output=True)
+        second_pub = root / 'keys/second.pub'
+        subprocess.run([web_delivery.OPENSSL, 'pkey', '-in', str(second), '-pubout', '-out', str(second_pub)], check=True, capture_output=True)
+        self.write(self.layout.operator / 'public.pem', second_pub.read_bytes())
         payload = {'tag': 'release/19.0.1.0.30', 'commit': self.base, 'releaseDocumentDigest': 'a' * 64,
                    'environment': 'staging', 'at': '2027-01-01T00:00:00+00:00'}
         self.proof = proof.sign(payload, self.private, run=web_delivery._run)
@@ -109,15 +117,22 @@ class PreflightTests(unittest.TestCase):
         self.write_json(self.layout.path('/var/lib/liwan-release/worker-permit'),
                         {'commit': self.base, 'state': 'committed', 'at': '2027-01-01T00:00:00+00:00'})
         self.write_json(self.layout.state / 'web-staging.json', {'lastRunId': 0})
-        self.write_json(self.layout.state / 'releases' / (self.base + '.json'), {'images': [
-            'ghcr.io/tariiq222/liwan-web@sha256:' + 'f' * 64, 'liwan-web:' + self.base]})
+        catalog_raw = (staging.ROOT / 'deploy/production-images.json').read_bytes()
+        manifest = staging.image_catalog.parse_manifest(json.loads(catalog_raw))
+        images = []
+        for reference in sorted({entry.reference for entry in manifest.entries if not entry.published}):
+            images.extend(['ghcr.io/tariiq222/' + reference + '@sha256:' + 'f' * 64, reference + ':' + self.base])
+        self.write_json(self.layout.state / 'releases' / (self.base + '.json'), {'images': images})
+        current = self.layout.path('/opt/liwan/releases') / self.base
+        for name in ('deploy/production-images.json', 'deploy/stack/compose.yml', 'deploy/control-plane/compose.production.yml'):
+            self.write(current / name, (staging.ROOT / name).read_bytes())
         self.write_json(self.layout.docker_config / 'config.json', {'auths': {'ghcr.io': {'auth': base64.b64encode(b'synthetic:private-unit-credential').decode()}}})
         for path in (self.layout.path('/var/lib/liwan-release/lock'), self.layout.state / 'lock'):
             self.write(path, b'')
         (self.layout.state / 'maintenance').mkdir(mode=0o700)
         (root / 'data').mkdir(mode=0o700)
         current = self.layout.path('/opt/liwan/releases') / self.base
-        current.mkdir(mode=0o700, parents=True)
+        current.mkdir(mode=0o700, parents=True, exist_ok=True)
         for path in (self.layout.path('/opt/liwan/current'), self.layout.state.parent / 'current'):
             path.symlink_to(current)
 
@@ -377,6 +392,57 @@ class PreflightTests(unittest.TestCase):
             self.write_json(path, config)
             self.refuses()
 
+    def test_real_root_reset_registry_output_is_accepted_but_foreign_root_snapshot_refuses(self):
+        demo_state.reset_registry(self.demo.parent)
+        with self.guard():
+            pass
+        self.assertEqual(self.demo.stat().st_mode & 0o777, 0o644)
+        self.write_json(self.demo, {'schemaVersion': 1, 'snapshotRevision': 3, 'targets': []})
+        self.demo.chmod(0o644)
+        self.refuses()
+
+    def test_registry_change_during_inventory_cannot_rebind_registered_database(self):
+        original = self.probes.inventory
+        def inventory(project, images, bound):
+            result = original(project, images, bound)
+            self.registry['snapshotRevision'] += 1
+            self.write_json(self.registry_path, self.registry)
+            return result
+        self.probes.inventory = inventory
+        self.refuses()
+
+    def test_approved_worker_published_empty_snapshot_is_supported_without_root_blessing(self):
+        self.write_json(self.demo, {'schemaVersion': 1, 'snapshotRevision': 8, 'targets': []})
+        delegated_inodes = {path.stat().st_ino for path in (self.registry_path.parent, self.registry_path, self.demo, self.demo.parent.parent / 'restore-registry/registry.json')}
+        real_fstat = os.fstat
+        approved_uid = os.geteuid() + 1234
+        def fstat(descriptor):
+            info = real_fstat(descriptor)
+            if info.st_ino not in delegated_inodes:
+                return info
+            class PublishedStat:
+                st_uid = approved_uid
+                def __getattr__(self, key): return getattr(info, key)
+            return PublishedStat()
+        with patch.object(self.probes, 'writer_ids', return_value=(approved_uid, os.getegid(), os.geteuid())), \
+             patch.object(staging.os, 'fstat', side_effect=fstat):
+            with self.guard():
+                pass
+        # The same shape owned by root is not the exact reset_registry snapshot.
+        self.refuses()
+
+    def test_runtime_gate_blocks_entry_and_late_recheck_without_removal(self):
+        gate = self.demo.parent.parent / 'runtime-gate'
+        with self.guard() as guard:
+            self.write(gate, b'closed')
+            with self.assertRaises(ReleaseError): guard.recheck()
+        self.assertEqual(gate.read_bytes(), b'closed')
+        self.refuses()
+
+    def test_same_public_key_rewrapped_cannot_cross_operational_domain(self):
+        self.write(self.layout.operator / 'public.pem', self.key.read_bytes() + b'\n')
+        self.refuses()
+
     def test_nonempty_restore_registry_blocks_readiness(self):
         path = self.demo.parent.parent / 'restore-registry/registry.json'
         self.write_json(path, {'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [{'active': True}]})
@@ -417,7 +483,13 @@ class InventoryTests(unittest.TestCase):
     def setUp(self):
         self.probes = staging._HostProbes(staging._Layout())
         self.base = load_source()['baseCommit']
-        self.pins = {'liwan-web:' + self.base: 'ghcr.io/tariiq222/liwan-web@sha256:' + 'e' * 64}
+        catalog_raw = (staging.ROOT / 'deploy/production-images.json').read_bytes()
+        manifest = staging.image_catalog.parse_manifest(json.loads(catalog_raw))
+        images = {entry.reference + ':' + self.base: 'ghcr.io/tariiq222/' + entry.reference + '@sha256:' + 'e' * 64
+                  for entry in manifest.entries if not entry.published}
+        texts = {name: (staging.ROOT / name).read_text() for name in
+                 ('deploy/stack/compose.yml', 'deploy/control-plane/compose.production.yml')}
+        self.pins = staging._service_images(catalog_raw, texts, self.base, images)
         self.services = {}
         for index, (service, project) in enumerate(
                 [(service, 'synthetic') for service in sorted(staging.MAIN_REQUIRED)]
@@ -426,8 +498,8 @@ class InventoryTests(unittest.TestCase):
             self.services[identifier] = {'id': identifier, 'service': service, 'project': project,
                 'state': 'running', 'health': None if service in staging.NO_HEALTH else 'healthy',
                 'exitCode': 0, 'oneoff': 'False', 'memory': 1024 ** 3,
-                'image': 'sha256:' + 'a' * 64,
-                'configuredImage': 'liwan-web:' + self.base if service == 'web' else 'synthetic-external'}
+                'image': 'sha256:' + hashlib.sha256(self.pins[service]['digest'].encode()).hexdigest(),
+                'configuredImage': self.pins[service]['reference']}
         self.counts = '0|0|0|0|0|0|0\n'
         self.databases = '0\n'
         self.calls = []
@@ -443,7 +515,7 @@ class InventoryTests(unittest.TestCase):
         if argv[1] == 'inspect':
             return json.dumps(self.services[argv[-1]])
         if argv[1:3] == ['image', 'inspect']:
-            return json.dumps('sha256:' + 'a' * 64 if '.Id' in argv[-2] else 1024 ** 3)
+            return json.dumps('sha256:' + hashlib.sha256(argv[-1].encode()).hexdigest() if '.Id' in argv[-2] else 1024 ** 3)
         if argv[1] == 'exec':
             self.assertNotIn('sh', argv)
             self.assertIn('BEGIN READ ONLY;', stdin)
@@ -453,7 +525,7 @@ class InventoryTests(unittest.TestCase):
         self.fail('unexpected command')
 
     def test_inventory_queries_only_fixed_read_only_commands_and_never_runs_a_container(self):
-        result = self.probes.inventory('synthetic', self.pins)
+        result = self.probes.inventory('synthetic', self.pins, [])
         self.assertEqual(result['memoryBytes'], 1024 ** 3)
         self.assertEqual(len(result['services']), len(staging.MAIN_REQUIRED | staging.CONTROL_REQUIRED))
         for argv, _ in self.calls:
@@ -471,12 +543,12 @@ class InventoryTests(unittest.TestCase):
             counts[index] = '1'
             self.counts = '|'.join(counts)
             with self.subTest(index=index), self.assertRaises(ReleaseError):
-                self.probes.inventory('synthetic', self.pins)
+                self.probes.inventory('synthetic', self.pins, [])
         self.counts = 'unknown'
-        with self.assertRaises(ReleaseError): self.probes.inventory('synthetic', self.pins)
+        with self.assertRaises(ReleaseError): self.probes.inventory('synthetic', self.pins, [])
         self.counts = '0|0|0|0|0|0|0'
         self.databases = '1'
-        with self.assertRaises(ReleaseError): self.probes.inventory('synthetic', self.pins)
+        with self.assertRaises(ReleaseError): self.probes.inventory('synthetic', self.pins, [])
 
     def test_unhealthy_container_unknown_image_missing_limit_or_unexpected_service_blocks(self):
         web = next(item for item in self.services.values() if item['service'] == 'web')
@@ -485,23 +557,74 @@ class InventoryTests(unittest.TestCase):
             old = web[field]
             web[field] = value
             with self.subTest(field=field), self.assertRaises(ReleaseError):
-                self.probes.inventory('synthetic', self.pins)
+                self.probes.inventory('synthetic', self.pins, [])
             web[field] = old
 
     def test_terminal_helpers_and_known_no_health_services_are_accepted_only_in_explicit_states(self):
         helper = {'id': 'f' * 64, 'service': 'control-migrate', 'project': 'liwan-control',
-                  'state': 'exited', 'health': None, 'exitCode': 0, 'oneoff': 'True'}
+                  'state': 'exited', 'health': None, 'exitCode': 0, 'oneoff': 'True',
+                  'image': 'sha256:' + hashlib.sha256(self.pins['control-migrate']['digest'].encode()).hexdigest(),
+                  'configuredImage': self.pins['control-migrate']['reference']}
         self.services[helper['id']] = helper
-        self.assertIn('web', self.probes.inventory('synthetic', self.pins)['services'])
+        self.assertIn('web', self.probes.inventory('synthetic', self.pins, [])['services'])
         for field, value in (('state', 'running'), ('state', 'created'), ('exitCode', 1), ('health', 'unhealthy')):
             old = helper[field]
             helper[field] = value
             with self.subTest(field=field, value=value), self.assertRaises(ReleaseError):
-                self.probes.inventory('synthetic', self.pins)
+                self.probes.inventory('synthetic', self.pins, [])
             helper[field] = old
         web = next(item for item in self.services.values() if item['service'] == 'web')
         web['health'] = None
-        with self.assertRaises(ReleaseError): self.probes.inventory('synthetic', self.pins)
+        with self.assertRaises(ReleaseError): self.probes.inventory('synthetic', self.pins, [])
+
+    def test_arbitrary_image_reference_digest_and_cross_service_pin_refuse(self):
+        web = next(item for item in self.services.values() if item['service'] == 'web')
+        for image in ('foreign/web:latest', 'sha256:' + 'a' * 64, 'ghcr.io/tariiq222/liwan-web:other',
+                      'liwan-guard:' + self.base):
+            web['configuredImage'] = image
+            with self.subTest(image=image), self.assertRaises(ReleaseError):
+                self.probes.inventory('synthetic', self.pins, [])
+
+    def test_registered_v30_onboarding_scratch_database_is_not_a_transient_restore(self):
+        # v30 onboardingIdentity: liwan_scratch_<request UUID without hyphens>.
+        regular = 'liwan_scratch_' + '12345678123412341234123456789abc'
+        original = self.probes.run
+        def catalogue(argv, *, stdin=None):
+            if stdin and 'FROM pg_database' in stdin:
+                # Model pg_database with one ordinary onboarding database; the old unconditional
+                # scratch count returns one, while the bound-only exclusion returns zero.
+                return '0\n' if "'" + regular + "'" in stdin else '1\n'
+            return original(argv, stdin=stdin)
+        self.probes.run = catalogue
+        self.assertIn('web', self.probes.inventory('synthetic', self.pins, [regular])['services'])
+        with self.assertRaises(ReleaseError): self.probes.inventory('synthetic', self.pins, [])
+        with self.assertRaises(ReleaseError): staging._database_inventory_sql(["bad' OR true --"])
+        sql = staging._database_inventory_sql([regular])
+        self.assertIn("OR (datname ~ '^liwan_scratch_[a-f0-9]{32}$' AND NOT", sql)
+        self.assertIn("datname ~ '^liwan_demo_[a-f0-9]{12}$'", sql)
+
+    def test_aliases_external_pins_and_per_service_image_ids_cannot_be_swapped(self):
+        self.assertEqual(self.pins['web-egress'], self.pins['odoo-egress'])
+        self.assertEqual(self.pins['tiktok-relay'], self.pins['guard'])
+        self.assertEqual(self.pins['tenant-storage'], self.pins['odoo'])
+        web = next(item for item in self.services.values() if item['service'] == 'web')
+        for reference in (self.pins['guard']['reference'], self.pins['db']['reference']):
+            web['configuredImage'] = reference
+            with self.assertRaises(ReleaseError): self.probes.inventory('synthetic', self.pins, [])
+        web['configuredImage'] = self.pins['web']['reference']
+        guard = next(item for item in self.services.values() if item['service'] == 'guard')
+        web['image'], guard['image'] = guard['image'], web['image']
+        with self.assertRaises(ReleaseError): self.probes.inventory('synthetic', self.pins, [])
+        web['image'], guard['image'] = guard['image'], web['image']
+        for item in self.services.values():
+            old = item['image']
+            item['image'] = 'sha256:' + 'b' * 64
+            with self.subTest(service=item['service']), self.assertRaises(ReleaseError):
+                self.probes.inventory('synthetic', self.pins, [])
+            item['image'] = old
+        external = next(item for item in self.services.values() if item['service'] == 'control-db')
+        external['configuredImage'] = 'postgres:16'
+        with self.assertRaises(ReleaseError): self.probes.inventory('synthetic', self.pins, [])
 
     def test_worker_identity_requires_service_and_explicit_operator_ids(self):
         self.probes.run = lambda argv: 'liwan-worker\n'
