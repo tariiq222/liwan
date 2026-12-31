@@ -334,7 +334,7 @@ describe('inbox audit mock', () => {
       expect(InboxWorkingHoursSchema.parse(call('GET', '/api/v1/inbox/working-hours').body).days.length).toBeGreaterThan(0)
       expect(InboxTeamWorkingHoursSchema.parse(call('GET', '/api/v1/inbox/teams/1/working-hours').body).working_hours).toBeNull()
       expect(InboxChannelAutomationSchema.parse(call('GET', '/api/v1/inbox/channels/1/automation').body).welcome.enabled).toBe(true)
-      expect(InboxAutomationChannelListSchema.parse(call('GET', '/api/v1/inbox/automation/channels').body)).toEqual({ items: [{ id: 1, name: 'واتساب الاستقبال', kind: 'whatsapp', state: 'connected' }, { id: 2, name: 'تيك توك العيادة', kind: 'tiktok', state: 'error' }], total: 2 })
+      expect(InboxAutomationChannelListSchema.parse(call('GET', '/api/v1/inbox/automation/channels').body)).toEqual({ items: [{ id: 1, company_id: 1, name: 'واتساب الاستقبال', kind: 'whatsapp', state: 'connected' }, { id: 2, company_id: 1, name: 'تيك توك العيادة', kind: 'tiktok', state: 'error' }], total: 2 })
       expect(call('POST', '/api/v1/inbox/rules/test', { channel_id: 1, text: 'x' }).status).toBe(422)
       expect(InboxRuleListSchema.parse(call('GET', '/api/v1/inbox/rules').body).total).toBe(2)
       const messages = InboxMessageListSchema.parse(call('GET', '/api/v1/inbox/conversations/1/messages?limit=100').body).items

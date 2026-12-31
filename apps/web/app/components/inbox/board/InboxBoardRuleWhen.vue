@@ -2,8 +2,8 @@
 import type { InboxChannelKind, InboxRule } from '@liwan/contracts'
 import InboxFlowPicker from '@/components/inbox/InboxFlowPicker.vue'
 import { RULE_HOURS, TEXT_MATCH_KINDS, flowInputFields, ruleMatchKinds, type RuleDraft } from '@/composables/inbox/inboxAutomation'
-import { useInboxFlowsEnabled } from '@/composables/inbox/inboxFeatures'
-import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
+import { useInboxFlowsEnabled, useInboxFlowsOpen } from '@/composables/inbox/inboxFeatures'
+import { useInboxCatalogOpen } from '@/composables/inbox/useInboxCatalog'
 import { useInboxFlow } from '@/composables/inbox/useInboxFlows'
 
 // When a rule runs: the customer's words, the option they chose or the form they sent, optionally only inside or outside
@@ -18,18 +18,19 @@ const props = defineProps<{
   errors: Readonly<Record<string, string>>
 }>()
 const { t } = useI18n()
-const flowsOn = useInboxFlowsEnabled()
-const catalogOn = useInboxCatalogEnabled()
+const flowsReadable = useInboxFlowsEnabled()
+const flowsOpen = useInboxFlowsOpen()
+const catalogOpen = useInboxCatalogOpen()
 
 const isText = computed(() => TEXT_MATCH_KINDS.includes(draft.value.matchKind))
-// The cart match belongs to the catalog feature and the form match to the forms feature; a stored rule keeps its kind.
+// The cart match belongs to the catalog module and the form match to the forms module; a stored rule keeps its kind.
 const matchItems = computed(() => ruleMatchKinds(props.kind)
-  .filter(value => value === draft.value.matchKind || (value !== 'order' || catalogOn.value) && (value !== 'flow' || flowsOn.value))
+  .filter(value => value === draft.value.matchKind || (value !== 'order' || catalogOpen.value) && (value !== 'flow' || flowsOpen.value))
   .map(value => ({ value, label: t(`inbox.automation.rules.match.${value}`) })))
 const hoursItems = computed(() => RULE_HOURS.map(value => ({ value, label: t(`inbox.automation.rules.hours.${value}`) })))
 
 const ANY_ANSWER = '__any__'
-const flow = useInboxFlow(() => (flowsOn.value && draft.value.matchKind === 'flow' ? draft.value.flowId : null))
+const flow = useInboxFlow(() => (flowsReadable.value && draft.value.matchKind === 'flow' ? draft.value.flowId : null))
 const inputFields = computed(() => flowInputFields(flow.data.value))
 const field = computed(() => inputFields.value.find(({ key }) => key === draft.value.flowFieldKey) ?? null)
 /** The offered choices, with the stored one kept when the form no longer has it or is not loaded. */
@@ -67,8 +68,8 @@ function pickField(value: string) {
     </UFormField>
     <template v-else-if="draft.matchKind === 'flow'">
       <UFormField :label="t('inbox.automation.rules.flow')" :description="t('inbox.automation.rules.flowHint')" required :error="props.errors.flow_id">
-        <InboxFlowPicker v-if="flowsOn" :model-value="draft.flowId" :channel-id="draft.channelId" :known="props.rule?.flow?.id === draft.flowId ? props.rule?.flow : null" :disabled="props.disabled" :invalid="!!props.errors.flow_id" data-testid="inbox-rule-flow" @update:model-value="pickFlow" />
-        <!-- Without the forms feature the forms cannot be listed: a stored rule names its own. -->
+        <InboxFlowPicker v-if="flowsOpen" :model-value="draft.flowId" :channel-id="draft.channelId" :known="props.rule?.flow?.id === draft.flowId ? props.rule?.flow : null" :disabled="props.disabled" :invalid="!!props.errors.flow_id" data-testid="inbox-rule-flow" @update:model-value="pickFlow" />
+        <!-- While the forms module is off no other form can be chosen: a stored rule names its own. -->
         <p v-else class="text-sm text-highlighted" data-testid="inbox-rule-flow-name">{{ draft.flowId === null ? '—' : props.rule?.flow?.name }}</p>
       </UFormField>
       <template v-if="draft.flowId !== null && (inputFields.length > 0 || draft.flowFieldKey !== null)">

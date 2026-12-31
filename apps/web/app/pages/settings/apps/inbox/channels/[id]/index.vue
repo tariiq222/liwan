@@ -9,7 +9,7 @@ import InboxTwilioWebhook from '@/components/inbox/InboxTwilioWebhook.vue'
 import InboxMetaLinkFields from '@/components/inbox/InboxMetaLinkFields.vue'
 import InboxChannelTabs from '@/components/inbox/InboxChannelTabs.vue'
 import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
-import { useInboxChannelKindWritable, useInboxFlowsEnabled, useInboxTeamEnabled, useInboxTeamWritable, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
+import { useInboxChannelKindWritable, useInboxFlowsEnabled, useInboxTeamOpen, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 import { channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
 import { CHANNEL_STATE_TONE } from '@/composables/inbox/inboxPresentation'
 import { channelCanManageMeta, connectionOptionLabel, connectionPagePath, selectableAccounts } from '@/composables/inbox/inboxChannelConnection'
@@ -38,8 +38,7 @@ const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock
 // Support may name a channel's first team, but neither change one it has nor delete that channel.
 const teamLocked = computed(() => supportLocked.value && !!channel.value?.team)
 const teams = useInboxTeams()
-const teamReadable = useInboxTeamEnabled()
-const teamWritable = useInboxTeamWritable()
+const teamsOpen = useInboxTeamOpen()
 const { mutate: patch, isPending: patching } = usePatchInboxChannel(() => id.value ?? 0)
 const { mutate: test, isPending: testing } = useTestInboxChannel(() => id.value ?? 0)
 const { mutate: sync, isPending: syncing } = useSyncInboxTemplates(() => id.value ?? 0)
@@ -51,9 +50,9 @@ const whatsappOn = useInboxWhatsAppEnabled()
 const flowsOn = useInboxFlowsEnabled()
 // A kind whose module is off takes no connection test, so it is neither tested nor enabled; disabling stays.
 const kindWritable = useInboxChannelKindWritable(() => channel.value?.kind)
-// The auto-reply board, where the automatic messages are, offers no channel of an off kind.
-const { features } = useInboxBoardGate()
-const onBoard = computed(() => !!channel.value && openChannels(features, [channel.value]).length > 0)
+// The auto-reply board, where the automatic messages are, offers no channel of an off kind or of a branch.
+const gate = useInboxBoardGate()
+const onBoard = computed(() => !!channel.value && openChannels(gate, [channel.value]).length > 0)
 const manageTemplates = computed(() => can('inbox.templates.manage'))
 const isTikTok = computed(() => channel.value?.kind === 'tiktok')
 const isTwilio = computed(() => channel.value?.connection.provider === 'twilio')
@@ -114,7 +113,7 @@ const metaDirty = computed(() => {
 const detailsDirty = computed(() => !!channel.value && (metaDirty.value || name.value.trim() !== channel.value.name || team.value !== String(channel.value.team?.id ?? NONE)))
 const details = computed(() => InboxChannelPatchSchema.safeParse({
   name: name.value.trim(),
-  ...(!teamWritable.value || teamLocked.value ? {} : { team_id: team.value === NONE ? null : Number(team.value) }),
+  ...(!teamsOpen.value || teamLocked.value ? {} : { team_id: team.value === NONE ? null : Number(team.value) }),
   ...(metaDirty.value ? {
     meta_connection_id: metaConnection.value === NONE ? null : Number(metaConnection.value),
     meta_phone_number_id: metaConnection.value === NONE ? null : metaPhone.value.trim(),
@@ -231,8 +230,8 @@ function confirmDelete() {
             <UFormField :label="t('inbox.settings.name')" required>
               <UInput v-model="name" class="w-full" maxlength="128" :disabled="busy" data-testid="inbox-channel-edit-name" />
             </UFormField>
-            <UFormField v-if="teamReadable || channel.team" :label="t('inbox.settings.channels.team')" :description="teamLocked ? supportReason : t('inbox.settings.channels.teamHint')">
-              <USelect v-model="team" :items="teamItems" class="w-full" :disabled="busy || teamLocked || !teamWritable" data-testid="inbox-channel-edit-team" />
+            <UFormField v-if="teamsOpen" :label="t('inbox.settings.channels.team')" :description="teamLocked ? supportReason : t('inbox.settings.channels.teamHint')">
+              <USelect v-model="team" :items="teamItems" class="w-full" :disabled="busy || teamLocked" data-testid="inbox-channel-edit-team" />
             </UFormField>
             <template v-if="showMetaLink">
               <SharedLoadingSkeleton v-if="accountsQuery.isLoading.value" />
@@ -283,7 +282,7 @@ function confirmDelete() {
           <NuxtLink v-if="canOpenConnection" :to="connectionPath" class="text-primary hover:underline" data-testid="inbox-channel-connection-link"><bdi dir="auto">{{ connectionLabel }}</bdi></NuxtLink>
           <bdi v-else dir="auto">{{ connectionLabel }}</bdi>
         </SharedPropertyRow>
-        <SharedPropertyRow :label="t('inbox.settings.channels.team')" :value="channel.team?.name ?? t('inbox.settings.channels.noTeam')" />
+        <SharedPropertyRow v-if="teamsOpen" :label="t('inbox.settings.channels.team')" :value="channel.team?.name ?? t('inbox.settings.channels.noTeam')" />
         <SharedPropertyRow :label="t('inbox.settings.channels.lastEvent')" :value="lastEvent" />
       </SharedPropertiesPanel>
     </template>

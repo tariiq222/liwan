@@ -56,14 +56,21 @@ describe('a rule group on the board', () => {
     const asks = { match_kind: 'flow', flow: { id: 6, name: 'Visit' }, flow_field_key: 'service', flow_answer_value: 'o1' } as const
     const screen = await mountBoard({ rules: [rule(1, 1, asks)] })
     expect(text(screen, 'inbox-board-rule-1.when')).toContain('Visitapp.listSeparatorService: Checkup')
+    // A form switched off stays readable, and so do its words; one that was never held is not asked for.
+    const kept = await mountBoard({ rules: [rule(1, 1, asks)], retained: ['inbox.flows'] })
+    expect(text(kept, 'inbox-board-rule-1.when')).toContain('Visitapp.listSeparatorService: Checkup')
     const without = await mountBoard({ rules: [rule(1, 1, asks)], off: ['inbox.flows'] })
     expect(text(without, 'inbox-board-rule-1.when')).toContain('Visitapp.listSeparatorservice: o1')
     expect(without.requests.some(([, path]) => path.startsWith('/flows'))).toBe(false)
   })
 
-  it('shows no team card with the team module off, and names the stored team among the actions', async () => {
-    const screen = await mountBoard({ off: ['inbox.team'], rules: [rule(1, null, { team: { id: 4, name: 'Reception' } })] })
-    expect(text(screen, 'inbox-board-rule-1.then')).toContain('actions.team Reception')
+  it('says nothing of the stored team and assignee while the team module is off: the rule assigns nobody', async () => {
+    const assigns = rule(1, null, { team: { id: 4, name: 'Reception' }, assignee: { id: 8, name: 'Sara' } })
+    const on = await mountBoard({ rules: [assigns] })
+    expect(text(on, 'inbox-board-rule-1.then')).toContain('actions.assignee Sara')
+    const screen = await mountBoard({ retained: ['inbox.team'], rules: [assigns] })
+    expect(text(screen, 'inbox-board-rule-1.then')).toContain('resolveAction')
+    for (const name of ['Reception', 'Sara']) expect(text(screen, 'inbox-board-rule-1')).not.toContain(name)
     expect(screen.byId('inbox-board-rule-1-team')).toBeFalsy()
   })
 
@@ -264,6 +271,13 @@ describe('the panel of a rule', () => {
     expect(screen.writes().at(-1)).toEqual(['POST', '/rules/reorder', { ids: [1, 2, 3] }])
   })
 
+  it('moves past the rules of the working company, and names a branch rule in the order it sends', async () => {
+    const screen = await open({ path: '/inbox/rules?node=rule-2.when', rules: [rule(1), rule(3, null, { company_id: 2 }), rule(2)] })
+    expect(screen.byId('inbox-rule-down')!.props.disabled).toBe(true)
+    await screen.click('inbox-rule-up')
+    expect(screen.writes()).toEqual([['POST', '/rules/reorder', { ids: [2, 1, 3] }]])
+  })
+
   it('a move keeps the edits, and a refused one is told', async () => {
     const screen = await open({ refuse: path => path === '/rules/reorder' })
     await screen.set('inbox-rule-name', 'Renamed')
@@ -325,27 +339,40 @@ describe('the panel of a rule', () => {
   })
 })
 
-describe('the team of a rule while the team module is off', () => {
-  const moved = rule(1, null, { ...TEXT, team: { id: 4, name: 'Reception' } })
-  const off = { path: '/inbox/rules?node=rule-1.then', off: ['inbox.team'] }
+describe('the team and assignee of a rule while the team module is off', () => {
+  const stored = { team: { id: 4, name: 'Reception' }, assignee: { id: 8, name: 'Sara' } }
+  const off = { path: '/inbox/rules?node=rule-1.then', retained: ['inbox.team'] }
+  const PICKERS = ['inbox-rule-team', 'inbox-rule-assignee']
 
-  it('names the stored team, locks it, and leaves it out of an edit', async () => {
-    const screen = await open({ ...off, rules: [moved] })
-    expect(screen.byId('inbox-rule-team')!.props).toMatchObject({ 'model-value': '4', 'disabled': true })
-    expect(screen.byId('inbox-rule-team')!.props.items).toContainEqual({ value: '4', label: 'Reception' })
+  it('offers neither, asks for no list of them, and leaves both out of an edit', async () => {
+    const on = await open({ path: off.path, rules: [rule(1, null, { ...TEXT, ...stored })] })
+    for (const picker of PICKERS) expect(on.byId(picker), picker).toBeTruthy()
+    const screen = await open({ ...off, rules: [rule(1, null, { ...TEXT, ...stored })] })
+    expect(screen.byId('inbox-rule-tags')).toBeTruthy()
+    for (const picker of PICKERS) expect(screen.byId(picker), picker).toBeFalsy()
+    expect(screen.requests.filter(([, path]) => ['/teams', '/agents'].includes(path))).toEqual([])
     await screen.set('inbox-rule-name', 'Renamed')
     await save(screen)
-    expect(screen.writes()[0]![2]).not.toHaveProperty('team_id')
-    expect(screen.server.rules[0]!.team).toEqual({ id: 4, name: 'Reception' })
+    const body = screen.writes()[0]![2]
+    expect(body).toMatchObject({ name: 'Renamed' })
+    for (const field of ['team_id', 'assignee_id']) expect(body).not.toHaveProperty(field)
+    // Kept, and in force again when the module returns.
+    expect(screen.server.rules[0]).toMatchObject(stored)
   })
 
-  it('offers no team to a rule without one, and names none on a new rule', async () => {
-    const stored = await open(off)
-    expect(stored.byId('inbox-rule-team')).toBeFalsy()
-    const screen = await draftNew({ off: ['inbox.team'] })
-    await complete(screen)
+  it('still renames a rule that only assigns', async () => {
+    const screen = await open({ ...off, rules: [rule(1, null, { ...stored, resolve: false })] })
+    await screen.set('inbox-rule-name', 'Renamed')
     await save(screen)
-    expect(screen.writes()[0]![2].team_id).toBeNull()
+    expect(screen.server.rules[0]).toMatchObject({ name: 'Renamed', ...stored })
+  })
+
+  it('a new rule names neither', async () => {
+    const screen = await draftNew({ retained: ['inbox.team'] })
+    await complete(screen)
+    for (const picker of PICKERS) expect(screen.byId(picker), picker).toBeFalsy()
+    await save(screen)
+    expect(screen.writes()[0]![2]).toMatchObject({ team_id: null, assignee_id: null })
   })
 })
 
@@ -356,6 +383,9 @@ describe('what a channel carries', () => {
     expect(offered(all)).toEqual(['any', '1', '2'])
     const screen = await open({ off: ['inbox.tiktok'] })
     expect(offered(screen)).toEqual(['any', '1'])
+    // A parent session also lists the channels of its branches.
+    const parent = await open({ prepare: (server) => { server.channels.push({ id: 3, name: 'Branch', kind: 'whatsapp', team: null, company_id: 2 }) } })
+    expect(offered(parent)).toEqual(['any', '1', '2'])
     // A channel that is no longer listed at all stays the choice of its rule.
     const gone = await open({ rules: [rule(1, 1, TEXT)] })
     gone.server.channels = gone.server.channels.map(channel => ({ ...channel, id: 7 }))
@@ -399,14 +429,23 @@ describe('what a channel carries', () => {
   })
 
   it('names the stored form while the forms module is off, and saves it as it is', async () => {
-    const screen = await open({ off: ['inbox.flows'], rules: [rule(1, 1, { match_kind: 'flow', flow: { id: 6, name: 'Visit' } })] })
+    const screen = await open({ retained: ['inbox.flows'], rules: [rule(1, 1, { match_kind: 'flow', flow: { id: 6, name: 'Visit' } })] })
     expect(text(screen, 'inbox-rule-flow-name')).toBe('Visit')
     expect(screen.byId('inbox-rule-flow')).toBeFalsy()
     await screen.set('inbox-rule-name', 'Renamed')
     await save(screen)
     expect(screen.writes()[0]![2]).toMatchObject({ match_kind: 'flow', flow_id: 6 })
-    const other = await draftNew({ off: ['inbox.flows'] })
-    expect(other.byId('inbox-rule-match')!.props.items).not.toContainEqual(expect.objectContaining({ value: 'flow' }))
+    const matches = async (options: BoardOptions) => ((await draftNew(options)).byId('inbox-rule-match')!.props.items as { value: string }[]).map(({ value }) => value)
+    expect(await matches({})).toContain('flow')
+    expect(await matches({ retained: ['inbox.flows'] })).not.toContain('flow')
+  })
+
+  it('offers the cart match only while the catalog module is on, and keeps a stored one', async () => {
+    const catalog = { extra: ['inbox.catalog'] }
+    const matches = (screen: Screen) => (screen.byId('inbox-rule-match')!.props.items as { value: string }[]).map(({ value }) => value)
+    expect(matches(await draftNew(catalog))).toContain('order')
+    expect(matches(await draftNew({ ...catalog, retained: ['inbox.catalog'] }))).not.toContain('order')
+    expect(matches(await open({ ...catalog, retained: ['inbox.catalog'], rules: [rule(1, 1, { match_kind: 'order' })] }))).toContain('order')
   })
 
   it('fits a stored rule to TikTok without calling it an edit, and says why its reply is empty', async () => {
@@ -422,7 +461,7 @@ describe('what a channel carries', () => {
   it('holds a reply to the limits of a Twilio channel, and a rule of every channel to none', async () => {
     const long = { body: 'a'.repeat(1601) }
     const screen = await open({ rules: [rule(1, null, { ...TEXT, reply: long })] })
-    screen.server.channels = [{ id: 5, name: 'Twilio', kind: 'whatsapp', team: null, provider: 'twilio', has_meta: false }, ...screen.server.channels]
+    screen.server.channels = [{ id: 5, company_id: 1, name: 'Twilio', kind: 'whatsapp', team: null, provider: 'twilio', has_meta: false }, ...screen.server.channels]
     await screen.queries.invalidateQueries({ queryKey: ['inbox', 'automation-channels'] })
     await settle()
     expect(screen.byId('inbox-rule-problem')).toBeFalsy()

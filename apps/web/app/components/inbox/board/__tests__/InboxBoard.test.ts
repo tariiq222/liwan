@@ -287,16 +287,25 @@ describe('the auto-reply board', () => {
     expect(nodeOf(settings, 'hours')).toMatchObject({ state: 'open', fixed: false })
   })
 
-  it('only the rule group of another company stays in place', async () => {
-    const screen = await mount({ rules: [rule(1), { ...rule(2), company_id: 2 }] })
-    expect(nodeOf(screen, 'rule-1').fixed).toBe(false)
-    expect(nodeOf(screen, 'rule-2').fixed).toBe(true)
+  it('shows a parent the journey of its own channels, and keeps the rules of its branches in the order it sends', async () => {
+    const screen = await mount({
+      path: '/inbox/rules?channel=7', rules: [rule(1), { ...rule(5), company_id: 2 }, rule(2)],
+      prepare: (server) => { server.channels.unshift({ id: 7, company_id: 2, name: 'Branch', kind: 'whatsapp', team: null }) },
+    })
+    expect((screen.byId('inbox-board-channel')!.props.items as { value: number }[]).map(({ value }) => value)).toEqual([1, 2])
+    expect(screen.byId('inbox-board-channel')!.props['model-value']).toBe(1)
+    // The address named a channel that is not on this board.
+    expect(screen.query()).toEqual({})
+    const drawn = (screen.board.props.nodes as { id: string }[]).map(({ id }) => id)
+    expect(drawn.filter(id => id.startsWith('rule'))).toEqual(['rule-1', 'rule-2'])
+    await screen.act('connect', 'rule-2', 'rule-1')
+    expect(screen.writes()).toEqual([['POST', '/rules/reorder', { ids: [5, 2, 1] }]])
   })
 
   it('keeps the shown channel and the draft when the list comes back in another order', async () => {
     const screen = await mount({ path: '/inbox/rules?node=hours' })
     await screen.makeDirty()
-    screen.server.channels = [{ id: 7, name: 'New', kind: 'whatsapp', team: null }, ...screen.server.channels]
+    screen.server.channels = [{ id: 7, company_id: 1, name: 'New', kind: 'whatsapp', team: null }, ...screen.server.channels]
     await screen.queries.invalidateQueries({ queryKey: ['inbox', 'channels'] })
     await settle()
     expect(screen.byId('inbox-board-channel')!.props.items).toHaveLength(3)
