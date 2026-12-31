@@ -1491,15 +1491,45 @@ still apply to every production operation. There is no production authorization 
    its protected release configuration. Use `customer` images, the `highest` tag policy and the staging signing
    key and proof directory. Configure neither incoming proof pair. Never use this role for real customers,
    the company or a demo host. Omission leaves the previous gate policy in force.
-2. **Demo.** After a successful staging acceptance for the exact served release, the separate demo operator can
-   use that approved version for new trials. A signed serving proof alone does not assert acceptance or authorize a
-   deployment. Preserve existing sessions until expiry and cleanup.
-3. **Company.** With separate owner authorization, use the dedicated ARM host and `vendor` images. Under the
+2. **Company.** With separate owner authorization, use the dedicated ARM host and `vendor` images. Under the
    approved sequence configure the `explicit` policy with the staging proof pair, the company's own signing pair
    and no self-referencing upstream pair. Verify the exact release before customers can take it.
-4. **Customer production.** With its own approval use `explicit` and `customer` images. Require both staging
-   and company proofs for the same tag, commit and release document. Do not remove either gate or reuse a
-   signing key as its own verification key.
+3. **Saudi customer production and German OVH production.** Follow the
+   [coordinated production release](../../docs/agents/integration-rules.md#coordinated-production-release-owner-decision-2026-12-31)
+   after explicit approval and staging acceptance. The Saudi host uses `explicit` and `customer` images.
+   Require both staging and company proofs for the same tag, commit and release document. Do not remove
+   either gate or reuse a signing key as its own verification key. The separate OVH operator receives
+   only public-site and customer runtime artifacts for its isolated demo. Switch new admissions in the
+   same production window as the Saudi customer switch. Preserve active trials until expiry and cleanup.
+   The existing single-host command does not coordinate the two destinations by itself.
+
+### Local coordination of the two production targets
+
+[`production_batch.py`](production_batch.py) is an operator-side library for the
+[production window](../../docs/agents/integration-rules.md#coordinated-production-release-owner-decision-2026-12-31).
+It has no live command, OpenShip integration or authority to release. Do not use the demo slot journal
+as its journal. Use a separate private directory for one operation, shared by every operator of that
+operation. Keep the deployment lock for the whole window. The library cannot fence another coordinator
+using a different directory. Host executors must also enforce durable deduplication and fencing across restarts.
+
+1. Bind the explicit release identity and the digests of the approved customer runtime images for each
+   destination, website commit and build digest, and demo contract to one operation ID. Verify the exact
+   document bytes, independent staging and company signatures, private staging acceptance and a separate
+   protected production approval. No private signing material or raw evidence belongs in either command.
+2. `prepare` is a bounded preflight. Both adapters must attest to their current inventory, health and
+   last safe point without changing public routing or live data. Germany must verify the website, demo
+   template and slot capacity. The Saudi executor must independently check its release gates.
+3. `activate` is an explicit second step. It requires fresh readiness on both sides and rechecks the
+   approval. It records intent before dispatch. The two hosts switch concurrently, without a guarantee
+   of a simultaneous response. A timeout does not cancel a host operation.
+4. `reconcile` reads both served identities before deciding the outcome. A mixed or unknown result
+   requires a hold on **new German trials only**. Check the closure receipt. Preserve existing trials
+   and Saudi customer traffic. Never automatically replay a migration, reopen admissions or restore
+   backups. A closed demo still needs an authorized reopen and new verification before completion.
+
+The injected adapters in [the tests](test_production_batch.py) exercise this contract with synthetic
+destinations. Before any live use, prove host identity, protected evidence production, cross-operation
+locking, recovery and independent external health checks on the actual deployment path.
 
 ### Transition from an earlier driver
 
