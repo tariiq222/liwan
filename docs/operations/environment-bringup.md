@@ -599,8 +599,12 @@ The older plan remains historical context, not an executable instruction for the
 ### Order of acceptance and activation
 
 The managed staging host tests the ordinary customer images first and signs what it actually served. Record acceptance
-separately. The public demo can then take that same approved release for new trials. The ARM company and customer
-production deployments each require their own authorization. Customer production retains both proof gates. Use the
+separately. With its own authorization the ARM company serves and signs the same release. Before the
+[coordinated production window](../agents/integration-rules.md#coordinated-production-release-owner-decision-2026-12-31),
+verify both proofs and explicit production approval. Prepare Saudi customer production and the German OVH
+website and demo together. Hold both switches until both destinations are ready. Require a healthy demo slot,
+a matching website build and a tested rollback boundary. Verify the served identities after the parallel switch.
+Retain existing trials on their own versions until expiry and cleanup. Customer production retains both proof gates. Use the
 [image-set transition](../../deploy/release/README.md#first-rollout-of-the-image-sets-one-time) before registering
 private builds. A host still on a predecessor command cannot use the staging-root option in an incoming release.
 Do not repurpose a shared staging host as a company host or replace any proof with an unchecked assertion.

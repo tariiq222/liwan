@@ -1,7 +1,8 @@
 # Public demo release slots
 
-The approved public-demo design is an isolated OVH demo service beside the site. New trials use the latest
-healthy staged demo release. A trial stays on its original release for its entire 24-hour lifetime. Expiry
+The approved public-demo design is an isolated OVH demo service beside the site. New trials use the healthy demo release
+activated with [Saudi customer production](../../docs/agents/integration-rules.md#coordinated-production-release-owner-decision-2026-12-31).
+Staging acceptance alone must never switch public admissions. A trial stays on its original release for its entire 24-hour lifetime. Expiry
 and completed cleanup free its resources. At most two release slots may exist; while both are occupied,
 only the newest approved waiting release is retained. Customer services are never a fallback target.
 
