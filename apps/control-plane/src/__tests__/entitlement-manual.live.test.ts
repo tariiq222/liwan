@@ -74,7 +74,7 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
     expect(await jobs(tenant)).toHaveLength(1)
     expect(job.state).toBe('queued')
     expect(job.payload.authority).toMatchObject({ order_id: release.id, target_revision_id: release.revision_id, previous_revision_id: null, trial_ends_at: null, commercial_valid_until: null })
-    for (const key of ['post_trial_features', 'post_trial_modules', 'post_trial_digest', 'excess_settle', 'ai_push']) expect(job.payload.authority).not.toHaveProperty(key)
+    for (const key of ['post_trial_features', 'post_trial_modules', 'post_trial_digest', 'excess_settle', 'accept_application_excess', 'ai_push']) expect(job.payload.authority).not.toHaveProperty(key)
     expect(await audits(tenant)).toEqual([{ actor: 'cli:alice', reason: 'internal workspace', metadata: { apps: ALL_SELLABLE, digest: result.digest, replaced: null, release_id: release.id } }])
     expect(Number((await source(tenant)).coverage_revision)).toBe(1)
   })

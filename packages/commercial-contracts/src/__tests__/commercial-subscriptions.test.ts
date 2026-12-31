@@ -57,6 +57,15 @@ describe('renewalKey', () => { it('is stable per period+kind', () => {
   expect(renewalKey('s', '2026-11-01', 'renewal')).not.toBe(renewalKey('s', '2026-12-01', 'renewal'))
   expect(renewalKey('s', '2026-11-01', 'renewal')).not.toBe(renewalKey('s', '2026-11-01', 'change'))
 }) })
+const reconfigureJob = (authority: object = {}) => ({
+  schemaVersion: 1, requestId: id(1), binding: { tenantId: 't1', database: 'liwan_t1', filestore: 'liwan_t1', registryRevision: 1 },
+  operation: 'reconfigure', controlTenantId: id(2), host: 't1.example.test',
+  authority: {
+    order_id: id(3), operation_id: id(4), previous_revision_id: null, target_revision_id: id(5),
+    entitlement: { modules: ['liwan_core'], features: {}, digest: 'a'.repeat(64), compiler_version: '1' },
+    branches: { apply: [], archive: [] }, ...authority,
+  },
+})
 describe('branchBillingCounts', () => {
   const b = (kind: 'hq' | 'extra', state: 'pending' | 'active' | 'archived' | 'failed') => ({ kind, state })
   it('hq excluded; pending+active reserve; archived/failed do not', () => {
@@ -77,15 +86,12 @@ describe('branchBillingCounts', () => {
     expect(branchNameSchema.safeParse('Riyadh\tNorth').success).toBe(false)
     expect(branchNameSchema.parse('  Riyadh North  ')).toBe('Riyadh North')
     expect(branchSchema.safeParse({ id: id(1), subscription_id: 's', tenant_id: 't', name: 'a'.repeat(200), kind: 'extra', billing: 'paid', state: 'active', odoo_company_id: 2, order_id: null, activated_at: null, archived_at: null }).success).toBe(true)
-    expect(sharedReconfigureJobSchema.safeParse({
-      schemaVersion: 1, requestId: id(1), binding: { tenantId: 't1', database: 'liwan_t1', filestore: 'liwan_t1', registryRevision: 1 },
-      operation: 'reconfigure', controlTenantId: id(2), host: 't1.example.test',
-      authority: {
-        order_id: id(3), operation_id: id(4), previous_revision_id: null, target_revision_id: id(5),
-        entitlement: { modules: ['liwan_core'], features: {}, digest: 'a'.repeat(64), compiler_version: '1' },
-        branches: { apply: [{ branch_id: id(6), name: 'Riyadh\u202bNorth' }], archive: [] },
-      },
-    }).success).toBe(true)
+    expect(sharedReconfigureJobSchema.safeParse(reconfigureJob({ branches: { apply: [{ branch_id: id(6), name: 'Riyadh\u202bNorth' }], archive: [] } })).success).toBe(true)
+  })
+  it('a reconfigure job accepts an application excess with true or not at all', () => {
+    expect(sharedReconfigureJobSchema.parse(reconfigureJob()).authority).not.toHaveProperty('accept_application_excess')
+    expect(sharedReconfigureJobSchema.parse(reconfigureJob({ accept_application_excess: true })).authority.accept_application_excess).toBe(true)
+    for (const accept_application_excess of [false, null, 1, 'true']) expect(sharedReconfigureJobSchema.safeParse(reconfigureJob({ accept_application_excess })).success).toBe(false)
   })
 })
 describe('usage + principal', () => {

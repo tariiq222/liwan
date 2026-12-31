@@ -1213,7 +1213,7 @@ def subscription_request(**over):
                'branches': {'apply': [{'branch_id': UUID_A, 'name': 'Main branch'}], 'archive': [UUID_B], 'restore': [UUID_C]},
                'commercial_valid_until': '2027-01-01', 'commercial_valid_until_revision': 4, 'trial_ends_at': '2026-12-01T00:00:00.000Z',
                'post_trial_features': {'users.limit': 3}, 'post_trial_modules': ['liwan_core'], 'post_trial_digest': DIGEST,
-               'excess_settle': True, 'admin_login': 'admin@example.test', 'attemptId': UUID_B, 'fence': 1,
+               'excess_settle': True, 'accept_application_excess': True, 'admin_login': 'admin@example.test', 'attemptId': UUID_B, 'fence': 1,
                'restore': {'requestId': UUID_A, 'approvalId': UUID_B, 'backupId': UUID_C, 'digest': DIGEST, 'manifestSha256': DIGEST}}
     request.update(over)
     return request
@@ -1543,7 +1543,8 @@ class RequestSchemaTests(unittest.TestCase):
                 ('odoo_effect', provision_request, ('action',), 'drop'), ('odoo_effect', provision_request, ('admin',), 'root'),
                 ('odoo_backup', backup_request, ('authority', 'actor', 'actorUid'), '1'), ('odoo_backup', backup_request, ('authority', 'actor', 'actorUid'), 0),
                 ('odoo_backup', backup_request, ('job', 'operation'), 'drop'), ('odoo_backup', restore_request, ('job', 'backup', 'consistency'), 'maybe'),
-                ('subscription_effect', subscription_request, ('excess_settle',), False), ('subscription_effect', subscription_request, ('trial_ends_at',), 'tomorrow'),
+                ('subscription_effect', subscription_request, ('excess_settle',), False),
+                ('subscription_effect', subscription_request, ('accept_application_excess',), False), ('subscription_effect', subscription_request, ('trial_ends_at',), 'tomorrow'),
                 ('subscription_effect', subscription_request, ('branches', 'apply'), {}), ('subscription_effect', subscription_request, ('entitlement', 'features'), []),
                 ('subscription_effect', subscription_request, ('entitlement', 'compiler_version'), True),
                 ('subscription_effect', subscription_request, ('commercial_valid_until_revision',), -1),

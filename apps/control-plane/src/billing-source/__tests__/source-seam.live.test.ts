@@ -287,6 +287,7 @@ suite('entitlement source guards (schema_100)', () => {
         expect(result.ready).toBe(false)
         const job = (await pool.query('SELECT payload FROM shared_jobs WHERE id=$1', [result.job_id])).rows[0].payload
         expect(job.authority.order_id).toBe(applied.id)
+        expect(job.authority).not.toHaveProperty('accept_application_excess')
         await authorize(job)
       })
       it('refuses billing readiness when its applied seam reference is lost', async () => {
@@ -314,6 +315,8 @@ suite('entitlement source guards (schema_100)', () => {
         }
         await author(false)
         const applied = (await pool.query('SELECT * FROM entitlement_releases WHERE control_tenant_id=$1', [tenant])).rows[0]
+        const [ordinary] = (await pool.query("SELECT payload->'authority' AS authority FROM shared_jobs WHERE control_tenant_id=$1", [tenant])).rows
+        expect(ordinary.authority.accept_application_excess).toBe(source === 'billing_source' ? true : undefined)
         await markApplied(pool, applied.id)
         await pool.query("UPDATE shared_jobs SET state='verified' WHERE control_tenant_id=$1", [tenant])
         await author(true)
@@ -339,6 +342,7 @@ suite('entitlement source guards (schema_100)', () => {
         expect(result.job_id).toBeDefined()
         const job = (await pool.query('SELECT payload FROM shared_jobs WHERE id=$1', [result.job_id])).rows[0].payload as SharedReconfigureJob
         expect(job.authority).toMatchObject({ order_id: applied.id, previous_revision_id: previous, target_revision_id: applied.revisionId, entitlement, excess_settle: true })
+        expect(job.authority.accept_application_excess).toBe(source === 'billing_source' ? true : undefined)
         await authorize(job)
       })
       it.each(['billing_source', 'manual'] as const)('keeps an ended %s workspace isolated even if its revision matches', async source => {

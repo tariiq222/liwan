@@ -6,6 +6,7 @@ from . import (
     ai_setting_registry,
     ai_tool_registry,
     country_names,
+    feature_registry,
     login_throttle,
     public_limit,
     res_users,

@@ -11,6 +11,8 @@ import { moduleApplication, moduleChoice, moduleClosure, moduleContractSupported
 import { limitChangeMaps, limitRows, limitsAmbiguous } from './moduleLimits'
 import { modulePricingDraft, modulePricingPlans, modulePricingProducts } from './modulePricing'
 
+/** The holds that are a normal step, shown as information. The others are warnings: most need the team, while a failed delivery is retried first. */
+const MOVING_HOLDS: NonNullable<PlatformSubscriptionState['hold']>['reason'][] = ['founding', 'delivery_in_flight', 'awaiting_pull', 'awaiting_status_push']
 const props = defineProps<{ subscription: Subscription; state: PlatformSubscriptionState | null; pending?: boolean }>()
 const emit = defineEmits<{ saved: [] }>()
 const { t, locale } = useI18n()
@@ -19,17 +21,21 @@ const { me } = useMe()
 const { $api } = useApi()
 const hydrated = useHydrated()
 const mutation = useSubscriptionAction()
+// The server lets either capability read the registry.
+const registryAllowed = computed(() => can('settings.company.read') || can('subscriptions.manage'))
 const registryRead = useQuery({
   queryKey: computed(() => ['platform-center', 'module-features', me.value?.id, me.value?.company.id]),
-  enabled: computed(() => can('settings.company.read')),
+  enabled: registryAllowed,
   queryFn: () => $api('/api/v1/platform/features', { schema: PlatformFeatureListSchema }),
   staleTime: 60_000,
 })
 // Each mounted session owns its query client. Revocation hides cached registry data immediately.
-const registry = computed(() => can('settings.company.read') && registryRead.isSuccess.value ? registryRead.data.value?.items ?? [] : [])
+const registryReady = computed(() => registryAllowed.value && registryRead.isSuccess.value)
+const registry = computed(() => registryReady.value ? registryRead.data.value?.items ?? [] : [])
 const supported = computed(() => props.subscription.lines.length > 0 && moduleContractSupported(SubscriptionLineSchema, SubscriptionSetLinesSchema, { ...props.subscription.lines[0]! }, subscriptionLinesReview(props.subscription)))
 const baseReadOnly = computed(() => moduleReadOnlyReason(props.subscription, props.state, can('subscriptions.manage'), supported.value))
 const matchingState = computed(() => props.state?.subscription_id === props.subscription.id && props.state.revision === props.subscription.revision ? props.state : null)
+const hold = computed(() => matchingState.value?.hold?.reason ?? null)
 const awaitingState = computed(() => props.pending && !matchingState.value)
 const entries = computed(() => props.subscription.lines.map(line => ({ line, application: moduleApplication(line, matchingState.value) })))
 const productsRead = useQuery({
@@ -76,7 +82,7 @@ const preview = computed(() => {
 })
 const dirty = computed(() => changes.value.size > 0 || prices.value.size > 0 || limitChanges.value.size > 0 || Boolean(reason.value.trim()))
 const changed = computed(() => preview.value.valid && JSON.stringify(preview.value.lines) !== JSON.stringify(moduleDraftLines(props.subscription.lines, new Map())))
-const ready = computed(() => hydrated.value && !locked.value && limitMaps.value !== null && changed.value && reason.value.trim().length > 0 && reason.value.trim().length <= SUBSCRIPTION_REASON_MAX)
+const ready = computed(() => hydrated.value && !locked.value && !removalBlocked.value && limitMaps.value !== null && changed.value && reason.value.trim().length > 0 && reason.value.trim().length <= SUBSCRIPTION_REASON_MAX)
 const money = (amount: number) => formatCurrency(amount, props.subscription.currency, locale.value)
 const message = computed(() => saveErrorMessage(failure.value, t('errors.generic'), t('errors.saveUncertain')))
 const removed = computed(() => entries.value.flatMap(({ line, application }) => {
@@ -87,6 +93,8 @@ const removed = computed(() => entries.value.flatMap(({ line, application }) => 
   const language = locale.value === 'ar' ? 'ar' : 'en'
   return before.filter(key => !changes.value.get(line.id)!.includes(key)).map(key => ({ id: `${line.id}:${key}`, label: labels[key]?.[language] ?? t('platformCenterModules.unknownModule', { key }), warning: warnings[key]?.[language] }))
 }))
+// The registry carries the switch-off warnings, so nothing is removed before it is loaded.
+const removalBlocked = computed(() => removed.value.length > 0 && !registryReady.value)
 watch([() => props.subscription.id, () => props.subscription.customer.id, () => me.value?.id, () => me.value?.company.id, () => can('subscriptions.manage')], () => { owner++; close(); busy.value = false })
 watch(() => fingerprint(), value => { if (editing.value && baseline !== value) stale.value = true })
 onBeforeUnmount(() => { owner++ })
@@ -160,10 +168,11 @@ async function save() {
         <UButton v-if="!editing" type="button" color="neutral" variant="outline" :disabled="!hydrated || !!readOnly || !pricingAvailable || pricingInvalid" :label="t('platformCenterModules.edit')" @click="start" />
       </div>
       <UAlert v-if="readOnly && !awaitingState" color="neutral" variant="subtle" :title="t('platformCenterModules.readOnly')" :description="t(`platformCenterModules.blocked.${readOnly}`)" />
+      <UAlert v-if="hold" :color="MOVING_HOLDS.includes(hold) ? 'info' : 'warning'" variant="subtle" :title="t('platformCenterModules.hold.title')" :description="t(`platformCenterModules.hold.reasons.${hold}`)" />
       <UAlert v-if="stale" color="warning" variant="subtle" :title="t('platformCenterModules.stale')" />
       <UAlert v-if="productsRead.isError.value || pricingInvalid" color="warning" variant="subtle" :title="t('platformCenterModules.pricingUnavailable')"><template #actions><UButton :label="t('platformCenterModules.retryPricing')" :disabled="!hydrated || busy" @click="productsRead.refetch()" /></template></UAlert>
       <p v-if="productsRead.isFetching.value" role="status" class="text-sm text-muted">{{ t('platformCenterModules.pricingLoading') }}</p>
-      <p v-if="!can('settings.company.read') || registryRead.isError.value" class="text-xs text-muted">{{ t('platformCenterModules.registryUnavailable') }}</p>
+      <p v-if="!registryAllowed || registryRead.isError.value" class="text-xs text-muted">{{ t('platformCenterModules.registryUnavailable') }}</p>
       <div v-show="!awaitingState" class="space-y-4"><CustomerModuleLine v-for="entry in visibleEntries" :key="`${subscription.id}:${entry.line.id}`" :line="entry.line" :application="entry.application" :delivered="matchingState?.applied?.features ?? null" :registry="registry" :selection="changes.get(entry.line.id)" :limit-edits="limitChanges.get(entry.line.id)" :limits-ambiguous="!!entry.application && limitsAmbiguous(entries, entry.application.id)" :pricing="plans.get(entry.line.id)" :prices="prices" :currency="subscription.currency" :editing="editing" :disabled="!hydrated || locked" @limit="(key, text) => limit(entry.line.id, key, text)" @change="keys => choose(entry.line.id, keys)" @price="price" /></div>
       <SharedEmptyState v-if="!entries.length" :title="t('platformCenterModules.noLines')" />
       <dl v-if="plans.size" class="flex flex-wrap gap-6 text-sm"><div><dt class="text-muted">{{ t('platformCenterModules.confirmedTotal') }}</dt><dd class="mt-1 font-semibold"><bdi>{{ money(subscription.amount) }}</bdi></dd></div><div v-if="editing"><dt class="text-muted">{{ t('platformCenterModules.draftTotal') }}</dt><dd class="mt-1 font-semibold"><bdi v-if="preview.valid">{{ money(preview.amount) }}</bdi><span v-else>{{ t('platformCenterModules.invalidPrice') }}</span></dd></div></dl>
@@ -171,8 +180,9 @@ async function save() {
         <UFormField :label="t('platformCenterModules.reason')" required>
           <UTextarea v-model="reason" class="w-full" :rows="2" :maxlength="SUBSCRIPTION_REASON_MAX" :disabled="!hydrated || busy || stale || !!readOnly" />
         </UFormField>
+        <UAlert v-if="removalBlocked" color="warning" variant="subtle" :title="t('platformCenterModules.removalBlocked')"><template #actions><UButton :label="t('platformCenterModules.retryRegistry')" :loading="registryRead.isFetching.value" :disabled="!hydrated || busy" @click="registryRead.refetch()" /></template></UAlert>
         <p v-if="failure" role="alert" class="text-sm text-error">{{ message }}</p>
-        <SharedInlineConfirm v-if="confirm && removed.length" :title="t('platformCenterModules.confirmTitle')" :description="t('platformCenterModules.confirmHint')" :confirm-label="t('platformCenterModules.save')" :pending="busy" :disabled="!ready" @confirm="save" @cancel="confirm = false">
+        <SharedInlineConfirm v-if="confirm && removed.length && !removalBlocked" :title="t('platformCenterModules.confirmTitle')" :description="t('platformCenterModules.confirmHint')" :confirm-label="t('platformCenterModules.save')" :pending="busy" :disabled="!ready" @confirm="save" @cancel="confirm = false">
           <ul class="mt-2 list-disc space-y-2 ps-5 text-sm"><li v-for="item in removed" :key="item.id">{{ item.label }}<p v-if="item.warning" class="mt-1">{{ item.warning }}</p></li></ul>
         </SharedInlineConfirm>
         <SharedFormActions v-else>
