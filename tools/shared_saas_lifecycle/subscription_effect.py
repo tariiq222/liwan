@@ -5,7 +5,8 @@ JSON stdin/stdout, no shell. Actions: ``reconfigure`` and ``observe``. Odoo
 scripts run through an injectable runner (the Compose runner reuses the
 odoo_effect execution mechanism). Modules are only ever installed, never
 uninstalled; downgrades never delete data and are refused when usage exceeds
-the new limits. A journal (exclusive-create, symlink-checked) makes reruns
+the new limits (application limits excepted when the request accepts their
+excess). A journal (exclusive-create, symlink-checked) makes reruns
 observe first and continue without duplicating branches.
 """
 from __future__ import annotations
@@ -127,6 +128,8 @@ def validate_reconfigure(request):
             if identity in identifiers or revision_id == request['target_revision_id']:
                 raise EffectError('input_invalid')
             identifiers.add(identity)
+    if 'accept_application_excess' in request and request['accept_application_excess'] is not True:
+        raise EffectError('input_invalid')
     ai_post_digest = request.get('ai_expected_post_trial_digest')
     if 'ai_expected_post_trial_digest' in request and (
             request.get('ai_push') is not True or not isinstance(ai_post_digest, str)
@@ -541,18 +544,22 @@ def check_downgrade(request, observed):
     when its application reopens (closed now, open in the target). It is SKIPPED when the
     target closes its application (it has gates and every one is false; an absent gate
     key is not false). Usage equal to the limit is allowed. Platform limits have no gates.
+
+    ``accept_application_excess`` skips every application limit: the tenant keeps what it has and
+    refuses new additions itself (``require_within_limit``). Users, storage and branches stay checked.
     """
     features, usage, br = request['entitlement']['features'], observed['usage'], request['branches']
     previous, gates = observed['features'], observed['limit_gates']
     settle = request.get('excess_settle') is True
     if settle and observed.get('excess_supported') is not True:
         raise EffectError('tenant_upgrade_required')
+    accept_application = request.get('accept_application_excess') is True
 
     def closed(keys, values):
         return bool(keys) and all(values.get(gate) is False for gate in keys)
 
     for key, used in sorted(usage.items()):
-        if key == BRANCH_LIMIT or (settle and key in EXCESS_LIMITS):
+        if key == BRANCH_LIMIT or (settle if key in EXCESS_LIMITS else accept_application):
             continue
         limit = features.get(key)
         if limit is None or isinstance(limit, bool):

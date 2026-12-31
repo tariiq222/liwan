@@ -358,7 +358,7 @@ _SUBSCRIPTION_OPTIONAL = {
     'restore': _RESTORE_BINDING, 'admin_login': free_text(1, 254),
     'commercial_valid_until': nullable(DATE), 'commercial_valid_until_revision': integer(),
     'trial_ends_at': nullable(DATETIME), 'post_trial_features': FEATURES, 'post_trial_modules': list_of(MODULE, 1024, unique=True),
-    'post_trial_digest': DIGEST, 'excess_settle': literal(True),
+    'post_trial_digest': DIGEST, 'excess_settle': literal(True), 'accept_application_excess': literal(True),
     'recoverable_predecessors': list_of(shape({'revision_id': UUID, 'digest': DIGEST}), 256, 1, unique=True),
     'ai_push': literal(True), 'ai_expected_post_trial_digest': DIGEST,
 }
