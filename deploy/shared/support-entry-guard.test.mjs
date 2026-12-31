@@ -78,8 +78,8 @@ test('support browser form accepts percent-encoded maximum ticket and refuses ma
   const result = await call(url, browserPath, browserHeaders, encoded)
   assert.equal(result.status, 303)
   assert.equal(result.headers['cache-control'], 'no-store')
-  assert.match(result.headers['set-cookie'][0], /^__Host-session_id=[\w-]+\.[\w-]{43}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=3600$/)
-  assert.equal(codec.open(result.headers['set-cookie'][0].split(';')[0].slice(18), target), 'support_sid')
+  assert.match(result.headers['set-cookie'][0], /^__Host-session_id=[\w-]+\.[\w-]{43}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=(?:28800|2879\d)$/)
+  assert.equal(codec.open(result.headers['set-cookie'][0].split(';')[0].slice(18), target).sid, 'support_sid')
   assert.equal(seen[0].body, encoded)
   for (const body of [rawForm(['token', '']), rawForm(['token', 'a']), rawForm(['token', ticket], ['extra', 'x']), rawForm(['token', ticket], ['token', ticket]), rawForm(['token', '%ZZ']), rawForm(['token', 'k.p.s%00']), rawForm(['token', 'a'.repeat(6145)])]) {
     const before = seen.length
@@ -96,8 +96,8 @@ test('support internal exchange seals the rotated sid exactly once without calle
   for (const name of ['authorization', 'cookie', 'origin', 'sec-fetch-mode']) assert.equal(seen[0].headers[name], undefined, name)
   assert.equal(result.headers['cache-control'], 'no-store')
   assert.equal(result.headers['set-cookie'].length, 1)
-  assert.match(result.headers['set-cookie'][0], /^session_id=[\w-]+\.[\w-]{43}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=3600$/)
-  assert.equal(codec.open(result.headers['set-cookie'][0].split(';')[0].slice(11), target), 'rotated_support_sid')
+  assert.match(result.headers['set-cookie'][0], /^session_id=[\w-]+\.[\w-]{43}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=(?:28800|2879\d)$/)
+  assert.equal(codec.open(result.headers['set-cookie'][0].split(';')[0].slice(11), target).sid, 'rotated_support_sid')
 })
 
 test('support internal exchange rejects duplicate JSON fields and invalid token schemas without dispatch', async t => {

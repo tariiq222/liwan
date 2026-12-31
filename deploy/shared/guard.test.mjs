@@ -1,6 +1,7 @@
 import { test, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
+import { createHmac } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -46,7 +47,7 @@ test('raw/tampered/expired/revoked sessions, selectors, header and route bypass 
   const expired = sessionCodec(keys, 'test', () => 0).seal('sid_a', targets[0])
   assert.throws(() => codec.open(expired, targets[0]))
   const rotated = sessionCodec({ ...keys, next: 'next-test-key-'.repeat(4) }, 'next')
-  assert.equal(rotated.open(signed, targets[0]), 'sid_a')
+  assert.equal(rotated.open(signed, targets[0]).sid, 'sid_a')
   assert.throws(() => sessionCodec({ next: 'next-test-key-'.repeat(4) }, 'next').open(signed, targets[0]))
 })
 test('a session or device cookie planted without the __Host- prefix never reaches a hop and never locks a valid session', () => {
@@ -246,7 +247,7 @@ test('actual HTTP guard login/MFA/content/BFF, cookie propagation and fresh disa
   assert.equal(result.status, 200); assert.equal(calls[0].headers.host, 'db_0')
   const cookie = result.headers['set-cookie'][0].split(';')[0]
   assert.match(result.headers['set-cookie'][0], /HttpOnly; Secure; SameSite=Lax/)
-  assert.equal(codec.open(cookie.slice(11), targets[0]), 'odoo_sid')
+  assert.equal(codec.open(cookie.slice(11), targets[0]).sid, 'odoo_sid')
   const browserCookie = `__Host-${cookie}`
   result = await call(url, '/api/v1/me', { host: targets[0].host, cookie: browserCookie })
   assert.equal(result.status, 200); assert.equal(calls.at(-1).headers.cookie, cookie)
@@ -260,7 +261,7 @@ test('actual HTTP guard login/MFA/content/BFF, cookie propagation and fresh disa
   for (const image of ['/web/image/res.company/7/logo/32x32?v=abcdef123456', '/web/image/hr.employee/9/avatar_128']) {
     result = await call(url, image, { host: targets[0].host, cookie: browserCookie })
     assert.deepEqual(result.headers['set-cookie'].map(value => value.split('=')[0]), ['__Host-session_id'])
-    assert.match(result.headers['set-cookie'][0], /; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=3600$/)
+    assert.match(result.headers['set-cookie'][0], /; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=(?:28800|2879\d)$/)
     assert.equal(result.status, 200)
     assert.equal(result.text, `MOCK_IMAGE_BYTES:db_0:${image}`)
     assert.equal(calls.at(-1).headers.cookie, 'session_id=odoo_sid')
@@ -315,7 +316,7 @@ const companyLogo = '/web/binary/company_logo?company=1&v=abcdef123456'
 /** The session id each session cookie of a reply opens to, by the name its caller sees. */
 const openedSessions = reply => (reply.headers['set-cookie'] ?? []).filter(cookie => cookie.includes('session_id=')).map(cookie => {
   const [name, value] = cookie.split(';')[0].split('=')
-  return [name, codec.open(value, targets[0])]
+  return [name, codec.open(value, targets[0]).sid]
 })
 test('an Odoo reply to a request without a session carries no session cookie, whatever its status', async t => {
   for (const status of [200, 401]) {
@@ -557,7 +558,8 @@ test('HTTP recovery clears rejected cookies and preserves a newly issued session
   const login = await call(url, '/api/auth/login', headers, '{}')
   assert.equal(login.status, 200)
   const issued = login.headers['set-cookie'].filter(value => value.includes('session_id='))
-  assert.deepEqual(issued, [`__Host-${freshCookie}; Max-Age=3600`])
+  assert.equal(issued.length, 1)
+  assert.match(issued[0].replace(`__Host-${freshCookie}; `, ''), /^Max-Age=(?:28800|2879\d)$/)
   const me = await call(url, '/api/v1/me', { host: current.host, cookie: issued[0].split(';')[0] })
   assert.equal(me.status, 200)
   assert.equal(calls.at(-1).cookie, freshCookie.split(';')[0])
@@ -1324,4 +1326,132 @@ test('the guard adds no CORS header of its own and passes Odoo\'s through; a ref
   assert.equal(wrongHost.status, 403)
   assert.ok(logged.length >= 4)
   assert.ok(!logged.join('\n').includes('canary'), 'a refusal log line must not contain the key')
+})
+
+// Session lifetimes: eight idle hours, seven days from the first sign-in, renewed by use past half the idle life.
+const HOUR = 60 * 60
+const DAY = 24 * HOUR
+const SIGNED_IN_AT = 1_800_000_000
+/** The codec of a guard whose clock stands the given number of seconds after the first sign-in. */
+const codecAt = seconds => sessionCodec(keys, 'test', () => SIGNED_IN_AT + seconds)
+const demoTarget = { host: 'demo-0a1b2c3d4e5f.example.test', tenantId: 'demo_0a1b2c3d4e5f', database: 'liwan_demo_0a1b2c3d4e5f', filestore: 'liwan_demo_0a1b2c3d4e5f', enabled: true, registryRevision: 1 }
+/** An envelope of any payload, signed with the guard's own key. */
+const signedEnvelope = fields => {
+  const payload = Buffer.from(JSON.stringify(fields)).toString('base64url')
+  return `${payload}.${createHmac('sha256', keys.test).update(payload).digest('base64url')}`
+}
+test('a sealed session ends after eight idle hours, and seven days after its first sign-in whatever its use', () => {
+  const signIn = codecAt(0).seal('sid_a', targets[0])
+  assert.deepEqual(codecAt(8 * HOUR - 1).open(signIn, targets[0]), { sid: 'sid_a', startedAt: SIGNED_IN_AT, remaining: 1 })
+  assert.throws(() => codecAt(8 * HOUR).open(signIn, targets[0]), /invalid_session/)
+  const last = codecAt(7 * DAY - HOUR).seal('sid_b', targets[0], SIGNED_IN_AT)
+  assert.deepEqual(codecAt(7 * DAY - 1).open(last, targets[0]), { sid: 'sid_b', startedAt: SIGNED_IN_AT, remaining: 1 })
+  assert.throws(() => codecAt(7 * DAY).open(last, targets[0]), /invalid_session/)
+  assert.throws(() => codecAt(7 * DAY).open(codecAt(7 * DAY).seal('sid_b', targets[0], SIGNED_IN_AT), targets[0]), /invalid_session/)
+})
+test('a session is renewed past half its idle life, keeps its sign-in time and never passes the absolute limit', () => {
+  const renewAt = (seconds, sealedAt = 0) => {
+    const codec = codecAt(seconds)
+    const renewed = codec.renew(codec.open(codecAt(sealedAt).seal('sid_a', targets[0], SIGNED_IN_AT), targets[0]), targets[0])
+    return renewed && codec.open(renewed, targets[0])
+  }
+  for (const early of [0, HOUR, 4 * HOUR]) assert.equal(renewAt(early), null, `${early} seconds`)
+  for (const late of [4 * HOUR + 1, 5 * HOUR]) assert.deepEqual(renewAt(late), { sid: 'sid_a', startedAt: SIGNED_IN_AT, remaining: 8 * HOUR }, `${late} seconds`)
+  // Near the end the renewed envelope stops at the limit, and one that already reaches it is not renewed again.
+  assert.deepEqual(renewAt(7 * DAY - 4 * HOUR, 7 * DAY - 9 * HOUR), { sid: 'sid_a', startedAt: SIGNED_IN_AT, remaining: 4 * HOUR })
+  assert.equal(renewAt(7 * DAY - HOUR, 7 * DAY - 4 * HOUR), null)
+  // A demo keeps its one day: it is never renewed.
+  assert.equal(codecAt(23 * HOUR).renew(codecAt(23 * HOUR).open(codecAt(0).seal('sid_a', demoTarget), demoTarget), demoTarget), null)
+})
+test('an envelope of the old shape, of a tampered sign-in time or of times out of bounds is refused', () => {
+  const now = SIGNED_IN_AT
+  const { tenantId } = targets[0]
+  const open = envelope => codecAt(0).open(envelope, targets[0])
+  const envelope = (startedAt, expiresAt) => signedEnvelope([2, 'test', tenantId, 1, startedAt, expiresAt, 'sid_a'])
+  assert.equal(open(envelope(now, now + HOUR)).sid, 'sid_a')
+  const refused = {
+    'the old shape': signedEnvelope([1, 'test', tenantId, 1, now + HOUR, 'sid_a']),
+    'the old version number': signedEnvelope([1, 'test', tenantId, 1, now, now + HOUR, 'sid_a']),
+    'the new version number on the old shape': signedEnvelope([2, 'test', tenantId, 1, now + HOUR, 'sid_a']),
+    'a sign-in in the future': envelope(now + 1, now + HOUR),
+    'a sign-in that is no whole number': envelope(now - 0.5, now + HOUR),
+    'a missing sign-in': envelope(null, now + HOUR),
+    'an expiry beyond the idle life': envelope(now, now + 8 * HOUR + 1),
+    'an expiry beyond the absolute limit': envelope(now - 7 * DAY + HOUR, now + HOUR + 1),
+    'an expiry that is no whole number': envelope(now, now + 0.5),
+    'an expired one': envelope(now - HOUR, now),
+  }
+  for (const [name, value] of Object.entries(refused)) assert.throws(() => open(value), /invalid_session/, name)
+  // The sign-in time is under the signature: moving it forward to outlive the absolute limit breaks the envelope.
+  const [payload, signature] = codecAt(-DAY).seal('sid_a', targets[0], now - 6 * DAY).split('.')
+  const fields = JSON.parse(Buffer.from(payload, 'base64url').toString())
+  assert.equal(fields[4], now - 6 * DAY)
+  fields[4] = now - DAY; fields[5] = now + HOUR
+  assert.throws(() => open(`${Buffer.from(JSON.stringify(fields)).toString('base64url')}.${signature}`), /invalid_session/)
+})
+/** The session cookies of a reply as `[opened session, Max-Age]`; a cleared one opens to null. */
+const issuedSessions = (reply, codec) => (reply.headers['set-cookie'] ?? []).filter(cookie => cookie.startsWith('__Host-session_id=')).map(cookie => {
+  const value = cookie.split(';')[0].slice('__Host-session_id='.length)
+  return [value ? codec.open(value, targets[0]) : null, Number(/; Max-Age=(\d+)$/.exec(cookie)[1])]
+})
+/** A guard on a frozen clock: `sealedCookie` is a browser's cookie sealed that many seconds ago. */
+async function serveFrozen(t, answer) {
+  t.mock.timers.enable({ apis: ['Date'], now: SIGNED_IN_AT * 1000 })
+  const served = await serveIssuing(t, [], answer)
+  const sealedCookie = (age, startedAt = SIGNED_IN_AT - age) => `__Host-session_id=${codecAt(-age).seal('sid_a', targets[0], startedAt)}`
+  return { ...served, sealedCookie, visit: (path, cookie, headers = {}) => call(served.url, path, { host: targets[0].host, cookie, ...headers }) }
+}
+test('an admitted browser request past half the idle life is answered with a renewed cookie, an earlier one is not', async t => {
+  const { url, sealedCookie, visit } = await serveFrozen(t)
+  for (const path of ['/dashboard', '/api/v1/me', companyLogo]) {
+    assert.deepEqual(issuedSessions(await visit(path, sealedCookie(HOUR)), codecAt(0)), [], path)
+    assert.deepEqual(issuedSessions(await visit(path, sealedCookie(5 * HOUR)), codecAt(0)), [[{ sid: 'sid_a', startedAt: SIGNED_IN_AT - 5 * HOUR, remaining: 8 * HOUR }, 8 * HOUR]], path)
+  }
+  // The cookie ends with the envelope at the absolute limit, so the browser never holds one the guard refuses.
+  const [[session, maxAge]] = issuedSessions(await visit('/dashboard', sealedCookie(5 * HOUR, SIGNED_IN_AT - 7 * DAY + 4 * HOUR)), codecAt(0))
+  assert.deepEqual([session.remaining, maxAge], [4 * HOUR, 4 * HOUR])
+  // The web server's own hop is not renewed: the browser's reply is.
+  const internal = await call(url, '/api/v1/me', { ...trustedJson, cookie: sealedCookie(5 * HOUR).replace('__Host-', '') })
+  assert.deepEqual([internal.status, internal.headers['set-cookie']], [200, undefined])
+  // No session, nothing to renew.
+  assert.equal((await visit('/dashboard', 'locale=ar')).headers['set-cookie'], undefined)
+})
+test('an idle session is refused after eight hours and any session on day seven', async t => {
+  const { seen, sealedCookie, visit } = await serveFrozen(t)
+  t.mock.method(console, 'error', () => {})
+  assert.equal((await visit('/api/v1/me', sealedCookie(8 * HOUR - 1))).status, 200)
+  assert.equal((await visit('/api/v1/me', sealedCookie(HOUR, SIGNED_IN_AT - 7 * DAY + 1))).status, 200)
+  const dispatched = seen.length
+  assert.equal((await visit('/api/v1/me', sealedCookie(8 * HOUR))).status, 403)
+  assert.equal((await visit('/api/v1/me', sealedCookie(HOUR, SIGNED_IN_AT - 7 * DAY))).status, 403)
+  assert.equal(seen.length, dispatched)
+})
+test('a renewal never replaces the session a reply sets or clears, and never rides on a reply a shared cache may store', async t => {
+  let headers = {}
+  const { sealedCookie, visit } = await serveFrozen(t, (_req, res) => { for (const [name, value] of Object.entries(headers)) res.setHeader(name, value); res.end('ok') })
+  const old = sealedCookie(5 * HOUR)
+  const relayed = codecAt(0).seal('sid_b', targets[0], SIGNED_IN_AT - 5 * HOUR)
+  headers = { 'set-cookie': [`session_id=${relayed}; Path=/`] }
+  assert.deepEqual(issuedSessions(await visit('/api/v1/me', old), codecAt(0)).map(([session]) => session.sid), ['sid_b'])
+  headers = { 'set-cookie': ['session_id=; Path=/; Max-Age=0'] }
+  assert.deepEqual(issuedSessions(await visit('/api/auth/logout', old), codecAt(0)), [[null, 0]])
+  headers = { 'cache-control': 'public, max-age=31536000, immutable' }
+  assert.equal((await visit('/_nuxt/entry.js', old)).headers['set-cookie'], undefined)
+  headers = { 'cache-control': 'private, no-cache', 'set-cookie': ['locale=ar; Path=/'] }
+  const page = await visit('/dashboard', old)
+  assert.equal(page.headers['set-cookie'][0], 'locale=ar; Path=/')
+  assert.equal(issuedSessions(page, codecAt(0)).length, 1)
+})
+test('the sign-in time survives the session Odoo rotates, on the browser hop and the trusted one', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: SIGNED_IN_AT * 1000 })
+  const { url } = await serveIssuing(t, [issuedSession])
+  const startedAt = SIGNED_IN_AT - 6 * DAY
+  const sealed = `session_id=${codecAt(-HOUR).seal('sid_a', targets[0], startedAt)}`
+  const rotated = { sid: 'issued_sid', startedAt, remaining: 8 * HOUR }
+  assert.deepEqual(issuedSessions(await call(url, companyLogo, { host: targets[0].host, cookie: `__Host-${sealed}` }), codecAt(0)), [[rotated, 8 * HOUR]])
+  const [cookie] = (await call(url, '/api/v1/me', { ...trustedJson, cookie: sealed })).headers['set-cookie']
+  assert.deepEqual(codecAt(0).open(cookie.split(';')[0].slice('session_id='.length), targets[0]), rotated)
+  // A sign-in starts a new life.
+  const [fresh] = (await call(url, '/web/session/authenticate', trustedJson, '{}')).headers['set-cookie']
+  assert.equal(codecAt(0).open(fresh.split(';')[0].slice('session_id='.length), targets[0]).startedAt, SIGNED_IN_AT)
 })

@@ -503,7 +503,8 @@ paying tenant:
 
 What differs from a tenant host:
 
-- the session envelope and its cookie live 24 hours instead of one, and so does the device cookie (one day instead of 30);
+- the session envelope and its cookie live 24 hours, with neither the renewal nor the seven-day limit of a tenant's, and the device
+  cookie lives one day instead of 30;
 - `/demo/enter` and `POST /api/commercial/demo/enter` work over a stale session cookie, like `/login`, and the call may write the
   device cookie. `enter` and `quote` carry the visitor address and take at most 8 KiB. Nuxt answers 404 for them, and for the pages
   `/demo/enter` and `/demo/quote`, on any host that is not a demo workspace;
@@ -578,10 +579,20 @@ attempt's id after a failed backup or restore, removes those directories, and on
 ## Session and route contract
 
 Cookie name `session_id` replaces raw SID. Value is base64url(JSON array
-`[1,kid,tenantId,registryRevision,exp,sid]`) + '.' + HMAC-SHA256 base64url. HMAC gives
-integrity NOT confidentiality: SID remains decodable. One-hour bounded expiry (24 hours on a demo host),
-constant-time MAC verification, 2048-character envelope limit. Key rotation: retain
-old verification key for <=1 hour (24 hours while demos run); removal revokes old sessions. Changing tenant
+`[2,kid,tenantId,registryRevision,startedAt,exp,sid]`) + '.' + HMAC-SHA256 base64url. HMAC gives
+integrity NOT confidentiality: SID remains decodable. Constant-time MAC verification, 2048-character
+envelope limit; any other shape or version is refused.
+
+Lifetime (owner decision 2026-12-31): 8 hours without use and 7 days from the first sign-in, one value for every tenant and no
+setting (`SESSION_IDLE_TTL` and `SESSION_ABSOLUTE_TTL` in `guard.mjs`). `startedAt` is the sign-in time and `exp` never passes
+`startedAt` + 7 days. A browser's admitted request with less than half of the 8 hours left is answered with a new envelope of the same
+session, unless the reply sets or clears the session itself or is `Cache-Control: public`. A session id Odoo rotates is sealed with
+the same `startedAt`; only a new sign-in starts the 7 days again. The cookie's Max-Age is what the envelope has left, so the browser
+drops both together and the next call answers 401; an expired envelope sent anyway keeps the 403. A demo host has its own 24 hours.
+A page that polls counts as use.
+
+Key rotation: retain the old verification key for 8 hours (24 while demos run). Every envelope is sealed with the active key, so by
+then the ones of the old key have expired and sessions in use have moved. Removing it earlier revokes sessions. Changing tenant
 revision invalidates its envelopes only. Raw legacy shared sessions fail closed and
 require a cookie-clear/relogin; there is no silent migration.
 
@@ -647,7 +658,7 @@ limit. Both guards therefore send it to Odoo's evented port (`LIWAN_GUARD_WS_URL
   generation cuts the download, so a release waits at most that long for its lease.
 - **Signing out or losing the role does not stop a download that is running.** Both are decided by Odoo when the download starts and
   hold for that one file; the next request, a resumed range included, is refused. The guard cannot ask again: it knows the session
-  only as its envelope, which expires after an hour while a large file may take longer. To stop a running download, disable
+  only as its envelope, which may expire while a large file is still moving. To stop a running download, disable
   the tenant or put it in maintenance.
 - **A cut connection never looks complete**, and the browser may resume with `Range` and `If-Range`.
 - **Refusals are the guard's own JSON** (`code`, `message`, `no-store`): Odoo's 401, 403, 404, 412, 416 and 429 keep their status, and
