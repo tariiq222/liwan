@@ -107,16 +107,26 @@ suite('billing source: delivery retries and the release sink', () => {
       expect(await issue(w.subscription)).toBeUndefined()
     })
 
+    it.each([['reported already', 'infinity'], ['waiting for its retry', '2027-01-02T00:00:00Z']])('closes a job refused for its use that is %s', async (_label, recoveryAt) => {
+      const w = await workspace(), id = await failedJob(w, { stage: 'needs_intervention', error_code: 'downgrade_below_usage', may_have_written: true })
+      await pool.query('UPDATE shared_jobs SET recovery_attempts=3,recovery_at=$2 WHERE id=$1', [id, recoveryAt])
+      await recoverDeliveries(pool, at(0))
+      expect((await job(id)).state).toBe('failed')
+    })
+
     it('closes every open delivery of an ended workspace: reported already, queued again, or applied before its job was closed', async () => {
       const reported = await workspace(), queued = await workspace(), landed = await workspace(), live = await workspace()
       const ids = [await failedJob(reported), await failedJob(queued), await failedJob(landed)], liveJob = await failedJob(live)
-      await pool.query("UPDATE shared_jobs SET recovery_at='infinity' WHERE id=$1", [ids[0]])
+      await pool.query('UPDATE shared_jobs SET recovery_attempts=3 WHERE id=$1', [ids[0]])
+      await recoverDeliveries(pool, at(0))
+      expect(await issue(reported.subscription)).toBeDefined()
       await pool.query("UPDATE shared_jobs SET state='queued' WHERE id=ANY($1::uuid[])", [[ids[1], liveJob]])
       await markApplied(pool, landed.release.id)
       for (const w of [reported, queued, landed]) await transaction(pool, client => writeSourceStatus(client, 'billing_source', w.tenant, { status: 'ended' }))
       await recoverDeliveries(pool, at(0))
       for (const id of ids) expect((await job(id)).state).toBe('failed')
       expect((await job(liveJob)).state).toBe('queued')
+      expect(await issue(reported.subscription)).toBeUndefined()
     })
 
     it('leaves a refusal that may have written to the retry schedule', async () => {

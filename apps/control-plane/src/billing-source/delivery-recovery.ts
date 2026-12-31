@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from 'pg'
 import { transaction } from '../db.js'
 import { PRE_WRITE_REFUSALS } from '../shared/commercial-recovery.js'
-import { openIssue } from './issues.js'
+import { openIssue, resolveIssue } from './issues.js'
 import { reportDelivery } from './writeback.js'
 
 /** Minutes to wait before the first, second and third retry of the same job: after the third the operator decides. */
@@ -16,8 +16,9 @@ const ERROR_CLASS = /^[a-z0-9_]{1,40}$/
 type FailedDelivery = { id: string; control_tenant_id: string; journal: { error_code?: string; may_have_written?: boolean } | null; recovery_attempts: number; recovery_at: Date | null; authorized: boolean; ended: boolean }
 
 /**
- * The jobs of this source's unapplied releases, revoked ones included, that stopped in `needs_intervention`, oldest first. Of an
- * ended workspace every open delivery that does not run: the engine refuses them all, and one left open would hold back its deletion.
+ * The jobs of this source's releases that stopped in `needs_intervention` and are due, oldest first. The release may be revoked, or
+ * applied already when the engine stopped between the receipt and the job's own completion. One refused as `NOT_APPLIED` waits for
+ * no retry. Of an ended workspace every open delivery that does not run: the engine refuses them all, and one left open would hold back its deletion.
  */
 const DUE_JOBS_SQL = `SELECT j.id FROM shared_jobs j
   JOIN entitlement_releases r ON r.id::text=j.payload#>>'{authority,order_id}' AND r.control_tenant_id=j.control_tenant_id
@@ -25,8 +26,8 @@ const DUE_JOBS_SQL = `SELECT j.id FROM shared_jobs j
   WHERE j.state IN ('queued','needs_intervention') AND j.payload->>'operation'='reconfigure' AND COALESCE(j.payload->>'restore','false')='false'
     AND COALESCE(j.payload#>>'{authority,ai_push}','false')='false'
     AND r.source='billing_source' AND st.source='billing_source'
-    AND (st.status='ended' OR (j.state='needs_intervention' AND r.applied_at IS NULL
-      AND j.recovery_at IS DISTINCT FROM '${REPORTED}'::timestamptz AND (j.recovery_at IS NULL OR j.recovery_at<=$1)))
+    AND (st.status='ended' OR (j.state='needs_intervention'
+      AND (j.recovery_at IS NULL OR j.recovery_at<=$1 OR j.journal->>'error_code'='${NOT_APPLIED}')))
   ORDER BY j.created_at,j.id LIMIT ${BATCH}`
 
 /** The subscription this source feeds the tenant from; the job's failure is reported against it. */
@@ -37,11 +38,14 @@ async function subscriptionOf(client: PoolClient, tenantId: string): Promise<str
 
 /**
  * Closes a job whose revision the tenant does not run, or whose workspace has ended, as `failed`, so it no longer blocks the
- * tenant, and asks for the next evaluation of its subscription: step 6 of `evaluateSubscription` then authors a fresh revision under its own backoff.
+ * tenant, and asks for the next evaluation of its subscription: step 6 of `evaluateSubscription` then authors a fresh revision
+ * under its own backoff. Nobody waits for the delivery of an ended workspace any more, so its issue goes.
  */
 async function closeJob(client: PoolClient, job: FailedDelivery): Promise<void> {
   await client.query("UPDATE shared_jobs SET state='failed',lease_until=NULL WHERE id=$1", [job.id])
   await client.query('UPDATE billing_source_subscriptions SET evaluated_at=NULL WHERE control_tenant_id=$1', [job.control_tenant_id])
+  const subscriptionId = job.ended ? await subscriptionOf(client, job.control_tenant_id) : undefined
+  if (subscriptionId) await resolveIssue(client, 'delivery_failed', `subscription:${subscriptionId}`)
 }
 
 /**
@@ -64,10 +68,10 @@ async function recoverOne(client: PoolClient, id: string, now: Date): Promise<vo
     FROM shared_jobs j JOIN entitlement_releases r ON r.id::text=j.payload#>>'{authority,order_id}' JOIN entitlement_state st ON st.control_tenant_id=j.control_tenant_id
     WHERE j.id=$1 AND (j.state='needs_intervention' OR (j.state='queued' AND st.status='ended')) FOR UPDATE OF j SKIP LOCKED`, [id])).rows[0] as FailedDelivery | undefined
   if (!job) return
-  if (job.ended) return closeJob(client, job)
-  if (job.recovery_at && job.recovery_at > now) return
   const code = job.journal?.error_code ?? ''
-  if (code === NOT_APPLIED || (job.journal?.may_have_written === false && PRE_WRITE_REFUSALS.includes(code))) return closeJob(client, job)
+  if (job.ended || code === NOT_APPLIED) return closeJob(client, job)
+  if (job.recovery_at && job.recovery_at > now) return
+  if (job.journal?.may_have_written === false && PRE_WRITE_REFUSALS.includes(code)) return closeJob(client, job)
   if (!job.authorized || job.recovery_attempts >= RETRY_MINUTES.length) return reportExhausted(client, job)
   if (!job.recovery_at) {
     await client.query('UPDATE shared_jobs SET recovery_at=$2 WHERE id=$1', [id, new Date(now.getTime() + RETRY_MINUTES[job.recovery_attempts]! * 60_000)])

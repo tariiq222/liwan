@@ -486,14 +486,17 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
 | `requeueUnstarted` | as billing's, joined on authorized unapplied `entitlement_releases` of this source |
 
 Retries, `recoverDeliveries(pool, now)`, run by the runner on each tick. It takes jobs in `needs_intervention` whose
-release is an unapplied release of this source (`FOR UPDATE SKIP LOCKED`, the job row only). The job of a revoked release
+release is of this source (`FOR UPDATE SKIP LOCKED`, the job row only), applied or not: the engine can stop after the sink
+recorded the release and before the job is `verified`, and the same operation then replays its receipt. The job of a revoked release
 that may have written cannot run again: it is reported at once, as after the third retry.
 
 - The workspace has ended: close the job as `failed`, whatever its journal says, also when it is queued, was reported or its
   release is applied. The engine refuses it (`tenant_ended`), and an open job defers the deletion (`no_shared_job`).
+  Its `delivery_failed` issue is resolved.
 - The job refused before any write (`journal.may_have_written=false` and `error_code` in `PRE_WRITE_REFUSALS`), or refused
   with `downgrade_below_usage` whatever an earlier attempt wrote (the effect raises it only after it observed the revision
-  before, so the target is not applied; `stale_target` proves no such thing): close it as `failed`. It no longer blocks the tenant and step 6 authors a fresh revision under the backoff of step 7.
+  before, so the target is not applied; `stale_target` proves no such thing) and at once, also after it was reported: close it as `failed`. It no longer
+  blocks the tenant and step 6 authors a fresh revision under the backoff of step 7.
 - Otherwise the same job is queued again (same `operation_id`: the tenant effect observes first and returns the
   existing receipt). The schedule uses `shared_jobs.recovery_attempts` and `recovery_at` (`schema_044`), as
   `commercial-recovery.ts` does for `trial-end` jobs: 5, 15, 60 minutes.

@@ -50,7 +50,7 @@ suite('billing source: a change that arrives while a delivery is with the tenant
     const row = async () => (await pool.query('SELECT hold,evaluated_at FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0]
     const jobs = async () => (await pool.query('SELECT id,state FROM shared_jobs WHERE control_tenant_id=$1 ORDER BY created_at,id', [tenantId])).rows as { id: string; state: string }[]
     /** Runs the queued job as the worker does. The tenant takes a job only from the revision it runs; `during` happens after the write and before the next heartbeat; the limit named by `overUsed` is below what the tenant uses. */
-    const run = async (during?: () => Promise<unknown>) => {
+    const run = async (during?: () => Promise<unknown>, on = pool) => {
       const queued = (await jobs()).find(job => job.state === 'queued')
       if (!queued) throw new Error('no queued job')
       const runner: SubscriptionRunner = async ({ job, assertOwned }: { job: SharedReconfigureJob; assertOwned: () => Promise<void> }) => {
@@ -64,7 +64,7 @@ suite('billing source: a change that arrives while a delivery is with the tenant
         return { order_id: authority.order_id, database: job.binding.database, tenant_id: job.binding.database, target_revision_id: authority.target_revision_id,
           observed_entitlement_digest: authority.entitlement.digest, observed_at: new Date().toISOString(), branch_bindings: [], modules_installed: [], root_company_id: 1 }
       }
-      const result = await runSubscriptionReconfigure(pool, queued.id, runner)
+      const result = await runSubscriptionReconfigure(on, queued.id, runner)
       if (result.state === 'contended') throw new Error('another suite left a running job in this database')
       return result
     }
@@ -188,6 +188,25 @@ suite('billing source: a change that arrives while a delivery is with the tenant
     for (let round = 0; round < 3; round++) await w.settle()
     await w.change(inbox(7))
     await w.settle()
+    expect(w.odoo.features).toMatchObject({ 'inbox.channels': 7 })
+    await expectSettled(w)
+  })
+
+  it('finishes a delivery whose release was recorded as applied before its job could be, so the next change goes on', async () => {
+    const w = await workspace(inbox())
+    await w.change(inbox(5))
+    // The first statement after the source recorded the receipt fails.
+    const failing = new Proxy(pool, { get(target, key) {
+      if (key === 'query') return async (sql: string, values: unknown[]) => { if (sql.includes('commercial_expiry_supported')) throw new Error('connection lost'); return target.query(sql, values) }
+      const value = Reflect.get(target, key, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    } })
+    await expect(w.run(undefined, failing)).rejects.toThrow('connection lost')
+    expect((await w.jobs()).at(-1)).toMatchObject({ state: 'needs_intervention' })
+    await w.change(inbox(7))
+    expect(await w.row()).toMatchObject({ hold: 'delivery_failed' })
+    await w.settle()
+    expect((await w.jobs()).map(job => job.state)).toEqual(['verified', 'verified', 'verified'])
     expect(w.odoo.features).toMatchObject({ 'inbox.channels': 7 })
     await expectSettled(w)
   })
