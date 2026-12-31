@@ -102,14 +102,25 @@ suite('billing source: delivery retries and the release sink', () => {
       expect((await job(id)).recovery_at).toEqual(at(5))
     })
 
-    it('skips the jobs of a tenant another source feeds and of a revoked release', async () => {
-      const moved = await workspace(), revoked = await workspace()
+    it('skips the jobs of a tenant another source feeds', async () => {
+      const moved = await workspace()
       await transaction(pool, client => switchSource(client, { tenantId: moved.tenant, to: 'manual', actor: 'tester', reason: 'recovery test' }))
-      const movedJob = await failedJob(moved), revokedJob = await failedJob(revoked)
-      await pool.query('UPDATE entitlement_releases SET authorized=false WHERE id=$1', [revoked.release.id])
+      const movedJob = await failedJob(moved)
       await recoverDeliveries(pool, at(0))
       expect((await job(movedJob)).recovery_at).toBeNull()
-      expect((await job(revokedJob)).recovery_at).toBeNull()
+    })
+
+    it('closes the job of a revoked release the tenant never got, and reports one that may have written without running it again', async () => {
+      const refused = await workspace(), written = await workspace()
+      const refusedJob = await failedJob(refused, { stage: 'needs_intervention', error_code: 'order_not_released', may_have_written: false }), writtenJob = await failedJob(written)
+      await pool.query('UPDATE entitlement_releases SET authorized=false WHERE id=ANY($1::uuid[])', [[refused.release.id, written.release.id]])
+      await pool.query('UPDATE billing_source_subscriptions SET evaluated_at=now() WHERE subscription_id=$1', [refused.subscription])
+      await recoverDeliveries(pool, at(0))
+      expect((await job(refusedJob)).state).toBe('failed')
+      expect((await pool.query('SELECT evaluated_at FROM billing_source_subscriptions WHERE subscription_id=$1', [refused.subscription])).rows[0].evaluated_at).toBeNull()
+      expect(await issue(written.subscription)).toEqual({ detail: { code: 'observed_mismatch' } })
+      await recoverDeliveries(pool, at(600))
+      expect(await job(writtenJob)).toMatchObject({ state: 'needs_intervention', recovery_attempts: 0 })
     })
   })
 
@@ -135,7 +146,7 @@ suite('billing source: delivery retries and the release sink', () => {
 
     it('records the applied release and writes the delivery back with the workspace URL, closing the delivery hold', async () => {
       const w = await workspace()
-      await pool.query("UPDATE billing_source_subscriptions SET hold='delivery_failed',held_since=now() WHERE subscription_id=$1", [w.subscription])
+      await pool.query("UPDATE billing_source_subscriptions SET hold='delivery_failed',held_since=now(),delivery_attempts=1,delivery_attempts_key='1:mapping:'||$2 WHERE subscription_id=$1", [w.subscription, w.release.entitlement.digest])
       await pool.query("INSERT INTO billing_source_issues(id,kind,subject) VALUES($1,'delivery_failed',$2)", [randomUUID(), `subscription:${w.subscription}`])
       await billingSourceReleaseSink.applied(pool, { releaseId: w.release.id } as never)
       const host = (await pool.query('SELECT host FROM shared_registry_bindings WHERE control_tenant_id=$1', [w.tenant])).rows[0].host

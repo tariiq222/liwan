@@ -277,6 +277,7 @@ suite('commercial trial', () => {
     expect(job?.payload.authority.trial_ends_at).toBe(new Date(actualNow.getTime() + 12 * 86_400_000).toISOString())
     expect(job?.payload.authority.commercial_valid_until).toBeNull()
     expect(job?.payload.authority.commercial_valid_until_revision).toBe(1)
+    expect(job?.payload.authority).not.toHaveProperty('accept_application_excess')
   })
   it('refuses a quote made before an expiry push: the push moves the subscription revision', async () => {
     const c = await trialAt(new Date(), 5)

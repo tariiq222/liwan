@@ -52,17 +52,18 @@ export async function enqueueDelivery(client: PoolClient, target: DeliveryTarget
  * applied one. The release, its revision and the entitlement the caller computed (live AI keys included) name what the
  * tenant must run; `previousRevisionId` is the revision it runs now (null before the first delivery). The tenant never
  * locks itself on a date: no trial end and no commercial expiry. A job is keyed on the tenant and the target revision,
- * so a release is queued once.
+ * so a release is queued once. `acceptApplicationExcess` lets a limit of an application land below what the tenant uses.
  */
 export async function enqueueReleaseDelivery(client: PoolClient, input: { tenantId: string; releaseId: string; revisionId: string; previousRevisionId: string | null
-  entitlement: ReleaseEntitlement; binding: Record<string, any>; coverageRevision: number }) {
+  entitlement: ReleaseEntitlement; binding: Record<string, any>; coverageRevision: number; acceptApplicationExcess?: true }) {
   const { binding } = input
   const operation_id = randomUUID()
   return enqueueReconfigureJob(client, { schemaVersion: 1, operation: 'reconfigure', requestId: operation_id, controlTenantId: input.tenantId, host: binding.host,
     binding: { tenantId: binding.tenant_id, database: binding.database_name, filestore: binding.filestore, registryRevision: Number(binding.registry_revision) },
     authority: { order_id: input.releaseId, operation_id, previous_revision_id: input.previousRevisionId, target_revision_id: input.revisionId,
       entitlement: input.entitlement, branches: { apply: [], archive: [] }, trial_ends_at: null,
-      commercial_valid_until: null, commercial_valid_until_revision: input.coverageRevision } })
+      commercial_valid_until: null, commercial_valid_until_revision: input.coverageRevision,
+      ...(input.acceptApplicationExcess ? { accept_application_excess: true as const } : {}) } })
 }
 
 /**

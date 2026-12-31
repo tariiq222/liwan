@@ -119,7 +119,8 @@ export async function reconcileAfterRestore(pool: Pool, input: {tenant_id:string
     // An older backup can hold more users or storage than the current revision allows. A revision change settles that excess to
     // read-only (verify() then requires it settled) instead of refusing with downgrade_below_usage on every retry.
     const settleExcess=observed.commercial_revision_id!==row.applied_revision_id
-    const authority={...fallback,...(settleExcess?{excess_settle:true as const}:{}),order_id:release.rows[0].id,operation_id:randomUUID(),previous_revision_id:observed.commercial_revision_id,target_revision_id:row.applied_revision_id,
+    // The Liwan instance may set an application's limit below its use (billing-source/releases.ts), so its repair may too.
+    const authority={...fallback,...(settleExcess?{excess_settle:true as const}:{}),...(row.source==='billing_source'?{accept_application_excess:true as const}:{}),order_id:release.rows[0].id,operation_id:randomUUID(),previous_revision_id:observed.commercial_revision_id,target_revision_id:row.applied_revision_id,
       entitlement:delivered,branches:{apply:branches.items.filter(b=>b.state==='active' && b.kind==='extra').map(b=>({branch_id:b.id,name:b.name})),archive:branches.items.filter(b=>b.state==='archived').map(b=>b.id)}}
     const job=await enqueueReconfigureJob(client,{schemaVersion:1,operation:'reconfigure',requestId:authority.operation_id,controlTenantId:input.tenant_id,host:input.target?.host??row.host,
       binding:{tenantId:row.tenant_id,database:input.target?.database??row.database_name,filestore:input.target?.filestore??row.filestore,registryRevision:Number(row.registry_revision)},authority,restore:true,restoreId:input.restore_id??release.rows[0].id},{unique:aiOnly})
