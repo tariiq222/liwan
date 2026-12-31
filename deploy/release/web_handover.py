@@ -323,10 +323,12 @@ def rehearse_web_handover(root, *, tenant, source, target, expected, target_pool
                     # an unused proof or a route with its exact durable proof.
                     _publish(root, proof_path, proof_record)
                 web_readiness.samples(readiness, proof_identity)
+                _qualification_owner(root, _qualification_check)
                 if _qualification_check is not None:
                     _qualification_check('publish', route, next_route, proof_record)
-                _qualification_owner(root, _qualification_check)
                 _publish(root, route_path, next_route)
+                if _qualification_check is not None:
+                    _qualification_check('complete', route, next_route, proof_record)
             return next_route
     except (OSError, ValueError, TypeError, KeyError, OverflowError):
         raise ReleaseError('web_rehearsal_refused', EXIT_REFUSED) from None

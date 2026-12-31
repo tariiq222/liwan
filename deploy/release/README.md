@@ -244,6 +244,11 @@ immediately before route CAS. Existing run/halt/maintenance markers, pending reg
 `active-jobs.json`, `uncertain-jobs.json`, `active-trials.json` or `uncertain-trials.json` marker refuse. Missing or stale
 samples never become zero activity. Journal transitions are monotone: `switching → switched → reversing → reversed`.
 The private probe map stays identical for the whole action/recovery; rotating settings after the native check refuses.
+After expensive scans/signature verification, a final lightweight guard re-reads the exact durable journal and forward
+proof, fixed roles and current/proposed/draining generation markers. A fresh clock is sampled after verification and
+last before publication, completion and recovery; expiry or a backwards clock observation refuses. Completion stays
+under the same handover writer lock. Losing proof or expiry during CAS leaves the durable intent uncertain, without
+recording false completion or replaying the route. This guard starts no additional full asset scan or signature check.
 
 This deliberately conservative lab root supports one signed operation and its reversal. Changed/reused ids, sequences,
 approval or envelopes, a second forward, and repeated completed actions refuse. There is no root reset, automatic

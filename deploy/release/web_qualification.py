@@ -102,21 +102,36 @@ def _native_probe(root, pool, manifest, token):
     web_readiness._remaining(deadline)
 
 
-def _authority(root, signal_id):
+class _AdmissionClock:
+    """Fresh signed-time checks with a nondecreasing per-action observation."""
+    def __init__(self):
+        self.latest_ms = 0
+
+    def read(self, payload=None):
+        now_ms = time.time_ns() // 1_000_000
+        _require(admission._positive(now_ms) and now_ms >= self.latest_ms)
+        self.latest_ms = now_ms
+        if payload is not None:
+            _require(payload['issuedAtMs'] <= now_ms < payload['expiresAtMs'])
+        return now_ms
+
+
+def _authority(root, signal_id, clock):
     _require(not os.path.lexists(root / admission.PRIVATE_KEY))
     raw = admission.read_lab_bytes(root, 'qualification-envelope.json')
     observed = admission.read_lab_json(root, 'qualification-observed.json')
     payload = admission.verify_qualification(raw, public_key=root / admission.PUBLIC_KEY,
-                        observed=observed, now_ms=time.time_ns() // 1_000_000)
+                        observed=observed, now_ms=clock.read())
     _require(payload['id'] == signal_id)
+    clock.read(payload)  # OpenSSL verification may have crossed the expiry boundary.
     return payload, hashlib.sha256(raw).hexdigest()
 
 
 WORK_MARKERS = ('active-jobs.json', 'uncertain-jobs.json', 'active-trials.json', 'uncertain-trials.json')
 
 
-def _idle(root, payload, route):
-    handover._unblocked(root, payload['tenant']['tenantId'], [route, *route.get('draining', [])])
+def _idle(root, payload, route, *proposed):
+    handover._unblocked(root, payload['tenant']['tenantId'], [route, *route.get('draining', []), *proposed])
     _require(not any(os.path.lexists(root / name) for name in WORK_MARKERS))
 
 
@@ -127,8 +142,8 @@ def _assets(root, payload, readiness):
         _require(receipt['sourceDigest'] == payload[field])
 
 
-def _measure(root, payload, envelope_digest, expected_route, *, reverse, native):
-    current_payload, current_digest = _authority(root, payload['id'])
+def _measure(root, payload, envelope_digest, expected_route, *, reverse, native, clock):
+    current_payload, current_digest = _authority(root, payload['id'], clock)
     _require(current_payload == payload and current_digest == envelope_digest)
     registry = handover._registry(root)
     handover._identity(payload['tenant'], registry)
@@ -159,7 +174,7 @@ def _measure(root, payload, envelope_digest, expected_route, *, reverse, native)
             _native_probe(root, pools[pool_id], manifest, tokens[pool_id])
     _assets(root, payload, readiness)
     # Probe and asset-check time is charged against samples and approval too.
-    _require(_authority(root, payload['id']) == (payload, envelope_digest)
+    _require(_authority(root, payload['id'], clock) == (payload, envelope_digest)
              and handover._registry(root) == registry and handover._json(root / 'pools.json') == pools_document
              and admission.read_lab_json(root, 'qualification-readiness.json') == readiness
              and admission.read_lab_json(root, 'qualification-probes.json') == tokens
@@ -222,11 +237,39 @@ def qualify_web(request, *, action):
         _require(request['root'] == str(root))
         with Lock(root / 'qualification-lock') as held:
             _require(held)
-            payload, digest = _authority(root, request['id'])
+            clock = _AdmissionClock()
+            payload, digest = _authority(root, request['id'], clock)
             state = _state(root, payload, digest)
             probe_tokens = admission.read_lab_json(root, 'qualification-probes.json')
             route_path = root / (payload['tenant']['tenantId'] + '.json')
             route = handover._json(route_path)
+            registry_digest = _digest(handover._registry(root))
+            observed = admission.read_lab_json(root, 'qualification-observed.json')
+            proof_path = root / (payload['tenant']['tenantId'] + '.web-readiness.json')
+
+            def final_guard(actual, proposed, ready, forward_proof, *, proof_required=True):
+                # All expensive verification/scans precede this short readback.
+                # Read durable proof after journal validation, then clock LAST.
+                _require(_state(root, payload, digest) == state
+                         and _digest(handover._registry(root)) == registry_digest
+                         and _digest(handover._json(root / 'pools.json')) == payload['poolsSha256']
+                         and admission.read_lab_json(root, 'qualification-readiness.json') == ready
+                         and admission.read_lab_json(root, 'qualification-probes.json') == probe_tokens
+                         and admission.read_lab_json(root, 'qualification-observed.json') == observed
+                         and hashlib.sha256(admission.read_lab_bytes(root, 'qualification-envelope.json')).hexdigest() == digest
+                         and handover._json(route_path) == actual
+                         and not os.path.lexists(root / admission.PRIVATE_KEY))
+                _require(admission.read_lab_json(root, 'qualification-state.json') == state if state is not None
+                         else not os.path.lexists(root / 'qualification-state.json'))
+                if proof_required:
+                    handover._require_proof(proof_path, forward_proof)
+                else:
+                    _require(not os.path.lexists(proof_path))
+                handover._registry_available(root)
+                _idle(root, payload, actual, proposed)
+                now_ms = clock.read(payload)
+                _require(0 <= now_ms - ready['sampledAtMs'] <= web_readiness.MAX_SAMPLE_AGE_MS)
+
             if state and state['phase'] in ('switching', 'reversing'):
                 # Never replay a possibly completed write. Readback must prove
                 # exactly its target and durable forward authority, or refuse.
@@ -237,16 +280,14 @@ def qualify_web(request, *, action):
                     wanted = state['reverseRoute'] if pending_reverse else state['switchRoute']
                     _require(route == wanted)
                     handover._require_proof(root / (payload['tenant']['tenantId'] + '.web-readiness.json'), state['forwardProof'])
-                    ready = _measure(root, payload, digest, wanted, reverse=pending_reverse, native=True)
+                    ready = _measure(root, payload, digest, wanted, reverse=pending_reverse, native=True, clock=clock)
                     pools = handover._pools(handover._json(root / 'pools.json'))
                     selected = pools[wanted['poolId']]
                     web_readiness.probe_sessions(root, payload['tenant'], selected, selected,
                                                  ready['sessionIdentity'], recover=True)
-                    _require(_measure(root, payload, digest, wanted, reverse=pending_reverse, native=False) == ready)
-                    handover._require_proof(root / (payload['tenant']['tenantId'] + '.web-readiness.json'), state['forwardProof'])
-                    _require(ready['sessionIdentity'] == state['sessionIdentity']
-                             and _state(root, payload, digest) == state
-                             and admission.read_lab_json(root, 'qualification-probes.json') == probe_tokens)
+                    _require(_measure(root, payload, digest, wanted, reverse=pending_reverse, native=False, clock=clock) == ready
+                             and ready['sessionIdentity'] == state['sessionIdentity'])
+                    final_guard(wanted, wanted, ready, state['forwardProof'])
                     state['phase'] = 'reversed' if pending_reverse else 'switched'
                     write_json(root / 'qualification-state.json', state)
                     return _summary(action, payload, route, recovered=True)
@@ -256,23 +297,24 @@ def qualify_web(request, *, action):
             else:
                 _require(state is None and handover._generation(route) == payload['basePin'])
                 _require(not os.path.lexists(root / (payload['tenant']['tenantId'] + '.web-readiness.json')))
-            registry_digest = _digest(handover._registry(root))
-            readiness = _measure(root, payload, digest, route, reverse=reverse, native=False)
+            readiness = _measure(root, payload, digest, route, reverse=reverse, native=False, clock=clock)
 
             def check(phase, current, next_route, forward_proof):
                 nonlocal state
-                _require(current == route and _digest(handover._registry(root)) == registry_digest
-                         and _state(root, payload, digest) == state
-                         and admission.read_lab_json(root, 'qualification-probes.json') == probe_tokens)
-                # The native listener is measured after the session challenge,
-                # before durable intent/proof. Publication rechecks authority,
-                # freshness and complete retained bytes after these writes.
-                native = phase == 'prepare'
-                _require(_measure(root, payload, digest, route, reverse=reverse, native=native) == readiness
-                         and admission.read_lab_json(root, 'qualification-probes.json') == probe_tokens)
+                _require(current == route)
+                if phase != 'complete':
+                    # The complete retained byte check follows the native/session
+                    # probes; no additional scan starts after the final guard.
+                    _require(_measure(root, payload, digest, route, reverse=reverse,
+                                      native=phase == 'prepare', clock=clock) == readiness)
                 if state is not None:
                     _require(readiness['sessionIdentity'] == state['sessionIdentity']
                              and forward_proof == state['forwardProof'])
+                final_guard(next_route if phase == 'complete' else route, next_route, readiness, forward_proof,
+                            proof_required=reverse or phase != 'prepare')
+                if phase == 'complete':
+                    state = {**state, 'phase': 'reversed' if reverse else 'switched'}
+                    write_json(root / 'qualification-state.json', state)
                 if phase == 'prepare' and action != 'preflight':
                     state = state or {'contract': 1, 'id': payload['id'], 'sequence': payload['sequence'],
                         'approvalId': payload['review']['approvalId'], 'envelopeSha256': digest,
@@ -287,10 +329,6 @@ def qualify_web(request, *, action):
                 target=payload['baseline'] if reverse else payload['candidate'], expected=handover._generation(route),
                 target_pool=payload['basePin']['poolId'] if reverse else payload['candidatePool'],
                 readiness=readiness, reverse=reverse, dry_run=action == 'preflight', _qualification_check=check)
-            if action != 'preflight':
-                _require(state is not None and handover._json(route_path) == next_route)
-                state['phase'] = 'reversed' if reverse else 'switched'
-                write_json(root / 'qualification-state.json', state)
             return _summary(action, payload, next_route)
     except (ReleaseError, OSError, ValueError, TypeError, KeyError, OverflowError):
         raise ValueError('web_qualification_refused') from None

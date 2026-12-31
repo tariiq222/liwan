@@ -570,3 +570,281 @@ class SignedHostQualification(unittest.TestCase):
                 write_json(root / 'qualification-probes.json', {**self.lab.tokens, 'green': os.urandom(32).hex()})
         with patch.object(web_handover, '_publish', rotate_after_proof):
             self.assert_refused_unchanged()
+
+    def test_late_forward_proof_deletion_or_mutation_prevents_route_publication(self):
+        from deploy.release import web_handover
+        publish = web_handover._publish
+        for mutation in ('delete', 'overwrite'):
+            with self.subTest(mutation=mutation):
+                self.lab = Lab(self)
+                def change_after_proof(root, path, value):
+                    publish(root, path, value)
+                    if path.name == 'tenant_a.web-readiness.json':
+                        if mutation == 'delete':
+                            path.unlink()
+                        else:
+                            write_json(path, {'invalid': True})
+                with patch.object(web_handover, '_publish', change_after_proof):
+                    self.assert_refused_unchanged()
+                self.assertEqual(json.loads((self.lab.root / 'qualification-state.json').read_text())['phase'], 'switching')
+                self.assert_refused_unchanged()
+
+    def test_late_reverse_proof_deletion_or_mutation_preserves_uncertain_intent(self):
+        from deploy.release import web_qualification
+        for mutation in ('delete', 'overwrite'):
+            with self.subTest(mutation=mutation):
+                self.lab = Lab(self)
+                self.lab.invoke('switch')
+                self.lab.readiness(reverse=True)
+                write = web_qualification.write_json
+                def change_after_intent(path, value):
+                    write(path, value)
+                    if path.name == 'qualification-state.json' and value['phase'] == 'reversing':
+                        proof_path = path.parent / 'tenant_a.web-readiness.json'
+                        if mutation == 'delete':
+                            proof_path.unlink()
+                        else:
+                            write(proof_path, {'invalid': True})
+                with patch.object(web_qualification, 'write_json', change_after_intent):
+                    self.assert_refused_unchanged('reverse')
+                self.assertEqual(json.loads((self.lab.root / 'qualification-state.json').read_text())['phase'], 'reversing')
+                self.assert_refused_unchanged('reverse')
+
+    def test_retired_forward_target_after_proof_cannot_become_serving(self):
+        from deploy.release import web_handover
+        publish = web_handover._publish
+        def retire_after_proof(root, path, value):
+            publish(root, path, value)
+            if path.name == 'tenant_a.web-readiness.json':
+                (root / 'tenant_a.green.2.retired').write_text('retired')
+        with patch.object(web_handover, '_publish', retire_after_proof):
+            self.assert_refused_unchanged()
+        self.assertEqual(json.loads((self.lab.root / 'qualification-state.json').read_text())['phase'], 'switching')
+
+    def test_retired_reverse_target_after_intent_cannot_become_serving(self):
+        from deploy.release import web_qualification
+        self.lab.invoke('switch')
+        self.lab.readiness(reverse=True)
+        write = web_qualification.write_json
+        def retire_after_intent(path, value):
+            write(path, value)
+            if path.name == 'qualification-state.json' and value['phase'] == 'reversing':
+                (path.parent / 'tenant_a.blue.3.retired').write_text('retired')
+        with patch.object(web_qualification, 'write_json', retire_after_intent):
+            self.assert_refused_unchanged('reverse')
+        self.assertEqual(json.loads((self.lab.root / 'qualification-state.json').read_text())['phase'], 'reversing')
+
+    def test_permit_expiring_inside_last_signature_verification_cannot_publish(self):
+        from deploy.release import web_admission, web_qualification
+        for action in ('switch', 'reverse'):
+            with self.subTest(action=action):
+                self.lab = Lab(self)
+                self.lab.payload['expiresAtMs'] = time.time_ns() // 1_000_000 + 4000
+                self.lab.issue()
+                if action == 'reverse':
+                    self.lab.invoke('switch')
+                    self.lab.readiness(reverse=True)
+                verify, real_clock = web_admission.verify_qualification, time.time_ns
+                pending_verifications, expired = 0, False
+                pending_phase = 'switching' if action == 'switch' else 'reversing'
+                def clock():
+                    return self.lab.payload['expiresAtMs'] * 1_000_000 if expired else real_clock()
+                def verify_then_expire(*args, **kwargs):
+                    nonlocal pending_verifications, expired
+                    value = verify(*args, **kwargs)
+                    journal = self.lab.root / 'qualification-state.json'
+                    if journal.exists() and json.loads(journal.read_text())['phase'] == pending_phase:
+                        pending_verifications += 1
+                        if pending_verifications == 2:
+                            expired = True
+                    return value
+                with patch.object(web_qualification.time, 'time_ns', clock), patch.object(web_admission, 'verify_qualification', verify_then_expire):
+                    self.assert_refused_unchanged(action)
+                self.assertTrue(expired)
+                self.assertEqual(json.loads((self.lab.root / 'qualification-state.json').read_text())['phase'], pending_phase)
+
+    def test_clock_rollback_inside_last_verification_is_not_renewed_validity(self):
+        from deploy.release import web_admission, web_qualification
+        path = self.lab.root / 'qualification-readiness.json'
+        sample = json.loads(path.read_text())
+        write_json(path, {**sample, 'sampledAtMs': sample['sampledAtMs'] - 2000})
+        verify, real_clock = web_admission.verify_qualification, time.time_ns
+        pending_verifications, rolled_back = 0, False
+        old_clock = real_clock() - 500_000_000
+        def clock():
+            return old_clock if rolled_back else real_clock()
+        def verify_then_roll_back(*args, **kwargs):
+            nonlocal pending_verifications, rolled_back
+            value = verify(*args, **kwargs)
+            if (self.lab.root / 'qualification-state.json').exists():
+                pending_verifications += 1
+                if pending_verifications == 2:
+                    rolled_back = True
+            return value
+        with patch.object(web_qualification.time, 'time_ns', clock), patch.object(web_admission, 'verify_qualification', verify_then_roll_back):
+            self.assert_refused_unchanged()
+        self.assertTrue(rolled_back)
+
+    def test_expiry_after_last_durable_proof_check_still_blocks_switch_and_reverse(self):
+        from deploy.release import web_handover, web_qualification
+        for action in ('switch', 'reverse'):
+            with self.subTest(action=action):
+                self.lab = Lab(self)
+                self.lab.payload['expiresAtMs'] = time.time_ns() // 1_000_000 + 4000
+                self.lab.issue()
+                if action == 'reverse':
+                    self.lab.invoke('switch')
+                    self.lab.readiness(reverse=True)
+                check_proof, real_clock = web_handover._require_proof, time.time_ns
+                expired = False
+                phase = 'switching' if action == 'switch' else 'reversing'
+                def clock():
+                    return self.lab.payload['expiresAtMs'] * 1_000_000 if expired else real_clock()
+                def check_then_expire(path, expected):
+                    nonlocal expired
+                    check_proof(path, expected)
+                    journal = self.lab.root / 'qualification-state.json'
+                    if journal.exists() and json.loads(journal.read_text())['phase'] == phase:
+                        expired = True
+                with patch.object(web_qualification.time, 'time_ns', clock), patch.object(web_handover, '_require_proof', check_then_expire):
+                    self.assert_refused_unchanged(action)
+                self.assertTrue(expired)
+
+    def test_missing_proof_after_cas_never_records_false_completion(self):
+        from deploy.release import web_handover
+        for action in ('switch', 'reverse'):
+            with self.subTest(action=action):
+                self.lab = Lab(self)
+                if action == 'reverse':
+                    self.lab.invoke('switch')
+                    self.lab.readiness(reverse=True)
+                publish = web_handover._publish
+                def publish_then_lose_proof(root, path, value):
+                    publish(root, path, value)
+                    if path.name == 'tenant_a.json':
+                        (root / 'tenant_a.web-readiness.json').unlink()
+                with patch.object(web_handover, '_publish', publish_then_lose_proof):
+                    with self.assertRaises(ValueError):
+                        self.lab.invoke(action)
+                self.assertEqual(self.lab.stored()['routeRevision'], 2 if action == 'switch' else 3)
+                self.assertEqual(json.loads((self.lab.root / 'qualification-state.json').read_text())['phase'],
+                                 'switching' if action == 'switch' else 'reversing')
+                self.assert_refused_unchanged(action)
+
+    def pending_after_cas(self, action, *, short_lifetime=False):
+        from deploy.release import web_handover
+        self.lab = Lab(self)
+        if short_lifetime:
+            self.lab.payload['expiresAtMs'] = time.time_ns() // 1_000_000 + 4000
+            self.lab.issue()
+        if action == 'reverse':
+            self.lab.invoke('switch')
+            self.lab.readiness(reverse=True)
+        publish = web_handover._publish
+        def crash_after_route(root, path, value):
+            publish(root, path, value)
+            if path.name == 'tenant_a.json':
+                raise OSError('synthetic crash')
+        with patch.object(web_handover, '_publish', crash_after_route):
+            with self.assertRaises(ValueError):
+                self.lab.invoke(action)
+        self.lab.readiness(reverse=action == 'reverse')
+        sample_path = self.lab.root / 'qualification-readiness.json'
+        sample = json.loads(sample_path.read_text())
+        actual = self.lab.stored()
+        write_json(sample_path, {**sample, 'routeRevision': actual['routeRevision'], 'fence': actual['fence']})
+
+    def test_recovery_rereads_durable_proof_after_final_journal_validation(self):
+        from deploy.release import web_admission
+        for action in ('switch', 'reverse'):
+            with self.subTest(action=action):
+                self.pending_after_cas(action)
+                state_path = self.lab.root / 'qualification-state.json'
+                prior = state_path.read_bytes()
+                read = web_admission.read_lab_json
+                journal_reads = 0
+                def read_then_lose_proof(root, name):
+                    nonlocal journal_reads
+                    value = read(root, name)
+                    if name == 'qualification-state.json':
+                        journal_reads += 1
+                        if journal_reads == 2:
+                            (root / 'tenant_a.web-readiness.json').unlink()
+                    return value
+                with patch.object(web_admission, 'read_lab_json', read_then_lose_proof):
+                    self.assert_refused_unchanged(action)
+                self.assertGreaterEqual(journal_reads, 2)
+                self.assertEqual(state_path.read_bytes(), prior)
+
+    def test_recovery_expiry_inside_last_signature_never_completes(self):
+        from deploy.release import web_admission, web_qualification
+        for action in ('switch', 'reverse'):
+            with self.subTest(action=action):
+                self.pending_after_cas(action, short_lifetime=True)
+                prior = (self.lab.root / 'qualification-state.json').read_bytes()
+                verify, real_clock = web_admission.verify_qualification, time.time_ns
+                verifications, expired = 0, False
+                def clock():
+                    return self.lab.payload['expiresAtMs'] * 1_000_000 if expired else real_clock()
+                def verify_then_expire(*args, **kwargs):
+                    nonlocal verifications, expired
+                    value = verify(*args, **kwargs)
+                    verifications += 1
+                    if verifications == 5:
+                        expired = True
+                    return value
+                with patch.object(web_qualification.time, 'time_ns', clock), patch.object(web_admission, 'verify_qualification', verify_then_expire):
+                    self.assert_refused_unchanged(action)
+                self.assertTrue(expired)
+                self.assertEqual((self.lab.root / 'qualification-state.json').read_bytes(), prior)
+
+    def test_journal_mutation_inside_last_verification_never_publishes(self):
+        from deploy.release import web_admission
+        for action in ('switch', 'reverse'):
+            with self.subTest(action=action):
+                self.lab = Lab(self)
+                if action == 'reverse':
+                    self.lab.invoke('switch')
+                    self.lab.readiness(reverse=True)
+                verify = web_admission.verify_qualification
+                phase = 'switching' if action == 'switch' else 'reversing'
+                pending_verifications = 0
+                def verify_then_change_journal(*args, **kwargs):
+                    nonlocal pending_verifications
+                    value = verify(*args, **kwargs)
+                    state_path = self.lab.root / 'qualification-state.json'
+                    if state_path.exists():
+                        record = json.loads(state_path.read_text())
+                        if record['phase'] == phase:
+                            pending_verifications += 1
+                            if pending_verifications == 2:
+                                write_json(state_path, {**record, 'phase': 'switched' if action == 'switch' else 'reversed'})
+                    return value
+                with patch.object(web_admission, 'verify_qualification', verify_then_change_journal):
+                    self.assert_refused_unchanged(action)
+                self.assertEqual(pending_verifications, 2)
+
+    def test_expiry_during_cas_keeps_intent_instead_of_false_completion(self):
+        from deploy.release import web_handover, web_qualification
+        for action in ('switch', 'reverse'):
+            with self.subTest(action=action):
+                self.lab = Lab(self)
+                if action == 'reverse':
+                    self.lab.invoke('switch')
+                    self.lab.readiness(reverse=True)
+                publish, real_clock = web_handover._publish, time.time_ns
+                expired = False
+                def clock():
+                    return self.lab.payload['expiresAtMs'] * 1_000_000 if expired else real_clock()
+                def publish_then_expire(root, path, value):
+                    nonlocal expired
+                    publish(root, path, value)
+                    if path.name == 'tenant_a.json':
+                        expired = True
+                with patch.object(web_qualification.time, 'time_ns', clock), patch.object(web_handover, '_publish', publish_then_expire):
+                    with self.assertRaises(ValueError):
+                        self.lab.invoke(action)
+                self.assertTrue(expired)
+                self.assertEqual(self.lab.stored()['routeRevision'], 2 if action == 'switch' else 3)
+                self.assertEqual(json.loads((self.lab.root / 'qualification-state.json').read_text())['phase'],
+                                 'switching' if action == 'switch' else 'reversing')
