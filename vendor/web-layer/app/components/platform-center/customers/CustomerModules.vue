@@ -11,7 +11,7 @@ import { moduleApplication, moduleChoice, moduleClosure, moduleContractSupported
 import { limitChangeMaps, limitRows, limitsAmbiguous } from './moduleLimits'
 import { modulePricingDraft, modulePricingPlans, modulePricingProducts } from './modulePricing'
 
-/** The holds that end without anyone acting; every other one needs the team. */
+/** The holds that are a normal step, shown as information. The others are warnings: most need the team, while a failed delivery is retried first. */
 const MOVING_HOLDS: NonNullable<PlatformSubscriptionState['hold']>['reason'][] = ['founding', 'delivery_in_flight', 'awaiting_pull', 'awaiting_status_push']
 const props = defineProps<{ subscription: Subscription; state: PlatformSubscriptionState | null; pending?: boolean }>()
 const emit = defineEmits<{ saved: [] }>()

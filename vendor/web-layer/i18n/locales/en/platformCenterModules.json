@@ -33,7 +33,7 @@
         "awaiting_pull": "The system is waiting to confirm the subscription status before it suspends or ends the workspace.",
         "awaiting_status_push": "The workspace becomes read-only before it ends, and the system is waiting for that to be confirmed.",
         "delivery_in_flight": "The latest change is being delivered to the workspace now.",
-        "delivery_failed": "The latest change could not be delivered, and the workspace keeps the last settings applied to it. Open Operations to see the cause.",
+        "delivery_failed": "The latest change is not confirmed as having reached the workspace. The system retries automatically; if this continues, tell the technical team.",
         "tenant_unavailable": "The workspace is not available for delivery: it may be being deleted, or its link may be disabled.",
         "founding": "The workspace is being created or is waiting its turn.",
         "founding_held": "The workspace cannot be created with the current details. Check the company name, the administrator account and the workspace address, and that the customer has no other workspace.",
