@@ -2,7 +2,9 @@
 from odoo.tests import tagged
 
 from .automation_common import BASE, AutomationCase, hours
+from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_inbox.models.campaign_constants import START_KEYWORD
+from odoo.addons.liwan_inbox.models.constants import AUTOMATION_FEATURE
 from odoo.addons.liwan_inbox.models.presets import PRESETS
 
 
@@ -78,6 +80,14 @@ class TestAutomationPresets(AutomationCase):
         self.apply('store', user)
         self.assertFalse(self.rules())
         self.assertFalse(self.reload(self.channel)._liwan_auto_message('welcome'))
+        self.assertTrue(self.env['liwan.inbox.team'].search([('name', '=', 'الشحن')]))
+
+    def test_a_sector_writes_no_automation_while_the_module_is_off(self):
+        set_probe_feature(self, key=AUTOMATION_FEATURE, enabled=False, retained=True)
+        self.apply('store')
+        self.assertFalse(self.rules())
+        channel = self.reload(self.channel)
+        self.assertFalse(channel._liwan_auto_message('welcome') or channel._liwan_auto_message('away'))
         self.assertTrue(self.env['liwan.inbox.team'].search([('name', '=', 'الشحن')]))
 
     def test_the_hours_reply_and_the_menu_reply_follow_the_working_hours(self):

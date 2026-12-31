@@ -105,17 +105,19 @@ class LiwanIntegrationConnection(models.Model):
             ('company_id', '=', self.env.company.id), ('provider', '=', provider), ('state', '!=', 'disabled'),
         ])
 
-    def _liwan_access(self, use_key):
+    def _liwan_access(self, use_key, closing=False):
         """The credentials one use may call the provider with: ``external_id``, ``app_id`` and the secrets.
 
         The use must be registered for this connection's provider, its feature open, every scope it needs
         granted and the connection not disabled. An oauth connection refreshes its access token first.
+        A ``closing`` call only stops what the provider does by itself, which outlives the feature: it needs no open one.
         """
         self.ensure_one()
         use = self._liwan_use(use_key)
         if use['provider'] != self.provider:
             raise UserError(self.env._('The use %(use)s does not belong to this connection.', use=use_key))
-        self.env['liwan.entitlement.service'].require_read(use['feature_key'])
+        if not closing:
+            self.env['liwan.entitlement.service'].require_read(use['feature_key'])
         if self.state == 'disabled':
             raise UserError(self.env._('This connection is disabled.'))
         if not set(use['scopes']) <= set((self.scopes or '').split()):

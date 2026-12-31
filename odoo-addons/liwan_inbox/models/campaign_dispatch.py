@@ -268,7 +268,7 @@ class LiwanInboxCampaignDispatch(models.Model):
             ('channel_id', '=', self.channel_id.id), ('identity_id', '=', identity.id), ('state', '!=', 'closed'),
         ], limit=1) or Conversation.create({
             'company_id': self.company_id.id, 'channel_id': self.channel_id.id, 'contact_id': identity.contact_id.id,
-            'identity_id': identity.id, 'team_id': self.channel_id.team_id.id, 'state': 'resolved',
+            'identity_id': identity.id, 'team_id': self.channel_id._liwan_receiving_team().id, 'state': 'resolved',
         })
 
     @api.model

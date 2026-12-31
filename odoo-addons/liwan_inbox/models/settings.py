@@ -108,9 +108,10 @@ class LiwanInboxSettings(models.Model):
         return self._liwan_read_for_company(company).first_response_alert_minutes
 
     def _liwan_is_open(self, at, team=None):
-        """Whether the UTC moment `at` is inside the working hours that apply (the team's, else the company's)."""
+        """Whether the UTC moment `at` is inside the working hours that apply: the team's while the team module is on, else the company's."""
         self.ensure_one()
-        owner = team if team and team.hours_own else self
+        team_hours = team and team.hours_own and self.env['liwan.entitlement.service']._liwan_feature_included(TEAM_FEATURE)
+        owner = team if team_hours else self
         return self.env['liwan.inbox.working.hours']._liwan_is_open(owner, at)
 
     def _liwan_apply_preset(self, key, automation=True, flows=False, team=True):

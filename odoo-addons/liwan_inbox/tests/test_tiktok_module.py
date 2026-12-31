@@ -12,12 +12,17 @@ from odoo.tests import tagged
 from .campaign_common import CampaignCase
 from .common import PASSWORD
 from odoo.addons.liwan_api.tests.common import set_probe_feature
-from odoo.addons.liwan_inbox.adapters import tiktok
+from odoo.addons.liwan_inbox.adapters import errors, tiktok
 from odoo.addons.liwan_inbox.models import channel_tiktok
 from odoo.addons.liwan_inbox.models.constants import (
     CAMPAIGNS_FEATURE,
     TIKTOK_FEATURE,
     WHATSAPP_FEATURE,
+)
+from odoo.addons.liwan_inbox.models.tiktok_shortcut import (
+    AUTO_TYPES,
+    ENABLED_FIELDS,
+    LIMITS,
 )
 
 RELAY = {'LIWAN_TIKTOK_RELAY_URL': 'http://tiktok-relay:8090', 'LIWAN_TIKTOK_RELAY_TOKEN': 'test-only-relay-token'}
@@ -39,9 +44,13 @@ class TestTikTokModuleGate(CampaignCase):
         reads = [f'{base}/tiktok/shortcuts', f'{base}/tiktok/sync']
         for method, path in (
             ('POST', f'{base}/tiktok/shortcuts'), ('PATCH', f'{base}/tiktok/shortcuts/1'), ('DELETE', f'{base}/tiktok/shortcuts/1'),
-            ('POST', f'{base}/tiktok/shortcuts/enable'), ('POST', f'{base}/tiktok/sync'),
+            ('POST', f'{base}/tiktok/sync'),
         ):
             self.assertError(self.api(method, path, {}), 403, 'feature_not_included')
+        for kind in LIMITS:
+            self.assertError(
+                self.api('POST', f'{base}/tiktok/shortcuts/enable', {'kind': kind, 'enabled': True}), 403, 'feature_not_included',
+            )
         for path in reads:
             self.assertEqual(self.get(path).status_code, 200, path)  # a key kept for reading still shows the stored settings
         self.off(TIKTOK_FEATURE, retained=False)
@@ -49,6 +58,64 @@ class TestTikTokModuleGate(CampaignCase):
             self.assertError(self.get(path), 403, 'feature_not_included')
         self.assertEqual(self.api('GET', base).status_code, 200)
         self.assertEqual(self.api('GET', f'/api/v1/inbox/conversations/{conversation.id}').status_code, 200)
+
+    def test_the_questions_and_prompts_are_switched_off_with_the_module_off(self):
+        channel = self.make_tiktok_channel(tiktok_questions_enabled=True, tiktok_prompts_enabled=True)
+        self.login(self.manager)
+        for retained, kind in ((True, 'question'), (False, 'prompt')):
+            self.off(TIKTOK_FEATURE, retained=retained)
+            with self.subTest(kind=kind, retained=retained), patch.object(tiktok, 'set_auto_message_status') as status:
+                response = self.api('POST', f'/api/v1/inbox/channels/{channel.id}/tiktok/shortcuts/enable', {'kind': kind, 'enabled': False})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual([call.args[1:] for call in status.call_args_list], [(AUTO_TYPES[kind], False)])
+                self.assertFalse(self.reload(channel)[ENABLED_FIELDS[kind]])
+
+    def live_channel(self, business_id='business-open-id-1'):
+        """A channel whose welcome and one question TikTok holds, and whose prompts are switched on there."""
+        channel = self.make_tiktok_channel(business_id, tiktok_prompts_enabled=True, tiktok_welcome_id='am-welcome')
+        self.env['liwan.inbox.tiktok.shortcut'].create({
+            'channel_id': channel.id, 'kind': 'question', 'question': 'Open?', 'answer': 'Yes', 'provider_id': 'am-question',
+        })
+        return channel
+
+    def test_deleting_a_channel_switches_its_own_messages_off_at_tiktok(self):
+        self.login(self.manager)
+        for state in ('on', 'retained', 'off'):
+            set_probe_feature(self, key=TIKTOK_FEATURE, enabled=True)
+            channel = self.live_channel(f'business-{state}')
+            if state != 'on':
+                self.off(TIKTOK_FEATURE, retained=state == 'retained')
+            with self.subTest(module=state), patch.object(tiktok, 'set_auto_message_status') as status:
+                self.assertEqual(self.api('DELETE', f'/api/v1/inbox/channels/{channel.id}').status_code, 204)
+                self.assertEqual(
+                    [call.args[1:] for call in status.call_args_list],
+                    [('WELCOME_MESSAGE', False), ('SUGGESTED_QUESTION', False), ('CHAT_PROMPT', False)],
+                )
+                self.assertFalse(channel.exists())
+
+    def test_a_channel_that_tiktok_still_answers_for_is_not_deleted(self):
+        channel = self.live_channel()
+        shortcut = channel.tiktok_shortcut_ids
+        self.login(self.manager)
+        refusal = errors.ProviderError('auto message refused', retryable=False, code=40001)
+        with patch.object(tiktok, 'set_auto_message_status', side_effect=refusal):
+            response = self.api('DELETE', f'/api/v1/inbox/channels/{channel.id}')
+        self.assertError(response, 422, 'invalid')
+        self.assertEqual(response.json()['details'], {'reason': 'inbox_tiktok_auto_message_refused'})
+        self.env.invalidate_all()
+        self.assertEqual((channel.exists(), shortcut.provider_id), (channel, 'am-question'))
+        self.assertFalse(self.env['liwan.inbox.tiktok.unbind'].search([]))
+
+    def test_a_refused_or_empty_deletion_calls_nobody(self):
+        channel = self.live_channel()
+        self.make_conversation(channel=channel)
+        self.login(self.manager)
+        with patch.object(requests, 'request') as request:
+            refused = self.api('DELETE', f'/api/v1/inbox/channels/{channel.id}')
+            self.assertEqual(refused.json()['details'], {'reason': 'inbox_channel_has_conversations'})
+            empty = self.make_tiktok_channel('business-open-id-2')
+            self.assertEqual(self.api('DELETE', f'/api/v1/inbox/channels/{empty.id}').status_code, 204)
+        request.assert_not_called()
 
     def test_a_new_tiktok_channel_needs_the_key(self):
         connection = self.make_tiktok_connection()

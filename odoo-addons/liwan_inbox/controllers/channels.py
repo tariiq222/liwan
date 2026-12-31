@@ -13,12 +13,12 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
     check_fields,
     find_one,
     get_channel,
-    holds,
     no_content,
     not_found,
     parse_provider_id,
     parse_text,
     reject,
+    require_in_working_company,
     require_team_module,
     unique_as_invalid,
 )
@@ -168,8 +168,7 @@ class ChannelController(http.Controller):
         kind = request.httprequest.args.get('kind')
         if kind not in KINDS:
             reject(f'kind must be one of {", ".join(KINDS)}', 'kind')
-        if not holds(MANAGE_CHANNELS, request.env.company):
-            raise ApiError(403, 'forbidden', f'{MANAGE_CHANNELS} capability is required in the current company')
+        require_in_working_company(MANAGE_CHANNELS)
         request.env['liwan.entitlement.service'].require_read(CHANNEL_FEATURES[kind])
         Connection = request.env['liwan.integration.connection']
         accounts = Connection._liwan_for_use(CHANNEL_USES[kind])
@@ -241,8 +240,7 @@ class ChannelController(http.Controller):
     @requires_feature('inbox.enabled', operation='write')
     @requires_capability(MANAGE_CHANNELS)
     def create_channel(self, **payload):
-        if not holds(MANAGE_CHANNELS, request.env.company):
-            raise ApiError(403, 'forbidden', f'{MANAGE_CHANNELS} capability is required in the current company')
+        require_in_working_company(MANAGE_CHANNELS)
         values = parse_create(payload)
         taken = ('connection_id', 'this TikTok account already has a channel', None) if values['kind'] == 'tiktok' else (
             'phone_number_id', 'this phone number id is already connected', 'inbox_phone_number_taken',

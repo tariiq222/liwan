@@ -17,6 +17,7 @@ from .constants import (
     PURGE_BATCH,
     REPLY_WINDOWS,
     STALE_UPLOAD_AGE,
+    TEAM_FEATURE,
     TYPING_THROTTLE,
 )
 from .notification_types import KINDS
@@ -215,7 +216,9 @@ class LiwanInboxConversation(models.Model):
     def _liwan_company_visible_domain(self, user, company):
         """`user`'s own rows of `company`: readable there, and visible by that company's own policy.
 
-        The read capability, the assign capability and the policy are all resolved in `company` itself.
+        The read capability, the assign capability and the policy are all resolved in `company` itself. While the team
+        module is off the inbox is one shared box (owner decision 2026-12-31): the `team` policy hides nothing, and
+        `assigned_only`, which names no team, keeps working. An unpaid or expired tenant still has the module.
         """
         service = self.env['liwan.access.service']
         if not service._liwan_has_capability(user, READ, company=company):
@@ -223,6 +226,8 @@ class LiwanInboxConversation(models.Model):
         policy = 'all' if service._liwan_has_capability(user, ASSIGN, company=company) else (
             self.env['liwan.inbox.settings']._liwan_read_for_company(company).visibility_policy
         )
+        if policy == 'team' and not self.env['liwan.entitlement.service']._liwan_feature_included(TEAM_FEATURE):
+            policy = 'all'
         mine = Domain('assignee_id', '=', user.id)
         if policy == 'all':
             predicate = Domain.TRUE

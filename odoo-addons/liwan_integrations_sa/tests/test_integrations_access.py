@@ -47,6 +47,11 @@ class TestIntegrationAccess(LiwanIntegrationsCase):
         set_probe_feature(self, enabled=False)
         with self.assertRaises(AccessError):
             connection._liwan_access('test.meta')
+        # What the provider does by itself outlives the feature, so a call that stops it still gets the credentials.
+        self.assertEqual(connection._liwan_access('test.meta', closing=True)['access_token'], ACCESS_TOKEN)
+        connection.state = 'disabled'
+        with self.assertRaises(UserError):
+            connection._liwan_access('test.meta', closing=True)
 
     def test_a_disabled_connection_is_refused_and_not_offered_to_a_use(self):
         connection = self.make_meta(state='disabled')

@@ -10,6 +10,7 @@ from .constants import (
     CHANNEL_FEATURES,
     CHANNEL_USES,
     CSAT_OPTIONS,
+    TEAM_FEATURE,
     TWILIO_PHONE,
     TWILIO_USE,
 )
@@ -298,6 +299,12 @@ class LiwanInboxChannel(models.Model):
         """403 `feature_not_included` unless the tenant has the module of the channel `kind`."""
         self.env['liwan.entitlement.service'].require_read(CHANNEL_FEATURES[kind], retained=False)
 
+    def _liwan_receiving_team(self):
+        """The team a new conversation of the channel joins; none while the team module is off, when the inbox is one shared box."""
+        self.ensure_one()
+        included = self.env['liwan.entitlement.service']._liwan_feature_included(TEAM_FEATURE)
+        return self.team_id if included else self.team_id.browse()
+
     def _liwan_is_twilio(self):
         self.ensure_one()
         return self.kind == 'whatsapp' and self.connection_id.provider == 'twilio'
@@ -311,12 +318,14 @@ class LiwanInboxChannel(models.Model):
             raise errors.ProviderError(self.env._('The Twilio connection has no auth token.'), False)
         return access
 
-    def _liwan_connection_access(self, connection, use):
+    def _liwan_connection_access(self, connection, use, closing=False):
         # The only source of provider credentials: every Meta, TikTok and Twilio call and media fetch starts here.
+        # A `closing` call only stops what the provider does by itself, so it stays possible while the module is off.
         self.env['liwan.entitlement.service']._liwan_require_external_comms()
-        self._liwan_require_kind(self.kind)
+        if not closing:
+            self._liwan_require_kind(self.kind)
         try:
-            return connection._liwan_access(use)
+            return connection._liwan_access(use, closing=closing)
         except integration_errors.ProviderError as error:
             raise errors.ProviderError(str(error), error.retryable, error.code) from error
 
@@ -337,8 +346,7 @@ class LiwanInboxChannel(models.Model):
         """Credentials for direct Meta or TikTok, or the verified Meta management link of a Twilio channel."""
         self.ensure_one()
         if self.kind == 'tiktok':
-            access = self._liwan_connection_access(self.connection_id, CHANNEL_USES['tiktok'])
-            return tiktok.Credentials(access['external_id'], access['access_token'])
+            return self._liwan_tiktok_credentials(self.connection_id)
         if self._liwan_is_twilio() and not self._liwan_has_meta():
             raise UserError(self.env._('This action needs a verified Meta management connection for the WhatsApp number.'))
         connection = self._liwan_meta_connection()
@@ -349,6 +357,10 @@ class LiwanInboxChannel(models.Model):
             phone_number_id=self.meta_phone_number_id if self._liwan_is_twilio() else self.phone_number_id,
             business_account_id=access['external_id'], access_token=access['access_token'],
         )
+
+    def _liwan_tiktok_credentials(self, connection, closing=False):
+        access = self._liwan_connection_access(connection, CHANNEL_USES['tiktok'], closing)
+        return tiktok.Credentials(access['external_id'], access['access_token'])
 
     def _liwan_twilio_sender(self, access, details=False):
         self.ensure_one()

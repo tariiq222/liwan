@@ -66,7 +66,7 @@ class TestTwilioChannel(LiwanInboxCase):
         self.assertEqual((body['connection']['provider'], body['phone_number_id'], body['state']), ('twilio', NUMBER, 'draft'))
         channel = self.env['liwan.inbox.channel'].browse(body['id'])
         self.assertEqual(channel._liwan_twilio_access()['auth_token'], TOKEN)
-        self.assertEqual(set(dump_channel_work(self.channel)), {'id', 'name', 'kind', 'team'})
+        self.assertEqual(set(dump_channel_work(self.channel)), {'id', 'company_id', 'name', 'kind', 'team'})
         self.assertFalse(dump_channel_work(channel)['has_meta'])
 
     def test_connection_advertises_the_whatsapp_webhook(self):
