@@ -94,3 +94,24 @@ test('ordered leases admit in arrival order, report a refusal to its own caller 
   rmSync(join(f.root, 'leases'), { recursive: true })
   await Promise.all(held.map(item => item.release()))
 })
+
+test('only a known explicit web-only drain marker with a prior generation can be admitted', async t => {
+  const f = fixture()
+  t.after(() => rmSync(f.root, { recursive: true, force: true }))
+  const draining = [{ poolId: 'blue', releaseId: 'r1', routeRevision: 1, fence: 1 }]
+  const next = { ...f.route, poolId: 'green', releaseId: 'r2', routeRevision: 2, fence: 2, draining }
+  for (const marker of ['unknown', '', true, null]) {
+    writeFileSync(join(f.root, 'tenant_a.json'), JSON.stringify({ ...next, drainMode: marker }))
+    await assert.rejects(createReleaseLease(f.root, f.tenant), undefined, `invalid drain marker ${marker} must deny admission`)
+  }
+  for (const route of [{ ...f.route, drainMode: 'web-only' }, { ...next, drainMode: 'web-only', draining: [] }]) {
+    writeFileSync(join(f.root, 'tenant_a.json'), JSON.stringify(route))
+    await assert.rejects(createReleaseLease(f.root, f.tenant), undefined, 'a marker without draining generations must deny admission')
+  }
+  writeFileSync(join(f.root, 'tenant_a.json'), JSON.stringify({ ...next, drainMode: 'web-only' }))
+  const valid = await createReleaseLease(f.root, f.tenant)
+  assert.equal(valid.context.poolId, 'green'); await valid.release()
+  writeFileSync(join(f.root, 'tenant_a.json'), JSON.stringify(next))
+  const ordinary = await createReleaseLease(f.root, f.tenant)
+  assert.equal(ordinary.context.poolId, 'green'); await ordinary.release()
+})

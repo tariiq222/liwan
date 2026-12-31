@@ -64,13 +64,13 @@ export function profileMetrics(subscriptions: MetricSubscription[], states: Metr
   return { users, limit, applications, nextInvoice, unpaid }
 }
 
-type DeliverySubscription = { id: number; revision: number; status: string; lines: { product_code: string | null; quantity: number; options?: string[] }[] }
+type DeliverySubscription = { id: number; revision: number; status: string; lines: { product_code: string | null; quantity: number; options?: string[]; limits?: Record<string, number> }[] }
 type DeliveryState = Omit<MetricState, 'applied' | 'product_lines'> & {
   revision: number; hold: unknown; source: string | null
   applied: { applied_at: string | null; features: Record<string, boolean | number | null> } | null
   product_lines: { product_code: string; quantity: number; kind: string | null; application: string | null }[]
 }
-/** A pulled revision is not a delivered release: check the applied policy against every sold module choice. */
+/** A pulled revision is not a delivered release: check the applied policy against every sold module choice and limit. */
 export function profileDeliveryConfirmed(subscription: DeliverySubscription, state: DeliveryState): boolean {
   if (state.subscription_id !== subscription.id || state.revision !== subscription.revision) return false
   if (subscription.status !== 'active' && subscription.status !== 'founding') return true
@@ -87,6 +87,7 @@ export function profileDeliveryConfirmed(subscription: DeliverySubscription, sta
     if (!parents || !parents.every(key => features[key] === true)) return false
     const modules = apps[0]!.modules
     if (line.options?.some(key => !modules.some(module => module.key === key))) return false
+    if (!Object.entries(line.limits ?? {}).every(([key, value]) => features[key] === value)) return false
     return modules.every(module => features[module.key] === (line.options === undefined || line.options.includes(module.key)))
   })
 }

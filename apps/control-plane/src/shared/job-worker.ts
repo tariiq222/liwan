@@ -8,7 +8,7 @@ import type { AuditAction } from '@liwan/commercial-contracts'
 import { isTransientDatabaseError, transaction } from '../db.js'
 import { resolveProvisionTarget } from './onboarding.js'
 import { observeTenantNext } from '../commercial/ai-ledger.js'
-import { findBlockingJob, lockTenantJobs, requireCaptureAuthority, requireJobAuthority, requireJobRequestAuthority } from './job-store.js'
+import { hasHeavyJobCapacity, findBlockingJob, lockTenantJobs, requireCaptureAuthority, requireJobAuthority, requireJobRequestAuthority } from './job-store.js'
 import { resolveRegistryBinding } from './registry-store.js'
 import { assertSameBinding, bindJob, businessKey, payloadDigest, reconcileSharedJob, verifiedReceipt } from './provisioning.js'
 import { commercialRestoreGate, finalizeVerifiedRestore, readCommercialRestoreSnapshot, revalidateCommercialRestorePublication } from './shared-backup.js'
@@ -343,6 +343,7 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
     const row = result.rows[0]
     if (row.payload?.operation === 'capture') return 'capture' as const
     await lockTenantJobs(client, row.control_tenant_id)
+    if (!await hasHeavyJobCapacity(client, id)) return 'capacity' as const
     if (await findBlockingJob(client, row.control_tenant_id, { id, aiPush: false })) throw new Error('shared_reconciliation_required')
     try { await requireWorkerAuthority(client, row) }
     catch (error) {
@@ -383,6 +384,7 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
     throw error
   }
   if (result && typeof result === 'object' && 'retryPreflight' in result) throw new Error('founding_retry_job_changed')
+  if (result === 'capacity') return { state: 'contended', reason: 'one_off_capacity' }
   const claim = result
   if (claim === 'capture') {
     if (!captures) throw new Error('shared_job_not_claimable')

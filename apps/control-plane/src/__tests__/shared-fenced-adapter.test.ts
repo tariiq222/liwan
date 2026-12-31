@@ -88,10 +88,33 @@ else describe('fenced adapter live PostgreSQL integration', () => {
   it('applies each tenant effect exactly once through the real worker with the fenced adapter', async () => {
     const jobA = await enqueueSharedJob(pool, tenantA, actor, { schemaVersion: 1, operation: 'provision', requestId: randomUUID() }, 'Fenced provision A')
     const jobB = await enqueueSharedJob(pool, tenantB, actor, { schemaVersion: 1, operation: 'provision', requestId: randomUUID() }, 'Fenced provision B')
-    const [resultA, resultB] = await Promise.all([
-      runSharedJob(pool, jobA.id, adapter),
-      runSharedJob(pool, jobB.id, adapter),
-    ])
+    let release!: () => void, started!: () => void
+    const finish = new Promise<void>(resolve => { release = resolve })
+    const entered = new Promise<void>(resolve => { started = resolve })
+    const held = { ...adapter, applyFenced: async (input: Parameters<typeof adapter.applyFenced>[0]) => {
+      started(); await finish; return adapter.applyFenced(input)
+    } }
+    const runs = [jobA, jobB].map(job => runSharedJob(pool, job.id, held).then(result => ({ id: job.id, result })))
+    let results: Awaited<(typeof runs)[number]>[]
+    try {
+      await entered
+      const waiting = await Promise.race(runs)
+      expect(waiting.result).toEqual({ state: 'contended', reason: 'one_off_capacity' })
+      expect((await pool.query('SELECT state,attempt_id,fence,journal FROM shared_jobs WHERE id=$1', [waiting.id])).rows[0])
+        .toEqual({ state: 'queued', attempt_id: null, fence: '0', journal: null })
+      expect((await pool.query('SELECT 1 FROM shared_job_events WHERE job_id=$1', [waiting.id])).rowCount).toBe(0)
+      expect(await effectsCount(waiting.id === jobA.id ? 0 : 1)).toBe(0)
+      release(); results = await Promise.all(runs)
+      // Waiting uses no old grant: revocation prevents even a claim, then a fresh grant permits the untouched job.
+      await replaceRoles(pool, actor.actorUid, [])
+      try { await expect(runSharedJob(pool, waiting.id, adapter)).rejects.toThrow('shared_job_forbidden') }
+      finally { await replaceRoles(pool, actor.actorUid, ['sales_manager', 'operations']) }
+      expect((await pool.query('SELECT state,attempt_id,fence FROM shared_jobs WHERE id=$1', [waiting.id])).rows[0])
+        .toEqual({ state: 'queued', attempt_id: null, fence: '0' })
+      waiting.result = await runSharedJob(pool, waiting.id, adapter)
+    } finally { release(); await Promise.allSettled(runs) }
+    const resultA = results.find(result => result.id === jobA.id)!.result
+    const resultB = results.find(result => result.id === jobB.id)!.result
     if (resultA.state !== 'verified' || resultB.state !== 'verified') throw new Error(`unexpected worker state: ${resultA.state}/${resultB.state}`)
     const receiptA = (resultA as { receipt: { attemptId: string; payloadDigest: string } }).receipt
     const rowsA = await effectsIn(0)
@@ -159,18 +182,23 @@ else describe('fenced adapter live PostgreSQL integration', () => {
     const backup = await enqueueSharedJob(pool, tenantB, actor, { schemaVersion: 1, operation: 'backup', requestId: randomUUID() }, 'Idempotency backup')
     const attempt = randomUUID()
     await pool.query("UPDATE shared_jobs SET state='running',attempt_id=$1,fence=1,lease_until=clock_timestamp()+interval '120 seconds' WHERE id=$2 AND state='queued'", [attempt, backup.id])
-    const jobs = await pool.query('SELECT payload FROM shared_jobs WHERE id=$1', [backup.id])
-    const job = jobs.rows[0].payload
-    // First application writes the effect; same attempt re-apply is a no-op.
-    await adapter.applyFenced({ job, attemptId: attempt, fence: 1, assertOwned: async () => {} })
-    await adapter.applyFenced({ job, attemptId: attempt, fence: 1, assertOwned: async () => {} })
-    const rows = (await tenantPools.get(tenantDatabases[1])!.query('SELECT count(*)::int AS count FROM shared_effects WHERE attempt_id=$1', [attempt])).rows
-    expect(Number(rows[0].count)).toBe(1)
-    // A different (forged) attempt is rejected by the authority store.
-    await expect(adapter.applyFenced({ job, attemptId: randomUUID(), fence: 1, assertOwned: async () => {} }))
-      .rejects.toMatchObject({ code: 'stale_fence' })
-    const after = (await tenantPools.get(tenantDatabases[1])!.query('SELECT count(*)::int AS count FROM shared_effects WHERE attempt_id=$1', [attempt])).rows
-    expect(Number(after[0].count)).toBe(1)
+    try {
+      const jobs = await pool.query('SELECT payload FROM shared_jobs WHERE id=$1', [backup.id])
+      const job = jobs.rows[0].payload
+      // First application writes the effect; same attempt re-apply is a no-op.
+      await adapter.applyFenced({ job, attemptId: attempt, fence: 1, assertOwned: async () => {} })
+      await adapter.applyFenced({ job, attemptId: attempt, fence: 1, assertOwned: async () => {} })
+      const rows = (await tenantPools.get(tenantDatabases[1])!.query('SELECT count(*)::int AS count FROM shared_effects WHERE attempt_id=$1', [attempt])).rows
+      expect(Number(rows[0].count)).toBe(1)
+      // A different (forged) attempt is rejected by the authority store.
+      await expect(adapter.applyFenced({ job, attemptId: randomUUID(), fence: 1, assertOwned: async () => {} }))
+        .rejects.toMatchObject({ code: 'stale_fence' })
+      const after = (await tenantPools.get(tenantDatabases[1])!.query('SELECT count(*)::int AS count FROM shared_effects WHERE attempt_id=$1', [attempt])).rows
+      expect(Number(after[0].count)).toBe(1)
+    } finally {
+      // This direct-adapter fixture has no worker to release its control-plane reservation.
+      await pool.query("UPDATE shared_jobs SET state='failed',lease_until=NULL WHERE id=$1 AND attempt_id=$2 AND fence=1 AND state='running'", [backup.id, attempt])
+    }
   })
 
   it('physically rejects the stale owner after lease expiry even when the ownership callback lies', async () => {

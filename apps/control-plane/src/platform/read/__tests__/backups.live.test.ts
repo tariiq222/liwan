@@ -184,7 +184,12 @@ describe.skipIf(!url)('platform read: backups (live PostgreSQL)', () => {
       expect((await askAs(pool, actor, backupsOf(off))).data).toMatchObject({ start: { allowed: false, reason: 'operations_unavailable', job_id: null }, total: 0, items: [] })
       const { tenant } = await workspaceWithBinding()
       const running = await insertSharedJob(pool, { tenant, state: 'running', secret: marker('job') })
-      expect((await askAs(pool, actor, backupsOf(tenant))).data).toMatchObject({ start: { allowed: false, reason: 'job_in_progress', job_id: running } })
+      try {
+        expect((await askAs(pool, actor, backupsOf(tenant))).data).toMatchObject({ start: { allowed: false, reason: 'job_in_progress', job_id: running } })
+      } finally {
+        // The read fixture has no worker: retire only its fabricated reservation after checking the refusal.
+        await pool.query("UPDATE shared_jobs SET state='failed',lease_until=NULL WHERE id=$1 AND state='running'", [running])
+      }
     })
 
     it('answers 404 for an unknown workspace and for an id that is not an RFC uuid', async () => {

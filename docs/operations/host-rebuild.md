@@ -190,8 +190,10 @@ docker compose <compose files> --profile admin run --rm --pull never -T control-
 
 It needs no vendor session and no step-up, and the control API does not have to run: `control-admin` depends on `control-db`
 only. That page says what each refusal means and what to do when the call answers `registry_lock_unavailable` (its step 2a). It
-answers `shared_onboarding_forbidden` when the restored control database holds an onboarding in stage `activating` with an
-enabled binding; that page's remedy needs the shared worker, which cannot start at this point (gap 9).
+revalidates an ordinary commercial onboarding in `activating` with an enabled binding against the local installation,
+its durable verified provision and current commercial authority. That interrupted activation needs no early shared
+worker. A revoked or mismatched owner still answers `shared_onboarding_forbidden`; other readiness, tenant and founding
+gates retain their refusals. See that page for the exact conditions and gap 9 below for the verification boundary.
 
 Read back the published registry:
 
@@ -316,10 +318,10 @@ first RTO measurement.
    database is readable only after step 5, which needs the first call. B7 says staging follows the highest release tag, but
    the README says the highest tag is not necessarily the one the host served. The owner has to name the tag.
 8. Panel, edge, server records and release-job recovery require their own protected configuration artifacts and verified owner placement. A2 assumes a reachable panel and does not install or restore it. The historical panel placement is not the new target allocation.
-9. A restored control database can hold an onboarding in stage `activating` with an enabled binding. Then `registry-recover`
-   refuses the whole host with `shared_onboarding_forbidden` (deploy/shared/README.md, "Recovery on an empty or rebuilt
-   host"), and that page's remedy is to start the shared worker and wait. The worker unit starts only when
-   `/var/lib/liwan-release/worker-permit` exists (deploy/release/README.md), the release writes the permit at `committed`
-   in the second `rebuild` call, and that call refuses with `rebuild_no_tenants` while the registry is empty
-   (`deploy/release/release.py`, `require_restored`). No exit from this loop is documented. Whether a given backup holds
-   such an onboarding is not checked here.
+9. Registry recovery recognizes a still-authorized ordinary commercial onboarding interrupted after its verified route
+   enable without starting the worker. It checks the exact local installation, onboarding, provision job and receipt,
+   enabled binding, tenant and locked current commercial proof. It does not authorize a revoked, unpaid, mismatched or
+   quarantined onboarding, or manufacture a source-founding confirmation. Unconfirmed source-founded routes retain their
+   existing quarantine. Regressions cover these publication gates; a complete host rebuild, including the worker permit
+   and `require_restored` sequence, remains undrilled (gap 6). Inspect the restored snapshot rather than assuming that
+   any particular backup contains an eligible interrupted activation.

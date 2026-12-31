@@ -71,8 +71,8 @@ class RebuildTest(unittest.TestCase):
         case.runner.reachable.clear()
 
     # --- the commands ------------------------------------------------------------------------------------------
-    def rebuild(self, *extra, environment='staging', tag=TAG):
-        argv = ['rebuild', '--environment', environment, *(['--tag', tag] if tag else []), *extra]
+    def rebuild(self, *extra, environment=None, tag=TAG):
+        argv = ['rebuild', '--environment', environment or self.case.environment, *(['--tag', tag] if tag else []), *extra]
         return self.case.main(*argv)
 
     def restores(self, tenants=(('t1', 'tenant_one'),), control=True):

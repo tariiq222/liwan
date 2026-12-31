@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 
 export type ReleasePin = { poolId: string; routeRevision: number; fence: number }
-export type ReleaseRoute = ReleasePin & { schemaVersion: 1; tenantId: string; identityRevision: number; releaseId: string; state: 'serving' | 'maintenance'; aiStateVersion?: string; draining?: (ReleasePin & { releaseId: string })[] }
+export type ReleaseRoute = ReleasePin & { schemaVersion: 1; tenantId: string; identityRevision: number; releaseId: string; state: 'serving' | 'maintenance'; aiStateVersion?: string; drainMode?: 'web-only'; draining?: (ReleasePin & { releaseId: string })[] }
 export type ReleasePool = { poolId: string; releaseId: string; odooUrl: string; webUrl: string; wsUrl: string; aiUrl?: string; aiStateVersion?: string }
 export type ReleaseContext = ReleasePin & ReleasePool & { tenantId: string; identityRevision: number; aiMaintenance: boolean; admissionId?: string }
 const writeContext = new AsyncLocalStorage<ReleaseContext>()
@@ -41,6 +41,7 @@ export function readReleaseRoute(root: string, tenantId: string, allowMaintenanc
   identifier(route.releaseId)
   if (route.schemaVersion !== 1 || route.tenantId !== tenantId || !positive(route.identityRevision) || !['serving', 'maintenance'].includes(route.state)) throw failure()
   if (route.draining !== undefined && (!Array.isArray(route.draining) || route.draining.length > 8)) throw failure()
+  if (route.drainMode !== undefined && (route.drainMode !== 'web-only' || !route.draining?.length)) throw failure()
   for (const prior of route.draining ?? []) { revision(prior); identifier(prior.releaseId); if (prior.routeRevision >= route.routeRevision || prior.fence >= route.fence) throw failure() }
   if (!allowMaintenance && (route.state === 'maintenance' || existsSync(join(path, `${tenantId}.maintenance`)))) throw failure('tenant_maintenance')
   return route

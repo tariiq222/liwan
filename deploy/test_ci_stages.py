@@ -1076,9 +1076,9 @@ class TestPublishWorkflow(unittest.TestCase):
         staging = self.jobs['notify-staging']
         self.assertNotIn('refs/heads', staging['if'])
         self.assertEqual(sorted(set(re.findall(r'secrets\.(\w+)', str(staging)))),
-                         ['LIWAN_STAGING_HOOK_TOKEN', 'LIWAN_STAGING_HOOK_URL'])
+                         ['GITHUB_TOKEN', 'LIWAN_STAGING_HOOK_TOKEN', 'LIWAN_STAGING_HOOK_URL'])
         self.assertEqual(staging['needs'], ['plan', 'release'])
-        run = staging['steps'][0]['run']
+        run = self.step('notify-staging', 'Tell staging a release is ready')['run']
         self.assertIn('curl -fs -X POST -H "Authorization: Bearer $HOOK_TOKEN" "$HOOK_URL" --connect-timeout 10 --max-time 30 \\\n', run)
         self.assertNotRegex(run, r'(?m)^[^#\n]*--retry')  # curl would resend a POST the panel may already have accepted
         self.assertIn('2> /dev/null', run)  # curl's own error names the host of the secret URL
@@ -1090,11 +1090,28 @@ class TestPublishWorkflow(unittest.TestCase):
         self.assertIn('[[ "$status" == [23] ]] || { [ "$sent" = true ] && [[ "$code" != 50[23] ]]; }', run)
         self.assertIn('ARE published, but staging was NOT told', run)
         self.assertIn('A7. Openship job and hook', run)
-        self.assertEqual(staging['timeout-minutes'], 3)
+        self.assertEqual(staging['timeout-minutes'], 5)
         self.assertNotIn('--data', run)
         self.assertNotIn('-d ', run)
         self.assertIn('exit 1', run)
         self.assertNotIn('echo "$HOOK', run)
+
+    def test_hook_secrets_require_a_successful_document_admission(self):
+        job = self.jobs['notify-staging']
+        steps = job['steps']
+        send = self.step('notify-staging', 'Tell staging a release is ready')
+        gate = next((step for step in steps if step.get('id') == 'admission'), None)
+        self.assertIsNotNone(gate, 'published and fresh releases currently expose hook secrets without admission')
+        self.assertLess(steps.index(gate), steps.index(send))
+        self.assertEqual(gate['run'], 'deploy/ci/publish.sh check-staging')
+        self.assertEqual(send['if'], "${{ success() && steps.admission.outcome == 'success' }}")
+        self.assertEqual(job['permissions'], {'contents': 'read', 'packages': 'read'})
+        for step in steps:
+            if step is not send:
+                self.assertNotIn('LIWAN_STAGING_HOOK', str(step))
+        checkout = next(step for step in steps if step.get('uses', '').startswith('actions/checkout@'))
+        self.assertFalse(checkout['with']['persist-credentials'])
+        self.assertEqual(checkout['with']['fetch-depth'], 0)
 
     def test_no_job_or_step_refers_to_a_development_hook_and_every_need_exists(self):
         self.assertFalse([name for name in self.jobs if 'development' in name])
@@ -1130,7 +1147,7 @@ class TestPublishWorkflow(unittest.TestCase):
 
     def test_runs_queue_per_commit_and_nothing_is_superseded(self):
         self.assertEqual(self.document['concurrency'], {'group': 'publish-${{ github.sha }}', 'cancel-in-progress': False})
-        for gone in ('superseded', 'is_main', 'remote_head', 'ls-remote'):
+        for gone in ('superseded', 'is_main', 'remote_head'):
             self.assertNotIn(gone, self.script)
 
     def test_a_tag_is_refused_unless_its_commit_is_in_main_and_it_is_a_release_tag(self):
@@ -1237,6 +1254,39 @@ class TestPublishWorkflow(unittest.TestCase):
             self.assertEqual(usage.returncode, 2)
 
 
+class TestPublishNotification(unittest.TestCase):
+    """Execute the real send script; the transport boundary is a local executable, never a webhook."""
+    def test_send_retries_only_when_never_sent_or_answered_502_503(self):
+        document = yaml.safe_load((ROOT / '.github/workflows/publish.yml').read_text())
+        step = next(step for step in document['jobs']['notify-staging']['steps']
+                    if step.get('name') == 'Tell staging a release is ready')
+        cases = ((0, '200', '0.1', 1, 0), (22, '502', '0.1', 3, 1), (22, '503', '0.1', 3, 1),
+                 (7, '000', '0', 3, 1), (22, '500', '0.1', 1, 1), (22, '504', '0.1', 1, 1),
+                 (28, '000', '0.1', 1, 1), (0, '302', '0.1', 1, 1), (3, '000', '0', 1, 1))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            curl = root / 'curl'
+            curl.write_text('#!/bin/sh\nprintf "call\\n" >> "$STUB_CALLS"\n'
+                            'printf "%s %s" "$STUB_CODE" "$STUB_PRETRANSFER"\nexit "$STUB_EXIT"\n')
+            curl.chmod(0o755)
+            sleep = root / 'sleep'
+            sleep.write_text('#!/bin/sh\nexit 0\n')
+            sleep.chmod(0o755)
+            for status, code, pretransfer, count, exit_code in cases:
+                with self.subTest(status=status, code=code, pretransfer=pretransfer):
+                    calls = root / 'calls'
+                    calls.write_text('')
+                    result = subprocess.run(['bash', '-c', step['run']], capture_output=True, text=True,
+                        env={'PATH': f'{root}:{os.environ["PATH"]}', 'HOOK_URL': 'https://hook.invalid/never-contact',
+                             'HOOK_TOKEN': 'synthetic-hook-value', 'STUB_CALLS': str(calls), 'STUB_EXIT': str(status),
+                             'STUB_CODE': code, 'STUB_PRETRANSFER': pretransfer})
+                    self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+                    self.assertEqual(len(calls.read_text().splitlines()), count)
+                    self.assertNotIn('synthetic-hook-value', result.stdout + result.stderr)
+                    self.assertNotIn('https://hook.invalid', result.stdout + result.stderr)
+                    self.assertNotIn('start it by hand', result.stdout)
+
+
 class TestPublishScriptExecution(unittest.TestCase):
     """Runs publish.sh check, build, push and release against a stub docker and curl and a local git repository standing in for GitHub."""
     tag = 'refs/tags/release/19.0.1.0.0'
@@ -1326,7 +1376,8 @@ esac
         checkout = root / 'checkout'
         tracked = subprocess.check_output(
             ['git', 'ls-files', '-z', '--', '.github/workflows/ci.yml', 'deploy/ci', 'deploy/odoo/ODOO_COMMIT',
-             'deploy/image_pins.py', 'deploy/production-images.json', 'deploy/release', 'odoo-addons', 'tools'], cwd=ROOT)
+             'deploy/image_pins.py', 'deploy/production-images.json', 'deploy/release', 'odoo-addons', 'tools',
+             'apps/web/server/middleware/tenant-boundary.ts'], cwd=ROOT)
         for entry in os.fsdecode(tracked).split('\0')[:-1]:
             target = checkout / entry
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -1346,6 +1397,7 @@ esac
         cls.main_sha = git('rev-parse', 'HEAD')
         cls.other_sha = git('commit-tree', 'HEAD^{tree}', '-m', 'not in main')
         git('update-ref', 'refs/remotes/origin/main', cls.main_sha)
+        git('remote', 'add', 'origin', str(checkout))
         cls.checkout = checkout
         cls.builds = [line.split('\t') for line in subprocess.run(
             [sys.executable, '-B', 'deploy/image_pins.py', '--print-builds'], capture_output=True, text=True, check=True,
@@ -1422,6 +1474,117 @@ esac
 
     def accepted(self, document, required=('linux/amd64',)):
         return load_release_manifest().parse_release_document(json.dumps(document), self.main_sha, required)
+
+    def staging_document(self, name='staging-online'):
+        subprocess.run(['git', 'update-ref', self.tag, self.main_sha], cwd=self.checkout, check=True)
+        self.addCleanup(subprocess.run, ['git', 'update-ref', '-d', self.tag], cwd=self.checkout,
+                        check=True, capture_output=True)
+        folder, _ = self.document(name, ['linux/amd64', 'linux/arm64'])
+        document = json.loads((folder / 'release.json').read_text())
+        release = document['release']
+        release.update(mode='online', affectedServices=['web'], upgradeModules=[], installModules=[])
+        release['compatibilityEvidence'] = {
+            'reviewer': 'release-reviewer', 'reference': 'review-42', 'reviewedPaths': ['apps/web/server/middleware/tenant-boundary.ts'],
+            **{key: True for key in ('apiCompatible', 'sessionCompatible', 'concurrentWritesCompatible',
+                                     'jobsCompatible', 'aiCompatible')}}
+        release['rollbackPolicy']['oldWritesCompatible'] = True
+        (folder / 'release.json').write_text(json.dumps(document))
+        return folder, document
+
+    def test_staging_admission_accepts_only_reviewed_web_document_read_back_from_registry(self):
+        folder, _ = self.staging_document()
+        result = self.run_publish('check-staging', self.tag, anchor='present', docs=folder)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(any(call.startswith('docker create ') for call in self.calls()))
+        self.assertFalse(any('POST' in call or call.startswith('docker push ') for call in self.calls()))
+
+    def test_staging_admission_rejects_ambiguous_or_malformed_tag_listings(self):
+        folder, _ = self.staging_document('staging-ambiguous')
+        listing = f'{self.main_sha}\t{self.tag}\n'
+        module = load_release_manifest()
+        for suffix in (listing, f'{self.other_sha}\t{self.tag}\n', 'not-a-listing\n'):
+            with self.subTest(suffix=suffix), self.assertRaises(ValueError):
+                module.staging_admission((folder / 'release.json').read_text(), self.main_sha, listing + suffix, self.tag)
+
+    def test_staging_admission_refuses_an_untracked_source_file(self):
+        folder, _ = self.staging_document('staging-untracked')
+        unexpected = self.checkout / 'unexpected-source.py'
+        unexpected.write_text('raise RuntimeError("must not be loaded")\n')
+        try:
+            result = self.run_publish('check-staging', self.tag, anchor='present', docs=folder)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('clean release commit', result.stderr)
+            self.assertFalse(any('POST' in call for call in self.calls()))
+        finally:
+            unexpected.unlink()
+
+    def test_staging_admission_refuses_an_old_or_moved_highest_tag(self):
+        folder, _ = self.staging_document('staging-highest')
+        tag = 'release/19.0.2.0.0'
+        subprocess.run(['git', 'tag', tag, self.other_sha], cwd=self.checkout, check=True)
+        try:
+            result = self.run_publish('check-staging', self.tag, anchor='present', docs=folder)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('staging admission refused', result.stderr)
+        finally:
+            subprocess.run(['git', 'tag', '-d', tag], cwd=self.checkout, check=True, capture_output=True)
+        result = self.run_publish('check-staging', self.tag, anchor='present', docs=folder, sha=self.previous_sha)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('clean release commit', result.stderr)
+
+    def test_staging_admission_refuses_unsafe_documents_and_registry_errors_distinctly(self):
+        for case in ('missing', 'corrupted', 'maintenance', 'migration', 'install', 'unknown-review',
+                     'unreviewed', 'old-writes', 'cross-commit', 'non-web', 'partial', 'vendor',
+                     'wrong-package', 'missing-package', 'missing-manifest-image', 'digest', 'same-platform-digest',
+                     'malformed', 'denied', 'read-failed', 'duplicate', 'duplicate-rollback', 'nonfinite',
+                     'missing-review-paths', 'unknown-evidence', 'mixed-paths', 'traversal', 'schema-bool'):
+            with self.subTest(case=case):
+                folder, document = self.staging_document('staging-' + case)
+                release = document['release']
+                env = {}
+                anchor = 'present'
+                if case == 'missing': anchor = 'missing'
+                elif case == 'denied': anchor = 'denied'
+                elif case == 'read-failed': env['STUB_CREATE_FAILS'] = '1'
+                elif case == 'maintenance': release['mode'] = 'infrastructure_maintenance'
+                elif case == 'missing-review-paths': release['compatibilityEvidence'].pop('reviewedPaths')
+                elif case == 'unknown-evidence': release['compatibilityEvidence']['unknown'] = True
+                elif case == 'mixed-paths': release['compatibilityEvidence']['reviewedPaths'].append('deploy/ci')
+                elif case == 'traversal': release['compatibilityEvidence']['reviewedPaths'] = ['apps/web/../web/server']
+                elif case == 'migration': release['upgradeModules'] = ['liwan_core']
+                elif case == 'install': release['installModules'] = ['liwan_core']
+                elif case in ('unknown-review', 'unreviewed'):
+                    release['compatibilityEvidence']['reviewer'] = 'unknown' if case == 'unknown-review' else 'unreviewed-ci'
+                elif case == 'old-writes': release['rollbackPolicy']['oldWritesCompatible'] = False
+                elif case == 'cross-commit': document['commit'] = self.other_sha
+                elif case == 'non-web': release['affectedServices'] = ['web', 'odoo']
+                elif case == 'partial':
+                    for covered in document['platforms'].values(): covered.pop('linux/arm64')
+                elif case == 'vendor':
+                    document['images']['liwan-web-vendor'] = document['images']['liwan-web'].replace('/liwan-web@', '/liwan-web-vendor@')
+                    document['platforms']['liwan-web-vendor'] = document['platforms']['liwan-web']
+                elif case == 'wrong-package': document['images']['liwan-web'] = document['images']['liwan-web'].replace('/liwan-web@', '/liwan-odoo@')
+                elif case == 'missing-package':
+                    del document['images']['liwan-caddy']; del document['platforms']['liwan-caddy']
+                elif case == 'digest': document['platforms']['liwan-web']['linux/amd64'] = 'sha256:' + 'f' * 64
+                elif case == 'malformed': document['release']['affectedServices'] = [{}]
+                elif case == 'schema-bool': document['schemaVersion'] = True
+                elif case == 'missing-manifest-image': del release['images']['ai']
+                elif case == 'same-platform-digest':
+                    document['platforms']['liwan-web']['linux/arm64'] = document['platforms']['liwan-web']['linux/amd64']
+                text = json.dumps(document)
+                if case == 'corrupted': text = '{'
+                elif case == 'duplicate': text = text.replace('"mode": "online"', '"mode": "infrastructure_maintenance", "mode": "online"')
+                elif case == 'duplicate-rollback': text = text.replace('"oldWritesCompatible": true', '"oldWritesCompatible": false, "oldWritesCompatible": true')
+                elif case == 'nonfinite': text = text[:-1] + ', "extra": NaN}'
+                (folder / 'release.json').write_text(text)
+                for retry in range(2):
+                    result = self.run_publish('check-staging', self.tag, anchor=anchor, docs=folder, **env)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('staging admission', result.stderr)
+                    self.assertEqual('registry read failed' in result.stderr, case in ('denied', 'read-failed'))
+                    self.assertFalse(any('POST' in call for call in self.calls()))
+                    self.assertNotIn('::error::', result.stdout)
 
     def test_the_release_document_is_read_for_amd64_the_platform_of_the_carrier_image(self):
         folder, _ = self.document('amd64-carrier', ['linux/amd64'])

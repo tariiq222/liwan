@@ -1,26 +1,31 @@
 <script setup lang="ts">
 import type { PlatformFeature } from '@liwan/contracts'
 import { moduleChoice, moduleChange, moduleClosure, moduleRegistry, moduleRows, type ModuleDefinition } from './moduleChoices'
+import { limitRows, type LimitMap } from './moduleLimits'
 import { modulePrice, type PricingPlan } from './modulePricing'
+import CustomerModuleLimits from './CustomerModuleLimits.vue'
 import { formatCurrency } from '@/utils/formatCurrency'
 
 const props = defineProps<{
-  line: { id: number; product_id: number; product_code: string | null; product_name: string; unit_price: number; options?: unknown }
-  application: { name_ar: string; name_en: string; modules: ModuleDefinition[] } | null
+  line: { id: number; product_id: number; product_code: string | null; product_name: string; unit_price: number; options?: unknown; limits?: LimitMap }
+  application: { name_ar: string; name_en: string; modules: ModuleDefinition[]; limits: string[] } | null
   delivered: Record<string, unknown> | null
   registry: PlatformFeature[]
   selection?: string[]
+  limitEdits?: ReadonlyMap<string, string>
+  limitsAmbiguous: boolean
   pricing?: PricingPlan
   prices: ReadonlyMap<number, string>
   currency: string
   editing: boolean
   disabled: boolean
 }>()
-const emit = defineEmits<{ change: [keys: string[]]; price: [productId: number, value: string] }>()
+const emit = defineEmits<{ change: [keys: string[]]; price: [productId: number, value: string]; limit: [key: string, text: string] }>()
 const { t, locale } = useI18n()
 const modules = computed(() => props.application?.modules ?? [])
 const choice = computed(() => props.selection === undefined ? moduleChoice(props.line) : moduleChoice({ options: props.selection }))
 const rows = computed(() => moduleRows(props.selection === undefined ? props.line : { options: props.selection }, modules.value, props.delivered))
+const limits = computed(() => props.application ? limitRows(props.application, props.line, props.delivered, props.registry) : [])
 const source = computed(() => moduleRegistry(modules.value, props.registry))
 const keys = computed(() => choice.value.mode === 'whole' ? modules.value.map(module => module.key) : choice.value.keys)
 const unsupported = computed(() => choice.value.mode === 'unsupported' || moduleClosure(keys.value, modules.value) === null)
@@ -79,6 +84,7 @@ function preset(features: string[]) {
         </li>
       </ul>
       <p v-else class="text-sm text-muted">{{ t('platformCenterModules.noModules') }}</p>
+      <CustomerModuleLimits v-if="limits.length" :line-id="line.id" :rows="limits" :edits="limitEdits" :ambiguous="limitsAmbiguous" :editing="editing" :disabled="disabled" @change="(key, text) => emit('limit', key, text)" />
     </template>
   </SharedSubCard>
 </template>

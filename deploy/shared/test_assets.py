@@ -30,6 +30,28 @@ class AssetsTests(unittest.TestCase):
         self.assertEqual(json.loads((self.store / 'releases/release_one.json').read_text()), receipt)
         self.assertEqual(publish_assets(before, self.store, 'release_one'), receipt)
 
+    def test_receipt_reconstruction_includes_full_source_without_publishing(self):
+        from deploy.shared.assets import asset_receipt, snapshot_assets
+        source = self.source('first', {'_nuxt/Abc12345.js': b'js',
+            '_nuxt/Abc12345.js.br': b'compressed', 'fonts/Arabic-Regular.woff2': b'font',
+            '_nuxt/builds/latest.json': b'latest', 'favicon.ico': b'icon'})
+        files = snapshot_assets(source, max_files=10, max_bytes=100)
+        expected = asset_receipt(files, 'release_one')
+        self.assertFalse(self.store.exists())
+        self.assertEqual(publish_assets(source, self.store, 'release_one'), expected)
+        with self.assertRaises(ValueError):
+            snapshot_assets(source, max_files=1, max_bytes=100)
+        with self.assertRaises(ValueError):
+            snapshot_assets(source, max_files=10, max_bytes=1)
+
+    def test_snapshot_directory_entries_are_bounded_without_reading_a_wide_tree(self):
+        from deploy.shared.assets import snapshot_assets
+        source = self.source('wide', {})
+        for name in ('one', 'two', 'three'):
+            (source / name).mkdir()
+        with self.assertRaises(ValueError):
+            snapshot_assets(source, max_files=1, max_bytes=100)
+
     def test_name_collision_and_release_identity_collision_do_not_overwrite(self):
         before = self.source('before', {'_nuxt/Abc12345.js': b'old'})
         after = self.source('after', {'_nuxt/Abc12345.js': b'different'})

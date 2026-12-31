@@ -1,4 +1,4 @@
-import { isCommercialEnrollmentActor, requireCommercialEnrollmentAuthority } from './commercial-enrollment-authority.js'
+import { isCommercialEnrollmentActor, requireCommercialEnrollmentAuthority, requireCommercialRecoveryOwner } from './commercial-enrollment-authority.js'
 import { isTenantDeletionActor, requireTenantDeletionAuthority } from './tenant-deletion-authority.js'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
@@ -32,11 +32,13 @@ export type RegistryActor = { issuer: string; actorUid: number }
 // - By value (`isHostOperatorIdentity`): only the gates that must accept the actor back from a stored request row, which is
 //   `requireJobRequestAuthority` for a shared job's recovery or abandonment, asked for and carried out by the worker.
 const hostOperators = new WeakSet<RegistryActor>()
+const operatorInstallations = new WeakMap<RegistryActor, string>()
 const HOST_OPERATOR_ISSUER = 'operator'
 const HOST_OPERATOR_UID = 0
-export function hostOperatorActor(): RegistryActor {
+export function hostOperatorActor(installationId?: string): RegistryActor {
   const actor = { issuer: HOST_OPERATOR_ISSUER, actorUid: HOST_OPERATOR_UID }
   hostOperators.add(actor)
+  if (installationId) operatorInstallations.set(actor, installationId)
   return actor
 }
 /** No HTTP actor can carry this identity: they all carry the vendor issuer, which ends in `:vendor-account`. */
@@ -78,6 +80,17 @@ export async function requireOnboardingPublicationAuthority(client: PoolClient, 
   for (const identity of [actor, {issuer: owner.issuer as string, actorUid: Number(owner.actor_uid)}]) {
     if (isHostOperator(identity)) continue
     if(isCommercialEnrollmentActor(actor) && identity.issuer===actor.issuer && identity.actorUid===actor.actorUid){await requireCommercialEnrollmentAuthority(client,actor,controlTenantId);continue}
+    const installationId = operatorInstallations.get(actor)
+    if (installationId && identity.issuer === `${installationId}:commercial-fulfillment` && identity.actorUid === 1) {
+      try { await requireCommercialRecoveryOwner(client, installationId, controlTenantId) }
+      catch (error) {
+        if (error instanceof Error && error.message === 'commercial_enrollment_forbidden') throw new RegistryError('shared_onboarding_forbidden', 403)
+        throw error
+      }
+      await requireNotRetiring(client, actor, controlTenantId, null, { retired: false })
+      if ((await client.query(`SELECT 1 WHERE ${maintenanceOpenSql('$1')}`, [controlTenantId])).rowCount) throw new RegistryError('workspace_maintenance_open')
+      continue
+    }
     if (!await actorHolds(client, identity, ['vendor.tenants.manage', 'vendor.operations.run'], true)) throw new RegistryError('shared_onboarding_forbidden', 403)
   }
   const tenant = await client.query("SELECT id FROM tenants WHERE id=$1 AND commercial_mode='saas' AND operations_enabled=true FOR SHARE", [controlTenantId])
@@ -188,8 +201,9 @@ async function assertSnapshotPublication(client: PoolClient, confirmation?: Foun
   for (const row of enabled.rows) await requireFoundingRegistryPublication(client, row.control_tenant_id, confirmation?.binding.control_tenant_id === row.control_tenant_id ? confirmation : undefined)
 }
 /** Keep authority locks until the barrier is cleared. Only filesystem I/O occurs inside this final transaction. */
-async function finishPublication(client: PoolClient, path: string, current: Awaited<ReturnType<typeof snapshot>>, confirmation?: FoundingExecutionPermit) {
+async function finishPublication(client: PoolClient, path: string, current: Awaited<ReturnType<typeof snapshot>>, confirmation?: FoundingExecutionPermit, revalidate?: () => Promise<void>) {
   await client.query('BEGIN')
+  await revalidate?.()
   await assertSnapshotPublication(client, confirmation)
   await completePublication(path, current, () => assertSnapshotPublication(client, confirmation))
   await client.query('COMMIT')
@@ -333,7 +347,9 @@ export async function recoverRegistry(pool: Pool, path: string, actor: RegistryA
     // An existing barrier is finished as it stands. Without one, only a missing file or one behind the
     // database may be published over; a file at or above the database revision is never overwritten.
     if (!await fileExists(`${path}.pending`)) await startRecoveryBarrier(path, current.snapshotRevision)
-    await finishPublication(client, path, current, confirmation)
+    await finishPublication(client, path, current, confirmation, operatorInstallations.has(actor) ? async () => {
+      for (const row of activating.rows) await requireOnboardingPublicationAuthority(client, row.control_tenant_id, actor)
+    } : undefined)
     return current
   }))
 }

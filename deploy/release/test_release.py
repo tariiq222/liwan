@@ -86,6 +86,12 @@ def seed_stack(checkout):
     for name in STACK_FILES:
         (checkout / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPOSITORY / name, checkout / name)
+    # Distinct historical inventories: the old CP needs 109, the candidate needs 113.
+    migrations = checkout / 'apps/control-plane/src/migrations'
+    migrations.mkdir(parents=True, exist_ok=True)
+    for version in range(1, (109 if checkout.name == OLD else 113) + 1):
+        if version not in (40, 41):
+            (migrations / f'schema_{version:03}.sql').write_text('SELECT 1;\n')
 
 
 def seed_pre_stack(checkout):
@@ -144,6 +150,7 @@ class FakePostgres:
         self.tokens = None  # the rows of the table a run marks the cluster with, or no table; both services answer from this one
         self.oids = {}
         self.next_oid = 100
+        self.control_versions = {}  # by database oid: swaps must move the schema with the actual database
         isolated = lambda: {'': {('TEMPORARY', False)}, 'liwan_ai': {('CONNECT', False)},  # noqa: E731
                             'odoo': {('CREATE', False), ('TEMPORARY', False), ('CONNECT', False)}}
         self.acls = {'postgres': None, 'liwan_control': None, 'tenant_one': isolated(), 'tenant_two': isolated()}
@@ -224,6 +231,8 @@ class FakePostgres:
                 self.databases.add(names[0])
                 self.oids.pop(names[0], None)
                 self.oid(names[0])
+                self.control_versions[self.oid(names[0])] = self.control_versions.get(self.oid(names[1]),
+                    [version for version in range(1, 110) if version not in (40, 41)]).copy()
                 self.acls[names[0]] = None
             return error
         if release.databases.COPIES_TOKEN_TABLE in statement:
@@ -388,6 +397,9 @@ class FakeRunner:
         joined = ' '.join(argv)
         if case.on_command:
             case.on_command(argv, stdin)
+        if argv[-1] == 'control-migrate':
+            case.postgres.control_versions[case.postgres.oid('liwan_control')] = [
+                version for version in range(1, 114) if version not in (40, 41)]
         if argv[:5] == ['python3', '-B', '-m', 'deploy.backup', 'capture']:
             if '--control-plane' in argv:
                 source, database = 'control-plane', 'liwan_control'
@@ -561,6 +573,12 @@ class FakeRunner:
             if case.database_down and argv[argv.index('-U') + 1] == 'postgres':
                 return 1, 'service "db" is not running'
             case.sql.append(stdin)
+            if 'CONTROL_RESTART_SCHEMA' in stdin:
+                versions = case.postgres.control_versions.get(case.postgres.oid('liwan_control'),
+                    [version for version in range(1, 110) if version not in (40, 41)])
+                return getattr(case, 'control_schema_inventory', (0, '\n'.join(map(str, versions)) + '\n'))
+            if 'STAGING_TRIAL_INVENTORY' in stdin:
+                return getattr(case, 'trial_inventory', (0, '0|0|0|0'))
             if 'FOUNDING_UPGRADE_SCHEMA' in stdin:
                 return 0, 'absent'  # these fixtures predate founding; dedicated admission tests supply its durable rows
             return case.postgres.run(stdin, case)
@@ -721,6 +739,7 @@ class ReleaseTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
         self.root = root
+        self.environment = 'staging'
         self.machine = 'x86_64'
         self.free = 10 ** 12
         patcher = mock.patch.object(release, 'free_bytes', lambda path: self.free)
@@ -848,6 +867,8 @@ class ReleaseTest(unittest.TestCase):
         self.https_get = upstream.start()
         self.addCleanup(upstream.stop)
         self.postgres = FakePostgres()
+        self.demo_registry().parent.mkdir()
+        self.demo_registry().write_text(demo_state.EMPTY_SNAPSHOT)
         self.runner = FakeRunner(self)
         self.log_stream = io.StringIO()
         self.serve(OLD)
@@ -883,6 +904,9 @@ class ReleaseTest(unittest.TestCase):
             f'LIWAN_BACKUP_S3_SECRET={BACKUP_SECRET}\n'
             f'{release.UPSTREAM_PROOF_URL_KEY}={UPSTREAM_PROOF_URL}\n'
             f'{release.UPSTREAM_PROOF_PUBLIC_KEY_KEY}={self.upstream_public_key()}\n')
+        if environment == 'staging':
+            # These fixtures deliberately exercise maintenance; normal hosts have no approval.
+            config.write_text(config.read_text() + f'LIWAN_RELEASE_STAGING_MAINTENANCE_COMMIT={NEW}\n')
         config.chmod(0o600)
 
     def filestore(self, database):
@@ -899,7 +923,7 @@ class ReleaseTest(unittest.TestCase):
 
     def main(self, *argv, environ=None):
         log = make_log([USER, TOKEN], self.log_stream)
-        return release.main(list(argv) or ['run', '--environment', 'staging'], paths=self.paths, runner=self.runner,
+        return release.main(list(argv) or ['run', '--environment', self.environment], paths=self.paths, runner=self.runner,
                             log=log, environ=self.environ if environ is None else environ, machine=self.machine)
 
     def served(self):
@@ -1189,6 +1213,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(self.product_pulls() or self.compose_stops())
 
     def use_environment(self, environment, commit, version):
+        self.environment = environment
         self.pool = release.pools.plan({}, environment, self.paths.state_root).paths('default')
         self.state = self.pool.state
         self.serve(commit, version=version)
@@ -1309,7 +1334,7 @@ class ReleaseTest(unittest.TestCase):
         self.vendor_pool()
         self.tags = {'release/19.0.1.0.7': NEW}
         self.document = document(NEW, platforms=('linux/amd64',))
-        self.assertEqual(self.main('run', '--environment', 'staging'), release.EXIT_REFUSED)
+        self.assertEqual(self.main('run', '--environment', 'company'), release.EXIT_REFUSED)
         self.assertEqual(self.result(), 'refused document_invalid')
         self.assertIn('has no linux/arm64 image', self.log_stream.getvalue())
         self.assertFalse(self.product_pulls() or self.compose_stops())
@@ -1353,16 +1378,16 @@ class ReleaseTest(unittest.TestCase):
         path.chmod(0o644)
         return path
 
-    def drop_config(self, *keys, environment='staging'):
-        config = self.paths.config_root / f'{environment}.env'
+    def drop_config(self, *keys, environment=None):
+        config = self.paths.config_root / f'{environment or self.environment}.env'
         config.write_text(''.join(line for line in config.read_text().splitlines(keepends=True)
                                   if line.partition('=')[0] not in keys))
 
-    def add_config(self, lines, environment='staging'):
-        config = self.paths.config_root / f'{environment}.env'
+    def add_config(self, lines, environment=None):
+        config = self.paths.config_root / f'{environment or self.environment}.env'
         config.write_text(config.read_text() + lines)
 
-    def require_proof(self, environment='staging'):
+    def require_proof(self, environment=None):
         """The verifying environment: a proof URL and the pinned public key, as production will hold them."""
         self.add_config(f'{release.PROOF_URL_KEY}=https://staging.example/_liwan/release-proof/\n'
                         f'{release.PROOF_PUBLIC_KEY_KEY}={self.public_key()}\n', environment)
@@ -1528,7 +1553,20 @@ class ReleaseTest(unittest.TestCase):
 
     # --- the upstream proof and the image sets -------------------------------------------------------------
     def vendor_pool(self):
-        """The Liwan host: its pool runs the vendor image set, signs every release and waits for no upstream proof."""
+        """A separate simulated company host: never the managed staging or customer production environment."""
+        if self.environment != 'company':
+            config = read_env_file(self.paths.config_root / f'{self.environment}.env')
+            shared = self.root / 'shared-company.env'
+            shutil.copyfile(config['LIWAN_SHARED_ENV_FILE'], shared)
+            shutil.copy(self.paths.config_root / f'{self.environment}.env', self.paths.config_root / 'company.env')
+            self.environment = 'company'
+            self.drop_config('LIWAN_SHARED_ENV_FILE')
+            self.add_config(f'LIWAN_SHARED_ENV_FILE={shared}\n')
+            self.plan = release.pools.plan({}, self.environment, self.paths.state_root)
+            pool = self.plan.paths('default')
+            pool.root.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(self.pool.root, pool.root)
+            self.pool, self.state = pool, pool.state
         self.drop_config(release.UPSTREAM_PROOF_URL_KEY, release.UPSTREAM_PROOF_PUBLIC_KEY_KEY)
         self.add_config(f'{pools.IMAGE_SETS_KEY}=default:vendor\n')
         self.sign_proof()
@@ -1650,7 +1688,7 @@ class ReleaseTest(unittest.TestCase):
     def test_a_vendor_pool_that_cannot_sign_is_refused_before_anything_changes(self):
         self.vendor_pool()
         config_keys = (release.PROOF_KEY_FILE_KEY, release.PROOF_DIR_KEY)
-        config = self.paths.config_root / 'staging.env'
+        config = self.paths.config_root / 'company.env'
         full = config.read_text()
         for name, dropped in {'no key and no directory': config_keys, 'no key': config_keys[:1], 'no directory': config_keys[1:]}.items():
             with self.subTest(name):
@@ -1761,6 +1799,7 @@ class ReleaseTest(unittest.TestCase):
 
     def test_a_reference_the_document_lacks_for_the_host_platform_is_a_clean_refusal_not_a_key_error(self):
         releaser = object.__new__(release.Releaser)
+        releaser.environment = 'company'
         releaser.platform = 'linux/arm64'
         releaser.run_command = lambda argv, **options: (0, self.builds)
         for broken in ('platform', 'reference'):
@@ -3914,7 +3953,17 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), 'rolled back image_pull_failed')
         self.assertEqual(len([call for call in self.runner.calls if call[-1] == stuck]), release.PULL_ATTEMPTS)
         self.assertEqual(self.compose_stops(), [])
-        self.assertEqual(self.commands('psql'), self.assertion_runs())  # the role check only: no size query ran
+        psql = [(call, sql) for call, sql in zip(self.runner.calls, self.runner.stdins, strict=True) if 'psql' in call]
+        self.assertEqual([call for call, _ in psql[:-2]], self.assertion_runs())
+        checkout = (self.paths.releases / OLD).resolve()
+        trial_probe = ['docker', 'compose', '-p', 'liwan-control',
+                       '-f', str(checkout / 'deploy/control-plane/compose.production.yml'),
+                       '-f', str(checkout / 'deploy/control-plane/compose.host-link.yml'),
+                       '--env-file', str(self.root / 'shared.env'), '--env-file', str(self.state / 'release.env'),
+                       'exec', '-T', 'control-db', 'psql', '-U', 'liwan_control', '-d', 'liwan_control',
+                       '-v', 'ON_ERROR_STOP=1', '-At', '-f', '-', '-q']
+        self.assertEqual(psql[-2:], [(trial_probe, demo_state.STAGING_TRIAL_INVENTORY_SQL),
+                                    (self.assertion_runs()[0], demo_state.DEMO_DATABASES_SQL)])  # no size or other SQL
         self.assertEqual(self.served(), OLD)
         self.assertEqual(self.alert_events(), ['deploy_failed'])
 
@@ -4634,8 +4683,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(any('ON SCHEMA' in sql for sql in self.sql))  # the snapshot copy already carries the schema ACL
         psql_calls = [(call, stdin) for call, stdin in zip(self.runner.calls, self.runner.stdins, strict=True)
                      if 'psql' in call and not call[0].endswith(release.ENSURE_ROLES_SCRIPT)]
-        # Founding admission must inspect the control schema in liwan_control. This exact read-only probe is
-        # its sole exception; every administrative statement, including the rollback, still targets postgres.
+        # Admission and restored-build compatibility inspect liwan_control. Only these exact read-only probes
+        # are exceptions; every administrative statement, including rollback, still targets postgres.
         schema_probe = """BEGIN READ ONLY;
 -- FOUNDING_UPGRADE_SCHEMA
 SELECT CASE WHEN NOT EXISTS (
@@ -4644,6 +4693,13 @@ SELECT CASE WHEN NOT EXISTS (
 ) THEN 'absent' WHEN to_regclass('public.billing_source_founding_executions') IS NULL
  THEN 'legacy' ELSE 'tracked' END;
 COMMIT;
+"""
+        restart_probe = """-- CONTROL_RESTART_SCHEMA
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '10s';
+SET LOCAL lock_timeout = '5s';
+SELECT version FROM public.schema_migrations ORDER BY version LIMIT 1000;
+ROLLBACK;
 """
         checkout = (self.paths.releases / OLD).resolve()
         probe_command = ['docker', 'compose', '-p', 'liwan-control',
@@ -4655,8 +4711,18 @@ COMMIT;
         administrative, probes = [], []
         for call, stdin in psql_calls:
             if call[call.index('-d') + 1] == 'liwan_control':
-                self.assertEqual(call, probe_command)
-                self.assertEqual(stdin, schema_probe)
+                self.assertIn(stdin, (schema_probe, demo_state.STAGING_TRIAL_INVENTORY_SQL, restart_probe))
+                if stdin == demo_state.STAGING_TRIAL_INVENTORY_SQL:
+                    candidate_probe = [word.replace(str(checkout), str((self.paths.releases / NEW).resolve()))
+                                       for word in probe_command]
+                    self.assertIn(call, (probe_command, candidate_probe))
+                elif stdin == restart_probe:
+                    # Recovery addresses the immutable previous checkout, not the resolved current symlink.
+                    restart_command = [word.replace(str(checkout), str(self.paths.releases / OLD))
+                                       for word in probe_command]
+                    self.assertEqual(call, restart_command)
+                else:
+                    self.assertEqual(call, probe_command)
                 probes.append(call)
             else:
                 self.assertEqual(call[call.index('-d') + 1], 'postgres')
@@ -4837,9 +4903,9 @@ COMMIT;
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(self.served(), NEW)
         self.assertFalse(self.compose_stops() or self.commands('capture'))
-        # Only the look for demos and the runtime role assertion, run before any application starts.
-        self.assertEqual((len(self.sql), self.sql[0]), (2, demo_state.DEMO_DATABASES_SQL))
-        self.assertIn("RAISE EXCEPTION 'privileged_or_missing_role: %', offenders", self.sql[1])
+        # Staging bootstrap skips demo inventory/cleanup before admission; the runtime role assertion still runs.
+        self.assertEqual(len(self.sql), 1)
+        self.assertIn("RAISE EXCEPTION 'privileged_or_missing_role: %', offenders", self.sql[0])
         (migration,) = self.control_migrations()
         self.assertEqual(migration[-3:], ['-e', 'CONTROL_ALLOW_EMPTY_DATABASE=1', 'control-migrate'])
         (roles,) = self.role_calls  # no capture on a first deploy, so the roles are made once, before the migration that needs them
@@ -4973,6 +5039,15 @@ COMMIT;
     def demo_registry(self):
         return self.root / 'control-state/demo-registry/registry.json'
 
+    def non_staging_maintenance(self):
+        """Intentional destructive maintenance remains supported outside ordinary staging delivery."""
+        self.environment = 'lab'
+        self.write_config(self.root / 'shared.env', self.environment)
+        self.plan = pools.plan({}, self.environment, self.paths.state_root)
+        self.pool = self.plan.paths('default')
+        self.state = self.pool.state
+        self.serve(OLD)
+
     def make_demos(self, *names):
         """The databases with their filestores and classifications, and a registry that names them, as the worker leaves it."""
         targets = []
@@ -5003,6 +5078,8 @@ COMMIT;
         for registry in (None, demo_state.EMPTY_SNAPSHOT):
             with self.subTest(registry=registry):
                 self.setUp()
+                self.non_staging_maintenance()
+                shutil.rmtree(self.demo_registry().parent)
                 if registry is not None:
                     self.demo_registry().parent.mkdir()
                     self.demo_registry().write_text(registry)
@@ -5020,6 +5097,7 @@ COMMIT;
                     self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
 
     def test_a_release_drops_every_live_demo_and_half_built_demo_template_before_the_inventory(self):
+        self.non_staging_maintenance()
         self.make_demos(self.DEMO, self.OTHER_DEMO, self.DEMO_BUILD)
         pending = self.demo_registry().with_name('registry.json.pending')
         pending.touch()
@@ -5053,6 +5131,7 @@ COMMIT;
         self.assertNotIn('liwan_demo_', json.dumps(self.grace()))  # nor snapshotted or counted as a tenant
 
     def test_a_demo_drain_that_fails_is_logged_and_the_demos_still_go(self):
+        self.non_staging_maintenance()
         self.make_demos(self.DEMO)
         self.fail_demo_drain = True
         self.assertEqual(self.main(), release.EXIT_OK)
@@ -5060,6 +5139,7 @@ COMMIT;
         self.assertIn('demo sessions were not drained (exit 1)', self.log_stream.getvalue())
 
     def test_a_demo_that_cannot_be_dropped_ends_the_run_before_any_capture_and_the_worker_goes_back(self):
+        self.non_staging_maintenance()
         self.make_demos(self.DEMO)
         self.undroppable = {self.DEMO}
         self.assertEqual(self.main(), release.EXIT_FAILED)
@@ -5074,6 +5154,7 @@ COMMIT;
         for planted in ('file', 'directory'):
             with self.subTest(link=planted):
                 self.setUp()
+                self.non_staging_maintenance()
                 self.make_demos(self.DEMO)
                 elsewhere = self.root / 'elsewhere'
                 elsewhere.mkdir()
@@ -5098,8 +5179,8 @@ COMMIT;
         self.interrupted('starting')
         self.make_demos(self.DEMO, self.DEMO_BUILD)
         self.database_down = True
-        self.assertEqual(self.main(), release.EXIT_FAILED)
-        self.assertEqual(self.result(), 'rolled back interrupted')
+        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back operator_rollback')
         self.assertEqual(self.served(), OLD)
         self.assert_no_demo_left(self.DEMO, self.DEMO_BUILD)
         dropped = self.call_index(lambda call, sql: f'DROP DATABASE IF EXISTS "{self.DEMO}"' in sql)
@@ -5111,12 +5192,12 @@ COMMIT;
         self.interrupted('starting')
         self.make_demos(self.DEMO)
         self.undroppable = {self.DEMO}
-        self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
+        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_ROLLBACK_FAILED)
         self.assertEqual(self.result(), 'halted demo_drop_failed')
         self.assertEqual(self.renames(), [])
         self.undroppable = set()
         self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
-        self.assertEqual(self.result(), 'rolled back interrupted')
+        self.assertEqual(self.result(), 'rolled back operator_rollback')
         self.assert_no_demo_left(self.DEMO)
 
     def test_a_resumed_rolled_back_run_drops_the_demos_its_worker_made_meanwhile(self):
@@ -5131,6 +5212,7 @@ COMMIT;
         self.assert_no_demo_left(self.DEMO)
 
     def test_an_incomplete_commit_whose_worker_made_a_demo_recovers_after_its_ingress_failed(self):
+        self.non_staging_maintenance()
         self.serve(NEW)
         self.interrupted('cleanup')
         self.reboot_worker()
@@ -5354,6 +5436,7 @@ COMMIT;
         self.assertFalse(self.compose_stops() or self.commands('capture'))
         self.tags = {'release/19.0.1.0.8': 'c' * 40}  # a new candidate is tried
         self.document = document('c' * 40)
+        self.add_config(f'{release.STAGING_MAINTENANCE_COMMIT_KEY}={"c" * 40}\n')
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(self.served(), 'c' * 40)
 
@@ -6689,6 +6772,7 @@ COMMIT;
         self.tags['release/19.0.1.0.8'] = self.THIRD
         self.document = document(self.THIRD)
         self.expected_worker_commit = self.THIRD
+        self.add_config(f'{release.STAGING_MAINTENANCE_COMMIT_KEY}={self.THIRD}\n')
 
     def test_every_other_copy_is_dropped_when_some_cannot_be_and_each_that_stayed_is_named(self):
         self.two_tenants()
@@ -6804,6 +6888,7 @@ COMMIT;
                 self.committed()
                 self.tags['release/19.0.1.0.8'] = self.THIRD
                 self.document = document(self.THIRD)
+                self.add_config(f'{release.STAGING_MAINTENANCE_COMMIT_KEY}={self.THIRD}\n')
                 with mock.patch.object(release.Releaser, 'prepare', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
                     self.main()
                 self.damage_the_grace_record(self.DAMAGED_GRACE[name])
@@ -6959,6 +7044,7 @@ COMMIT;
         first = self.grace()
         self.tags['release/19.0.1.0.8'] = self.THIRD
         self.document = document(self.THIRD)
+        self.add_config(f'{release.STAGING_MAINTENANCE_COMMIT_KEY}={self.THIRD}\n')
         self.expected_worker_commit = self.THIRD
         start = len(self.sql)
         self.assertEqual(self.main(), release.EXIT_OK)
@@ -7255,6 +7341,7 @@ COMMIT;
         self.delete_tenant_two()
         self.tags['release/19.0.1.0.8'] = self.THIRD
         self.document = document(self.THIRD)
+        self.add_config(f'{release.STAGING_MAINTENANCE_COMMIT_KEY}={self.THIRD}\n')
         self.expected_worker_commit = self.THIRD
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(self.served(), self.THIRD)
@@ -7337,6 +7424,7 @@ COMMIT;
         (self.root / 'data/filestore' / f'.liwan-copies-{"d" * 32}').mkdir()  # the Odoo user can make one, and it stops nothing
         self.tags['release/19.0.1.0.9'] = 'f' * 40
         self.document, self.expected_worker_commit = document('f' * 40), 'f' * 40
+        self.add_config(f'{release.STAGING_MAINTENANCE_COMMIT_KEY}={"f" * 40}\n')
         self.assertEqual(self.main(), release.EXIT_OK, self.result())
         third = self.grace()['copiesToken']
         self.assertEqual((self.postgres.tokens, self.token_files(), len({first, second, third})), ({third}, sorted((third, 'd' * 32)), 3))
@@ -9177,6 +9265,7 @@ COMMIT;
         self.delete_tenant_two()
         self.tags['release/19.0.1.0.8'] = self.THIRD
         self.document = document(self.THIRD)
+        self.add_config(f'{release.STAGING_MAINTENANCE_COMMIT_KEY}={self.THIRD}\n')
         self.expected_worker_commit = self.THIRD
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(self.served(), self.THIRD)
