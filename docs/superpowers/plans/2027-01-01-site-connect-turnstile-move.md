@@ -8,7 +8,7 @@
 
 **Tech Stack:** Odoo 19 Community (Python), `hand_over_xml_ids` of `liwan_api`, vitest for one locale test.
 
-**Spec:** `docs/superpowers/specs/2027-01-01-site-connection-foundation-design.md` (sections 8 item 5, 9.5, 9.9). Source notes: `.scratch/site-connect/ARCH.md` section 5.
+**Spec:** `docs/superpowers/specs/2027-01-01-site-connection-foundation-design.md` (sections 8 item 5, 9.5, 9.9).
 
 Prefixes below: S = `odoo-addons/liwan_integrations_sa`, C = `odoo-addons/liwan_crm`. Lane: `/Users/tariq/code/liwan/.worktrees/flow-board`, branch `api-site-connect`.
 
@@ -23,7 +23,7 @@ Prefixes below: S = `odoo-addons/liwan_integrations_sa`, C = `odoo-addons/liwan_
 - Versions: S `19.0.1.6.0` -> `19.0.1.7.0` with `migrations/19.0.1.7.0/pre-take-over-turnstile-access.py`; C `19.0.1.15.0` -> `19.0.1.16.0` with `migrations/19.0.1.16.0/README.md` (one sentence: its Turnstile rows and rules went to `liwan_integrations_sa`, which took their xml ids over).
 - The four xml ids keep their names and rows: `access_liwan_integration_connection_integration_key`, `access_liwan_integration_secret_integration_key`, `rule_liwan_integration_connection_turnstile_integration_key`, `rule_liwan_integration_secret_turnstile_integration_key`.
 - Connection rows do not change. No `sudo()` is added. The human check fails closed. Every refusal of the lead route stays the same 404.
-- Accepted visible changes (ARCH 5): Turnstile is offered to a tenant with integrations on and CRM off; the use's label no longer names CRM.
+- Accepted visible changes (spec 9.5): Turnstile is offered to a tenant with integrations on and CRM off; the use's label no longer names CRM.
 - Sensitive path: clean independent review and a tester pass before push (`docs/agents/integration-rules.md`).
 - Implementers do not commit; each task ends by reporting changed files. Every Python file starts with the Odoo licence line. Odoo tests run only through `npm run test:odoo` on a scratch database, never on `liwan_dev` or `odoo19`.
 

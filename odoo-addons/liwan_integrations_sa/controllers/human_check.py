@@ -30,8 +30,10 @@ def _human_verdict(key, token, connection):
     if not token or not connection:
         return False
     try:
-        secret = connection._liwan_access(HUMAN_CHECK_USE)['secret_key']
+        secret = connection._liwan_access(HUMAN_CHECK_USE).get('secret_key')
     except UserError:
+        return False
+    if not secret:
         return False
     try:
         answer = turnstile.verify(secret, token, client_address())

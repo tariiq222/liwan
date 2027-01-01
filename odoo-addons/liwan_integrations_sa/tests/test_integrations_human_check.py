@@ -3,11 +3,12 @@
 from unittest.mock import patch
 
 from odoo import http
-from odoo.exceptions import UserError
+from odoo.exceptions import ConcurrencyError, UserError
 from odoo.http import request
 from odoo.tests import tagged
 
 from .test_integration_keys_auth import BOUND_MODEL, ORIGIN, IntegrationKeyCase
+from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_integrations_sa.controllers.human_check import verify_human
 from odoo.addons.liwan_integrations_sa.controllers.integration import (
     integration_key,
@@ -16,6 +17,8 @@ from odoo.addons.liwan_integrations_sa.controllers.integration import (
 from odoo.addons.liwan_integrations_sa.providers.errors import ProviderError
 
 HUMAN = '/api/v1/integration/test/human'
+HUMAN_REPLAYED = '/api/v1/integration/test/human-replayed'
+HUMAN_ATTEMPTS = []
 LOGGER = 'odoo.addons.liwan_integrations_sa.controllers.human_check'
 SITE_KEY = '0x4AAAAAAA-site-key-0123'
 SECRET_KEY = 'turnstile-secret-key-0123456789'
@@ -26,16 +29,33 @@ def verdict(hostname='forms.example.com', *, success=True):
     return {'success': success, 'hostname': hostname, 'error_codes': ()}
 
 
+def check_human(record_id, token):
+    key = integration_key()
+    key._liwan_require_bound(BOUND_MODEL, record_id)
+    connection = request.env['liwan.integration.connection'].search([
+        ('company_id', '=', request.env.company.id), ('provider', '=', 'turnstile'), ('state', '=', 'connected'),
+    ], order='id', limit=1)
+    verify_human(key, token, connection)
+
+
 class HumanCheckTestController(http.Controller):
 
     @integration_route(f'{HUMAN}/<int:record_id>', scope='test_keys.bound', methods=['POST'], cors=True)
     def human(self, record_id, token='', **_):
-        key = integration_key()
-        key._liwan_require_bound(BOUND_MODEL, record_id)
-        connection = request.env['liwan.integration.connection'].search([
-            ('company_id', '=', request.env.company.id), ('provider', '=', 'turnstile'), ('state', '=', 'connected'),
-        ], order='id', limit=1)
-        verify_human(key, token, connection)
+        check_human(record_id, token)
+        return {'id': record_id}
+
+    @integration_route(f'{HUMAN_REPLAYED}/<int:record_id>', scope='test_keys.bound', methods=['POST'], cors=True)
+    def human_replayed(self, record_id, token='', **_):
+        """A refused check whose request then fails once with a serialization-style failure, so Odoo replays it."""
+        try:
+            check_human(record_id, token)
+        except ApiError:
+            HUMAN_ATTEMPTS.append(1)
+            if len(HUMAN_ATTEMPTS) == 1:
+                msg = 'forced replay'
+                raise ConcurrencyError(msg) from None
+            raise
         return {'id': record_id}
 
 
@@ -80,6 +100,23 @@ class TestIntegrationsHumanCheck(IntegrationKeyCase):
             self.connection.state = 'disabled'
             self.assertCheckFailed(self.check())
         verify.assert_not_called()
+
+    def test_an_access_without_a_secret_key_fails_closed(self):
+        access = {'external_id': SITE_KEY, 'app_id': None}
+        with patch.object(type(self.connection), '_liwan_access', return_value=access), \
+                patch(VERIFY, return_value=verdict()) as verify:
+            self.assertCheckFailed(self.check())
+        verify.assert_not_called()
+
+    def test_a_replayed_request_keeps_a_refused_verdict(self):
+        HUMAN_ATTEMPTS.clear()
+        with patch(VERIFY, side_effect=[verdict(success=False), verdict()]) as verify:
+            response = self.call(
+                f'{HUMAN_REPLAYED}/{self.intake.id}', self.value, headers={'Origin': ORIGIN}, body={'token': 'tok'},
+            )
+        self.assertCheckFailed(response)
+        self.assertEqual(len(HUMAN_ATTEMPTS), 2, 'the request was replayed once')
+        verify.assert_called_once()
 
     def test_an_unexpected_failure_is_logged_by_class_only(self):
         with patch(VERIFY, side_effect=RuntimeError(SECRET_KEY)), self.assertLogs(LOGGER, 'WARNING') as logs:
