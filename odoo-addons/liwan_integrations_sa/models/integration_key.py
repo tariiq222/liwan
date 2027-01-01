@@ -21,11 +21,11 @@ from .constants import (
 from .errors import IntegrationRefused
 from .integration_key_usage import (
     charge_key,
-    client_bucket,
     count_visitor,
     counter_transaction,
     mark_used,
 )
+from odoo.addons.liwan_api.models.client_address import client_bucket
 
 SECONDS_PER_MINUTE = 60
 # `IntegrationKeyOriginSchema`: `https://host[:port]`, lowercase host, no path, no wildcard, no trailing slash.

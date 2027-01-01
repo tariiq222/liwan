@@ -18,7 +18,7 @@ function mountPicker(section: 'templates' | 'flows', capabilities: string[], ite
   const bindings = {
     _defineComponent: Vue.defineComponent, _unref: Vue.unref, computed: Vue.computed, watch: Vue.watch, navigateTo,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useAccess: () => ({ can: (key: string) => capabilities.includes(key), canView: (key: string) => capabilities.includes(key) }),
-    useInboxChannels: query, useInboxChannelWork: query, useInboxWhatsAppWritable: () => Vue.ref(true), channelCanManageMeta, CHANNEL_KIND_ICON: { whatsapp: 'wa', tiktok: 'tt' },
+    useInboxChannels: query, useInboxChannelWork: query, useInboxWhatsAppWritable: () => Vue.ref(true), useInboxTeamOpen: () => Vue.ref(true), channelCanManageMeta, CHANNEL_KIND_ICON: { whatsapp: 'wa', tiktok: 'tt' },
   }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
   const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))

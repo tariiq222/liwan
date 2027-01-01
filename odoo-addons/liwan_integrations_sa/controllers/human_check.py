@@ -4,13 +4,12 @@ import logging
 from urllib.parse import urlsplit
 
 from odoo.exceptions import UserError
+from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_api.models.client_address import client_address
 from odoo.addons.liwan_integrations_sa.models.constants import HUMAN_CHECK_USE
-from odoo.addons.liwan_integrations_sa.models.ir_http import (
-    client_address,
-    once_per_request,
-)
+from odoo.addons.liwan_integrations_sa.models.ir_http import once_per_request
 from odoo.addons.liwan_integrations_sa.providers import turnstile
 from odoo.addons.liwan_integrations_sa.providers.errors import ProviderError
 
@@ -36,7 +35,7 @@ def _human_verdict(key, token, connection):
     if not secret:
         return False
     try:
-        answer = turnstile.verify(secret, token, client_address())
+        answer = turnstile.verify(secret, token, client_address(request.httprequest))
         hosts = {urlsplit(origin).hostname for origin in key.allowed_origins or ()}
         return bool(answer['success']) and answer['hostname'] in hosts
     except ProviderError:

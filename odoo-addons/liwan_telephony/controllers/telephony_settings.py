@@ -1,12 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The telephony settings of the database (design 4.4, 8): recording, queues and agent status.
+"""The telephony settings of the database (design 4.4, 8): recording, queues, agent status, report and monitoring.
 
 Any phone user reads them, whichever company they work in; only a ``telephony.manage`` holder who works in the root
 company and holds the capability there writes them, because the pbx reads one policy for the whole database. A write
-that names a queue or agent setting also needs the queues feature. A write names the field it refuses: an unknown key,
-a wrong type and an out-of-range value each answer 422 ``invalid``. A save tells the agent the new policy once the write
-is committed, so the pbx may lag Odoo by one save and never lead it; a failed push is logged warning naming the database
-and does not undo the write.
+that names a queue, agent or report setting also needs the queues feature, and one that names the monitoring notice needs
+the monitoring feature. A write names the field it refuses: an unknown key, a wrong type and an out-of-range value each
+answer 422 ``invalid``. A save tells the agent the new policy once the write is committed, so the pbx may lag Odoo by one
+save and never lead it; a failed push is logged warning naming the database and does not undo the write.
 """
 from odoo import http
 from odoo.http import request
@@ -25,6 +25,7 @@ from odoo.addons.liwan_telephony.controllers.telephony_lines import (
 )
 from odoo.addons.liwan_telephony.models.feature_registry import (
     EVENTS_FEATURE,
+    MONITORING_FEATURE,
     QUEUES_FEATURE,
 )
 from odoo.addons.liwan_telephony.models.telephony_extension import MANAGE_CAPABILITY
@@ -37,7 +38,10 @@ from odoo.addons.liwan_telephony.models.telephony_settings import (
     ABANDONED_THRESHOLD_SECONDS_RANGE,
     AGENT_STATUS_POLICIES,
     MISSED_CALLS_RANGE,
+    MONITOR_AGENT_NOTICES,
     RECORDING_POLICIES,
+    REPORT_EXPORT_POLICIES,
+    REPORT_HANDLE_TIME_MODES,
     RETENTION_DAYS_RANGE,
     RING_SECONDS_RANGE,
     WRAP_UP_SECONDS_RANGE,
@@ -63,7 +67,16 @@ QUEUE_RANGES = {
     'agentAutoUnavailableMissedCalls': ('agent_auto_unavailable_missed_calls', MISSED_CALLS_RANGE),
 }
 QUEUE_KEYS = frozenset({*QUEUE_CHOICES, *QUEUE_RANGES})
-SETTINGS_KEYS = RECORDING_KEYS | QUEUE_KEYS
+# The report and monitoring settings, in the same shape. The agent's queue configuration holds none of them, so they stay
+# out of ``QUEUE_KEYS``.
+REPORT_CHOICES = {
+    'reportHandleTimeMode': ('report_handle_time_mode', REPORT_HANDLE_TIME_MODES),
+    'reportExportPolicy': ('report_export_policy', REPORT_EXPORT_POLICIES),
+}
+MONITOR_CHOICES = {
+    'monitorAgentNotice': ('monitor_agent_notice', MONITOR_AGENT_NOTICES),
+}
+SETTINGS_KEYS = frozenset({*RECORDING_KEYS, *QUEUE_KEYS, *REPORT_CHOICES, *MONITOR_CHOICES})
 MISSING_SETTINGS = 'The telephony settings are not installed.'
 
 
@@ -81,7 +94,7 @@ def parse_settings(payload):
         values['recording_retention_days'] = _range(
             payload['recordingRetentionDays'], *RETENTION_DAYS_RANGE, field='recordingRetentionDays',
         )
-    for key, (field, selection) in QUEUE_CHOICES.items():
+    for key, (field, selection) in {**QUEUE_CHOICES, **REPORT_CHOICES, **MONITOR_CHOICES}.items():
         if key in payload:
             values[field] = _choice(payload[key], selection, key)
     for key, (field, bounds) in QUEUE_RANGES.items():
@@ -137,8 +150,11 @@ class TelephonySettingsController(http.Controller):
     def patch_settings(self, **payload):
         require_root_manager()
         queue_change = bool(QUEUE_KEYS & set(payload))
-        if queue_change:
-            request.env['liwan.entitlement.service'].require(QUEUES_FEATURE)
+        entitlements = request.env['liwan.entitlement.service']
+        if queue_change or set(REPORT_CHOICES) & set(payload):
+            entitlements.require(QUEUES_FEATURE)
+        if set(MONITOR_CHOICES) & set(payload):
+            entitlements.require(MONITORING_FEATURE)
         values = parse_settings(payload)
         settings = current_settings()
         if values:

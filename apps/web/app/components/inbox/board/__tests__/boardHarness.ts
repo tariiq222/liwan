@@ -256,7 +256,7 @@ export interface BoardOptions {
 
 export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE, writable = true, demo = false, support = false, off = [], retained = [], extra = [], rules = [rule(1), rule(2), rule(3, 2)], refuse, prepare, parts }: BoardOptions = {}) {
   const features = [...FEATURES, ...extra].filter(feature => !off.includes(feature))
-  me.value = { capabilities, company: { id: 1, name: 'Root' }, platform: { readable_features: features, writable_features: writable ? features.filter(feature => !retained.includes(feature)) : [], is_demo: demo }, can_change_approval_settings: !support }
+  me.value = { capabilities, company: { id: 1, name: 'Root' }, entitlements: Object.fromEntries(features.map(feature => [feature, !retained.includes(feature)])), platform: { readable_features: features, writable_features: writable ? features.filter(feature => !retained.includes(feature)) : [], is_demo: demo }, can_change_approval_settings: !support }
   const { server, requests } = serve(rules, refuse)
   prepare?.(server)
 

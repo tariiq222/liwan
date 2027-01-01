@@ -288,6 +288,7 @@
         "boolean:telephony.recording",
         "boolean:telephony.queues",
         "boolean:telephony.ivr",
+        "boolean:telephony.monitoring",
         "limit:telephony.extensions"
       ],
       "feature_modules": {
@@ -298,6 +299,9 @@
           "parent": "telephony.enabled"
         },
         "telephony.ivr": {
+          "parent": "telephony.enabled"
+        },
+        "telephony.monitoring": {
           "parent": "telephony.enabled"
         }
       }

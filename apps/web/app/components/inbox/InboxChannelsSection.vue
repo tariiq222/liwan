@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import type { InboxChannelWork } from '@liwan/contracts'
+import InboxChannelOffNotice from '@/components/inbox/InboxChannelOffNotice.vue'
+import type { InboxChannel, InboxChannelWork } from '@liwan/contracts'
 import { channelCanManageMeta } from '@/composables/inbox/inboxChannelConnection'
 import { CHANNEL_KIND_ICON, channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
 import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
-import { useInboxAnyKindWritable, useInboxFlowsEnabled, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
-import { CHANNEL_STATE_TONE } from '@/composables/inbox/inboxPresentation'
+import { useInboxAnyKindWritable, useInboxChannelKindOff, useInboxFlowsEnabled, useInboxTeamOpen, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
+import { channelStatus } from '@/composables/inbox/inboxPresentation'
 import { openChannels } from '@/composables/inbox/useInboxBoardChannels'
 import { useInboxChannels, useInboxChannelWork } from '@/composables/inbox/useInboxSettings'
 
@@ -23,6 +24,7 @@ const administers = computed(() => canView('inbox.channels.manage'))
 const whatsappOn = useInboxWhatsAppEnabled()
 const flowsOn = useInboxFlowsEnabled()
 const connectable = useInboxAnyKindWritable()
+const teamsOpen = useInboxTeamOpen()
 const admin = useInboxChannels(computed(() => administers.value))
 const work = useInboxChannelWork(computed(() => !administers.value))
 // A reference row is offered only when the viewer can do one of its actions; a templates manager never sees a TikTok
@@ -35,6 +37,9 @@ const hasRows = computed(() => adminRows.value.length > 0 || workRows.value.leng
 const isLoading = computed(() => (administers.value ? admin.isLoading.value : work.isLoading.value))
 const error = computed(() => (administers.value ? admin.error.value : work.error.value))
 const refetch = () => (administers.value ? admin.refetch() : work.refetch())
+const kindOff = { whatsapp: useInboxChannelKindOff(() => 'whatsapp'), tiktok: useInboxChannelKindOff(() => 'tiktok') }
+const listedKinds = computed(() => [...new Set([...adminRows.value, ...workRows.value].map(channel => channel.kind))])
+const status = (channel: InboxChannel) => channelStatus(channel.state, kindOff[channel.kind].value)
 </script>
 
 <template>
@@ -46,6 +51,7 @@ const refetch = () => (administers.value ? admin.refetch() : work.refetch())
     <SharedPageState v-else-if="error" class="m-4" :error="error" @retry="refetch()" />
     <p v-else-if="!hasRows" class="px-(--liwan-card-pad) py-4 text-sm text-muted">{{ administers ? t('inbox.settings.channels.empty') : t('inbox.settings.channels.workEmpty') }}</p>
     <template v-else>
+      <InboxChannelOffNotice v-for="kind in listedKinds" :key="kind" :kind="kind" class="m-4" />
       <NuxtLink
         v-for="channel in adminRows"
         :key="`admin-${channel.id}`"
@@ -62,12 +68,12 @@ const refetch = () => (administers.value ? admin.refetch() : work.refetch())
               <bdi v-if="channel.kind === 'tiktok' && channel.connection.label" dir="ltr">@{{ channel.connection.label }}</bdi>
               <bdi v-else-if="channel.phone_number_id" dir="ltr">{{ channel.phone_number_id }}</bdi>
               <template v-if="channel.kind === 'whatsapp'"> · {{ t(`integrations.provider.${channel.connection.provider}`) }}</template>
-              <template v-if="channel.team"> · {{ channel.team.name }}</template>
+              <template v-if="teamsOpen && channel.team"> · {{ channel.team.name }}</template>
             </span>
           </span>
         </span>
         <span class="flex items-center gap-2">
-          <SharedStatusBadge :tone="CHANNEL_STATE_TONE[channel.state]" :label="t(`inbox.channelStates.${channel.state}`)" />
+          <SharedStatusBadge :tone="status(channel).tone" :label="t(status(channel).labelKey)" />
           <UIcon name="i-lucide-chevron-right" class="size-4 text-muted rtl:rotate-180" aria-hidden="true" />
         </span>
       </NuxtLink>
@@ -77,7 +83,7 @@ const refetch = () => (administers.value ? admin.refetch() : work.refetch())
           <span class="min-w-0">
             <span class="block truncate text-sm font-medium text-highlighted">{{ channel.name }}</span>
             <span class="block truncate text-xs text-muted">
-              {{ t(channelKindLabelKey(channel.kind)) }}<template v-if="channel.team"> · {{ channel.team.name }}</template>
+              {{ t(channelKindLabelKey(channel.kind)) }}<template v-if="teamsOpen && channel.team"> · {{ channel.team.name }}</template>
             </span>
           </span>
         </span>

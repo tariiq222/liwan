@@ -1,7 +1,7 @@
 import { boundedTenantJson, tenantTransport, withTenantBody, withUpstreamSlot } from '../../utils/tenantTransport'
 import { tenantRequest } from '../../utils/tenantRequest'
 import { authCookiesAreSecure, forwardAuthCookies } from '../../utils/authCookies'
-import { authUpstreamHeaders } from '../../utils/authUpstreamHeaders'
+import { visitorUpstreamHeaders } from '../../utils/authUpstreamHeaders'
 import { uiLocaleHeaders } from '../../utils/uiLocale'
 
 // Credential JSON is small; 64KiB leaves generous room for long credentials and encoding.
@@ -78,7 +78,7 @@ export default defineEventHandler(async (event) => {
     const tenant = tenantRequest(event)
 
     const send = tenant || process.env.LIWAN_RELEASE_ROUTES_DIR ? (options: { method: string; headers: Record<string, string>; body: string }) => tenantTransport(event, odooUrl, '/web/session/authenticate', options) : (options: RequestInit) => withUpstreamSlot(signal => fetch(`${odooUrl}/web/session/authenticate`, { ...options, signal }), event)
-    const identityHeaders = authUpstreamHeaders(event, authProxyClientIpHeader)
+    const identityHeaders = visitorUpstreamHeaders(event, authProxyClientIpHeader)
     const upstream = await send({
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...uiLocaleHeaders(event), ...identityHeaders },

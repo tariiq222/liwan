@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """What a website's key may do: the websites feature, the preflight, the two budgets, the cache headers and the write guard
 (spec 2027-01-01, sections 5.4, 9.4 and 9.7)."""
+import os
 import re
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -237,6 +238,21 @@ class TestIntegrationSiteAuth(IntegrationKeyCase):
         self.assertEqual(self.counters(key), reads, 'a visitor over its limit spends nothing of the site')
         self.assertEqual(self.write(value).status_code, 200)
         self.assertEqual(self.counters(key), {**reads, (BUDGET_REQUESTS, VISITOR): 1, (BUDGET_REQUESTS, False): 1})
+
+    def test_on_the_shared_stack_reads_and_writes_count_the_address_the_guard_relays(self):
+        self.wait_for_a_fresh_minute()
+        key, value = self.make_guarded(components=BOTH)
+        refusal = self.answer(self.call(ECHO))
+        relayed = {**SENT, 'X-Liwan-Client-Ip': '203.0.113.9'}
+        with patch.dict(os.environ, {'LIWAN_TENANCY_MODE': 'shared'}):
+            for path, method in ((ITEMS, 'GET'), (FORMS, 'POST')):
+                self.assertEqual(self.call(path, value, method=method, headers=relayed).status_code, 200, path)
+                self.assertEqual(self.answer(self.call(path, value, method=method, headers=SENT)), refusal, path)
+        self.assertEqual(self.counters(key), {
+            (BUDGET_READS, '203.0.113.9'): 1, (BUDGET_READS, False): 1,
+            (BUDGET_REQUESTS, '203.0.113.9'): 1, (BUDGET_REQUESTS, False): 1,
+        })
+        self.assertEqual(self.verify.call_args.args[2], '203.0.113.9')
 
     def test_the_reads_of_a_site_stop_at_the_key_budget(self):
         self.wait_for_a_fresh_minute()

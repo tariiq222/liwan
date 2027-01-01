@@ -38,7 +38,6 @@ from odoo.addons.liwan_integrations_sa.models.constants import (
 from odoo.addons.liwan_integrations_sa.models.errors import IntegrationRefused
 from odoo.addons.liwan_integrations_sa.models.integration_key_usage import (
     Budget,
-    client_bucket,
     counter_transaction,
 )
 from odoo.addons.liwan_integrations_sa.models.ir_http import AUTH_CONTEXT
@@ -434,14 +433,6 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         self.assertEqual((limited.status_code, limited.json()['code']), (429, 'rate_limited'), limited.text)
         buckets = self.env['liwan.integration.key.bucket'].search([('key_id', '=', key.id)])
         self.assertEqual([(bucket.client_ip, bucket.request_count) for bucket in buckets], [(False, 3)])
-
-    def test_a_client_is_its_address_or_its_ipv6_64(self):
-        self.assertEqual(client_bucket('10.0.0.1'), '10.0.0.1')
-        self.assertEqual(client_bucket('::ffff:10.0.0.1'), '10.0.0.1')
-        self.assertEqual(client_bucket('2001:db8:0:1:aaaa::1'), client_bucket('2001:db8:0:1:bbbb::2'))
-        self.assertNotEqual(client_bucket('2001:db8:0:1::1'), client_bucket('2001:db8:0:2::1'))
-        for invalid in ('', 'not-an-address', '10.0.0.1, 10.0.0.2', '10.0.0.256', '2001:db8::1%eth0'):
-            self.assertIsNone(client_bucket(invalid), invalid)
 
     def shared_stack(self, mode='shared'):
         """Run the request as the shared stack's Odoo container does: the deployment's environment, not the request, says so."""

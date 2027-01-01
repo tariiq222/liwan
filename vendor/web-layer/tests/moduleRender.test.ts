@@ -9,7 +9,7 @@ import { loadShared, renderShared } from '../../../packages/ui/test/helpers/rend
 import * as choices from '../app/components/platform-center/customers/moduleChoices'
 import * as limits from '../app/components/platform-center/customers/moduleLimits'
 import * as pricing from '../app/components/platform-center/customers/modulePricing'
-import { PLATFORM_SUBSCRIPTION_HOLDS } from '@liwan/commercial-contracts/platform/read'
+import { PLATFORM_DELIVERY_REFUSALS, PLATFORM_SUBSCRIPTION_HOLDS, type PlatformSubscriptionState } from '@liwan/commercial-contracts/platform/read'
 import ar from '../i18n/locales/ar/platformCenterModules.json'
 import en from '../i18n/locales/en/platformCenterModules.json'
 
@@ -76,7 +76,7 @@ const card = resolve(import.meta.dirname, '../app/components/platform-center/cus
 const limitsFile = resolve(import.meta.dirname, '../app/components/platform-center/customers/CustomerModuleLimits.vue')
 const flatten = (value: object, prefix: string): [string, string][] => Object.entries(value).flatMap(([key, entry]) => typeof entry === 'string' ? [[`${prefix}.${key}`, entry] as [string, string]] : flatten(entry, `${prefix}.${key}`))
 const messages = Object.fromEntries(flatten(ar.platformCenterModules, 'platformCenterModules'))
-const say = (key: keyof typeof ar.platformCenterModules | `limits.${keyof typeof ar.platformCenterModules.limits}` | 'hold.title' | `hold.reasons.${keyof typeof ar.platformCenterModules.hold.reasons}`) => messages[`platformCenterModules.${key}`]!
+const say = (key: keyof typeof ar.platformCenterModules | `limits.${keyof typeof ar.platformCenterModules.limits}` | 'hold.title' | `hold.reasons.${keyof typeof ar.platformCenterModules.hold.reasons}` | `hold.refusals.${keyof typeof ar.platformCenterModules.hold.refusals}`) => messages[`platformCenterModules.${key}`]!
 // `v-show` writes to `style`, which the object tree does not have.
 Object.getPrototypeOf(createHostNode()).style = {}
 const FormField = Vue.defineComponent({
@@ -108,7 +108,7 @@ type Line = { id: number; product_id: number; product_code: string; product_name
 const LINE: Line = { id: 1, product_id: 10, product_code: 'APP', product_name: 'Application', quantity: 1, unit_price: 5, free_until: null, usage_used: 0, usage_limit: 0, options: ['inbox.team', 'inbox.whatsapp'], limits: { 'inbox.channels': 3 } }
 
 type RegistryStatus = 'pending' | 'error' | 'success'
-function mountCard({ lines = [LINE], application = APPLICATION, registry = REGISTRY, grants = ['subscriptions.manage', 'settings.company.read'], registryStatus = 'success', hold = null }: { lines?: Line[]; application?: typeof APPLICATION; registry?: typeof REGISTRY; grants?: string[]; registryStatus?: RegistryStatus; hold?: { reason: string; held_since: string } | null } = {}) {
+function mountCard({ lines = [LINE], application = APPLICATION, registry = REGISTRY, grants = ['subscriptions.manage', 'settings.company.read'], registryStatus = 'success', hold = null }: { lines?: Line[]; application?: typeof APPLICATION; registry?: typeof REGISTRY; grants?: string[]; registryStatus?: RegistryStatus; hold?: PlatformSubscriptionState['hold'] } = {}) {
   const subscription = { id: 1, revision: 4, status: 'active', customer: { id: 7 }, currency: 'SAR', amount: 5, lines, charges: [] }
   const state = {
     subscription_id: 1, revision: 4, hold, source: 'billing_source', mapping_available: true,
@@ -323,12 +323,23 @@ test('a limit is saved without the registry because nothing is removed', async (
 test('a held delivery shows its reason in the card and a delivered one shows nothing', () => {
   assert.ok(!mountCard().text().includes(say('hold.title')))
   for (const reason of PLATFORM_SUBSCRIPTION_HOLDS) {
-    const text = mountCard({ hold: { reason, held_since: '2026-12-30T12:00:00Z' } }).text()
+    const text = mountCard({ hold: { reason, refusal: null, held_since: '2026-12-30T12:00:00Z' } }).text()
     assert.ok(text.includes(say('hold.title')), reason)
     assert.ok(text.includes(say(`hold.reasons.${reason}`)), reason)
   }
 })
 
-test('every hold of the platform contract is worded in both languages and no other one is', () => {
-  for (const locale of [ar, en]) assert.deepEqual(Object.keys(locale.platformCenterModules.hold.reasons).sort(), [...PLATFORM_SUBSCRIPTION_HOLDS].sort())
+test('a delivery the workspace refused for a reason the team settles says that one instead of the general reason', () => {
+  for (const refusal of PLATFORM_DELIVERY_REFUSALS) {
+    const text = mountCard({ hold: { reason: 'delivery_failed', refusal, held_since: '2026-12-30T12:00:00Z' } }).text()
+    assert.ok(text.includes(say(`hold.refusals.${refusal}`)), refusal)
+    assert.ok(!text.includes(say('hold.reasons.delivery_failed')), refusal)
+  }
+})
+
+test('every hold and refusal of the platform contract is worded in both languages and no other one is', () => {
+  for (const locale of [ar, en]) {
+    assert.deepEqual(Object.keys(locale.platformCenterModules.hold.reasons).sort(), [...PLATFORM_SUBSCRIPTION_HOLDS].sort())
+    assert.deepEqual(Object.keys(locale.platformCenterModules.hold.refusals).sort(), [...PLATFORM_DELIVERY_REFUSALS].sort())
+  }
 })

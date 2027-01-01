@@ -1,10 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Two transactions on one snapshot: keywords, TikTok item limits and a relay removal racing a new channel."""
+"""Two transactions at once: keywords, TikTok item limits, a relay removal racing a new channel and a deletion racing a restore."""
 import os
 from unittest.mock import patch
 from uuid import uuid4
 
-from psycopg2.errors import SerializationFailure, UniqueViolation
+from psycopg2.errors import (
+    LockNotAvailable,
+    SerializationFailure,
+    UniqueViolation,
+)
 
 from odoo import SUPERUSER_ID, api
 from odoo.tests import TransactionCase, tagged
@@ -107,6 +111,33 @@ class TestInboxConcurrency(TransactionCase):
             fixture = channel.id, connection.id
             setup.commit()
         return fixture
+
+    def test_a_deletion_waits_for_the_restore_the_cron_is_making(self):
+        """Calling TikTok first would let the cron switch the message on again for a channel that is then gone."""
+        channel_id, connection_id = self._channel()
+        channels = type(self.env['liwan.inbox.channel'])
+        with self.registry.cursor() as setup:
+            env = self._env(setup)
+            env['liwan.inbox.channel'].browse(channel_id).tiktok_prompts_enabled = True
+            pause_id = env['liwan.inbox.tiktok.pause'].create({
+                'channel_id': channel_id, 'auto_type': 'prompt', 'state': 'restoring',
+            }).id
+            setup.commit()
+        with patch.object(channels, '_liwan_credentials'), patch.object(tiktok, 'set_auto_message_status') as status:
+            try:
+                with self.registry.cursor() as cron, self.registry.cursor() as deleting:
+                    self.assertTrue(self._env(cron)['liwan.inbox.tiktok.pause'].browse(pause_id).try_lock_for_update())
+                    deleting.execute("SET LOCAL lock_timeout = '300ms'")
+                    with self.assertRaises(LockNotAvailable), mute_logger('odoo.sql_db'):
+                        self._env(deleting)['liwan.inbox.channel'].browse(channel_id).unlink()
+                    deleting.rollback()
+                    status.assert_not_called()
+            finally:
+                with self.registry.cursor() as cleanup:
+                    env = self._env(cleanup)
+                    env['liwan.inbox.channel'].browse(channel_id).unlink()
+                    env['liwan.integration.connection'].browse(connection_id).unlink()
+                    cleanup.commit()
 
     def _question(self, cursor, channel_id):
         return self._env(cursor)['liwan.inbox.tiktok.shortcut'].create({'channel_id': channel_id, **QUESTION})

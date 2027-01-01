@@ -178,15 +178,15 @@ suite('billing source: delivery retries and the release sink', () => {
       await expect(verify(jobFor(tenant, randomUUID(), randomUUID()))).rejects.toThrow('order_not_released')
     })
 
-    it('records the applied release and writes the delivery back with the workspace URL, closing the delivery hold', async () => {
+    it('records the applied release and writes the delivery back with the workspace URL, closing the delivery hold and leaving the failure to the evaluation it asks for', async () => {
       const w = await workspace()
       await pool.query("UPDATE billing_source_subscriptions SET hold='delivery_failed',held_since=now(),delivery_attempts=1,delivery_attempts_key='1:mapping:'||$2 WHERE subscription_id=$1", [w.subscription, w.release.entitlement.digest])
       await pool.query("INSERT INTO billing_source_issues(id,kind,subject) VALUES($1,'delivery_failed',$2)", [randomUUID(), `subscription:${w.subscription}`])
       await billingSourceReleaseSink.applied(pool, { releaseId: w.release.id } as never)
       const host = (await pool.query('SELECT host FROM shared_registry_bindings WHERE control_tenant_id=$1', [w.tenant])).rows[0].host
       expect(await writeback(w.subscription)).toEqual({ state: 'delivered', workspace_url: `https://${host}` })
-      expect(await issue(w.subscription)).toBeUndefined()
-      expect((await pool.query('SELECT hold FROM billing_source_subscriptions WHERE subscription_id=$1', [w.subscription])).rows[0].hold).toBeNull()
+      expect(await issue(w.subscription)).toBeDefined()
+      expect((await pool.query('SELECT hold,evaluated_at FROM billing_source_subscriptions WHERE subscription_id=$1', [w.subscription])).rows[0]).toEqual({ hold: null, evaluated_at: null })
       expect((await pool.query('SELECT applied_release_id FROM entitlement_state WHERE control_tenant_id=$1', [w.tenant])).rows[0].applied_release_id).toBe(w.release.id)
     })
 

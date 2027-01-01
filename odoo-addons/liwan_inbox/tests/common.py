@@ -59,6 +59,7 @@ MESSAGE_KEYS = {
 CHANNEL_KEYS = {
     'id', 'company_id', 'name', 'kind', 'state', 'team', 'connection', 'phone_number_id', 'last_error', 'last_event_at', 'health',
     'needs_reconnect', 'tiktok_welcome_audit', 'tiktok_questions_enabled', 'tiktok_prompts_enabled',
+    'tiktok_pauses',
 }
 # Every key of the `connection` object of a channel.
 CONNECTION_KEYS = {'id', 'provider', 'external_id', 'label', 'app_id', 'state', 'status_message'}

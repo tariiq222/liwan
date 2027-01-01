@@ -30,6 +30,9 @@ export const UNREAD_TELEPHONY_SETTINGS: TelephonySettings = {
   abandonedThresholdSeconds: 5,
   agentStatusPolicy: 'both',
   agentAutoUnavailableMissedCalls: 3,
+  reportHandleTimeMode: 'talk_plus_wrap_up',
+  reportExportPolicy: 'manager',
+  monitorAgentNotice: 'none',
 }
 
 /** The declared bounds of the numeric fields, used for a key `GET /settings/options` does not list. */

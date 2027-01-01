@@ -28,6 +28,9 @@ def dump_line(line):
         'providerPort': line.provider_port,
         'authUsername': line.auth_username or None,
         'numbers': [dump_line_number(row) for row in line.number_ids],
+        'remoteExtensionRanges': [
+            {'first': row.first, 'last': row.last} for row in line.remote_range_ids.sorted('first')
+        ],
         'outboundFormat': line.outbound_format or None,
         'callerId': line.caller_id or None,
         'maxConcurrent': line.max_concurrent,

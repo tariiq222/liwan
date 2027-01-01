@@ -401,7 +401,8 @@ suite('billing source: snapshots, lifecycle and releases', () => {
 
   describe('delivery retry cap', () => {
     /** The tenant refused the release before any write: its job is closed, as recovery does, and the next evaluation may author again. */
-    const refuse = (tenantId: string) => pool.query("UPDATE shared_jobs SET state='failed' WHERE control_tenant_id=$1 AND state IN ('queued','running','needs_intervention')", [tenantId])
+    const refuse = (tenantId: string) => pool.query(`UPDATE shared_jobs SET state='failed',journal='{"stage":"needs_intervention","error_code":"downgrade_below_usage","may_have_written":false}'
+      WHERE control_tenant_id=$1 AND state IN ('queued','running','needs_intervention')`, [tenantId])
     const attempts = async (id: number) => (await pool.query('SELECT delivery_attempts AS n FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].n
     /** Past the 5, 15 and 60 minute waits, and before the day after which a capped retry is due. */
     const afterWaits = () => { clock = new Date(Date.now() + 2 * 3_600_000) }
@@ -430,7 +431,7 @@ suite('billing source: snapshots, lifecycle and releases', () => {
       await evaluate(id)
       expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS)
       expect(await row(id)).toMatchObject({ hold: 'delivery_failed' })
-      expect(await openIssues('delivery_failed')).toContainEqual({ subject: `subscription:${id}`, detail: { attempts: MAX_DELIVERY_ATTEMPTS } })
+      expect(await openIssues('delivery_failed')).toContainEqual({ subject: `subscription:${id}`, detail: { attempts: MAX_DELIVERY_ATTEMPTS, code: 'downgrade_below_usage' } })
       // A new snapshot revision restarts the count.
       await apply(snapshotOf({ id, revision: 2, status: 'active' }))
       expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS + 1)
@@ -449,6 +450,37 @@ suite('billing source: snapshots, lifecycle and releases', () => {
         expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS + MAX_DELIVERY_ATTEMPTS + 1)
         expect(await attempts(id)).toBe(1)
       } finally { mapping = MAPPING }
+    })
+
+    /** Four releases the tenant refused, which is where the failure opens, and the detail of that issue. */
+    async function refusedFourTimes() {
+      const { id, tenantId } = await active()
+      const issue = async () => (await openIssues('delivery_failed')).find(open => open.subject === `subscription:${id}`)?.detail
+      afterWaits()
+      for (let release = 1; release <= 4; release++) {
+        expect(await issue()).toBeUndefined()
+        await refuse(tenantId)
+        await evaluate(id)
+      }
+      return { id, tenantId, issue }
+    }
+
+    it('says from the fourth refused release on why the tenant refused the last one', async () => {
+      const { issue } = await refusedFourTimes()
+      expect(await issue()).toEqual({ releases: 4, code: 'downgrade_below_usage' })
+    })
+
+    it('closes the failure the refused releases opened once the workspace has ended', async () => {
+      const { id, tenantId, issue } = await refusedFourTimes()
+      await refuse(tenantId)
+      await apply(snapshotOf({ id, revision: 2, status: 'ended', renewal_date: null }))
+      await watermarkAfterStored()
+      await evaluate(id)
+      expect(await issue()).toBeDefined()
+      await recordStatusPushed(pool, tenantId, 'suspended', 'non_payment')
+      await evaluate(id)
+      expect(await state(tenantId)).toMatchObject({ status: 'ended' })
+      expect(await issue()).toBeUndefined()
     })
 
     it('authors one more release a day after the cap, never more often', async () => {

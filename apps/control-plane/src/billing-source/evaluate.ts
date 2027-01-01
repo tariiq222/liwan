@@ -12,7 +12,7 @@ import { activationLapsed, restrictiveConfirmed, wantedLifecycle } from './lifec
 import { mapLines, mappingFingerprint, packOf, type BillingSourceContext, type BillingSourceMapping, type MappedLines, type Queryable } from './mapping.js'
 import { lastPullSuccessStartedAt } from './pull.js'
 import { compileRelease } from './release-compiler.js'
-import { authorRelease, closeRefusedJobs, deliveryJobState, retireUnapplied, unappliedReleaseCount } from './releases.js'
+import { authorRelease, closeRefusedJobs, deliveryJobState, lastDeliveryError, retireUnapplied, standingDelivery, unappliedReleaseCount, type DeliveryBlock } from './releases.js'
 import { reportDelivery, type WritebackReason } from './writeback.js'
 
 const SOURCE = 'billing_source'
@@ -91,13 +91,22 @@ async function suspendTenant(client: Queryable, tenantId: string, state: TenantS
   return { kind: 'inactive', hold: null }
 }
 
+/** No delivery is failing, or nobody waits for one any more: the issue goes. */
+const resolveDeliveryFailed = (client: Queryable, row: SubscriptionRow) => resolveIssue(client, 'delivery_failed', subjectOf(row))
+
+/** Nobody waits for the delivery of an ended workspace any more. */
+async function endedLifecycle(client: Queryable, row: SubscriptionRow): Promise<Lifecycle> {
+  await resolveDeliveryFailed(client, row)
+  return { kind: 'inactive', hold: null }
+}
+
 /** The end in two steps: read-only first, then `ended` once Odoo confirmed the read-only status. A vendor lockout ends directly. */
-async function endTenant(client: Queryable, tenantId: string, state: TenantState, confirmed: boolean): Promise<Lifecycle> {
+async function endTenant(client: Queryable, row: SubscriptionRow, tenantId: string, state: TenantState, confirmed: boolean): Promise<Lifecycle> {
   if (!confirmed) return { kind: 'waiting', hold: 'awaiting_pull' }
   const readOnlyConfirmed = state.status_pushed === 'suspended' && state.suspension_reason_pushed === 'non_payment'
   if (state.suspension_reason === 'vendor' || (state.status === 'suspended' && readOnlyConfirmed)) {
     await writeSourceStatus(client, SOURCE, tenantId, { status: 'ended' })
-    return { kind: 'inactive', hold: null }
+    return endedLifecycle(client, row)
   }
   if (state.status === 'active') await writeSourceStatus(client, SOURCE, tenantId, { status: 'suspended', reason: 'non_payment' })
   return { kind: 'waiting', hold: 'awaiting_status_push' }
@@ -108,11 +117,11 @@ async function applyLifecycle(client: Queryable, row: SubscriptionRow, tenantId:
   const wanted = wantedLifecycle(row.snapshot, await manualActivationCounts(client, row, watermark, ctx))
   if (state.status === 'ended') {
     if (wanted !== 'ended') await openIssue(client, { kind: 'ended_reopen_refused', subject: subjectOf(row), detail: { revision: row.revision } })
-    return { kind: 'inactive', hold: null }
+    return endedLifecycle(client, row)
   }
   const confirmed = restrictiveConfirmed(row)
   if (wanted === 'active') return ensureActive(client, row, tenantId, state)
-  return wanted === 'suspended' ? suspendTenant(client, tenantId, state, confirmed) : endTenant(client, tenantId, state, confirmed)
+  return wanted === 'suspended' ? suspendTenant(client, tenantId, state, confirmed) : endTenant(client, row, tenantId, state, confirmed)
 }
 
 /** An open `unmapped_code` issue closes once the mapping names its code as something a subscription line may carry. */
@@ -142,10 +151,21 @@ async function compileOrHold(client: Queryable, row: SubscriptionRow, tenantId: 
   }
 }
 
+/** The team hears that the tenant's delivery failed, with the code of its last failure. */
+async function openDeliveryFailed(client: Queryable, row: SubscriptionRow, tenantId: string, count: { releases?: number; attempts?: number } = {}): Promise<void> {
+  await openIssue(client, { kind: 'delivery_failed', subject: subjectOf(row), detail: { ...count, code: await lastDeliveryError(client, tenantId) } })
+}
+
+/** What holds the delivery back, unchanged. This hold has no alert of its own (delayed-issues.ts), so one that a stopped job causes opens its issue: it is never silent. */
+async function heldBack(client: Queryable, row: SubscriptionRow, tenantId: string, block: DeliveryBlock): Promise<DeliveryBlock> {
+  if (block === 'delivery_failed') await openDeliveryFailed(client, row, tenantId)
+  return block
+}
+
 /** A failed delivery of the same release is authored again after 5, 15, then 60 minutes; from the fourth on, hourly with an issue. */
 async function retryWaitOver(client: Queryable, row: SubscriptionRow, tenantId: string, state: TenantState, failed: Release, ctx: BillingSourceContext): Promise<boolean> {
   const count = Math.max(1, await unappliedReleaseCount(client, tenantId, state.applied_release_id))
-  if (count > RETRY_WAIT_MINUTES.length) await openIssue(client, { kind: 'delivery_failed', subject: subjectOf(row), detail: { releases: count } })
+  if (count > RETRY_WAIT_MINUTES.length) await openDeliveryFailed(client, row, tenantId, { releases: count })
   const waitMinutes = RETRY_WAIT_MINUTES[Math.min(count, RETRY_WAIT_MINUTES.length) - 1]!
   return ctx.now().getTime() >= failed.created_at.getTime() + waitMinutes * 60_000
 }
@@ -183,8 +203,9 @@ async function appliedRelease(client: Queryable, state: TenantState): Promise<Re
 async function deliver(client: PoolClient, row: SubscriptionRow, tenantId: string, state: TenantState, applied: Release | undefined, entitlement: ReleaseEntitlement, ctx: BillingSourceContext): Promise<Hold | null> {
   if (applied?.entitlement.digest === entitlement.digest) {
     const reached = await retireUnapplied(client, tenantId)
-    if (reached) return reached
-    await resolveIssue(client, 'delivery_failed', subjectOf(row))
+    if (reached) return heldBack(client, row, tenantId, reached)
+    // The job of a release that is applied can have stopped too: while it stands it holds back the next change, so its issue stays.
+    if (!await standingDelivery(client, tenantId)) await resolveDeliveryFailed(client, row)
     await client.query('UPDATE billing_source_subscriptions SET delivery_attempts=0,delivery_attempts_key=NULL WHERE subscription_id=$1', [row.subscription_id])
     return null
   }
@@ -194,10 +215,12 @@ async function deliver(client: PoolClient, row: SubscriptionRow, tenantId: strin
   if (job === 'queued' || job === 'running') return 'delivery_in_flight'
   if (job === 'needs_intervention') return 'delivery_failed'
   const blocked = await closeRefusedJobs(client, tenantId)
-  if (blocked) return blocked
+  if (blocked) return heldBack(client, row, tenantId, blocked)
+  // The delivery before this one landed: its failure is over, and one of this change is a new failure.
+  if (newest?.applied_at) await resolveDeliveryFailed(client, row)
   // A release the tenant keeps refusing is not authored again and again: after the cap the hold stays, the team is told, and one retry a day goes on.
   if (attemptsSpent(row, entitlement, ctx) >= MAX_DELIVERY_ATTEMPTS) {
-    await openIssue(client, { kind: 'delivery_failed', subject: subjectOf(row), detail: { attempts: MAX_DELIVERY_ATTEMPTS } })
+    await openDeliveryFailed(client, row, tenantId, { attempts: MAX_DELIVERY_ATTEMPTS })
     if (!await cappedRetryDue(client, tenantId, ctx)) return 'delivery_failed'
   }
   if (sameDigest && !await retryWaitOver(client, row, tenantId, state, sameDigest, ctx)) return 'delivery_failed'
@@ -268,10 +291,18 @@ async function evaluateLocked(client: PoolClient, row: SubscriptionRow, ctx: Fou
   if (!tenantId) return evaluateUnbound(client, row, ctx)
   const state = await lockTenant(client, tenantId)
   if (!state) return 'tenant_unavailable'
-  if (state.source !== SOURCE) return 'other_source'
+  if (state.source !== SOURCE) {
+    // No delivery of this source is left: the source changes only while no job stands (`switchSource`).
+    await resolveDeliveryFailed(client, row)
+    return 'other_source'
+  }
   // Nothing is written for a workspace being deleted. While the deletion can be withdrawn the hold keeps the row in the pass, which then goes on.
   const retirement = await retirementOf(client, tenantId)
-  if (retirement) return retirement === 'final' ? null : 'tenant_unavailable'
+  if (retirement === 'open') return 'tenant_unavailable'
+  if (retirement === 'final') {
+    await resolveDeliveryFailed(client, row)
+    return null
+  }
   const stage = await foundedStageOf(client, tenantId)
   if (stage && !(await foundingDrift(client, tenantId, row.snapshot)).length) await resolveIssue(client, 'founding_changed', subjectOf(row))
   if (stage && stage !== 'active') return evaluateBuild(client, row, stage)
@@ -279,6 +310,7 @@ async function evaluateLocked(client: PoolClient, row: SubscriptionRow, ctx: Fou
   if (lifecycle.kind === 'waiting') return lifecycle.hold
   if (lifecycle.kind === 'inactive') {
     await retireUnapplied(client, tenantId)
+    if (!await standingDelivery(client, tenantId)) await resolveDeliveryFailed(client, row)
     return lifecycle.hold
   }
   return evaluateEntitlement(client, row, tenantId, state, ctx)

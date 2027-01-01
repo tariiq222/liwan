@@ -132,13 +132,17 @@ While HR owns it:
 
 The request belongs to `liwan_hr` (HR has no fitting request today, and a bridge defines no model): new
 `liwan.hr.shift.request` with company, employee, requester, start date, optional end date, required note, state
-`pending` / `applied` / `rejected`, decider, decision time, rejection reason and resulting assignment.
+`pending` / `applied` / `rejected` / `withdrawn`, decider, decision time, rejection reason and resulting assignment.
 
 - A request carries a start date, an optional end date and a required note; HR picks the schedule.
 - HR reads with `hr.shifts.read`, applies (choosing a schedule) or rejects (with a reason) with `hr.shifts.manage`.
   Applying uses the same code as creating an assignment, with the same overlap refusal. A decided request cannot be
   decided again. Nobody applies their own; vendor support decides nothing.
+- The requester, and nobody else, may withdraw a request while it is pending (owner decision 2027-01-01). It is no
+  decision: no decider or time is recorded, nobody is notified, and it can no longer be decided.
 - Company `hr.shifts.manage` holders get a bell on a new request, but not the requester nor the employee concerned. The requester sees its state on the agent's row.
+- Applying or rejecting gives the requester a bell with the outcome and a rejection's reason (owner decision
+  2027-01-01); vendor support gets none.
 - The requester needs `inbox.settings.manage` and sees only their own requests.
 
 ## Four design checks
