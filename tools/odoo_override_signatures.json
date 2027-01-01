@@ -186,6 +186,27 @@
     },
     {
       "addon": "liwan_chat",
+      "file": "odoo-addons/liwan_chat/models/bus.py",
+      "line": 15,
+      "class": "LiwanChatBus",
+      "model": "bus.bus",
+      "method": "_poll",
+      "stock": [
+        {
+          "module": "bus",
+          "file": "addons/bus/models/bus.py",
+          "line": 171,
+          "class": "BusBus",
+          "decorators": [
+            "api.model"
+          ],
+          "params": "self, channels, last ~ 0, ignore_ids ~ None",
+          "body_sha256": "7c2e00ced9cb32b8"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_chat",
       "file": "odoo-addons/liwan_chat/models/discuss_channel.py",
       "line": 27,
       "class": "DiscussChannel",
