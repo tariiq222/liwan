@@ -86,7 +86,7 @@ describe('platform read: subscriptions.state', () => {
 
   it('answers an unbound subscription with its hold and no workspace', async () => {
     const data = await ask(stubPool({ subscription: { ...subscription, control_tenant_id: null, hold: 'unbound', held_since: at(2) } }))
-    expect(data).toMatchObject({ hold: { reason: 'unbound', held_since: at(2).toISOString() }, source: null, workspace: null, applied: null, usage: null, releases: [], releases_total: 0, first_applied_at: null })
+    expect(data).toMatchObject({ hold: { reason: 'unbound', refusal: null, held_since: at(2).toISOString() }, source: null, workspace: null, applied: null, usage: null, releases: [], releases_total: 0, first_applied_at: null })
   })
 
   it('names no application without an operator mapping', async () => {

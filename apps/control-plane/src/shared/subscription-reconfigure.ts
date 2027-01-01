@@ -15,7 +15,9 @@ import { hasHeavyJobCapacity, findBlockingJob, lockTenantJobs, reconfigureJobIde
 import { auditQuarantine, logQuarantine, quarantineCode } from './job-quarantine.js'
 import type { ObserveRunner } from './subscription-reconcile.js'
 
-export type SubscriptionRunner = (input: {job:SharedReconfigureJob;action:'observe'|'reconfigure';attemptId:string;fence:number;assertOwned:()=>Promise<void>}) => Promise<unknown>
+export type SubscriptionRunner = (input: {job:SharedReconfigureJob;action:'observe'|'reconfigure';attemptId:string;fence:number;assertOwned:()=>Promise<void>
+  /** Called before the tenant is allowed to change anything: whatever stops the run after it, the run may have written. */
+  onMutationPermit:()=>void}) => Promise<unknown>
 export interface SubscriptionAdapter {
   subscriptionRunner?: SubscriptionRunner
   observeSubscription?: ObserveRunner
@@ -128,7 +130,7 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
     return action(client)
   })
   const assertOwned=()=>owned(async client=>{await client.query("UPDATE shared_jobs SET lease_until=clock_timestamp()+interval '120 seconds' WHERE id=$1",[id])})
-  let effectReturned = false
+  let mayHaveWritten = false
   try {
     await assertOwned()
     const job=await owned(async client=>{
@@ -141,8 +143,8 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
     })
     // Python always observes first. Same immutable operation_id returns the
     // existing receipt after a crash; it never duplicates modules/branches.
-    const receipt=await runner({...claim,job,action:'reconfigure',assertOwned}) as SubscriptionReceipt
-    effectReturned = true
+    const receipt=await runner({...claim,job,action:'reconfigure',assertOwned,onMutationPermit:()=>{mayHaveWritten=true}}) as SubscriptionReceipt
+    mayHaveWritten = true
     await assertOwned()
     const authority = claim.job.authority
     const digest = receipt.observed_entitlement_digest
@@ -181,10 +183,12 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
         const terminal=claim.job.authority.ai_push?'failed':'needs_intervention'
         if(claim.job.authority.ai_push)console.error('[control-plane] AI balance push %s for tenant %s failed: %s',id,claim.job.controlTenantId,code)
         if(claim.job.authority.ai_push)await observeTenantNext(client,claim.job.controlTenantId)
+        // The journal keeps what earlier attempts left: a refusal of this one says nothing about theirs, also when it came before this one's `started`.
         const refused=await client.query(`UPDATE shared_jobs SET state=$5,lease_until=NULL,
-          journal=$4::jsonb || jsonb_build_object('may_have_written',COALESCE(journal->>'may_have_written'='true',false) OR $6::boolean)
+          journal=$4::jsonb || jsonb_build_object('may_have_written',$6::boolean
+            OR COALESCE(journal->>'may_have_written'='true' OR (journal->>'stage'='started' AND journal->>'attemptId' IS DISTINCT FROM $2::text),false))
           WHERE id=$1 AND attempt_id=$2 AND fence=$3 AND state='running' AND lease_until>clock_timestamp() RETURNING id`,
-        [id,claim.attemptId,claim.fence,{stage:terminal,operation_id:claim.job.authority.operation_id,error_code:code},terminal,effectReturned || !PRE_WRITE_REFUSALS.includes(code)])
+        [id,claim.attemptId,claim.fence,{stage:terminal,operation_id:claim.job.authority.operation_id,error_code:code},terminal,mayHaveWritten || !PRE_WRITE_REFUSALS.includes(code)])
         if(!refused.rowCount)throw Error('shared_lease_lost')
         if(!claim.job.authority.ai_push)await auditQuarantine(client,id,'reconfigure',quarantineCode(error))
         if(!claim.job.restore && !claim.job.authority.ai_push)await claim.sink?.failed(client,{releaseId:claim.job.authority.order_id,code})

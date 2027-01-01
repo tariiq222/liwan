@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
-import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { createRelease } from '../../commercial/catalog-releases.js'
 import { setup, url } from '../../__tests__/commercial-helpers.js'
 import { transaction } from '../../db.js'
@@ -47,17 +46,19 @@ suite('billing source: a change that arrives while a delivery is with the tenant
     const evaluate = () => transaction(pool, client => evaluateSubscription(client, String(id), ctx))
     const change = (next: Lines, over: Partial<SubscriptionSnapshot> = {}) =>
       transaction(pool, client => applySnapshot(client, snapshotOf({ id, revision: ++revision, status: 'active', lines: next, ...over }), 'pull', ctx))
+    const issue = async () => (await pool.query("SELECT detail FROM billing_source_issues WHERE kind='delivery_failed' AND subject=$1 AND resolved_at IS NULL", [`subscription:${id}`])).rows[0]?.detail
     const row = async () => (await pool.query('SELECT hold,evaluated_at FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0]
     const jobs = async () => (await pool.query('SELECT id,state FROM shared_jobs WHERE control_tenant_id=$1 ORDER BY created_at,id', [tenantId])).rows as { id: string; state: string }[]
     /** Runs the queued job as the worker does. The tenant takes a job only from the revision it runs; `during` happens after the write and before the next heartbeat; the limit named by `overUsed` is below what the tenant uses. */
     const run = async (during?: () => Promise<unknown>, on = pool) => {
       const queued = (await jobs()).find(job => job.state === 'queued')
       if (!queued) throw new Error('no queued job')
-      const runner: SubscriptionRunner = async ({ job, assertOwned }: { job: SharedReconfigureJob; assertOwned: () => Promise<void> }) => {
+      const runner: SubscriptionRunner = async ({ job, assertOwned, onMutationPermit }) => {
         const { authority } = job
         if (![null, authority.previous_revision_id, authority.target_revision_id].includes(odoo.revision)) throw new Error('stale_target')
         if (odoo.overUsed !== undefined && authority.entitlement.features['inbox.channels'] === odoo.overUsed) throw new Error('downgrade_below_usage')
         await assertOwned()
+        onMutationPermit()
         Object.assign(odoo, { revision: authority.target_revision_id, features: authority.entitlement.features })
         await during?.()
         await assertOwned()
@@ -82,12 +83,36 @@ suite('billing source: a change that arrives while a delivery is with the tenant
     await run()
     await evaluate()
     expect(await row()).toMatchObject({ hold: null })
-    return { tenantId, odoo, before: { ...odoo }, evaluate, change, row, jobs, run, settle }
+    return { tenantId, odoo, before: { ...odoo }, evaluate, change, row, jobs, issue, run, settle }
   }
   type Workspace = Awaited<ReturnType<typeof workspace>>
   const expectSettled = async (w: Workspace) => {
     expect((await w.jobs()).filter(job => !['verified', 'failed'].includes(job.state))).toEqual([])
     expect(await w.row()).toMatchObject({ hold: null })
+  }
+
+  /** Stops the delivery of the next change after its release was recorded as applied, each time it runs, until its retries end. */
+  async function stoppedAfterApplied() {
+    const w = await workspace(inbox())
+    await w.change(inbox(5))
+    const refusing = new Proxy(pool, { get(target, key) {
+      if (key === 'query') return async (sql: string, values: unknown[]) => { if (sql.includes('commercial_expiry_supported')) throw new Error('completion_refused'); return target.query(sql, values) }
+      const value = Reflect.get(target, key, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    } })
+    const stop = () => expect(w.run(undefined, refusing)).rejects.toThrow('completion_refused')
+    const exhaust = async () => {
+      let clock = Date.now()
+      for (const wait of [5, 15, 60]) {
+        await recoverDeliveries(pool, new Date(clock))
+        clock += wait * MINUTE
+        await recoverDeliveries(pool, new Date(clock))
+        await stop()
+      }
+      await recoverDeliveries(pool, new Date(clock))
+    }
+    await stop()
+    return { ...w, exhaust }
   }
 
   it('lets the running delivery of a limit land when the limit is cleared, then delivers the clearing', async () => {
@@ -209,6 +234,64 @@ suite('billing source: a change that arrives while a delivery is with the tenant
     expect((await w.jobs()).map(job => job.state)).toEqual(['verified', 'verified', 'verified'])
     expect(w.odoo.features).toMatchObject({ 'inbox.channels': 7 })
     await expectSettled(w)
+  })
+
+  it('keeps the failure of a job whose release is applied open while the job stands, and holds the next change with it', async () => {
+    const w = await stoppedAfterApplied()
+    await w.exhaust()
+    expect(await w.issue()).toEqual({ code: 'completion_refused' })
+    await w.evaluate()
+    await w.evaluate()
+    expect(await w.issue()).toEqual({ code: 'completion_refused' })
+    await w.change(inbox(7))
+    expect(await w.row()).toMatchObject({ hold: 'delivery_failed' })
+    expect(await w.issue()).toEqual({ code: 'completion_refused' })
+    // Nothing stands any more once the job is settled, so the change goes out and the failure closes.
+    await pool.query("UPDATE shared_jobs SET state='failed' WHERE control_tenant_id=$1 AND state='needs_intervention'", [w.tenantId])
+    await w.settle()
+    expect(w.odoo.features).toMatchObject({ 'inbox.channels': 7 })
+    expect(await w.issue()).toBeUndefined()
+    await expectSettled(w)
+  }, 30_000)
+
+  it('opens the failure when a stopped job holds back a change and none is open', async () => {
+    const w = await stoppedAfterApplied()
+    expect(await w.issue()).toBeUndefined()
+    await w.change(inbox(7))
+    expect(await w.row()).toMatchObject({ hold: 'delivery_failed' })
+    expect(await w.issue()).toEqual({ code: 'completion_refused' })
+  })
+
+  const journal = async (w: Workspace) => (await pool.query('SELECT journal FROM shared_jobs WHERE id=$1', [(await w.jobs()).at(-1)!.id])).rows[0].journal
+  const withdraw = (w: Workspace) => pool.query('UPDATE entitlement_releases SET authorized=false WHERE control_tenant_id=$1 AND applied_at IS NULL', [w.tenantId])
+
+  it('records that a delivery may have written when its authority is refused after the tenant was allowed to write', async () => {
+    const w = await workspace(inbox())
+    await w.change(inbox(5))
+    await expect(w.run(() => withdraw(w))).rejects.toThrow('order_not_released')
+    expect(w.odoo.features).toMatchObject({ 'inbox.channels': 5 })
+    expect(await journal(w)).toMatchObject({ stage: 'needs_intervention', error_code: 'order_not_released', may_have_written: true })
+    await recoverDeliveries(pool, new Date())
+    expect((await w.jobs()).at(-1)).toMatchObject({ state: 'needs_intervention' })
+  })
+
+  it('keeps that an interrupted attempt may have written when the next one is refused before it starts', async () => {
+    const w = await workspace(inbox())
+    await w.change(inbox(5))
+    await pool.query("UPDATE shared_jobs SET journal=$2 WHERE id=$1", [(await w.jobs()).at(-1)!.id, { stage: 'started', attemptId: randomUUID(), may_have_written: false }])
+    await withdraw(w)
+    await expect(w.run()).rejects.toThrow('order_not_released')
+    expect(await journal(w)).toMatchObject({ error_code: 'order_not_released', may_have_written: true })
+  })
+
+  it('records a refusal before any write permit as not written, before and after the attempt started', async () => {
+    const early = await workspace(inbox()), started = await workspace(inbox())
+    for (const w of [early, started]) await w.change(inbox(5))
+    await withdraw(early)
+    await expect(early.run()).rejects.toThrow('order_not_released')
+    started.odoo.revision = randomUUID()
+    await expect(started.run()).rejects.toThrow('stale_target')
+    for (const w of [early, started]) expect(await journal(w)).toMatchObject({ may_have_written: false })
   })
 
   it('lets a running delivery land when the subscription is suspended meanwhile, and goes on once it is active again', async () => {

@@ -4,7 +4,7 @@ import { PLATFORM_SUBSCRIPTION_MAX_RELEASES, platformSubscriptionApplicationSche
 const id = '11111111-1111-4111-8111-111111111111'
 const at = '2026-12-22T10:00:00.000Z'
 const unbound = {
-  subscription_id: 41, revision: 1, status: 'active', hold: { reason: 'unbound', held_since: at }, source: null, workspace: null, entitlement: null, applied: null, usage: null,
+  subscription_id: 41, revision: 1, status: 'active', hold: { reason: 'unbound', refusal: null, held_since: at }, source: null, workspace: null, entitlement: null, applied: null, usage: null,
   mapping_available: true, product_lines: [{ product_code: 'APP-CRM', quantity: 1, kind: 'app', application: 'crm' }],
   module_catalog: { catalog_release_id: id, catalog_version: 'v1', applications: [{ id: 'crm', name_ar: 'إدارة العملاء', name_en: 'CRM', modules: [{ key: 'crm.leads.enabled', parent: 'crm.enabled', requires: [] }], limits: [] }] },
   releases: [], releases_total: 0, first_applied_at: null,
@@ -26,7 +26,7 @@ describe('platform read contracts: subscriptions', () => {
     expect(platformSubscriptionStateInputSchema.safeParse({ extra: 1 }).success).toBe(false)
   })
   it('accepts a subscription with and without a bound workspace', () => {
-    for (const value of [unbound, bound]) expect(platformSubscriptionStateSchema.safeParse(value).error).toBeUndefined()
+    for (const value of [unbound, bound, { ...bound, hold: { reason: 'delivery_failed', refusal: 'downgrade_below_usage', held_since: at } }]) expect(platformSubscriptionStateSchema.safeParse(value).error).toBeUndefined()
   })
   it('requires the limit keys of each application, as policy keys', () => {
     const application = { id: 'inbox', name_ar: 'الوارد', name_en: 'Inbox', modules: [] }
@@ -42,7 +42,7 @@ describe('platform read contracts: subscriptions', () => {
     for (const bad of [
       { ...bound, snapshot: {} }, { ...bound, workspace: { ...workspace, database_name: 'x' } },
       { ...bound, product_lines: [{ ...unbound.product_lines[0], free_until: null }] },
-      { ...bound, hold: { reason: 'other', held_since: at } }, { ...bound, source: 'console' },
+      { ...bound, hold: { reason: 'other', refusal: null, held_since: at } }, { ...bound, hold: { reason: 'delivery_failed', refusal: 'effect_timeout', held_since: at } }, { ...bound, source: 'console' },
       { ...bound, usage: { observed_at: at, metrics: { 'users.limit': -1 } } },
     ]) expect(platformSubscriptionStateSchema.safeParse(bad).success).toBe(false)
   })
