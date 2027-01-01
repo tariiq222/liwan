@@ -1,8 +1,9 @@
 """Materialize the pinned staging web source in a fresh GitHub-hosted runner only.
 
-No arguments, network, remote writes or release authorization. The original main
+No network, remote writes or release authorization. The original main
 checkout supplies the trusted verifier; the detached synthetic commit contains
 only accepted release bytes plus the complete approved presentation change.
+The exact --test-copy option adds the reviewed date corrections to tests only.
 """
 from __future__ import annotations
 
@@ -24,6 +25,29 @@ PIN = Path(__file__).resolve().parents[1] / "staging-web-source.json"
 CONTEXT = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "tariiq222/liwan",
            "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
            "RUNNER_ENVIRONMENT": "github-hosted"}
+
+# This policy is deliberately independent of caller inputs and the publisher's
+# source receipt. HR's reviewed postimage includes unrelated tests absent on 30;
+# apply the complete reviewed diff, never transplant that main file.
+TEST_SOURCE = ("1d17cac4b4399b68f25dae38515a38fae9d3bd74",
+               "2d4d9889d9711343e746e9479dce923b9ff098fb",
+               "1a21e7c1419bf429fcaadb0e7719c129fd4dad3b")
+TEST_CORRECTION = "ffd422c0248b1cd8c7ae3feaa3c8c50797bd02d2"
+TEST_PARENT = "0ded664a05a5f6861c3155bbaafb562d57f76ad2"
+TEST_PATCH_SHA256 = "5f2118d9b41a8b7c24dcab82b5bc7d5a37f05073d6f9997a49a78b83420ae290"
+TEST_TREE = "bd298cf321a39a8a921640198b06b3e4fdabf71e"
+# path, reviewed preimage, reviewed postimage, 30 preimage, test-copy postimage
+TEST_BLOBS = (
+    ("apps/web/e2e/tasmim6-6c-calendar.spec.ts",
+     "a6d300c467158a4a82c7d48bfab76f64ceefe4e7", "bbeb14c583474d174c2ca2657ce438b317848142",
+     "a6d300c467158a4a82c7d48bfab76f64ceefe4e7", "bbeb14c583474d174c2ca2657ce438b317848142"),
+    ("odoo-addons/liwan_finance/tests/test_finance_closing.py",
+     "574829056f9d3b53af2e624f7e62cc14ecacecb7", "e4d0d80b6c56a5648a8f39c807751fb330e24353",
+     "574829056f9d3b53af2e624f7e62cc14ecacecb7", "e4d0d80b6c56a5648a8f39c807751fb330e24353"),
+    ("odoo-addons/liwan_hr/tests/test_payroll_eos.py",
+     "496709e01ccdb4acd45ce5246e913b9534a015b9", "e62755755146e0cbb30d1d39a9455e10cf4a9d8d",
+     "a37853aab4d5c053dcdfca52ac59b77e9df1caf7", "8a3e4ca478e14de653a88113654d399e9f93138f"),
+)
 
 
 def _fail(reason: str):
@@ -188,7 +212,40 @@ def _bytes(git: _Git, entries: dict[str, tuple[str, str]]):
         _fail("missing checkout file")
 
 
-def checkout_source(repo: Path, *, expected: dict, environ: Mapping[str, str]) -> dict:
+def _test_tree(git: _Git, index_git: _Git, root: Path, source: dict, entries: dict,
+               main_entries: dict) -> tuple[str, dict]:
+    if tuple(source[key] for key in ("baseCommit", "changeCommit", "candidateTree")) != TEST_SOURCE:
+        _fail("test copy requires the exact approved source")
+    parents = git.read("rev-list", "--parents", "-n", "1", TEST_CORRECTION, limit=124).split()
+    if (len(parents) != 3 or parents[:2] != [TEST_CORRECTION.encode(), TEST_PARENT.encode()]
+            or git.read("merge-base", TEST_CORRECTION, source["mainCommit"], limit=41).strip()
+            != TEST_CORRECTION.encode()):
+        _fail("test correction requires the reviewed main history")
+    before = git.tree(TEST_PARENT)
+    after = git.tree(TEST_CORRECTION)
+    expected_entries = dict(entries)
+    for path, reviewed_before, reviewed_after, candidate_before, test_after in TEST_BLOBS:
+        if (before.get(path) != ("100644", reviewed_before)
+                or after.get(path) != ("100644", reviewed_after)
+                or main_entries.get(path) != ("100644", reviewed_after)
+                or entries.get(path) != ("100644", candidate_before)):
+            _fail("test correction inputs differ from reviewed identities")
+        expected_entries[path] = ("100644", test_after)
+    correction = git.read("diff", "--no-ext-diff", "--no-textconv", "--binary", "--full-index",
+                          "--no-renames", "--src-prefix=a/", "--dst-prefix=b/",
+                          TEST_PARENT, TEST_CORRECTION, "--", limit=64 * 1024)
+    if hashlib.sha256(correction).hexdigest() != TEST_PATCH_SHA256:
+        _fail("test correction differs from the complete reviewed diff")
+    patch_path = root / "correction.patch"
+    patch_path.write_bytes(correction)
+    index_git.read("apply", "--cached", "--whitespace=nowarn", "--", str(patch_path))
+    tree = index_git.read("write-tree", limit=41).strip().decode("ascii")
+    if tree != TEST_TREE or git.tree(tree) != expected_entries:
+        _fail("test copy differs from the pinned validation tree")
+    return tree, expected_entries
+
+
+def _checkout(repo: Path, *, expected: dict, environ: Mapping[str, str], test_copy: bool) -> dict:
     """Verify everything before detaching HEAD; only the disposable runner changes."""
     try:
         git, main = _context(repo, environ)
@@ -229,6 +286,16 @@ def checkout_source(repo: Path, *, expected: dict, environ: Mapping[str, str]) -
             entries = git.tree(commit)
             if any(Path(path).name == ".gitattributes" for path in entries):
                 _fail("source attributes are unsupported")
+            result = {"source": source, "checkoutCommit": commit}
+            if test_copy:
+                tree, entries = _test_tree(git, index_git, root, source, entries, main_entries)
+                commit = index_git.read("commit-tree", tree, "-p", commit, "-m",
+                                        "test(ci): materialize reviewed staging date corrections",
+                                        limit=41).strip().decode("ascii")
+                if not HEX40.fullmatch(commit):
+                    _fail("invalid synthetic test commit")
+                result["testCopy"] = {"correctionCommit": TEST_CORRECTION, "parentCommit": TEST_PARENT,
+                                      "tree": tree, "checkoutCommit": commit}
             _clean(git)
             _bytes(git, main_entries)
             # This is the sole worktree mutation. Never force/reset or clean away
@@ -239,16 +306,27 @@ def checkout_source(repo: Path, *, expected: dict, environ: Mapping[str, str]) -
                 _fail("checked-out source identity differs")
             _clean(git)
             _bytes(git, entries)
-            return {"source": source, "checkoutCommit": commit}
+            return result
     except (OSError, UnicodeError, RuntimeError):
         _fail("invalid disposable source checkout")
 
 
+def checkout_source(repo: Path, *, expected: dict, environ: Mapping[str, str]) -> dict:
+    """Canonical build/publisher contract; never applies test corrections."""
+    return _checkout(repo, expected=expected, environ=environ, test_copy=False)
+
+
+def checkout_test_copy(repo: Path, *, expected: dict, environ: Mapping[str, str]) -> dict:
+    """Opted-in tests only, with the same disposable Actions admission boundary."""
+    return _checkout(repo, expected=expected, environ=environ, test_copy=True)
+
+
 def main() -> int:
     try:
-        if len(sys.argv) != 1:
-            _fail("source checkout accepts no arguments")
-        result = checkout_source(Path.cwd(), expected=load_source(), environ=os.environ)
+        if sys.argv[1:] not in ([], ["--test-copy"]):
+            _fail("source checkout accepts only the exact test-copy option")
+        materialize = checkout_test_copy if sys.argv[1:] else checkout_source
+        result = materialize(Path.cwd(), expected=load_source(), environ=os.environ)
     except ValueError as error:
         print(str(error), file=sys.stderr)
         return 2

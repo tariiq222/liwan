@@ -275,6 +275,20 @@ reconstructs the exact tree in each disposable runner before the selected source
 commit is a deterministic checkout vehicle with the accepted base as parent. GitHub retains the
 controller SHA for the workflow and no remote branch is created for the composed tree.
 
+Four [test jobs](../../docs/testing.md#what-each-event-runs) also materialize a disposable
+test commit whose parent is that canonical checkout. The only delta is the complete date-test
+correction from merged PR #1653 applied to the original meetings calendar, finance closing and
+payroll settlement tests. The original HR test lacks later features on main, so copying whole
+files from main would introduce unrelated tests. The helper pins both sets of blobs, their
+modes, the complete patch digest and the resulting Git tree. It checks every file on disk.
+The test jobs report the extra commit and tree under `testCopy`. Their `checkoutCommit` always
+identifies the canonical parent. There is no input for an operator-supplied patch. A change to
+the source, the reviewed tests or any pin requires fresh review and verification.
+
+The image job, fixture comparison and publisher always consume the canonical checkout.
+The signer binds the controller commit that selects this fixed test policy, the original
+source identity and both complete CI results. Never build from a test job's workspace.
+
 Check the [two separate verdicts](../../docs/agents/integration-rules.md#independent-staging-web-checks-owner-decision-2027-01-01)
 before building for delivery. The check cannot push images, sign a release or wake OpenShip.
 The lab commands remain private, and `run` retains its maintenance boundary.
