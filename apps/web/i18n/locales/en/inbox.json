@@ -2365,7 +2365,7 @@
       "boardLink": "Welcome and questions",
       "pauses": {
         "title": "Messages TikTok sends by itself",
-        "description": "They stop with the TikTok module and come back when it is switched on again.",
+        "description": "Stopped with the TikTok module, or still waiting for TikTok to switch them on.",
         "state": {
           "stopping": "Stopping",
           "stopped": "Stopped",

@@ -3,6 +3,7 @@ import type { InboxChannelAutomation } from '@liwan/contracts'
 import InboxAutoContentEditor from '@/components/inbox/InboxAutoContentEditor.vue'
 import InboxBoardPanelFrame from '@/components/inbox/board/InboxBoardPanelFrame.vue'
 import InboxBoardTiktokShortcuts from '@/components/inbox/board/InboxBoardTiktokShortcuts.vue'
+import InboxTikTokPauses from '@/components/inbox/InboxTikTokPauses.vue'
 import { TIKTOK_WELCOME_MAX, automationBlockWrite, automationToDraft, type AutoContentMode } from '@/composables/inbox/inboxAutomation'
 import { inboxModuleOpen } from '@/composables/inbox/inboxBoardNodes'
 import { inboxTikTokErrorKey } from '@/composables/inbox/inboxTikTok'
@@ -84,6 +85,7 @@ function submit() {
         </div>
       </SharedPageState>
     </InboxBoardPanelFrame>
+    <InboxTikTokPauses v-if="channel.data.value" :channel="channel.data.value" />
     <p v-if="!readsShortcuts" class="text-sm text-muted">{{ t('inboxBoard.tiktok.shortcutsLocked') }}</p>
     <SharedPageState v-else :loading="!channel.data.value && !channel.error.value" :error="channel.data.value ? undefined : channel.error.value" @retry="channel.refetch()">
       <InboxBoardTiktokShortcuts
