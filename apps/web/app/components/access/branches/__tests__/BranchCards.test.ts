@@ -5,15 +5,17 @@ import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, findNode, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
 import { useSettingsForm } from '../../../../composables/settings/useSettingsForm'
+import { branchPickerRoles } from '../branchRoles'
 import { ApiError } from '../../../../composables/useApi'
 import { accessSaveError } from '../../../../utils/accessErrors'
 import ar from '../../../../../i18n/locales/ar/access.json'
 import en from '../../../../../i18n/locales/en/access.json'
 
 const roles = [
-  { id: 1, key: 'employee', name: { ar: 'موظف', en: 'Employee' }, company_id: null, active: true },
-  { id: 2, key: 'hr_manager', name: { ar: 'مدير الموارد البشرية', en: 'HR manager' }, company_id: null, active: true },
-  { id: 3, key: 'old_role', name: { ar: 'قديم', en: 'Old' }, company_id: null, active: false },
+  { id: 1, key: 'employee', name: { ar: 'موظف', en: 'Employee' }, company_id: null, active: true, offered: true },
+  { id: 2, key: 'hr_manager', name: { ar: 'مدير الموارد البشرية', en: 'HR manager' }, company_id: null, active: true, offered: true },
+  { id: 4, key: 'finance_manager', name: { ar: 'مدير المالية', en: 'Finance manager' }, company_id: null, active: true, offered: false },
+  { id: 3, key: 'old_role', name: { ar: 'قديم', en: 'Old' }, company_id: null, active: false, offered: true },
 ]
 const policy = (preset: string, branches: unknown[] = [{ id: 7, name: 'الرياض', inherit: false, role_ids: [] }]) => ({
   version: 'b1-v2', mode: 'delegated', preset, strict_scopes: [], branches, roles,
@@ -69,10 +71,10 @@ function mountPreset(value: ReturnType<typeof policy>, mutateAsync = vi.fn(async
 }
 
 describe('branch preset card', () => {
-  it('offers the four presets, names the inherited roles and blocks single company while branches exist', () => {
+  it('offers the four presets, names every role the central preset writes, closed applications included, and blocks single company while branches exist', () => {
     const view = mountPreset(policy('independent_branches'))
     for (const key of BRANCH_PRESETS) expect(view.item(key)).toBeTruthy()
-    expect(textOf(view.item('central_branches'))).toBe('access.branches.presets.central_branchesHint|مدير الموارد البشرية')
+    expect(textOf(view.item('central_branches'))).toBe('access.branches.presets.central_branchesHint|مدير الموارد البشريةapp.listSeparatorمدير المالية')
     expect(view.item('single_company').props['data-disabled']).toBe(true)
     expect(view.item('group_of_companies').props['data-disabled']).toBe(false)
     view.app.unmount()
@@ -145,6 +147,7 @@ describe('branch policy refusal', () => {
       globals: common,
       modules: {
         '@/components/access/branches/BranchRoleAssignments.vue': { __esModule: true, default: passthrough },
+        '@/components/access/branches/branchRoles': { branchPickerRoles },
         '@/composables/settings/useSettingsForm': { useSettingsForm },
         '@/composables/useBranchAccess': { useUpdateBranchPolicy: () => ({ mutateAsync }) },
         '@/composables/useApi': { ApiError },

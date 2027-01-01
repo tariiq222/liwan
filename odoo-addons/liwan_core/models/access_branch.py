@@ -547,11 +547,15 @@ class LiwanBranchAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_branch_role_catalog(self, branches=None, *, selected=None):
+        """The roles a branch may hold. One that is not ``offered`` is only ever kept, removed or written by a preset."""
         selected = selected or {}
+        offered_domain = self._liwan_offered_role_domain()
 
-        def dump(role):
-            return {'id': role.id, 'key': role.key, 'name': {'ar': role.name_ar, 'en': role.name_en or None},
-                    'company_id': role.company_id.id or None, 'active': role.active}
+        def dump(roles):
+            offered = roles.filtered_domain(offered_domain)
+            return [{'id': role.id, 'key': role.key, 'name': {'ar': role.name_ar, 'en': role.name_en or None},
+                     'company_id': role.company_id.id or None, 'active': role.active, 'offered': role in offered}
+                    for role in roles]
 
         Role = self.env['liwan.access.role'].with_context(active_test=False)
         retained_ids = sorted({role_id for role_ids in selected.values() for role_id in role_ids})
@@ -559,14 +563,14 @@ class LiwanBranchAccessService(models.AbstractModel):
             ('assignable', '=', True), ('type', '=', 'built_in'), ('company_id', '=', False),
             '|', ('active', '=', True), ('id', 'in', retained_ids),
         ])
-        result = [dump(role) for role in builtins]
+        result = dump(builtins)
         for branch in branches or self.env['res.company']:
             with marked(self.env, {BRANCH_METADATA_MARKER: {branch.id}}):
                 roles = Role.search([
                     ('assignable', '=', True), ('type', '=', 'custom'), ('company_id', '=', branch.id),
                     '|', ('active', '=', True), ('id', 'in', selected.get(branch.id, [])),
                 ])
-                result.extend(dump(role) for role in roles)
+                result.extend(dump(roles))
         return result
 
     @api.model

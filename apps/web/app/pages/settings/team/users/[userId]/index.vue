@@ -25,6 +25,8 @@ const forbidden = computed(() => !can('access.users.read'))
 const query = useAdminUser(computed(() => validId.value ? id.value : null), computed(() => !forbidden.value))
 const pageError = computed(() => query.error.value ?? (validId.value || forbidden.value ? null : new ApiError(404, 'not_found', t('errors.generic'))))
 const catalog = useAdminPermissionCatalog(computed(() => !forbidden.value && can('access.roles.read')))
+// Without the right to read roles the capabilities still show, as the server lists them.
+const catalogPending = computed(() => can('access.roles.read') && !catalog.data.value && !catalog.error.value)
 const badge = computed(() => accessBadge({ active: query.data.value?.active ?? false, protected: query.data.value?.protected, invitation: query.data.value?.invitation }))
 // The pending invitation: its state and the three things an administrator can do about it. Resend and a corrected
 // email each revoke the old link at once; cancelling archives the account and frees its seat.
@@ -201,7 +203,9 @@ const tabs = computed(() => {
           <p v-else class="text-sm text-muted">{{ t('access.users.noRoles') }}</p>
         </SharedRecordSection>
         <SharedRecordSection id="capabilities" variant="panel" :title="t('access.users.capabilities')">
-          <CapabilityGroups :capabilities="query.data.value.capabilities" :permissions="catalog.data.value?.items" />
+          <SharedPageState :loading="catalogPending" :error="catalog.error.value" @retry="catalog.refetch()">
+            <CapabilityGroups v-if="!catalogPending && !catalog.error.value" :capabilities="query.data.value.capabilities" :permissions="catalog.data.value?.items" />
+          </SharedPageState>
         </SharedRecordSection>
       </template>
     </SharedPageState>
