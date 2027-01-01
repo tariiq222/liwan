@@ -9,7 +9,7 @@ from psycopg2.errors import UniqueViolation
 from odoo import api, fields, models
 from odoo.exceptions import UserError
 
-from .batch import attempt, process_each
+from .batch import attempt, is_conflict, process_each
 from .constants import (
     EVENT_BATCH,
     EVENT_CRON,
@@ -93,13 +93,16 @@ class LiwanInboxEvent(models.Model):
 
         A TikTok event younger than `TIKTOK_ECHO_SETTLE` waits for the next run: the outbox may still be sending
         the message TikTok echoes, and processing the echo first would store the same message twice (D6).
+
+        An event that loses a database conflict is replayed: processing one only reads from the providers, and the
+        replies it queues leave through the outbox.
         """
         events = self.search([
             ('state', 'in', ('pending', 'failed')), ('attempts', '<', MAX_ATTEMPTS),
             '|', ('channel_id.kind', '!=', 'tiktok'),
             ('create_date', '<=', fields.Datetime.now() - TIKTOK_ECHO_SETTLE),
         ], limit=EVENT_BATCH)
-        process_each(events, lambda event: event._liwan_process(), self._liwan_record_failure)
+        process_each(events, lambda event: event._liwan_process(), self._liwan_record_failure, replay_conflicts=True)
 
     @api.model
     def _liwan_record_failure(self, event, error):
@@ -132,7 +135,8 @@ class LiwanInboxEvent(models.Model):
     def _liwan_process(self):
         """Apply every item of the delivery in its own savepoint, so one bad item loses none of the others.
 
-        An event with a failed item ends `failed` and names the items; the retry skips what is already stored.
+        An event with a failed item ends `failed` and names the items; the retry skips what is already stored. An item that
+        lost a database conflict did not fail: the conflict is raised, so the whole delivery runs again on a fresh snapshot.
         """
         self.ensure_one()
         channel = self.channel_id
@@ -161,6 +165,8 @@ class LiwanInboxEvent(models.Model):
             # Kept apart until the savepoint has closed: its exit flush can still undo the item.
             changed = []
             error = attempt(self.env, lambda item=item, changed=changed: changed.append(ingest(channel, [item])))
+            if is_conflict(error):
+                raise error
             if error:
                 _logger.warning('%s %s item %d failed: %s', self._name, self.id, number, type(error).__name__)
                 failures.append(f'item {number}: {self._liwan_error_text(error)}')

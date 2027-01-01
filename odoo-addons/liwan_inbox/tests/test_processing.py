@@ -2,12 +2,20 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from psycopg2.errors import (
+    DeadlockDetected,
+    LockNotAvailable,
+    SerializationFailure,
+    UniqueViolation,
+)
+
 from odoo import fields
 from odoo.tests import tagged
 
 from . import whatsapp_payloads as wa
 from .common import PHONE_ID, LiwanInboxCase
 from odoo.addons.liwan_inbox.adapters import errors, whatsapp
+from odoo.addons.liwan_inbox.models import batch
 from odoo.addons.liwan_inbox.models.constants import MAX_ATTEMPTS, REPLY_WINDOWS
 from odoo.addons.liwan_inbox.models.health_constants import HEALTH_KIND
 from odoo.addons.liwan_inbox.models.inbound_service import LiwanInboxInbound
@@ -115,6 +123,68 @@ class TestEventProcessing(LiwanInboxCase):
             return real(model, channel, item)
 
         return patch.object(LiwanInboxInbound, '_liwan_ingest_message', ingest)
+
+    def conflict_on(self, provider_id, times):
+        """Storing the message `provider_id` loses a conflict `times` times, then works. Returns the calls and the patch."""
+        real = LiwanInboxInbound._liwan_ingest_message
+        calls = []
+
+        def ingest(model, channel, item):
+            conversation = real(model, channel, item)
+            if item.provider_id == provider_id:
+                calls.append(item.provider_id)
+                if len(calls) <= times:
+                    raise SerializationFailure
+            return conversation
+
+        patcher = patch.object(batch, 'CONFLICT_WAIT_SECONDS', 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls, patch.object(LiwanInboxInbound, '_liwan_ingest_message', ingest)
+
+    def test_a_conflict_is_a_lost_race_and_no_other_database_error(self):
+        for error in (SerializationFailure(), DeadlockDetected(), LockNotAvailable()):
+            self.assertTrue(batch.is_conflict(error), type(error).__name__)
+        for error in (None, UniqueViolation(), RuntimeError()):
+            self.assertFalse(batch.is_conflict(error), type(error).__name__)
+
+    def test_an_event_that_loses_one_conflict_is_replayed_in_the_same_run(self):
+        calls, conflict = self.conflict_on('wamid.IN1', times=1)
+        with conflict:
+            event = self.deliver(wa.inbound_text())
+        self.assertEqual((event.state, event.attempts, event.error), ('done', 0, False))
+        self.assertEqual((len(calls), len(self.message('wamid.IN1'))), (2, 1))
+
+    def test_an_event_that_keeps_losing_waits_for_the_next_run_with_no_attempt_counted(self):
+        calls, conflict = self.conflict_on('wamid.IN1', times=100)
+        with conflict:
+            event = self.deliver(wa.inbound_text())
+            self.assertEqual(len(calls), 1 + batch.CONFLICT_REPLAYS)
+            for _ in range(MAX_ATTEMPTS):
+                self.env['liwan.inbox.event']._liwan_run_events()
+        self.assertEqual((event.state, event.attempts, event.error), ('pending', 0, False))
+        self.assertFalse(self.message('wamid.IN1'))
+        self.assertFalse(self.bells())
+        self.env['liwan.inbox.event']._liwan_run_events()
+        self.assertEqual((event.state, event.attempts), ('done', 0))
+        self.assertEqual(len(self.message('wamid.IN1')), 1)
+
+    def test_a_conflict_on_one_item_replays_the_whole_delivery_and_stores_each_message_once(self):
+        event = self.store_event(self.channel, self.two_messages())
+        calls, conflict = self.conflict_on('wamid.BAD', times=1)
+        with conflict:
+            self.env['liwan.inbox.event']._liwan_run_events()
+        self.assertEqual((event.state, event.attempts, event.error), ('done', 0, False))
+        self.assertEqual((len(calls), len(self.message('wamid.GOOD')), len(self.message('wamid.BAD'))), (2, 1, 1))
+        self.assertEqual(self.env['liwan.inbox.contact'].search_count([('phone', '=', '+966501112222')]), 1)
+
+    def test_a_conflict_is_not_replayed_past_the_cron_time_budget(self):
+        calls, conflict = self.conflict_on('wamid.IN1', times=1)
+        # The batch starts with time left; the commit after the conflict finds less than the reservation.
+        self.commits.side_effect = [60.0, 2.0, 2.0]
+        with conflict:
+            event = self.deliver(wa.inbound_text())
+        self.assertEqual((len(calls), event.state, event.attempts), (1, 'pending', 0))
 
     def bells(self):
         return self.env['mail.message'].sudo().search([
