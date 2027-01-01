@@ -36,6 +36,7 @@
       "outboundFormat": "9665",
       "providerHost": "10.0.0.8",
       "providerPort": 5061,
+      "remoteExtensionRanges": [],
       "state": "untested",
       "stateDetail": null
     },
@@ -75,6 +76,7 @@
       "outboundFormat": null,
       "providerHost": "sip.provider.test",
       "providerPort": 5060,
+      "remoteExtensionRanges": [],
       "state": "untested",
       "stateDetail": null
     }

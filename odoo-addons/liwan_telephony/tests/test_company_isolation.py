@@ -125,6 +125,34 @@ class TestTelephonyCompanyIsolation(CompanyIsolationCase):
                 if tag != current:
                     self.assertHiddenEveryWay('GET', QUEUE.format(queue.id), self.by_tag[tag].id)
 
+    def test_ranges_offers_and_the_monitor_trail_belong_to_one_company(self):
+        rows = {tag: self.wave_one_rows(company, tag) for tag, company in self.by_tag.items()}
+        for name in ('liwan.telephony.line.remote.range', 'liwan.telephony.queue.offer', 'liwan.telephony.call.monitor'):
+            everything = [rows[tag][name].id for tag in self.by_tag]
+            for current, company in self.by_tag.items():
+                with self.subTest(model=name, company=current):
+                    model = self.env[name].with_user(self.iso_user).with_company(company)
+                    self.assertEqual(model.search([('id', 'in', everything)]).ids, rows[current][name].ids)
+
+    def wave_one_rows(self, company, tag):
+        """One remote range, missed offer and monitor entry of ``company``, by model name."""
+        env = self.env['res.company'].with_company(company).env
+        extension = env['liwan.telephony.extension'].create({
+            'number': f'10{list(self.by_tag).index(tag):02}', 'company_id': company.id, 'user_id': self.iso_user.id,
+        })
+        return {
+            'liwan.telephony.line.remote.range': env['liwan.telephony.line.remote.range'].create({
+                'line_id': self.lines[tag].id, 'first': '101', 'last': '154',
+            }),
+            'liwan.telephony.queue.offer': env['liwan.telephony.queue.offer'].create({
+                'queue_id': self.queues[tag].id, 'extension_id': extension.id, 'user_id': self.iso_user.id,
+                'occurred_at': '2026-12-31 09:00:00', 'company_id': company.id,
+            }),
+            'liwan.telephony.call.monitor': env['liwan.telephony.call.monitor']._liwan_record_monitor(
+                self.calls[tag], extension,
+            ),
+        }
+
     def test_prompt_preview_and_list_belong_to_one_company(self):
         for current, company in self.by_tag.items():
             self.env_in(company)

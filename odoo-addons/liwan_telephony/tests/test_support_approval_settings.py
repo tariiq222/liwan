@@ -5,6 +5,7 @@ from .common import LiwanTelephonyCase, set_feature
 from odoo.addons.liwan_api.tests.support_settings import SupportSettingsMixin
 from odoo.addons.liwan_telephony.models.feature_registry import (
     EVENTS_FEATURE,
+    MONITORING_FEATURE,
     QUEUES_FEATURE,
 )
 
@@ -12,26 +13,28 @@ WIRE = {
     'agent_status_policy': 'agentStatusPolicy', 'recording_policy': 'recordingPolicy',
     'recording_announcement': 'recordingAnnouncement', 'recording_retention_days': 'recordingRetentionDays',
     'queue_ring_seconds': 'queueRingSeconds', 'abandoned_threshold_seconds': 'abandonedThresholdSeconds',
+    'report_export_policy': 'reportExportPolicy', 'monitor_agent_notice': 'monitorAgentNotice',
 }
 
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestTelephonyApprovalSettings(SupportSettingsMixin, LiwanTelephonyCase):
     """Whether an agent or a supervisor changes a status belongs to the customer: it says how far each role reaches. So do
-    whether calls are recorded, whether the other party hears it, and how long a recording is kept."""
+    whether calls are recorded, whether the other party hears it, how long a recording is kept, who exports the report, and
+    whether an agent is told a supervisor is listening."""
 
     settings_path = '/api/v1/telephony/settings'
     settings_model = 'liwan.telephony.settings'
     manage_capability = 'telephony.manage'
     protected_settings = {
         'agent_status_policy': 'supervisor', 'recording_policy': 'always', 'recording_announcement': False,
-        'recording_retention_days': 30,
+        'recording_retention_days': 30, 'report_export_policy': 'supervisor', 'monitor_agent_notice': 'indicator',
     }
     open_settings = {'queue_ring_seconds': 30, 'abandoned_threshold_seconds': 8}
 
     def setUp(self):
         super().setUp()
-        for key in (EVENTS_FEATURE, QUEUES_FEATURE):
+        for key in (EVENTS_FEATURE, QUEUES_FEATURE, MONITORING_FEATURE):
             set_feature(self, key)
 
     def assert_setting_closed(self, name):
@@ -54,6 +57,12 @@ class TestTelephonyApprovalSettings(SupportSettingsMixin, LiwanTelephonyCase):
 
     def test_support_moves_no_recording_retention(self):
         self.assert_setting_closed('recording_retention_days')
+
+    def test_support_moves_no_report_export_policy(self):
+        self.assert_setting_closed('report_export_policy')
+
+    def test_support_moves_no_monitor_agent_notice(self):
+        self.assert_setting_closed('monitor_agent_notice')
 
     def test_support_takes_no_queue_off_the_recording(self):
         queue = self.env['liwan.telephony.queue'].create({'name': 'Recorded', 'number': '7102'})

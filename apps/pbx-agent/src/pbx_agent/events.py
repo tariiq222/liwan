@@ -1,6 +1,6 @@
 """The one JSON body Odoo's events route receives (design D2, 4.4, 4.5).
 
-The envelope carries ``call`` or ``agent``. Live FreeSWITCH ESL events (``source: "esl"``) and reconciled
+The envelope carries ``call``, ``agent`` or ``offer``. Live FreeSWITCH ESL events (``source: "esl"``) and reconciled
 FreeSWITCH JSON CDRs (``source: "cdr"``) both build the exact same call envelope, preserving Odoo's wire contract: ``event_id`` (added by the queue),
 ``linkedid`` (FreeSWITCH call UUID) and ``uniqueid`` (FreeSWITCH channel UUID). Numbers travel raw:
 E164 normalization belongs to Odoo, which owns contact matching.
@@ -256,6 +256,18 @@ def agent_break_event(database: str, extension: str, *, now: float) -> dict:
         "source": "esl",
         "reconciled": False,
         "agent": {"extension": extension, "status": "break", "auto_reason": "missed_calls", "changed_at": occurred},
+    }
+
+
+def queue_offer_event(database: str, extension: str, queue_id: int, *, now: float) -> dict:
+    """The event that says a queue offered a caller to an agent who did not take the call."""
+    occurred = iso_utc(now)
+    return {
+        "database": database,
+        "occurred_at": occurred,
+        "source": "esl",
+        "reconciled": False,
+        "offer": {"extension": extension, "queue_id": queue_id, "outcome": "missed", "offered_at": occurred},
     }
 
 

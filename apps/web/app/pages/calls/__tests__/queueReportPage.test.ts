@@ -76,7 +76,7 @@ describe('protected report company guidance', () => {
     expect(screen.navigations[0]?.query.timeZone).toBe('Asia/Riyadh')
   })
   it.each([{ companyId: '2' }, { companyId: '0' }, { companyId: 'x' }, { companyId: null }, { companyId: ['1'] }, { companyId: ['1', '1'] }])('blocks report reads and cached report controls for company reference $companyId', async ({ companyId }) => {
-    const cached = { from: '2026-12-01', to: '2026-12-11', timeZone: 'UTC', summary: { total: 2, answered: 1, abandoned: 1, other: 0, averageWaitSeconds: 5, averageTalkSeconds: 40, recordingsAvailable: null, waitCount: 2, talkCount: 1 }, byQueue: [], byAgent: [], byDate: [] }
+    const cached = { from: '2026-12-01', to: '2026-12-11', timeZone: 'UTC', summary: { total: 2, answered: 1, abandoned: 1, other: 0, averageWaitSeconds: 5, averageTalkSeconds: 40, handleSeconds: 50, averageHandleSeconds: 50, recordingsAvailable: null, waitCount: 2, talkCount: 1 }, byQueue: [], byAgent: [], byDate: [] }
     const screen = await reportPage({ companyId }, undefined, cached)
     expect(screen.requests).toEqual([])
     expect(screen.queueEnabled).toEqual([false])
