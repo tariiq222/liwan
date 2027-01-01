@@ -4,7 +4,7 @@ trail: what the database refuses, and who reads which row in which company."""
 from psycopg2 import IntegrityError
 
 from odoo import fields
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, UserError
 from odoo.fields import Command
 from odoo.tests import mute_logger, tagged
 
@@ -218,6 +218,14 @@ class TestTelephonyWaveOneSchema(LiwanTelephonyCase):
         live = self.live_call(self.company, '1767000005.1', self.manager, self.new_queue(self.company))
         with self.assertRaises(AccessError):
             self.record_monitor(live, self.extension, self.phone_user)
+
+    def test_the_trail_refuses_an_extension_of_another_company(self):
+        other = self.new_company('Another company')
+        foreign = self.new_extension(other, '1003', self.new_telephony_user('telephony_foreign_agent', other, other))
+        live = self.live_call(self.company, '1767000008.1', self.manager, self.new_queue(self.company))
+        # Elevated, so no record rule refuses it first: the model's own company check does.
+        with self.assertRaisesRegex(UserError, 'company inconsistencies'):
+            self.env['liwan.telephony.call.monitor']._liwan_record_monitor(live, foreign)
 
     def test_agent_reads_only_monitor_rows_of_own_extension(self):
         queue = self.new_queue(self.company)

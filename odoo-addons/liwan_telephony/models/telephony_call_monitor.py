@@ -27,7 +27,9 @@ class LiwanOSTelephonyCallMonitor(models.Model):
     # The listener.
     user_id = fields.Many2one('res.users', required=True, index=True, ondelete='restrict')
     # The agent listened to.
-    extension_id = fields.Many2one('liwan.telephony.extension', required=True, index=True, ondelete='restrict')
+    extension_id = fields.Many2one(
+        'liwan.telephony.extension', required=True, index=True, ondelete='restrict', check_company=True,
+    )
     requested_at = fields.Datetime(required=True, default=fields.Datetime.now, readonly=True)
     company_id = fields.Many2one(
         'res.company', required=True, default=lambda self: self.env.company, index=True,
