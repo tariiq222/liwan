@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { IntegrationSite } from '@liwan/contracts'
 import { useIntegrationConnections } from '@/composables/useIntegrationConnections'
 import { useIntegrationProviders } from '@/composables/useIntegrationProviders'
 import { integrationProviderLabel } from '@/utils/integrationLabels'
@@ -6,8 +7,9 @@ import { humanCheckConnections, type IntegrationSiteDraft } from '@/utils/integr
 
 // The settings of a website, shared by its create panel and its page: name, addresses, the account that checks its
 // visitors and the two limits. The draft belongs to the caller; `errors` holds ready messages by contract field name.
-// `current` is the account the site already names, listed even when it is no longer connected.
-const props = defineProps<{ errors: Record<string, string>; idPrefix: string; current?: { id: number; label: string } | null; disabled?: boolean }>()
+// `current` is the account the site already names, listed even when it is no longer connected; one without a name of its
+// own shows its public key.
+const props = defineProps<{ errors: Record<string, string>; idPrefix: string; current?: IntegrationSite['human_check_connection']; disabled?: boolean }>()
 const draft = defineModel<IntegrationSiteDraft>({ required: true })
 const { t, te } = useI18n()
 const NONE = 0
@@ -17,7 +19,7 @@ const providers = useIntegrationProviders(() => !props.disabled)
 const usable = computed(() => humanCheckConnections(connections.data.value?.items ?? [], providers.data.value?.items ?? []))
 const options = computed(() => {
   const items = usable.value.map(item => ({ value: item.id, label: item.label || integrationProviderLabel(item.provider, t, te) }))
-  if (props.current && !items.some(item => item.value === props.current!.id)) items.push({ value: props.current.id, label: props.current.label })
+  if (props.current && !items.some(item => item.value === props.current!.id)) items.push({ value: props.current.id, label: props.current.label || props.current.site_key })
   return [{ value: NONE, label: t('integrations.sites.form.noConnection') }, ...items]
 })
 const noAccount = computed(() => !props.disabled && !!connections.data.value && !!providers.data.value && !usable.value.length)

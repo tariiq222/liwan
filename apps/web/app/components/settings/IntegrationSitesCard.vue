@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import type { IntegrationSite } from '@liwan/contracts'
 import { useIntegrationSiteComponents, useIntegrationSites } from '@/composables/useIntegrationSites'
+import { useIntegrationSitesAccess } from '@/composables/useIntegrationSitesAccess'
 import { integrationSiteKeyPrefixLabel, siteLabel } from '@/utils/integrationSites'
 
 // The websites card of /settings/integrations: every connected website of the company, its addresses and what it can
 // do. A website opens its own page; the create panel opens over this page.
 const { t, te } = useI18n()
-const { can } = useAccess()
+const { canManage } = useIntegrationSitesAccess()
 const { data, isLoading, error, refetch } = useIntegrationSites()
 const definitions = useIntegrationSiteComponents()
 const items = computed(() => data.value?.items ?? [])
@@ -22,7 +23,7 @@ function abilities(site: IntegrationSite) {
 
 <template>
   <SharedRecordSection id="sites" variant="list" class="liwan-settings-anchor" :title="t('integrations.sites.title')" :description="t('integrations.sites.hint')">
-    <template v-if="can('integrations.manage')" #actions>
+    <template v-if="canManage" #actions>
       <UButton to="/settings/integrations/sites/new" color="primary" icon="i-lucide-plus" :label="t('integrations.sites.new')" data-testid="integration-site-new" />
     </template>
     <SharedPageState empty-icon="i-lucide-globe" :loading="isLoading" :error="error" :empty="items.length === 0" :empty-text="t('integrations.sites.empty')" :empty-description="t('integrations.sites.emptyHint')" @retry="refetch()">

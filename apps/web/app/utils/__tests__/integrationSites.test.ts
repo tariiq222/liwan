@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { IntegrationSiteSchema, type IntegrationSiteComponentDefinition } from '@liwan/contracts'
 import {
-  componentDraftOf, componentUpdateBodyFor, componentWrites, humanCheckConnections, integrationSiteKeyPrefixLabel, integrationSiteSnippet,
-  siteCreateBodyFor, siteDraftOf, siteLabel, siteUpdateBodyFor, type IntegrationSiteDraft,
+  componentDraftOf, componentUpdateBodyFor, humanCheckConnections, integrationSiteKeyPrefixLabel, integrationSiteSnippet,
+  isStaleSite, siteCreateBodyFor, siteDraftOf, siteFieldHint, siteLabel, siteUpdateBodyFor, type IntegrationSiteDraft,
 } from '../integrationSites'
+import { ApiError } from '../../composables/useApi'
 import { connections, providers, turnstile, turnstileProvider } from '../../../stories/settings/integrationFixtures'
 
 const draft = (patch: Partial<IntegrationSiteDraft> = {}): IntegrationSiteDraft => ({
@@ -12,13 +13,13 @@ const draft = (patch: Partial<IntegrationSiteDraft> = {}): IntegrationSiteDraft 
 
 const site = IntegrationSiteSchema.parse({
   id: 7, company_id: 1, name: 'موقع الشركة', active: true, revision: 3, created_at: '2030-01-10T09:00:00Z',
-  human_check_connection: null, visitor_limit_per_minute: 5,
+  human_check_connection: { id: 9, label: 'تحقق', site_key: '0x4AAA' }, visitor_limit_per_minute: 5,
   key: { prefix: 'Zx8yW7vU6tSr', allowed_origins: ['https://www.example.com'], rate_limit_per_minute: 60, last_used_at: null, rotated_at: null },
   components: [{ key: 'crm.lead_form', enabled: true, values: { crm_form_ids: [{ id: 1, name: 'default', intake_id: { id: 4, name: 'Main' } }] } }],
 })
 
 const definition: IntegrationSiteComponentDefinition = {
-  key: 'crm.lead_form', owner: 'liwan_crm', scopes: ['crm.leads.create'], manage_capability: 'crm.settings.manage', label: 'crm.siteComponents.lead_form.label', can_manage: true,
+  key: 'crm.lead_form', owner: 'liwan_crm', scopes: ['crm.leads.create'], manage_capability: 'crm.settings.manage', label: 'integrations.sites.component.crm.lead_form.label', can_manage: true,
   fields: [{ name: 'crm_form_ids', type: 'rows', label: 'forms', required: true, columns: [
     { name: 'name', type: 'text', label: 'name', required: true },
     { name: 'intake_id', type: 'relation', label: 'intake', required: true },
@@ -67,6 +68,14 @@ describe('componentUpdateBodyFor', () => {
     expect(componentUpdateBodyFor(site, definition, { enabled: false, values: { crm_form_ids: [] } })).toEqual({ body: { revision: 3, enabled: false } })
   })
 
+  it('needs the human check of the site before a component that takes data from visitors is on', () => {
+    const unchecked = { ...site, human_check_connection: null }
+    const draft = componentDraftOf(definition, site.components[0])
+    expect(componentUpdateBodyFor(unchecked, definition, draft)).toEqual({ errors: { human_check_connection_id: 'connectionRequired' } })
+    expect(componentUpdateBodyFor(unchecked, { ...definition, scopes: ['crm.leads.read'] }, draft)).toHaveProperty('body')
+    expect(componentUpdateBodyFor(unchecked, definition, { ...draft, enabled: false })).toHaveProperty('body')
+  })
+
   it('writes integers as numbers and refuses a fraction', () => {
     const plain = { ...definition, fields: [{ name: 'days', type: 'integer' as const, label: 'days', required: false }] }
     expect(componentUpdateBodyFor(site, plain, { enabled: true, values: { days: '3' } })).toEqual({ body: { revision: 3, enabled: true, values: { days: 3 } } })
@@ -75,15 +84,22 @@ describe('componentUpdateBodyFor', () => {
 })
 
 describe('site presentation helpers', () => {
-  it('says a component writes when one of its scopes is not a read', () => {
-    expect(componentWrites(definition)).toBe(true)
-    expect(componentWrites({ ...definition, scopes: ['crm.leads.read'] })).toBe(false)
-  })
-
   it('shows a label key as text when the locale has it and as the key when not', () => {
     const t = (key: string) => (key === 'known' ? 'نص' : key)
     expect(siteLabel('known', t, key => key === 'known')).toBe('نص')
     expect(siteLabel('unknown.key', t, () => false)).toBe('unknown.key')
+  })
+
+  it('gives a field the hint of the locale, and none when there is none', () => {
+    const known = 'integrations.sites.componentHint.crm.lead_form.crm_form_ids.name'
+    expect(siteFieldHint('crm.lead_form', 'crm_form_ids.name', () => 'قاعدة', key => key === known)).toBe('قاعدة')
+    expect(siteFieldHint('crm.lead_form', 'crm_form_ids.intake_id', () => 'قاعدة', key => key === known)).toBeUndefined()
+  })
+
+  it('reads only the conflict of the site as a stale record', () => {
+    expect(isStaleSite(new ApiError(409, 'conflict', 'x'))).toBe(true)
+    expect(isStaleSite(new ApiError(409, 'request_context_changed', 'x'))).toBe(false)
+    expect(isStaleSite(new ApiError(422, 'conflict', 'x'))).toBe(false)
   })
 
   it('puts the origin and the Turnstile site key in the snippet and never a key value', () => {

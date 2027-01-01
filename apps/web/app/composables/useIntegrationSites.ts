@@ -119,6 +119,7 @@ export function useDeleteIntegrationSite() {
     mutationFn: (id: number) => $api<void>(`/api/v1/integrations/sites/${id}`, { method: 'DELETE' }),
     onSuccess: (_result, id) => {
       qc.setQueryData<IntegrationSiteList | undefined>(integrationSiteKeys.all, list => (list ? { items: list.items.filter(item => item.id !== id), total: Math.max(0, list.total - 1) } : list))
+      qc.removeQueries({ queryKey: integrationSiteKeys.detail(id) })
     },
   })
 }

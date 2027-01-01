@@ -11,7 +11,7 @@ const serve = (status: number, body: Record<string, unknown>) => ({
 
 const meta = {
   title: 'Settings/IntegrationSiteForm', component: IntegrationSiteForm,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/integrations/sites/new.vue:15', 'نموذج لوحة موقع جديد، ثم إظهار مفتاح الموقع مرة واحدة.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/integrations/sites/new.vue:16', 'نموذج لوحة موقع جديد، ثم إظهار مفتاح الموقع مرة واحدة.') },
   args: { backTo: '/settings/integrations' },
   render: args => ({ components: { IntegrationSiteForm }, setup: () => ({ args }), template: '<div class="max-w-xl"><IntegrationSiteForm v-bind="args" /></div>' }),
 } satisfies Meta<typeof IntegrationSiteForm>

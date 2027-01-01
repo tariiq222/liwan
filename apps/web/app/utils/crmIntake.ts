@@ -100,16 +100,19 @@ export interface CrmIntakeSiteForm {
   formName: string
   /** The public key of the website's Turnstile widget; null while the website has no Turnstile account. */
   turnstileSiteKey: string | null
+  /** Why it sends nothing now: the whole website is switched off, or only its lead form is. Null while it sends. */
+  stopped: 'site' | 'leadForm' | null
 }
 
-/** The website forms that send to one intake. A paused website and a switched-off lead form send nothing. */
+/** The website forms that lead to one intake, the ones that send nothing now included. */
 export function crmIntakeSiteForms(sites: readonly IntegrationSite[], intakeId: number): CrmIntakeSiteForm[] {
-  return sites.filter(site => site.active).flatMap((site) => {
-    const component = site.components.find(item => item.key === LEAD_FORM_COMPONENT && item.enabled)
+  return sites.flatMap((site) => {
+    const component = site.components.find(item => item.key === LEAD_FORM_COMPONENT)
+    const stopped = !site.active ? 'site' : !component?.enabled ? 'leadForm' : null
     const rows = (component?.values[LEAD_FORMS_FIELD] ?? []) as { name?: unknown; intake_id?: { id?: number } }[]
     return rows
       .filter(row => row.intake_id?.id === intakeId)
-      .map(row => ({ siteId: site.id, siteName: site.name, formName: String(row.name), turnstileSiteKey: site.human_check_connection?.site_key ?? null }))
+      .map(row => ({ siteId: site.id, siteName: site.name, formName: String(row.name), turnstileSiteKey: site.human_check_connection?.site_key ?? null, stopped }))
   })
 }
 

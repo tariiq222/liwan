@@ -257,7 +257,11 @@
           "open": "Open website",
           "create": "Add a website",
           "forbidden": "Seeing the websites needs permission to read Integrations.",
-          "form": "Form: {name}"
+          "form": "Form: {name}",
+          "stopped": {
+            "site": "Not sending: website switched off",
+            "leadForm": "Not sending: lead form switched off"
+          }
         },
         "snippet": {
           "title": "A form to paste into your site",
@@ -733,14 +737,6 @@
       "past": "Past request",
       "contactUnavailable": "This request contact is no longer available. Review the customer details before calling.",
       "openContact": "Open request contact"
-    },
-    "siteComponents": {
-      "lead_form": {
-        "label": "Lead form",
-        "forms": "Forms",
-        "formName": "Form name",
-        "intake": "Intake"
-      }
     }
   },
   "errors": {

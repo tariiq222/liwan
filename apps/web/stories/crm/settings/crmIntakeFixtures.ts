@@ -19,22 +19,36 @@ export const stoppedIntake = CrmIntakeSchema.parse({ ...serverIntake, id: 6, nam
 
 export const intakeList = CrmIntakeListSchema.parse({ items: [webFormIntake, serverIntake, stoppedIntake], total: 3 })
 
-/** A holder of the settings and integration keys capabilities; `manage` false leaves reading only. */
-export const crmSettingsAccess = (manage = true) => http.get('/api/v1/me', () => HttpResponse.json({
-  ...me,
-  capabilities: ['crm.settings.read', 'integrations.read', ...(manage ? ['crm.settings.manage', 'integrations.manage'] : [])],
+const PLAN = ['crm.enabled', 'integrations.enabled']
+const settingsReader = (capabilities: string[], features = [...PLAN, 'integrations.sites']) => http.get('/api/v1/me', () => HttpResponse.json({
+  ...me, capabilities, entitlements: Object.fromEntries(features.map(feature => [feature, true])),
 }))
+/** A reader of the CRM settings who may not read the integrations. */
+export const crmSettingsOnly = settingsReader(['crm.settings.read'])
+/** A plan without websites. */
+export const crmWithoutSites = settingsReader(['crm.settings.read', 'integrations.read', 'integrations.manage'], PLAN)
+
+/** A holder of the settings and integration keys capabilities; `manage` false leaves reading only. */
+export const crmSettingsAccess = (manage = true) =>
+  settingsReader(['crm.settings.read', 'integrations.read', ...(manage ? ['crm.settings.manage', 'integrations.manage'] : [])])
 
 const leadForms = (...names: string[]) => [{
   key: 'crm.lead_form', enabled: true,
   values: { crm_form_ids: names.map((name, index) => ({ id: index + 1, name, intake_id: { id: webFormIntake.id, name: webFormIntake.name } })) },
 }]
+const switchedOff = leadForms('landing').map(component => ({ ...component, enabled: false }))
 
 /** Two forms of one website send to the web-form intake. */
 export const intakeSites = IntegrationSiteListSchema.parse({ items: [{ ...companySite, components: leadForms('default', 'landing') }], total: 1 })
 
 /** The same website before a Turnstile account is chosen on it. */
 export const uncheckedIntakeSites = IntegrationSiteListSchema.parse({ items: [{ ...companySite, human_check_connection: null, components: leadForms('default') }], total: 1 })
+
+/** A paused website and one whose lead form is switched off: both still lead to the web-form intake and send nothing. */
+export const pausedIntakeSites = IntegrationSiteListSchema.parse({
+  items: [{ ...companySite, active: false, components: leadForms('default') }, { ...companySite, id: 8, name: 'صفحة الحملة', components: switchedOff }],
+  total: 2,
+})
 
 export const crmSources = http.get('/api/v1/crm/sources', () => HttpResponse.json({
   items: [{ id: 1, name: 'موقع الشركة', active: true }, { id: 2, name: 'معرض', active: true }, { id: 3, name: 'قديم', active: false }],

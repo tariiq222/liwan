@@ -40,7 +40,7 @@ const IntegrationSiteColumnSchema = z.strictObject({
 export const IntegrationSiteFieldSchema = z.strictObject({
   ...fieldShape,
   columns: z.array(IntegrationSiteColumnSchema).optional(),
-}).refine(field => field.type === 'rows' || field.columns === undefined, { path: ['columns'], message: 'only rows have columns' })
+}).refine(field => (field.type === 'rows' ? Boolean(field.columns?.length) : field.columns === undefined), { path: ['columns'], message: 'rows, and only rows, have columns' })
 
 export const IntegrationSiteComponentDefinitionSchema = z.strictObject({
   key: z.string().min(1),

@@ -229,10 +229,10 @@ export const turnstile = IntegrationConnectionSchema.parse({
 
 export const siteComponents = IntegrationSiteComponentDefinitionListSchema.parse({
   items: [{
-    key: 'crm.lead_form', owner: 'liwan_crm', scopes: ['crm.leads.create'], manage_capability: 'crm.settings.manage', label: 'crm.siteComponents.lead_form.label', can_manage: true,
-    fields: [{ name: 'crm_form_ids', type: 'rows', label: 'crm.siteComponents.lead_form.forms', required: true, columns: [
-      { name: 'name', type: 'text', label: 'crm.siteComponents.lead_form.formName', required: true },
-      { name: 'intake_id', type: 'relation', label: 'crm.siteComponents.lead_form.intake', required: true },
+    key: 'crm.lead_form', owner: 'liwan_crm', scopes: ['crm.leads.create'], manage_capability: 'crm.settings.manage', label: 'integrations.sites.component.crm.lead_form.label', can_manage: true,
+    fields: [{ name: 'crm_form_ids', type: 'rows', label: 'integrations.sites.component.crm.lead_form.forms', required: true, columns: [
+      { name: 'name', type: 'text', label: 'integrations.sites.component.crm.lead_form.formName', required: true },
+      { name: 'intake_id', type: 'relation', label: 'integrations.sites.component.crm.lead_form.intake', required: true },
     ] }],
   }],
   total: 1,

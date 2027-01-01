@@ -10,7 +10,7 @@ const definition = siteComponents.items[0]!
 
 const meta = {
   title: 'Settings/IntegrationSiteComponentFields', component: IntegrationSiteComponentFields,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/settings/IntegrationSiteComponents.vue:88', 'حقول خدمة واحدة حسب أنواعها، والصفوف كتل متتالية.'), msw: { handlers: { integrations: siteHandlers } } },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/settings/IntegrationSiteComponents.vue:86', 'حقول خدمة واحدة حسب أنواعها، والصفوف كتل متتالية.'), msw: { handlers: { integrations: siteHandlers } } },
   args: { componentKey: definition.key, fields: definition.fields, saved: companySite.components[0]!.values, modelValue: componentDraftOf(definition, companySite.components[0]).values },
   render: args => ({ components: { IntegrationSiteComponentFields }, setup: () => ({ args, value: ref(args.modelValue) }), template: '<div class="max-w-xl"><IntegrationSiteComponentFields v-bind="args" v-model="value" /></div>' }),
 } satisfies Meta<typeof IntegrationSiteComponentFields>

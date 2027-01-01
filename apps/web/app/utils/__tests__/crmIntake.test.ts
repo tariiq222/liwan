@@ -138,17 +138,18 @@ describe('crmIntakeSiteForms', () => {
       site(3, { components: [leadForm([row(5, 'default', 9)]), { key: 'x.other', enabled: true, values: { crm_form_ids: [row(6, 'default', 4)] } }] }),
     ]
     expect(crmIntakeSiteForms(list, 4)).toEqual([
-      { siteId: 1, siteName: 'موقع 1', formName: 'default', turnstileSiteKey: '0x-1' },
-      { siteId: 1, siteName: 'موقع 1', formName: 'landing', turnstileSiteKey: '0x-1' },
-      { siteId: 2, siteName: 'موقع 2', formName: 'default', turnstileSiteKey: null },
+      { siteId: 1, siteName: 'موقع 1', formName: 'default', turnstileSiteKey: '0x-1', stopped: null },
+      { siteId: 1, siteName: 'موقع 1', formName: 'landing', turnstileSiteKey: '0x-1', stopped: null },
+      { siteId: 2, siteName: 'موقع 2', formName: 'default', turnstileSiteKey: null, stopped: null },
     ])
   })
 
-  it('leaves out a paused website and a switched-off lead form, which send nothing', () => {
+  it('keeps a paused website and a switched-off lead form, and says which of the two stops the form', () => {
     const list = [
       site(1, { active: false, components: [leadForm([row(1, 'default', 4)])] }),
       site(2, { components: [leadForm([row(2, 'default', 4)], false)] }),
+      site(3, { active: false, components: [leadForm([row(3, 'default', 4)], false)] }),
     ]
-    expect(crmIntakeSiteForms(list, 4)).toEqual([])
+    expect(crmIntakeSiteForms(list, 4).map(form => [form.siteId, form.stopped])).toEqual([[1, 'site'], [2, 'leadForm'], [3, 'site']])
   })
 })

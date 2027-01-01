@@ -67,11 +67,14 @@ describe('website contracts', () => {
     expect(IntegrationSiteComponentUpdateSchema.safeParse({ revision: 2, enabled: true, values: { team_id: { id: 5, name: 'x' } } }).success).toBe(false)
   })
 
-  it('allows columns on rows only and never a rows column', () => {
+  it('has columns on rows, on rows only, and never a rows column', () => {
     const column = { name: 'intake_id', type: 'relation', label: 'crm.sites.intake', required: true }
     const rows = { name: 'crm_form_ids', type: 'rows', label: 'crm.sites.forms', required: false, columns: [column] }
     expect(IntegrationSiteFieldSchema.parse(rows)).toEqual(rows)
     expect(IntegrationSiteFieldSchema.safeParse({ ...column, columns: [column] }).success).toBe(false)
+    const { columns: _columns, ...bare } = rows
+    expect(IntegrationSiteFieldSchema.safeParse(bare).success).toBe(false)
+    expect(IntegrationSiteFieldSchema.safeParse({ ...rows, columns: [] }).success).toBe(false)
     for (const type of ['rows', 'relations']) {
       expect(IntegrationSiteFieldSchema.safeParse({ ...rows, columns: [{ ...column, type }] }).success).toBe(false)
     }

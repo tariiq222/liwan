@@ -2,7 +2,11 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { siteComponents } from '../../stories/settings/integrationFixtures'
 import { buildLocalePlan } from '../build/routeLocalePlan'
+
+const messageAt = (messages: Record<string, unknown>, key: string): unknown =>
+  key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], messages)
 
 const roots: string[] = []
 function fixture() {
@@ -115,4 +119,21 @@ describe('route locale discovery', () => {
     f.file('app/pages/finance.vue', '<script setup>const expression = /a\\//; const text = `prefix ${1} // template tail`; const label = "finance.document.body" // actual comment\n</script><template>{{ $t(label) }}</template>')
     expect(f.plan().pages['pages/finance.vue']).toEqual(['finance'])
   })
+})
+
+// A component an application offers to a website is drawn on the integrations pages with the label keys the server names,
+// so no source of those pages spells the keys and the locale graph cannot find them by itself.
+describe('the labels of the website components', () => {
+  const web = join(import.meta.dirname, '../..')
+  const labels = siteComponents.items.flatMap(item => [item.label, ...item.fields.flatMap(field => [field.label, ...(field.columns ?? []).map(column => column.label)])])
+
+  it('are in a locale file each page that shows them loads, in both languages', () => {
+    const plan = buildLocalePlan({ srcDir: join(web, 'app'), localesDir: join(web, 'i18n/locales') })
+    const pages = ['pages/settings/integrations.vue', 'pages/settings/integrations/sites/[id].vue']
+    expect(labels.length).toBeGreaterThan(0)
+    const missing = pages.flatMap(page => ['ar', 'en'].flatMap(code => labels
+      .filter(label => !plan.pages[page]!.some(file => typeof messageAt(plan.dictionaries[code]![file]!, label) === 'string'))
+      .map(label => `${page} ${code} ${label}`)))
+    expect(missing).toEqual([])
+  }, 60_000)
 })

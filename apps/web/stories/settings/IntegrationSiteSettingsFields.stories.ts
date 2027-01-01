@@ -18,3 +18,4 @@ type Story = StoryObj<typeof meta>
 export const Filled: Story = { name: 'معبّأة' }
 export const Errors: Story = { name: 'أخطاء', args: { errors: { allowed_origins: 'أضف عنوانًا واحدًا على الأقل' } } }
 export const Disabled: Story = { name: 'معطّلة', args: { disabled: true } }
+export const UnnamedAccount: Story = { name: 'حساب تحقق بلا اسم، عرض فقط', args: { disabled: true, current: { id: 5, label: '', site_key: '0x4AAAAAAAexample' } } }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { CrmIntake } from '@liwan/contracts'
 import { useIntegrationSites } from '@/composables/useIntegrationSites'
-import { hasFeature } from '@/modules/registry'
+import { useIntegrationSitesAccess } from '@/composables/useIntegrationSitesAccess'
 import { CRM_INTAKE_LEAD_PATH, crmIntakeSiteForms, crmIntakeSnippet } from '@/utils/crmIntake'
 
 // The copyable HTML and script of one website form that sends to this intake: a form with the Turnstile widget (the
@@ -9,13 +9,12 @@ import { CRM_INTAKE_LEAD_PATH, crmIntakeSiteForms, crmIntakeSnippet } from '@/ut
 // shown once, on the website's page. Nothing shows while no website form sends here.
 const props = defineProps<{ intake: CrmIntake }>()
 const { t } = useI18n()
-const { me } = useMe()
-const { can } = useAccess()
+const { canRead } = useIntegrationSitesAccess()
 const hydrated = useHydrated()
 const toast = useToast()
 const clipboard = useClipboard({ copiedDuring: 2000 })
-const sites = useIntegrationSites(() => hasFeature(me.value, 'integrations.sites') && can('integrations.read'))
-const forms = computed(() => crmIntakeSiteForms(sites.data.value?.items ?? [], props.intake.id))
+const sites = useIntegrationSites(canRead)
+const forms = computed(() => crmIntakeSiteForms(sites.data.value?.items ?? [], props.intake.id).filter(item => item.stopped === null))
 const formKey = (form: { siteId: number; formName: string }) => `${form.siteId}:${form.formName}`
 const chosen = ref<string | null>(null)
 const form = computed(() => forms.value.find(item => formKey(item) === chosen.value) ?? forms.value[0] ?? null)

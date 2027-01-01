@@ -597,7 +597,8 @@
         "originInvalid": "Each address must look like https://host, with no path, no slash at the end and no wildcard",
         "visitorLimitRange": "Enter a whole number from 1 to 60",
         "rateLimitRange": "Enter a whole number from 1 to 600",
-        "conflict": "This website was changed somewhere else. The page was refreshed, check it and save again."
+        "conflict": "This website was changed somewhere else and your edit was not saved. Load the current values and edit again.",
+        "connectionRequired": "This service takes data from visitors. Choose the visitor check account here and save the settings, then save the service."
       },
       "reveal": {
         "createdTitle": "The key of {name} is ready",
@@ -622,7 +623,8 @@
         "confirmDelete": "Yes, delete",
         "settings": "Settings",
         "save": "Save",
-        "saved": "Website saved."
+        "saved": "Website saved.",
+        "reload": "Load current values"
       },
       "components": {
         "title": "What the website can do",
@@ -635,13 +637,33 @@
         "addRow": "Add row",
         "removeRow": "Remove row",
         "row": "Row {n}",
-        "choose": "Choose"
+        "choose": "Choose",
+        "optionsFailed": "The choices could not be loaded."
       },
       "snippet": {
         "title": "Connection details",
         "hint": "Give this to whoever builds your website. Put the key you copied in place of YOUR_WEBSITE_KEY.",
         "copy": "Copy",
         "copied": "Copied."
+      },
+      "component": {
+        "crm": {
+          "lead_form": {
+            "label": "Lead form",
+            "forms": "Forms",
+            "formName": "Form name",
+            "intake": "Intake"
+          }
+        }
+      },
+      "componentHint": {
+        "crm": {
+          "lead_form": {
+            "crm_form_ids": {
+              "name": "Only lowercase English letters, digits, - and _. It starts with a letter and has up to 32 characters. For example contact."
+            }
+          }
+        }
       }
     },
     "keys": {

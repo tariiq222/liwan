@@ -13,6 +13,9 @@ import {
   type IntegrationSiteUpdate,
 } from '@liwan/contracts'
 import type { ZodError } from 'zod'
+import { ApiError } from '../composables/useApi'
+import { saveErrorMessage } from './formFeedback'
+import { integrationErrorText } from './integrationLabels'
 
 type Translate = (key: string) => string
 type Exists = (key: string) => boolean
@@ -22,6 +25,9 @@ type Errors = Record<string, string>
 
 /** The path below the company's own host under which every website route sits. */
 export const INTEGRATION_SITE_API_PATH = '/api/v1/integration'
+
+/** The site's field that names the account of its human check. */
+export const SITE_CONNECTION_FIELD = 'human_check_connection_id'
 
 /** What the site form holds; the body is built from it and checked with the contract's own schema. */
 export interface IntegrationSiteDraft {
@@ -157,7 +163,15 @@ function written(field: Pick<IntegrationSiteField, 'type'>, value: IntegrationSi
   return value ?? null
 }
 
-/** The body of a component's save. Switching off sends no values, so the site keeps them for the next time. */
+/** A component that accepts anything from visitors needs the human check. */
+function takesVisitorData(definition: Pick<IntegrationSiteComponentDefinition, 'scopes'>): boolean {
+  return definition.scopes.some(scope => !scope.endsWith('.read'))
+}
+
+/**
+ * The body of a component's save, or the errors per field; the account of the human check is one of the site's own.
+ * Switching off sends no values, so the site keeps them for the next time.
+ */
 export function componentUpdateBodyFor(site: IntegrationSite, component: IntegrationSiteComponentDefinition, draft: IntegrationSiteComponentDraft): { body: IntegrationSiteComponentUpdate } | { errors: Errors } {
   if (!draft.enabled) return { body: { revision: site.revision, enabled: false } }
   const errors: Errors = {}
@@ -165,6 +179,7 @@ export function componentUpdateBodyFor(site: IntegrationSite, component: Integra
     const error = fieldError(field, draft.values[field.name])
     if (error) errors[field.name] = error
   }
+  if (takesVisitorData(component) && !site.human_check_connection) errors[SITE_CONNECTION_FIELD] = 'connectionRequired'
   if (Object.keys(errors).length) return { errors }
   const values = Object.fromEntries(component.fields.map((field) => {
     const value = draft.values[field.name]
@@ -175,9 +190,18 @@ export function componentUpdateBodyFor(site: IntegrationSite, component: Integra
   return { body: { revision: site.revision, enabled: true, ...(component.fields.length ? { values } : {}) } }
 }
 
-/** A component that accepts anything from visitors needs the human check. */
-export function componentWrites(definition: Pick<IntegrationSiteComponentDefinition, 'scopes'>): boolean {
-  return definition.scopes.some(scope => !scope.endsWith('.read'))
+// ----- Refusals -----
+
+/** The site was saved from another revision than the one the request was made from; no other 409 says that. */
+export function isStaleSite(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === 'conflict'
+}
+
+/** Why a component was not saved. The rules of its fields are its application's, so a 422 shows the API's own words. */
+export function componentErrorText(error: unknown, t: Translate): string {
+  return error instanceof ApiError && error.status === 422
+    ? saveErrorMessage(error, t('errors.generic'), t('errors.saveUncertain'))
+    : integrationErrorText(error, t)
 }
 
 // ----- Presentation -----
@@ -185,6 +209,12 @@ export function componentWrites(definition: Pick<IntegrationSiteComponentDefinit
 /** The locale text of a label an application registers, or the key itself. */
 export function siteLabel(key: string, t: Translate, te: Exists): string {
   return te(key) ? t(key) : key
+}
+
+/** The rule of one field of a component in words (`path` is `field` or `field.column`), when the locale has one. */
+export function siteFieldHint(componentKey: string, path: string, t: Translate, te: Exists): string | undefined {
+  const key = `integrations.sites.componentHint.${componentKey}.${path}`
+  return te(key) ? t(key) : undefined
 }
 
 /** The prefix a list shows: the site key's own prefix and its first four characters, never more. */

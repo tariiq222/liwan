@@ -6,7 +6,7 @@ import { ApiError } from '@/composables/useApi'
 import { integrationSiteKeys, useDeleteIntegrationSite, useRotateIntegrationSite, useUpdateIntegrationSite } from '@/composables/useIntegrationSites'
 import { integrationErrorText } from '@/utils/integrationLabels'
 import { serverFieldFor } from '@/utils/integrationKeys'
-import { integrationSiteKeyPrefixLabel, integrationSiteSnippet, siteDraftOf, siteUpdateBodyFor } from '@/utils/integrationSites'
+import { integrationSiteKeyPrefixLabel, integrationSiteSnippet, isStaleSite, SITE_CONNECTION_FIELD, siteDraftOf, siteUpdateBodyFor, type IntegrationSiteComponentDraft } from '@/utils/integrationSites'
 import IntegrationKeyValueReveal from './IntegrationKeyValueReveal.vue'
 import IntegrationSiteComponents from './IntegrationSiteComponents.vue'
 import IntegrationSiteSettingsFields from './IntegrationSiteSettingsFields.vue'
@@ -14,7 +14,7 @@ import IntegrationSiteSettingsFields from './IntegrationSiteSettingsFields.vue'
 // The body of a website's page: its state with the actions on it (switch off or on, replace the key, delete), its
 // settings, what it can do and the connection details for whoever builds the site. A replaced key value shows once,
 // from this component's state only.
-const FORM_FIELDS: ReadonlySet<string> = new Set(['name', 'allowed_origins', 'human_check_connection_id', 'visitor_limit_per_minute', 'rate_limit_per_minute'])
+const FORM_FIELDS: ReadonlySet<string> = new Set(['name', 'allowed_origins', SITE_CONNECTION_FIELD, 'visitor_limit_per_minute', 'rate_limit_per_minute'])
 const props = defineProps<{ site: IntegrationSite; canManage: boolean }>()
 const emit = defineEmits<{ deleted: [] }>()
 const { t } = useI18n()
@@ -34,9 +34,14 @@ const fieldErrors = ref<Record<string, string>>({})
 const confirming = ref<'rotate' | 'delete' | null>(null)
 const revealed = ref<IntegrationSiteWithValue | null>(null)
 
-const draft = ref(siteDraftOf(props.site))
-const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(siteDraftOf(props.site)))
-const checked = computed(() => siteUpdateBodyFor(props.site, draft.value))
+// What is edited here, a component's fields included, belongs to one record of the site: `base`. It is what a draft is
+// compared with and the revision a save sends, so a save made from an old record is refused instead of overwriting.
+const base = shallowRef(props.site)
+const draft = ref(siteDraftOf(base.value))
+const componentDrafts = ref<Record<string, IntegrationSiteComponentDraft>>({})
+const stale = ref(false)
+const dirty = computed(() => Object.keys(componentDrafts.value).length > 0 || JSON.stringify(draft.value) !== JSON.stringify(siteDraftOf(base.value)))
+const checked = computed(() => siteUpdateBodyFor(base.value, draft.value))
 // A draft with a refusable value stays savable, so the save shows what is wrong with it.
 const changed = computed(() => 'errors' in checked.value || checked.value.body !== null)
 onBeforeUnmount(() => { revealed.value = null })
@@ -51,12 +56,33 @@ async function focusField(field: string) {
   document.getElementById(`${idBase}-${field}`)?.focus()
 }
 
-// Someone else saved first: read the site again and start the draft over from it.
+function startFrom(site: IntegrationSite) {
+  base.value = site
+  draft.value = siteDraftOf(site)
+  componentDrafts.value = {}
+  stale.value = false
+}
+// A newer record replaces what nobody edited; an edited page stays on the record it was made from. The cache can still
+// hand over the record before this page's own last save, which is never newer.
+watch([() => props.site, dirty], () => {
+  if (!dirty.value && props.site.revision >= base.value.revision) startFrom(props.site)
+})
+/** This page saved the site from `revision`: a draft made from the same record stays current. */
+function advance(revision: number, saved: IntegrationSite) {
+  if (base.value.revision === revision) base.value = saved
+}
+
+// Someone else saved first. What was typed stays until the current values are asked for.
+async function showStale() {
+  stale.value = true
+  await focusField('reload')
+}
 async function reload() {
-  await qc.invalidateQueries({ queryKey: integrationSiteKeys.detail(props.site.id) })
-  await nextTick()
-  draft.value = siteDraftOf(props.site)
-  failure.value = t('integrations.sites.errors.conflict')
+  const queryKey = integrationSiteKeys.detail(props.site.id)
+  await qc.invalidateQueries({ queryKey })
+  const current = qc.getQueryData<IntegrationSite>(queryKey) ?? props.site
+  // Nothing newer arrived: the draft and the message stay.
+  if (current.revision !== base.value.revision) startFrom(current)
 }
 
 async function run(task: () => Promise<void>) {
@@ -64,7 +90,7 @@ async function run(task: () => Promise<void>) {
   failure.value = ''
   fieldErrors.value = {}
   try { await task() } catch (error) {
-    if (error instanceof ApiError && error.status === 409) return reload()
+    if (isStaleSite(error)) return showStale()
     const field = error instanceof ApiError ? serverFieldFor(error.field) : null
     const text = integrationErrorText(error, t)
     if (field && FORM_FIELDS.has(field)) {
@@ -75,8 +101,8 @@ async function run(task: () => Promise<void>) {
 }
 
 async function showConnectionRefusal(message: string) {
-  fieldErrors.value = { human_check_connection_id: message }
-  await focusField('human_check_connection_id')
+  fieldErrors.value = { [SITE_CONNECTION_FIELD]: message }
+  await focusField(SITE_CONNECTION_FIELD)
 }
 
 const save = () => run(async () => {
@@ -87,11 +113,14 @@ const save = () => run(async () => {
     return
   }
   if (!result.body) return
-  draft.value = siteDraftOf(await update.mutateAsync({ id: props.site.id, body: result.body }))
+  const saved = await update.mutateAsync({ id: props.site.id, body: result.body })
+  base.value = saved
+  draft.value = siteDraftOf(saved)
   toast.add({ title: t('integrations.sites.record.saved'), color: 'success' })
 })
 const setActive = (active: boolean) => run(async () => {
-  await update.mutateAsync({ id: props.site.id, body: { revision: props.site.revision, active } })
+  const { id, revision } = props.site
+  advance(revision, await update.mutateAsync({ id, body: { revision, active } }))
   toast.add({ title: t(active ? 'integrations.sites.record.enabled' : 'integrations.sites.record.disabled'), color: 'success' })
 })
 const rotateKey = () => run(async () => {
@@ -109,7 +138,7 @@ const deleteSite = () => run(async () => {
     confirming.value = null
   }
   // The record is gone: a draft of it is nothing to ask about on the way out.
-  draft.value = siteDraftOf(props.site)
+  startFrom(props.site)
   await nextTick()
   emit('deleted')
 })
@@ -156,20 +185,25 @@ async function copySnippet() {
           @cancel="confirming = null"
         />
         <IntegrationKeyValueReveal v-if="revealed" :value="revealed.value" :title="t('integrations.sites.reveal.rotatedTitle', { name: revealed.site.name })" :warning="t('integrations.sites.reveal.warning')" @done="revealed = null" />
+        <UAlert v-if="stale" role="alert" color="warning" variant="subtle" :title="t('integrations.sites.errors.conflict')" data-testid="integration-site-conflict">
+          <template #actions>
+            <UButton :id="`${idBase}-reload`" color="neutral" variant="outline" :label="t('integrations.sites.record.reload')" data-testid="integration-site-reload" @click="reload" />
+          </template>
+        </UAlert>
         <UAlert v-if="failure" role="alert" color="error" variant="subtle" :title="failure" data-testid="integration-site-error" />
       </div>
     </SharedRecordSection>
 
     <SharedRecordSection id="settings" variant="panel" :title="t('integrations.sites.record.settings')">
       <div class="grid gap-4 text-start">
-        <IntegrationSiteSettingsFields v-model="draft" :errors="fieldErrors" :id-prefix="idBase" :current="site.human_check_connection" :disabled="locked" />
+        <IntegrationSiteSettingsFields v-model="draft" :errors="fieldErrors" :id-prefix="idBase" :current="base.human_check_connection" :disabled="locked" />
         <div v-if="canManage" class="flex justify-end">
           <UButton color="primary" :disabled="locked || !changed" :loading="update.isPending.value" :label="t('integrations.sites.record.save')" data-testid="integration-site-save" @click="save" />
         </div>
       </div>
     </SharedRecordSection>
 
-    <IntegrationSiteComponents :site="site" :can-manage="canManage" @connection-refused="showConnectionRefusal" @conflict="reload" />
+    <IntegrationSiteComponents v-model:drafts="componentDrafts" :site="base" :can-manage="canManage" @saved="site => { base = site }" @connection-refused="showConnectionRefusal" @conflict="showStale" />
 
     <SharedRecordSection id="snippet" variant="panel" :title="t('integrations.sites.snippet.title')" :description="t('integrations.sites.snippet.hint')">
       <div class="grid gap-3 text-start">
