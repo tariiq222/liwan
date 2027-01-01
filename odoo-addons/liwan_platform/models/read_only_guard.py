@@ -58,6 +58,7 @@ PLUMBING_MODELS = frozenset({
     'bus.bus',  # `bus._sendone` queues a notification as the acting user; every bell and live update goes through it
     'liwan.login.code',  # the second-step code
     'liwan.login.code.quota',  # its attempt counter
+    'liwan.login.code.alert',  # the SMS budget alert the send of a code records
     'liwan.login.device',  # remembered devices (the person can forget their own)
     'liwan.account.token',  # password-reset and invitation links
     'liwan.access.audit',  # every account action is audited, including a read-only user's own

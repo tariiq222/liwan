@@ -3,8 +3,8 @@
 
 ``python3 -B -m deploy.host_checks`` (``liwan-host-checks.timer``) runs the checks of ``deploy/alerts.py`` that measure for
 themselves: the certificate, the disk space, the inodes and the PostgreSQL connections once, the databases the runtime role can be served
-that the registry does not bind (``database_unbound``) once, and the stuck queues, the stuck crons and the unresolved Paymob
-checkouts for every tenant the published registry still binds.
+that the registry does not bind (``database_unbound``) once, and the stuck queues, the stuck crons, the unresolved Paymob
+checkouts and the daily SMS budgets for every tenant the published registry still binds.
 
 ``python3 -B -m deploy.host_checks watch`` (``liwan-host-watch.timer``) runs on the OTHER host (owner decision D1: the two
 Oracle VMs watch each other) with bucket and HTTPS probes only: the watched host's public health addresses must answer over
@@ -83,13 +83,15 @@ PROVISIONING_WORST_CASE_SECONDS = (tenant_template.CLONE_TIMEOUT_SECONDS + 2 * t
 # The same alert is repeated after this long even when nothing changed, so a problem nobody answered is not forgotten.
 RENOTIFY_AFTER = timedelta(hours=24)
 STATE_VERSION = 1
+# Events told once per text, never again after the interval: the text names its day, so a repeat is a second alert about it.
+ONCE_EVENTS = frozenset({alerts.AlertEvent.SMS_BUDGET_HIGH.value.name})
 # Events whose text is a count or a closed reason: a change of it is news. The others (certificate days, disk, inode and connection
 # percentages, a backup's age) drift every run, so only the interval repeats them.
 VALUE_TRACKED_EVENTS = frozenset({
     alerts.AlertEvent.QUEUE_STUCK.value.name, alerts.AlertEvent.CRON_STUCK.value.name,
     alerts.AlertEvent.CHECKOUT_UNRESOLVED.value.name, alerts.AlertEvent.CHECK_FAILED.value.name,
     alerts.AlertEvent.BACKUP_FAILED.value.name, alerts.AlertEvent.DATABASE_UNBOUND.value.name,
-})
+}) | ONCE_EVENTS
 DATABASE_COMMANDS = alerts.TENANT_CHECK_COMMANDS | {alerts.AlertEvent.DB_CONNECTIONS_HIGH.value.name}
 
 # The rules of the release's runtime role assertion that name a database the runtime role can be served.
@@ -252,6 +254,21 @@ class Announcements:
     def _signature(message: alerts.AlertMessage) -> str:
         return message.observed if message.event.value.name in VALUE_TRACKED_EVENTS else ''
 
+    @classmethod
+    def _failure_key(cls, check: Check) -> str:
+        return f'{CHECK_FAILED_PREFIX}{cls._key(check)}'
+
+    def _slot(self, check: Check, message: alerts.AlertMessage) -> str:
+        """Where an announcement is remembered: a failed run of a once-told check is kept apart, so it never replaces
+        what the check told."""
+        if message.event is alerts.AlertEvent.CHECK_FAILED and check[0].partition('.')[0] in ONCE_EVENTS:
+            return self._failure_key(check)
+        return self._key(check)
+
+    def _forget(self, key: str) -> None:
+        if self.entries.pop(key, None) is not None:
+            self.dirty = True
+
     def stray_databases(self, names: Iterable[str]) -> list[str]:
         """The databases to announce out of the ones seen now, sorted; remembers when each was first seen and forgets the
         ones gone. A database is announced only once it is older than its worst case: a template build's
@@ -273,14 +290,15 @@ class Announcements:
         return announce
 
     def gate(self, check: Check, message: alerts.AlertMessage) -> bool:
-        """True to send: nothing was announced for it, its value changed, or the interval ran out."""
-        entry = self.entries.get(self._key(check))
+        """True to send: nothing was announced for it, its value changed, or the interval ran out (never for a once event)."""
+        entry = self.entries.get(self._slot(check, message))
         if entry is None:
             return True
         same = entry['event'] == message.event.value.name and entry['signature'] == self._signature(message)
         announced_at = datetime.fromisoformat(entry['at'])
         # An entry stamped in the future (a clock that jumped and was corrected) would mute the alert for good.
-        return not same or announced_at > self.now or self.now - announced_at >= RENOTIFY_AFTER
+        due = self.now - announced_at >= RENOTIFY_AFTER and entry['event'] not in ONCE_EVENTS
+        return not same or announced_at > self.now or due
 
     def settle(self, outcome: alerts.Outcome) -> None:
         """Remember an announcement the owner got, forget a condition that cleared, keep what is still waiting."""
@@ -288,26 +306,27 @@ class Announcements:
             return
         if outcome.message is None:
             self.clear(outcome.check)
-        elif not outcome.suppressed and (outcome.code == alerts.EXIT_OK or outcome.delivered):
+            return
+        if outcome.message.event is not alerts.AlertEvent.CHECK_FAILED:
+            self._forget(self._failure_key(outcome.check))  # it measured again, so its next failure is news
+        if not outcome.suppressed and (outcome.code == alerts.EXIT_OK or outcome.delivered):
             if outcome.check[0] == STATE_CHECK:
                 self.damaged = False
-            self.entries[self._key(outcome.check)] = {
+            self.entries[self._slot(outcome.check, outcome.message)] = {
                 'event': outcome.message.event.value.name, 'signature': self._signature(outcome.message),
                 'at': self.now.isoformat(),
             }
             self.dirty = True
 
     def clear(self, check: Check) -> None:
-        key = self._key(check)
-        if self.entries.pop(key, None) is not None:
-            self.dirty = True
+        self._forget(self._key(check))
+        self._forget(self._failure_key(check))
 
     def retain(self, checks: Iterable[Check]) -> None:
         """Forget the checks a complete run no longer made (a retired tenant)."""
-        keep = {self._key(check) for check in checks}
+        keep = {key for check in checks for key in (self._key(check), self._failure_key(check))}
         for key in [key for key in self.entries if key not in keep]:
-            del self.entries[key]
-            self.dirty = True
+            self._forget(key)
 
     def writable(self) -> bool:
         """Whether a file can be created next to the state file, tried before the checks so a run knows if it can remember."""
@@ -465,8 +484,8 @@ class HostChecksConfig:
 
     def tenant_commands(self, database: str) -> list[list[str]]:
         """The checks of one tenant database."""
-        return [[event.value.name, '--database', database, *self.psql_arguments()]
-                for event in alerts.TENANT_CHECKS]
+        return [[command, '--database', database, *options, *self.psql_arguments()]
+                for command, *options in alerts.TENANT_CHECK_RUNS]
 
 
 def send_heartbeat(url: str) -> None:

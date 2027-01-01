@@ -20,8 +20,20 @@ COLUMNS = {
     'public.payment_transaction': ('provider_id', 'operation', 'source_transaction_id',
                                    'provider_reference', 'state', 'create_date'),
     'public.payment_provider': ('id', 'code'),
+    'public.liwan_login_code_alert': ('day', 'purpose', 'level'),
 }
 REQUIRED = ('public.ir_cron', 'public.liwan_tenant_export')
+# When an optional grant applies, where that is not simply that its table exists.
+PRESENCE = {
+    # payment_transaction is the probe's module-presence check: a partial
+    # payment module must fail, never become an apparently empty count.
+    'public.payment_provider': "pg_catalog.to_regclass('public.payment_transaction') IS NOT NULL",
+    # A workspace the release has not upgraded yet holds this table without its budget columns. It gets no grant and its
+    # budget probe reports a failed check until it is upgraded and this helper runs again.
+    'public.liwan_login_code_alert': (
+        "EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid=pg_catalog.to_regclass('public.liwan_login_code_alert')"
+        " AND attname='purpose' AND NOT attisdropped)"),
+}
 
 
 def active_databases(registry: Path) -> list[str]:
@@ -147,10 +159,7 @@ $monitor$;
     grants = []
     for table, columns in COLUMNS.items():
         mandatory = table in REQUIRED
-        # payment_transaction is the probe's module-presence check: a partial
-        # payment module must fail, never become an apparently empty count.
-        presence = ("pg_catalog.to_regclass('public.payment_transaction') IS NOT NULL" if table == 'public.payment_provider'
-                    else f"pg_catalog.to_regclass('{table}') IS NOT NULL")
+        presence = PRESENCE.get(table, f"pg_catalog.to_regclass('{table}') IS NOT NULL")
         grants.append(f"""
 DO $monitor$
 BEGIN
