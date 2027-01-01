@@ -6,7 +6,7 @@ import { vendorActorIssuer } from '../admin-auth/grants.js'
 import { processJobAbandonments } from '../shared/job-abandon.js'
 import { RUNTIME_ROLE, roleUrl } from './helpers/control-roles.js'
 import { runAdminCli } from './helpers/admin-cli.js'
-import { sharedTenantWithBinding, stuckBackupJob } from './helpers/stuck-shared-job.js'
+import { sharedTenantWithBinding, stuckBackupJob, stuckProvisionJob } from './helpers/stuck-shared-job.js'
 import { vendorAccount } from './helpers/vendor-session.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
@@ -92,6 +92,39 @@ suite('admin CLI operation-retry and operation-cancel (requires CONTROL_TEST_DAT
     const result = await retry(id)
     expect(result.code).toBe(1); expect(result.stderr).toMatch(/only a job in needs_intervention can be retried/)
     expect(await countAudits(id)).toBe(0)
+  })
+  it.each([
+    { title: 'without --confirm', rest: ['--clean-up'], error: /--confirm must repeat the operation id/ },
+    { title: 'whose --confirm names another id', rest: ['--clean-up', '--confirm', randomUUID()], error: /--confirm must repeat the operation id/ },
+    { title: 'of a job that is no provision', rest: ['--clean-up', '--confirm', 'same'], error: /cleanup_operation_unsupported/ },
+    { title: 'of a job that is no provision, on a dry run', rest: ['--clean-up', '--confirm', 'same', '--dry-run'], error: /cleanup_operation_unsupported/ },
+  ])('refuses a clean-up $title, before any write', async ({ rest, error }) => {
+    const { id } = await sharedJob()
+    const result = await retry(id, ...rest.map(word => word === 'same' ? id : word))
+    expect(result.code).toBe(1); expect(result.stdout).toBe(''); expect(result.stderr).toMatch(error)
+    expect((await pool.query('SELECT 1 FROM shared_job_recoveries WHERE job_id=$1', [id])).rowCount).toBe(0)
+    expect(await countAudits(id)).toBe(0)
+  })
+  it.each([
+    { title: 'a vendor account asked for', owner: () => vendorOperator, then: 'queued again' },
+    // No order stands behind this commercial job, as after a cancellation.
+    { title: 'a cancelled order asked for', owner: () => ({ issuer: 'cli-operations-test:commercial-fulfillment', actorUid: 1 }), then: 'not queued again, because its order no longer allows it' },
+  ])('asks for the clean-up of a provision that $title, and says what follows', async ({ owner, then }) => {
+    const { id, attempt } = await stuckProvisionJob(pool, vendorOperator, owner())
+    const dry = await retry(id, '--clean-up', '--confirm', id, '--dry-run')
+    expect(dry.stderr).toBe(''); expect(dry.stdout).toBe(`dry run: would request the clean-up: shared job ${id} will be cleaned and ${then}\n`)
+    expect(await countAudits(id)).toBe(0)
+    const first = await retry(id, '--clean-up', '--confirm', id)
+    expect(first.stderr).toBe(''); expect(first.stdout).toBe(`clean-up requested: shared job ${id} will be cleaned and ${then}\n`)
+    expect(await countAudits(id)).toBe(1)
+    await pool.query("UPDATE shared_job_recoveries SET state='cleaned',completed_at=now() WHERE job_id=$1 AND clean_up_attempt_id=$2", [id, attempt])
+    for (const rest of [[], ['--dry-run']]) expect((await retry(id, ...rest)).stderr).toMatch(/shared_job_cleaned/)
+    expect(await countAudits(id)).toBe(1)
+  }, 60_000)
+  it('refuses --confirm without --clean-up', async () => {
+    const { id } = await sharedJob()
+    const result = await retry(id, '--confirm', id)
+    expect(result.code).toBe(1); expect(result.stderr).toMatch(/--confirm is for --clean-up only/)
   })
   it('refuses a cancel whose --confirm does not repeat the id, before any lookup or write', async () => {
     const { id } = await sharedJob()

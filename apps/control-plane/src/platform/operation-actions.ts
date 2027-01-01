@@ -10,7 +10,7 @@ import { uuidPath } from './read/common.js'
 import type { PlatformRoute, PlatformRouteContext } from './routes.js'
 
 /** The refusals of the job functions, which throw plain errors named by their code, with the status the caller gets. */
-const REFUSALS = new Map([['shared_job_not_recoverable', 409], ['shared_job_not_abandonable', 409], ['shared_job_forbidden', 403], ['tenant_operations_unavailable', 409]])
+const REFUSALS = new Map([['shared_job_not_recoverable', 409], ['shared_job_cleaned', 409], ['shared_job_not_abandonable', 409], ['shared_job_forbidden', 403], ['tenant_operations_unavailable', 409]])
 
 type JobRequest = typeof requestSharedJobRecovery | typeof requestSharedJobAbandon
 
