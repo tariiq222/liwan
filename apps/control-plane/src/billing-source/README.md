@@ -452,11 +452,10 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
    choice of modules or limit) sets `hold='compile_refused'` with its code in the issue, stop.
 6. Decide the delivery from the compiled digest:
    - it is the digest of the tenant's applied release (of this source): `retireUnapplied` revokes any unapplied release and
-     fails its queued jobs; clear the hold, stop. Issue `delivery_failed` closes too, unless a job that may have reached the
-     tenant still stands (step 7), such as one that stopped after its release was recorded as applied. A release whose job
-     may have reached the tenant (it runs, it stopped in `needs_intervention`, or it is queued again after an attempt that
-     may have written) is not revoked: hold as in step 7, stop. What the subscription says now is delivered by the evaluation after that job landed or `recoverDeliveries`
-     closed it. A job that may have written and fails its three retries does neither: the hold stays for the operator;
+     fails its queued jobs; clear the hold, stop. A release whose job may have reached the tenant (it runs, it stopped in
+     `needs_intervention`, or it is queued again after an attempt that may have written) is not revoked: hold and issue as in
+     step 7, stop. What the subscription says now is delivered by the evaluation after that job landed or
+     `recoverDeliveries` closed it. A job that may have written and fails its three retries does neither: the hold stays for the operator;
    - an authorized unapplied release has it and its job is `queued` or `running`: `hold='delivery_in_flight'`, stop;
      its job is in `needs_intervention`: `hold='delivery_failed'`, stop (`recoverDeliveries` owns it);
    - anything else needs a fresh revision: a first release, a changed digest, a revoked release, or a job that ended
@@ -464,11 +463,16 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
      of its business key (`shared/job-store.ts:73-79`).
 7. `closeRefusedJobs(tenant)`. A non-AI reconfigure job of the tenant that may have reached it (as in step 6): hold
    `delivery_failed` with issue `delivery_failed` when it stopped, `delivery_in_flight` otherwise, stop. The tenant accepts
-   a job only from the revision it runs (`subscription_effect.py` refuses `stale_target`), so one release is in flight at a time. When the fresh revision repeats the digest of the newest
-   unapplied release (a retry, not a change) it waits 5, 15, then 60 minutes after that release's `created_at`, by the
-   count of unapplied releases since the last applied one; from the fourth on, hourly with issue `delivery_failed`.
+   a job only from the revision it runs (`subscription_effect.py` refuses `stale_target`), so one release is in flight at a
+   time. When the fresh revision repeats the digest of the newest unapplied release (a retry, not a change) it waits 5, 15,
+   then 60 minutes after that release's `created_at`, by the count of unapplied releases since the last applied one; from the fourth on, hourly with issue `delivery_failed`.
    The issue's detail carries the error code of the tenant's last stopped or failed delivery (`lastDeliveryError`). The platform read
    gives the team's customer card the code it can settle itself, `downgrade_below_usage`, as `hold.refusal`.
+   Only an evaluation closes issue `delivery_failed` of a workspace that goes on, and never while a job stands that may have
+   reached the tenant (`standingDelivery`), such as one that stopped after its release was recorded as applied: when the
+   tenant runs what the subscription says, before the change after a delivery that landed, and when the workspace is
+   suspended. It also closes once the workspace has ended, its deletion is past the point of no return or another source
+   feeds it.
 8. `authorRelease`: `revokeUnapplied` (`authorized=false`), fail their `queued` jobs, `insertRelease` with a fresh `id`
    and a fresh `revision_id` (the job key is tenant plus target revision, and A to B to A must deliver three times),
    `bumpCoverageRevision`, `enqueueReleaseDelivery` with `previous_revision_id` = the seam's applied revision, the live
@@ -483,7 +487,7 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
 | --- | --- |
 | `lock` | `SELECT 1 FROM billing_source_subscriptions WHERE control_tenant_id=$1 FOR SHARE`: the source's row before the seam's rows |
 | `verifyTarget` | ordinary delivery targets the newest authorized release; an isolated restore targets the exact applied release, checked by `assertReleaseAuthority`, even when another release is pending. A tenant without this source's bound subscription is refused with `order_not_released` |
-| `applied` | own transaction: the subscription row `FOR UPDATE` first, then `markApplied` (release, state), then `reportDelivery('delivered', workspaceUrl = https://<binding host>)`, resolve `delivery_failed`, clear the hold when the release was authored for the stored revision (`delivery_attempts_key`), and ask for the next evaluation (`evaluated_at=NULL`). After a change the hold stays until that evaluation |
+| `applied` | own transaction: the subscription row `FOR UPDATE` first, then `markApplied` (release, state), then `reportDelivery('delivered', workspaceUrl = https://<binding host>)`, clear the hold when the release was authored for the stored revision (`delivery_attempts_key`), and ask for the next evaluation (`evaluated_at=NULL`). After a change the hold stays until that evaluation. Issue `delivery_failed` is left to it too, because the job can still stop before it is `verified` |
 | `started`, `failed`, `retryQueued`, `retryAbandoned` | nothing to record: the job row and its journal are the record, and `recoverDeliveries` reads them (the engine calls the two retry hooks for `trial-end` jobs only) |
 | `verifyPredecessors` | not implemented: this source issues none |
 | `requeueUnstarted` | as billing's, joined on authorized unapplied `entitlement_releases` of this source |

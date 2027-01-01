@@ -5,6 +5,7 @@ import { createRelease } from '../../commercial/catalog-releases.js'
 import { setup, url } from '../../__tests__/commercial-helpers.js'
 import { transaction } from '../../db.js'
 import { recordStatusPushed } from '../../entitlements/lifecycle.js'
+import { switchSource } from '../../entitlements/source.js'
 import { runSubscriptionReconfigure, type SubscriptionRunner } from '../../shared/subscription-reconfigure.js'
 import type { SubscriptionSnapshot } from '../../events/catalogue.js'
 import { recoverDeliveries } from '../delivery-recovery.js'
@@ -47,12 +48,14 @@ suite('billing source: a change that arrives while a delivery is with the tenant
     const change = (next: Lines, over: Partial<SubscriptionSnapshot> = {}) =>
       transaction(pool, client => applySnapshot(client, snapshotOf({ id, revision: ++revision, status: 'active', lines: next, ...over }), 'pull', ctx))
     const issue = async () => (await pool.query("SELECT detail FROM billing_source_issues WHERE kind='delivery_failed' AND subject=$1 AND resolved_at IS NULL", [`subscription:${id}`])).rows[0]?.detail
+    /** Every failure this subscription ever had: one row is one message to the team. */
+    const issues = async () => (await pool.query("SELECT id,resolved_at IS NULL AS open FROM billing_source_issues WHERE kind='delivery_failed' AND subject=$1", [`subscription:${id}`])).rows as { id: string; open: boolean }[]
     const row = async () => (await pool.query('SELECT hold,evaluated_at FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0]
     const jobs = async () => (await pool.query('SELECT id,state FROM shared_jobs WHERE control_tenant_id=$1 ORDER BY created_at,id', [tenantId])).rows as { id: string; state: string }[]
-    /** Runs the queued job as the worker does. The tenant takes a job only from the revision it runs; `during` happens after the write and before the next heartbeat; the limit named by `overUsed` is below what the tenant uses. */
-    const run = async (during?: () => Promise<unknown>, on = pool) => {
-      const queued = (await jobs()).find(job => job.state === 'queued')
-      if (!queued) throw new Error('no queued job')
+    /** Runs the queued job as the worker does, or takes up the stopped one (`from`) as it does after a lost lease. The tenant takes a job only from the revision it runs; `during` happens after the write and before the next heartbeat; the limit named by `overUsed` is below what the tenant uses. */
+    const run = async (during?: () => Promise<unknown>, on = pool, from: 'queued' | 'needs_intervention' = 'queued') => {
+      const taken = (await jobs()).find(job => job.state === from)
+      if (!taken) throw new Error(`no ${from} job`)
       const runner: SubscriptionRunner = async ({ job, assertOwned, onMutationPermit }) => {
         const { authority } = job
         if (![null, authority.previous_revision_id, authority.target_revision_id].includes(odoo.revision)) throw new Error('stale_target')
@@ -65,7 +68,7 @@ suite('billing source: a change that arrives while a delivery is with the tenant
         return { order_id: authority.order_id, database: job.binding.database, tenant_id: job.binding.database, target_revision_id: authority.target_revision_id,
           observed_entitlement_digest: authority.entitlement.digest, observed_at: new Date().toISOString(), branch_bindings: [], modules_installed: [], root_company_id: 1 }
       }
-      const result = await runSubscriptionReconfigure(on, queued.id, runner)
+      const result = await runSubscriptionReconfigure(on, taken.id, runner, from !== 'queued')
       if (result.state === 'contended') throw new Error('another suite left a running job in this database')
       return result
     }
@@ -83,7 +86,7 @@ suite('billing source: a change that arrives while a delivery is with the tenant
     await run()
     await evaluate()
     expect(await row()).toMatchObject({ hold: null })
-    return { tenantId, odoo, before: { ...odoo }, evaluate, change, row, jobs, issue, run, settle }
+    return { tenantId, odoo, before: { ...odoo }, evaluate, change, row, jobs, issue, issues, run, settle }
   }
   type Workspace = Awaited<ReturnType<typeof workspace>>
   const expectSettled = async (w: Workspace) => {
@@ -100,7 +103,7 @@ suite('billing source: a change that arrives while a delivery is with the tenant
       const value = Reflect.get(target, key, target)
       return typeof value === 'function' ? value.bind(target) : value
     } })
-    const stop = () => expect(w.run(undefined, refusing)).rejects.toThrow('completion_refused')
+    const stop = (from?: 'needs_intervention') => expect(w.run(undefined, refusing, from)).rejects.toThrow('completion_refused')
     const exhaust = async () => {
       let clock = Date.now()
       for (const wait of [5, 15, 60]) {
@@ -112,7 +115,7 @@ suite('billing source: a change that arrives while a delivery is with the tenant
       await recoverDeliveries(pool, new Date(clock))
     }
     await stop()
-    return { ...w, exhaust }
+    return { ...w, stop, exhaust }
   }
 
   it('lets the running delivery of a limit land when the limit is cleared, then delivers the clearing', async () => {
@@ -260,6 +263,68 @@ suite('billing source: a change that arrives while a delivery is with the tenant
     await w.change(inbox(7))
     expect(await w.row()).toMatchObject({ hold: 'delivery_failed' })
     expect(await w.issue()).toEqual({ code: 'completion_refused' })
+  })
+
+  it('reports a job that keeps stopping after its release is applied once, also when a lost lease takes it up again, and closes that when it lands', async () => {
+    const w = await stoppedAfterApplied()
+    await w.change(inbox(7))
+    const [opened, ...rest] = await w.issues()
+    expect([opened!.open, rest]).toEqual([true, []])
+    await w.exhaust()
+    await w.stop('needs_intervention')
+    expect(await w.issues()).toEqual([opened])
+    await w.run(undefined, pool, 'needs_intervention')
+    await w.evaluate()
+    // The next change is on its way, and the failure of the one before it is over.
+    expect(await w.row()).toMatchObject({ hold: 'delivery_in_flight' })
+    expect(await w.issues()).toEqual([{ ...opened, open: false }])
+  }, 30_000)
+
+  it('opens the failure when the subscription goes back to what the tenant runs while the change it withdrew is stopped', async () => {
+    const w = await workspace(inbox())
+    await w.change(inbox(5))
+    await expect(w.run(async () => { throw new Error('effect_timeout') })).rejects.toThrow('effect_timeout')
+    await w.change(inbox())
+    expect(await w.row()).toMatchObject({ hold: 'delivery_failed' })
+    expect(await w.issue()).toEqual({ code: 'effect_timeout' })
+  })
+
+  it.each(['landed', 'was closed'] as const)('closes the failure of a suspended workspace once the stopped job %s, not while it stands', async end => {
+    const w = await stoppedAfterApplied()
+    await w.change(inbox(7))
+    await w.change(inbox(7), { status: 'suspended' })
+    await w.evaluate()
+    expect(await w.issue()).toEqual({ code: 'completion_refused' })
+    if (end === 'landed') await w.run(undefined, pool, 'needs_intervention')
+    else await pool.query("UPDATE shared_jobs SET state='failed' WHERE control_tenant_id=$1 AND state='needs_intervention'", [w.tenantId])
+    await w.evaluate()
+    expect(await w.issue()).toBeUndefined()
+  })
+
+  it('closes the failure of a workspace another source feeds', async () => {
+    const w = await stoppedAfterApplied()
+    await w.change(inbox(7))
+    await pool.query("UPDATE shared_jobs SET state='failed' WHERE control_tenant_id=$1 AND state='needs_intervention'", [w.tenantId])
+    await transaction(pool, client => switchSource(client, { tenantId: w.tenantId, to: 'manual', actor: 'tester', reason: 'overlap test' }))
+    expect(await w.issue()).toBeDefined()
+    await w.evaluate()
+    expect(await w.row()).toMatchObject({ hold: 'other_source' })
+    expect(await w.issue()).toBeUndefined()
+  })
+
+  it('closes the failure once the deletion of the workspace is past its point of no return', async () => {
+    const w = await stoppedAfterApplied()
+    await w.change(inbox(7))
+    const request = randomUUID()
+    await pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,renewal_outcome,renewal_refusal,deleting_at,plan,plan_digest)
+      SELECT $1,id,'deleting',now(),'owner',now(),'owner',now(),now(),now(),'not_cancellable','no_subscription',now(),'{}',repeat('a',64) FROM customers WHERE tenant_id=$2`, [request, w.tenantId])
+    await w.evaluate()
+    expect(await w.row()).toMatchObject({ hold: 'tenant_unavailable' })
+    expect(await w.issue()).toBeDefined()
+    await pool.query('UPDATE tenant_deletion_requests SET committed_at=now() WHERE id=$1', [request])
+    await w.evaluate()
+    expect(await w.row()).toMatchObject({ hold: null })
+    expect(await w.issue()).toBeUndefined()
   })
 
   const journal = async (w: Workspace) => (await pool.query('SELECT journal FROM shared_jobs WHERE id=$1', [(await w.jobs()).at(-1)!.id])).rows[0].journal
