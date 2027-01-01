@@ -520,6 +520,33 @@ class TestEntitlements(TransactionCase):
                 self.assertEqual(self.service._liwan_listed_permissions() & both, both if listed else both.browse())
                 self._assert_unlisted(role, role.browse() if listed else role)
 
+    def test_a_permission_follows_the_gates_of_every_permission_it_requires(self):
+        items = self._listing_probe()
+        shared, one, extra, extras, two = (
+            items[key] for key in ('zz_shared.items', 'zz_one.items', 'zz_one.extra', 'zz_one.extras', 'zz_two.items')
+        )
+        access = type(self.env['liwan.access.service'])
+        dependencies = access._liwan_permission_dependencies
+        # A chain over two applications that ends in a cycle; ``extras`` requires nothing.
+        self.patch(access, '_liwan_permission_dependencies', lambda model: {
+            **dependencies(model), two.key: {shared.key}, shared.key: {one.key}, one.key: {extra.key}, extra.key: {one.key},
+        })
+        chain = self._probe_role('zz_chain', [one, extra], 'zz_app_one')
+        partly = self._probe_role('zz_partly', [one, extra, extras], 'zz_app_one')
+        probes = shared | one | extra | extras | two
+        for granted, retained, listed, unlisted in (
+            (('zz_one.enabled',), (), extras, chain),
+            (('zz_one.enabled', 'zz_two.enabled'), (), extras, chain),
+            (('zz_one.enabled',), ('zz_one.extra',), probes - two, chain),  # kept for reading: listed, and no role offers it
+            (('zz_one.enabled', 'zz_one.extra'), (), probes - two, chain.browse()),
+            (('zz_one.enabled', 'zz_one.extra', 'zz_two.enabled'), (), probes, chain.browse()),
+            (('zz_two.enabled',), (), probes.browse(), chain | partly),
+        ):
+            with self.subTest(granted=granted, retained=retained):
+                self._grant(*granted, retained=retained)
+                self.assertEqual(self.service._liwan_listed_permissions() & probes, listed)
+                self._assert_unlisted(chain | partly, unlisted)
+
     def test_the_first_administrator_gets_a_role_only_when_every_application_it_touches_is_granted(self):
         items = self._listing_probe()
         bridged = self._probe_role('zz_bridged', [items['zz_one.items'], items['zz_two.items']], 'zz_app_one')

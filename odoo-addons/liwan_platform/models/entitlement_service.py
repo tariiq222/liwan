@@ -794,22 +794,35 @@ class LiwanEntitlementService(models.AbstractModel):
 
     @api.model
     def _liwan_permission_gates(self, permissions):
-        """What each of PERMISSIONS follows, by record: the gate of its domain, and its module's.
+        """What each of PERMISSIONS follows, by record: its own gates and those of every permission it requires.
 
-        The module is the ``feature`` its addon declares in ``_liwan_capability_definitions``. Without one it is the
-        longest dotted prefix of the key that is a registered boolean: ``<app>.<module>.read`` follows ``<app>.<module>``
-        as well as ``<app>.enabled``.
+        Its own are the gate of its domain and its module's. The module is the ``feature`` its addon declares in
+        ``_liwan_capability_definitions``. Without one it is the longest dotted prefix of the key that is a registered
+        boolean: ``<app>.<module>.read`` follows ``<app>.<module>`` as well as ``<app>.enabled``.
+
+        ``_liwan_permission_dependencies`` names what it requires, directly or through another permission: a role that
+        holds it without them cannot be saved, so it is as closed as the first of them.
         """
-        booleans = self._liwan_registry()._liwan_boolean_keys()
-        definitions = self.env['liwan.access.service']._liwan_capability_map()
+        booleans = set(self._liwan_registry()._liwan_boolean_keys())
+        access = self.env['liwan.access.service']
+        definitions = access._liwan_capability_map()
+        dependencies = access._liwan_permission_dependencies()
 
-        def module(key):
+        def own_gates(key):
             parts = key.split('.')
             prefixes = ('.'.join(parts[:length]) for length in range(len(parts) - 1, 0, -1))
-            return definitions.get(key, {}).get('feature') or next((prefix for prefix in prefixes if prefix in booleans), None)
+            module = definitions.get(key, {}).get('feature') or next((prefix for prefix in prefixes if prefix in booleans), None)
+            return ({f'{parts[0]}.enabled'} & booleans) | ({module} - {None})
+
+        def with_required(key):
+            found, pending = set(), {key}
+            while pending:
+                found |= pending
+                pending = {required for item in pending for required in dependencies.get(item, ())} - found
+            return found
 
         return {
-            permission: self._liwan_domain_gates(permission) | ({module(permission.key)} - {None})
+            permission: {gate for key in with_required(permission.key) for gate in own_gates(key)}
             for permission in permissions
         }
 

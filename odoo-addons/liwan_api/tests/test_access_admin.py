@@ -606,7 +606,7 @@ class TestAccessListsFollowThePlan(LiwanApiCase):
         self.assertIn('hr.payroll.read', {item['key'] for item in self._permissions()})
 
     def test_a_permission_named_otherwise_follows_the_module_its_addon_declares(self):
-        for permission, module in (
+        for permission, *modules in (
             ('hr.custody.manage', 'hr.expenses'),
             ('inbox.templates.manage', 'inbox.whatsapp'),
             ('inbox.orders.manage', 'inbox.catalog'),
@@ -615,18 +615,45 @@ class TestAccessListsFollowThePlan(LiwanApiCase):
             ('helpdesk.tickets.merge', 'helpdesk.merge'),
             ('telephony.recordings.listen', 'telephony.recording'),
             ('telephony.supervise', 'telephony.queues'),
-            ('telephony.calls.monitor', 'telephony.monitoring'),
+            # It requires telephony.supervise, so it follows the module of that one too.
+            ('telephony.calls.monitor', 'telephony.monitoring', 'telephony.queues'),
         ):
-            if module not in self.registered:
+            if not self.registered.issuperset(modules):
                 continue
             domain = permission.split('.')[0]
             with self.subTest(permission=permission):
-                self._open(*self.CORE_AND_INBOX, domain)
-                keys = {item['key'] for item in self._permissions()}
-                self.assertTrue([key for key in keys if key.startswith(f'{domain}.')])
-                self.assertNotIn(permission, keys)
-                self._open(*self.CORE_AND_INBOX, domain, modules=(module,))
+                for closed in modules:
+                    self._open(*self.CORE_AND_INBOX, domain, modules=[module for module in modules if module != closed])
+                    keys = {item['key'] for item in self._permissions()}
+                    self.assertTrue([key for key in keys if key.startswith(f'{domain}.')])
+                    self.assertNotIn(permission, keys, f'{closed} is closed')
+                self._open(*self.CORE_AND_INBOX, domain, modules=modules)
                 self.assertIn(permission, {item['key'] for item in self._permissions()})
+
+    def test_every_listed_permission_can_be_granted_from_the_list(self):
+        """Live monitoring requires supervision, which follows another module: a plan may open one and not the other."""
+        monitoring, queues = 'telephony.monitoring', 'telephony.queues'
+        if not self.registered.issuperset((monitoring, queues)):
+            self.skipTest('needs the telephony application installed')
+        held = ['telephony.calls.monitor', 'telephony.supervise', 'telephony.use']
+        for modules, listed in (((monitoring,), held[2:]), ((queues,), held[1:]), ((monitoring, queues), held)):
+            with self.subTest(modules=modules):
+                self._open(*self.CORE_AND_INBOX, 'telephony', modules=modules)
+                permissions = {item['key']: item['dependencies'] for item in self._permissions()}
+                self.assertEqual([key for key in held if key in permissions], listed)
+                self.assertFalse({key: needed for key, needed in permissions.items() if not permissions.keys() >= set(needed)})
+                # A closed permission of a built-in role does not close the role.
+                self.assertIn('telephony_manager', self._roles())
+        created = self.api('POST', '/api/v1/admin/roles', {
+            'name': {'ar': 'مستمع المكالمات', 'en': None}, 'description': '', 'permissions': held,
+        })
+        self.assertEqual((created.status_code, created.json().get('closed_permissions')), (201, []), created.text)
+        self._open(*self.CORE_AND_INBOX, 'telephony', modules=(monitoring,))
+        path = f"/api/v1/admin/roles/{created.json()['id']}"
+        role = self.api('GET', path).json()
+        self.assertEqual([item['key'] for item in role['closed_permissions']], held[:2])
+        saved = self.api('PATCH', path, {'permissions': held[2:], 'expected_version': role['version']})
+        self.assertEqual((saved.status_code, saved.json()['closed_permissions']), (200, []), saved.text)
 
     def test_a_declared_module_is_a_registered_feature_of_the_same_addon(self):
         features = self.env['liwan.feature.registry']._liwan_feature_map()
