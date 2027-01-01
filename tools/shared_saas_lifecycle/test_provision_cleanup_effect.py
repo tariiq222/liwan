@@ -4,6 +4,7 @@
 Every leftover here is made by the real provision (`odoo_effect.Runner.apply_owned`) failing over a fake host, so the records the
 cleanup reads are the ones the provision writes. The real-SQL tests use the throwaway cluster of `test_tenant_drop_effect`.
 """
+import errno
 import io
 import json
 import os
@@ -99,15 +100,15 @@ class CleanupCase(unittest.TestCase):
         (self.filestores / DATABASE / 'ab').mkdir(parents=True)
         (self.filestores / DATABASE / 'ab' / ('c' * 40)).write_bytes(b'template file')
 
-    def fail_provision(self, *, founded=False, attempt=ATTEMPT, preflight=lambda: False, code='runtime_command_failed'):
-        """The real provision over the fake host. It dies in its first tenant write after the clone (or in `preflight`)."""
+    def fail_provision(self, *, founded=False, attempt=ATTEMPT, preflight=lambda: False, clone=None, code='runtime_command_failed'):
+        """The real provision over the fake host. It dies in its first tenant write after the clone (or in `preflight` or `clone`)."""
         runner = odoo_effect.Runner(provision_request(self.root, founded=founded, attempt=attempt))
         runner.permit = lambda stage: None
         runner.command = self.host.command
         runner.preflight = preflight
         runner.exists = lambda: DATABASE in self.host.databases
         runner.filestore_exists = lambda: (self.filestores / DATABASE).exists()
-        runner.clone_template = self.create_workspace
+        runner.clone_template = clone or self.create_workspace
         with self.assertRaisesRegex(EffectError, f'^{code}$'):
             runner.apply_owned()
 
@@ -115,6 +116,12 @@ class CleanupCase(unittest.TestCase):
         def refuse():
             raise EffectError('foreign_project')
         self.fail_provision(preflight=refuse, code='foreign_project', **kwargs)
+
+    def fail_before_the_database(self):
+        """Reserved, then the template build or the CREATE DATABASE failed: neither a database nor a filestore was made."""
+        def refuse():
+            raise EffectError('runtime_command_failed')
+        self.fail_provision(clone=refuse)
 
     # ---- the cleanup -----------------------------------------------------------------------------------
 
@@ -144,7 +151,7 @@ class CleanupCase(unittest.TestCase):
 
     def assert_clean(self):
         self.assertEqual(self.host.databases, set())
-        self.assertEqual(list(self.filestores.iterdir()), [])
+        self.assertEqual(list(self.filestores.glob('*')), [])
         for directory, suffix in (('credentials', '.json'), ('classifications', '.json'), ('reservations', '.json'), ('founding-executions', '.pending')):
             self.assertFalse(self.path(directory, suffix).exists(), directory)
         self.assertFalse((self.root / odoo_effect.GATE_NAME).exists())
@@ -189,6 +196,49 @@ class CleanupTests(CleanupCase):
             with self.subTest(content=content):
                 self.path('reservations', '.complete').write_text(content)
                 self.refuse('provision_completed')
+
+    def refuse_while_unreadable(self, path, code):
+        """`path` is there, but the disk or the permissions do not let it be examined."""
+        real, before = os.lstat, self.everything()
+
+        def lstat(target, **kwargs):
+            if os.fspath(target) == str(path):
+                raise OSError(code, os.strerror(code))
+            return real(target, **kwargs)
+        with mock.patch.object(effect.os, 'lstat', lstat), self.assertRaisesRegex(EffectError, '^state_unreadable$'):
+            self.run_cleanup(founded=True)
+        self.assertEqual(self.everything(), before)
+
+    def test_refuses_a_completed_workspace_whose_completion_cannot_be_read(self):
+        self.fail_provision(founded=True)
+        completion = self.path('reservations', '.complete')
+        completion.write_text('{}')
+        for code in (errno.EIO, errno.EACCES, errno.ENOTDIR, errno.ELOOP):
+            with self.subTest(code=errno.errorcode[code]):
+                self.refuse_while_unreadable(completion, code)
+
+    def test_only_not_found_means_absent_for_every_record(self):
+        self.fail_provision(founded=True)
+        gate = self.root / odoo_effect.GATE_NAME
+        for path in (gate, gate / 'owner.json', self.root / 'reservations', self.path('reservations'), self.path('credentials'),
+                     self.path('classifications'), self.path('founding-executions', '.pending')):
+            for code in (errno.EIO, errno.EACCES, errno.ENOTDIR):
+                with self.subTest(path=path.name, parent=path.parent.name, code=errno.errorcode[code]):
+                    self.refuse_while_unreadable(path, code)
+
+    def test_a_record_the_file_helpers_call_absent_while_it_is_there_refuses(self):
+        """From Python 3.14 `Path.exists` answers False on any error, so the helpers' word alone is no proof."""
+        self.fail_provision(founded=True)
+        real = files._entry_state
+        for path in (self.path('credentials'), self.path('classifications'), self.path('founding-executions', '.pending'), self.path('reservations')):
+            with self.subTest(path=path.parent.name), \
+                    mock.patch.object(files, '_entry_state', lambda target, path=path: 'absent' if target == path else real(target)):
+                self.refuse('state_unreadable', founded=True)
+        read = files.read_record
+        for directory, suffix in (('reservations', '.json'), ('founding-executions', '.pending')):
+            with self.subTest(read=directory), mock.patch.object(
+                    files, 'read_record', lambda parent, name, lost=DATABASE + suffix: None if name == lost else read(parent, name)):
+                self.refuse('state_unreadable', founded=True)
 
     def test_refuses_a_foreign_attempt(self):
         """The reservation, then the gate: each record of another attempt, request, payload or later fence."""
@@ -351,6 +401,38 @@ class CleanupTests(CleanupCase):
         self.assertEqual({step for step in STEPS if result[step]['state'] != 'absent'}, {'gate'})
         self.assert_clean()
         self.assertTrue((self.root / 'runtime-gate-history' / ATTEMPT / 'owner.json').is_file())
+
+    def test_a_failure_before_any_filestore_existed_is_cleaned(self):
+        """No `filestore/` at all: only the gate, a torn reservation, then a reservation whose database was never made."""
+        for fail, left in ((self.fail_before_the_reservation, {'gate'}), (self.torn_reservation, {'reservation', 'gate'}),
+                           (self.fail_before_the_database, {'credential', 'classification', 'reservation', 'gate'})):
+            with self.subTest(fail=fail.__name__):
+                self.setUp()
+                fail()
+                self.filestores.rmdir()
+                result = self.run_cleanup()
+                self.assertEqual({step for step in STEPS if result[step]['state'] != 'absent'}, left)
+                self.assert_clean()
+
+    def test_a_missing_filestore_root_beside_the_database_refuses(self):
+        """The clone makes the files right after the database, so a root that is gone means the volume is not the one they are on."""
+        self.fail_provision()
+        shutil.rmtree(self.filestores)
+        self.refuse('path_invalid')
+
+    def test_an_existing_filestore_root_is_checked_the_same_without_a_database(self):
+        self.fail_before_the_database()
+        elsewhere = self.root / 'elsewhere'
+        (elsewhere / DATABASE).mkdir(parents=True)
+        (self.filestores / DATABASE).symlink_to(elsewhere / DATABASE)
+        self.refuse('path_symlink')
+        (self.filestores / DATABASE).unlink()
+        self.filestores.rmdir()
+        self.filestores.symlink_to(elsewhere)
+        self.refuse('path_invalid')
+        self.filestores.unlink()
+        self.filestores.parent.rmdir()  # no data directory: the wrong container or volume
+        self.refuse('path_invalid')
 
     def torn_reservation(self):
         self.fail_before_the_reservation()

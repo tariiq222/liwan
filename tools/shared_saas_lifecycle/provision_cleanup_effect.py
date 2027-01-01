@@ -9,7 +9,8 @@ The reservation (`<stateDir>/reservations/<database>.json`) is the one proof tha
 the attempt: it must name the same attempt, request and digest, under a fence at or below the job's (an expired lease raises the job's).
 The runtime gate alone never proves it, because a provision refused with `existing_target_refused` leaves its gate beside somebody else's
 workspace. Without a matching reservation only the gate of this attempt, and a reservation its own crash left half written, can go, and
-only when nothing else is there. A workspace with a `.complete` file is never touched, whatever state it is in.
+only when nothing else is there. A workspace with a `.complete` file is never touched, whatever state it is in: every customer database has
+the same form of name as a failed one, so that file is what tells them apart. A record that cannot be examined is never taken as absent.
 
 Order: database, filestore, credential, classification, pending write, reservation, gate. The proof goes after everything it proves, so a
 run stopped at any point is finished by the next one. The gate moves to `runtime-gate-history`; the founding admission and its `.stopped`
@@ -39,7 +40,7 @@ from tools.shared_saas_lifecycle.odoo_effect import (
     permit,
     same_json,
 )
-from tools.shared_saas_lifecycle.tenant_drop_effect import ComposeBackend, directory_present, quote_literal, run_local
+from tools.shared_saas_lifecycle.tenant_drop_effect import ComposeBackend, quote_literal, run_local
 
 PERMIT = 'clean-up'
 UNREADABLE = object()  # a record whose write was cut short: it is there, and says nothing
@@ -47,7 +48,7 @@ UNREADABLE = object()  # a record whose write was cut short: it is there, and sa
 # Non-secret refusal codes that may cross the boundary; anything else is reported as `provision_cleanup_failed`.
 ERROR_CODES = frozenset({
     'input_invalid', 'runtime_invalid', 'runtime_path_invalid', 'modules_invalid', 'host_invalid', 'founding_execution_invalid',
-    'provision_completed', 'provision_attempt_mismatch', 'provision_gate_unreadable', 'provision_unreserved',
+    'state_unreadable', 'provision_completed', 'provision_attempt_mismatch', 'provision_gate_unreadable', 'provision_unreserved',
     'runtime_requires_intervention', 'runtime_writer_present', 'writer_observation_invalid',
     'runtime_command_failed', 'runtime_timeout', 'runtime_completion_conflict',
     'database_command_failed', 'database_drop_failed', 'database_still_present',
@@ -98,6 +99,24 @@ def same_attempt(record, identity):
     return type(fence) is int and 0 <= fence <= identity['fence'] and same_json({**record, 'fence': identity['fence']}, identity)
 
 
+def present(path):
+    """Only "not found" means absent: every other error would make a record that is there look like one that is not."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise EffectError('state_unreadable') from None
+    return True
+
+
+def record_present(directory, name):
+    if not present(directory):
+        return False
+    run_local(files.require_directory, directory)
+    return present(directory / name)
+
+
 class ProvisionCleanup:
     """One failed attempt. `backend` and `permit_fn` are seams for tests."""
 
@@ -129,7 +148,7 @@ class ProvisionCleanup:
 
     def _inspect(self):
         """Every refusal, in one place; returns what is left of the attempt and would go."""
-        if os.path.lexists(self.runner.reservation.with_suffix('.complete')):
+        if present(self.runner.reservation.with_suffix('.complete')):
             raise EffectError('provision_completed')
         gate = self._own_gate()
         self._refuse_live_writer()
@@ -140,7 +159,7 @@ class ProvisionCleanup:
     def _own_gate(self):
         """The recorded owner of the project gate, or None when there is no gate; another attempt's gate is refused."""
         gate = self.runner.root / GATE_NAME
-        if not directory_present(gate):
+        if not present(gate):
             return None
         owner = self._record(gate, 'owner.json')
         if owner is None or owner is UNREADABLE:
@@ -185,7 +204,12 @@ class ProvisionCleanup:
                 return files.read_record(directory, name)
             except files.RecordUnreadable:
                 return UNREADABLE
-        return run_local(read) if directory_present(directory) else None
+        if not record_present(directory, name):
+            return None
+        record = run_local(read)
+        if record is None:
+            raise EffectError('state_unreadable')
+        return record
 
     # ---- what goes -------------------------------------------------------------------------------------
 
@@ -196,9 +220,10 @@ class ProvisionCleanup:
     def _sweep(self, dry_run):
         """The steps in their order. The reservation proves the ones before it, so it goes after them."""
         runner = self.runner
+        database = self.backend.drop_database('db', self.database, dry_run)
         return {
-            'database': self.backend.drop_database('db', self.database, dry_run),
-            'filestore': self._remove_filestore(dry_run),
+            'database': database,
+            'filestore': self._remove_filestore(dry_run, root_required=database['state'] != 'absent'),
             'credential': self._remove_file(runner.credential.parent, runner.credential.name, dry_run),
             'classification': self._remove_file(runner.classification.parent, runner.classification.name, dry_run),
             'pending': self._remove_file(*self._pending, dry_run),
@@ -206,10 +231,12 @@ class ProvisionCleanup:
             'gate': self._release_gate(dry_run),
         }
 
-    def _remove_filestore(self, dry_run):
+    def _remove_filestore(self, dry_run, root_required):
+        """A provision can fail before this host ever had a `filestore/`. Beside the database a missing one is refused: the clone makes the
+        files right after the database, so the volume would not be the one they are on. One that exists is checked the same either way."""
         def remove(dry):
             return self.backend.filestore('odoo', files.filestore_payload(
-                self.backend.data_dir('odoo'), self.database, self.request['job']['requestId'], dry, root_required=True))
+                self.backend.data_dir('odoo'), self.database, self.request['job']['requestId'], dry, root_required))
         done = remove(dry_run)
         if not dry_run and remove(True)['state'] != 'absent':
             raise EffectError('files_still_present')
@@ -217,7 +244,14 @@ class ProvisionCleanup:
 
     @staticmethod
     def _remove_file(directory, name, dry_run):
-        return run_local(files.remove_file, directory, name, dry_run) if directory_present(directory) else {'state': 'absent'}
+        if not record_present(directory, name):
+            return {'state': 'absent'}
+        step = run_local(files.remove_file, directory, name, dry_run)
+        if step['state'] == 'absent':
+            raise EffectError('state_unreadable')
+        if not dry_run and present(directory / name):
+            raise EffectError('files_still_present')
+        return step
 
     def _release_gate(self, dry_run):
         owner = self._own_gate()

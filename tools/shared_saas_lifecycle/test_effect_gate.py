@@ -973,9 +973,11 @@ class DestructiveClassificationTests(GateCase):
     # `demo_effect` stays separate from `tenant_drop_effect`'s 72h deletion ledger and `LIWAN_TENANT_DELETION_ENABLED`:
     # its schema regex-locks every request to `^liwan_demo_[a-f0-9]{12}$` (impossible to name a customer tenant) and
     # `drop` additionally verifies `liwan_tenant_profile.is_demo = true` as the non-superuser `odoo` role before dropping.
-    # `provision_cleanup_effect` removes the leftovers of a provision that failed, never a customer's workspace: its schema accepts scratch
-    # names only, the effect needs a reservation that matches the job's attempt, request and digest before it removes anything beside its
-    # own gate, and it refuses any workspace with a `.complete` file. There is no tenant to arm: the workspace was never delivered.
+    # `provision_cleanup_effect` removes the leftovers of a provision that never completed. The name pattern excludes nobody, because every
+    # customer database is a `liwan_scratch_<32 hex>` too. What excludes a delivered workspace is its `.complete` file: a provision writes it
+    # before its result can be verified, no effect removes it, and the cleanup refuses when it is there or cannot be examined. What ties the
+    # rest to the failed attempt is the reservation. Both live in `reservations/`, which the gate requires to belong to its own account and
+    # to be writable by it alone, so the worker can forge neither. Nothing was delivered, so there is no tenant deletion to arm.
     NOT_A_DELETION = {'odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect',
                       'tenant_status_effect', 'tenant_deletion_arm_effect', 'demo_effect', 'tenant_backup_effect', 'provision_cleanup_effect'}
 
