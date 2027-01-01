@@ -15,9 +15,9 @@ import { useInboxChannels, useInboxChannelWork } from '@/composables/inbox/useIn
 // may work on and the entry to their own section, never the channel page, its secrets or its connect buttons.
 const { t } = useI18n()
 const hydrated = useHydrated()
-const { features } = useInboxBoardGate()
-/** The auto-reply board, where a channel's automatic messages are, offers no channel of an off kind. */
-const onBoard = (channel: InboxChannelWork) => openChannels(features, [channel]).length > 0
+const gate = useInboxBoardGate()
+/** The auto-reply board, where a channel's automatic messages are, offers no channel of an off kind or of a branch. */
+const onBoard = (channel: InboxChannelWork) => openChannels(gate, [channel]).length > 0
 const { can, canView } = useAccess()
 const administers = computed(() => canView('inbox.channels.manage'))
 const whatsappOn = useInboxWhatsAppEnabled()

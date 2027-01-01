@@ -5,6 +5,7 @@ import {
   InboxChannelPatchSchema,
   InboxChannelSchema,
   InboxChannelWorkListSchema,
+  InboxAutomationChannelListSchema,
   InboxEventListSchema,
   InboxConversationCountsSchema,
   InboxConversationListSchema,
@@ -179,7 +180,7 @@ describe('InboxEventListSchema', () => {
 })
 
 describe('InboxChannelWorkListSchema', () => {
-  const WORK = { id: 3, name: 'Main WhatsApp', kind: 'whatsapp', team: { id: 7, name: 'Support' } }
+  const WORK = { id: 3, company_id: 1, name: 'Main WhatsApp', kind: 'whatsapp', team: { id: 7, name: 'Support' } }
 
   it('carries provider and Meta availability for Twilio references', () => {
     const twilio = { provider: 'twilio', has_meta: true }
@@ -198,6 +199,16 @@ describe('InboxChannelWorkListSchema', () => {
       items: [{ ...WORK, has_access_token: true }], total: 1,
     })).toThrow()
     expect(InboxChannelWorkListSchema.parse({ items: [{ ...WORK, team: null }], total: 1 }).items[0].team).toBeNull()
+  })
+
+  it('names the company of every channel reference', () => {
+    const { company_id: company, ...work } = WORK
+    const { team: _team, ...reference } = work
+    const automation = { ...reference, state: 'connected' }
+    expect(InboxChannelWorkListSchema.safeParse({ items: [work], total: 1 }).success).toBe(false)
+    expect(InboxAutomationChannelListSchema.safeParse({ items: [automation], total: 1 }).success).toBe(false)
+    expect(InboxAutomationChannelListSchema.parse({ items: [{ ...automation, company_id: company }], total: 1 }).items[0]?.company_id).toBe(1)
+    expect(InboxChannelSchema.parse(channelFixture.items[0]).company_id).toBe(1)
   })
 })
 

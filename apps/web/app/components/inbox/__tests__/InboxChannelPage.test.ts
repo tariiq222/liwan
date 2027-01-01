@@ -36,16 +36,17 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
     modules: {
       '@liwan/contracts': { InboxChannelPatchSchema },
       '@/composables/inbox/useInboxBoardChannels': { openChannels },
-      '@/composables/inbox/useInboxBoardGate': { useInboxBoardGate: () => ({ features: (key: string, write?: boolean) => hasFeature({ platform: { readable_features: FEATURES, writable_features: FEATURES } } as never, key, write) }) },
+      '@/composables/inbox/useInboxBoardGate': { useInboxBoardGate: () => ({ ownCompany: (id: number) => id === 1, features: (key: string, write?: boolean) => hasFeature({ platform: { readable_features: FEATURES, writable_features: FEATURES } } as never, key, write) }) },
       '@/composables/settings/useApprovalSettingsLock': { useApprovalSettingsLock: () => ({ locked: Vue.ref(locked), reason: Vue.ref(locked ? 'locked-reason' : undefined) }) },
       '@liwan/ui/app/utils/pageHeaderTag': { statusTag },
       '@/components/inbox/InboxChannelFailedDeliveries.vue': empty,
+      '@/components/inbox/InboxTikTokTurnOff.vue': empty,
       '@/components/inbox/InboxTwilioWebhook.vue': empty,
       '@/components/inbox/InboxMetaLinkFields.vue': empty,
       '@/components/inbox/InboxChannelTabs.vue': empty,
       '@/composables/inbox/inboxProviderError': { useInboxProviderError: () => ({ providerText: (value: string) => `Meta: ${value}` }) },
       '@/composables/inbox/useInboxCatalog': { useInboxCatalogEnabled: () => Vue.ref(true) },
-      '@/composables/inbox/inboxFeatures': { useInboxFlowsEnabled: () => Vue.ref(true), useInboxWhatsAppEnabled: () => Vue.ref(true), useInboxTeamWritable: () => Vue.ref(true), useInboxTeamEnabled: () => Vue.ref(true), useInboxChannelKindWritable: () => Vue.ref(true) },
+      '@/composables/inbox/inboxFeatures': { useInboxFlowsEnabled: () => Vue.ref(true), useInboxWhatsAppEnabled: () => Vue.ref(true), useInboxTeamOpen: () => Vue.ref(true), useInboxChannelKindWritable: () => Vue.ref(true) },
       '@/composables/inbox/inboxChannelKind': { channelKindLabelKey },
       '@/composables/inbox/inboxPresentation': { CHANNEL_STATE_TONE },
       '@/composables/inbox/inboxChannelConnection': connections,
@@ -54,7 +55,7 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
       '@/composables/inbox/useInboxSettings': {
         useInboxChannel: () => ({
           ...query(), isPending: Vue.ref(false), data: Vue.ref({
-            id: 4, name: 'Support', kind, state: 'connected', team, last_error: lastError, connection: { id: 2, provider, state: 'connected' },
+            id: 4, company_id: 1, name: 'Support', kind, state: 'connected', team, last_error: lastError, connection: { id: 2, provider, state: 'connected' },
             meta_connection: metaState ? { id: 3, provider: 'meta', state: metaState } : null,
           }),
         }),

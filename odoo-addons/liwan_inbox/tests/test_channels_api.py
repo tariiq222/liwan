@@ -319,7 +319,7 @@ class TestChannelsApi(LiwanInboxCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual([row['id'] for row in response.json()['items']], [self.channel.id])
         self.assertIsNone(response.json()['items'][0]['team'])
-        self.assertTrue(all(set(row) == {'id', 'name', 'kind', 'team'} for row in response.json()['items']))
+        self.assertTrue(all(set(row) == {'id', 'company_id', 'name', 'kind', 'team'} for row in response.json()['items']))
         self.assertError(self.get('/api/v1/inbox/channels'), 403, 'forbidden')
         self.assertError(self.get(f'/api/v1/inbox/channels/{self.channel.id}'), 403, 'forbidden')
         set_probe_feature(self, key='inbox.catalog', enabled=False)
@@ -333,7 +333,7 @@ class TestChannelsApi(LiwanInboxCase):
         body = listing.json()
         self.assertEqual((body['total'], [row['id'] for row in body['items']]), (1, [self.channel.id]))
         self.assertEqual(body['items'][0], {
-            'id': self.channel.id, 'name': self.channel.name, 'kind': 'whatsapp',
+            'id': self.channel.id, 'company_id': self.env.company.id, 'name': self.channel.name, 'kind': 'whatsapp',
             'team': {'id': self.team.id, 'name': self.team.name},
         })
         self.login(self.outsider)
@@ -343,7 +343,7 @@ class TestChannelsApi(LiwanInboxCase):
             self.login(user)
             reading = self.get('/api/v1/inbox/channels/work')
             self.assertEqual(reading.status_code, 200, reading.text)
-            self.assertEqual([set(row) for row in reading.json()['items']], [{'id', 'name', 'kind', 'team'}])
+            self.assertEqual([set(row) for row in reading.json()['items']], [{'id', 'company_id', 'name', 'kind', 'team'}])
             self.assertEqual([row['id'] for row in reading.json()['items']], [self.channel.id])
         # Automation is the third work right the picker serves: it sees the same channel without channel administration.
         self.login(self._capability_user('inbox_automation_only', 'inbox.automation.manage'))

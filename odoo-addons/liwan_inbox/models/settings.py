@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import Command, api, fields, models
+from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
 from .constants import AUTOMATION_FEATURE, DEFAULT_TIMEZONE, TEAM_FEATURE
@@ -108,9 +108,10 @@ class LiwanInboxSettings(models.Model):
         return self._liwan_read_for_company(company).first_response_alert_minutes
 
     def _liwan_is_open(self, at, team=None):
-        """Whether the UTC moment `at` is inside the working hours that apply (the team's, else the company's)."""
+        """Whether the UTC moment `at` is inside the working hours that apply: the team's while teams act, else the company's."""
         self.ensure_one()
-        owner = team if team and team.hours_own else self
+        team_hours = team and team.hours_own and self.env['liwan.entitlement.service']._liwan_inbox_teams_act()
+        owner = team if team_hours else self
         return self.env['liwan.inbox.working.hours']._liwan_is_open(owner, at)
 
     def _liwan_apply_preset(self, key, automation=True, flows=False, team=True):
@@ -119,21 +120,23 @@ class LiwanInboxSettings(models.Model):
 
         The preset is recorded as applied, so a later application does not bring back items the company renamed or deleted.
 
-        `automation` also fills the channels' welcome and away messages and adds the menu rules, on the first application only;
+        `automation` also fills the channels' welcome and away messages and adds the menu rules, on the first application
+        that has it: a sector applied without the automation module, or by someone who may not write it, gets them later;
         `flows` adds the sector's missing starter forms to the channels as drafts, whenever it is asked for. Without `team` no
         team is created or named by a rule, and the settings of the team module keep their values.
         """
         self.ensure_one()
         preset = self._liwan_preset(key)
-        first = key not in self.applied_preset_ids.mapped('key')
-        if first:
+        applied = self.applied_preset_ids.filtered(lambda row: row.key == key)
+        if not applied:
             self._liwan_seed_preset_items(preset, team)
         self.write({name: value for name, value in preset.get('settings', {}).items() if team or name not in TEAM_SETTINGS})
-        if first:
-            self.applied_preset_ids = [Command.create({'key': key})]
+        if not applied:
+            applied = applied.create({'settings_id': self.id, 'key': key})
             self._liwan_fill_campaigns(preset.get('campaigns', {}))
-            if automation:
-                self._liwan_seed_automation(preset.get('automation', {}), team)
+        if automation and not applied.automation_created:
+            self._liwan_seed_automation(preset.get('automation', {}), team)
+            applied.automation_created = True
         if flows:
             self.env['liwan.inbox.flow']._liwan_seed_starters(self.company_id, key)
         return self

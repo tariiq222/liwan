@@ -8,7 +8,7 @@ const rule = (id: number, extra: Partial<InboxRule> = {}): InboxRule => ({
   priority: null, ...extra,
 })
 const RULES = [rule(1), rule(2, { team: { id: 4, name: 'Sales' } }), rule(3)]
-const tried = (extra: Partial<InboxRuleTestResult> = {}) => testHighlights({ inside_hours: true, auto_message: null, rules: [], ...extra }, RULES)
+const tried = (extra: Partial<InboxRuleTestResult> = {}, teams = true) => testHighlights({ inside_hours: true, auto_message: null, rules: [], ...extra }, RULES, teams)
 const matched = (...ids: number[]) => ids.map(id => ({ id, name: `rule ${id}` }))
 
 describe('the steps a tried message passes', () => {
@@ -24,5 +24,7 @@ describe('the steps a tried message passes', () => {
 
   it('ends at general unless a matched rule moved the conversation', () => {
     expect(tried({ rules: matched(1, 2) })).toEqual(['start', 'hours', 'rule-1', 'rule-2'])
+    // With teams off a rule moves nothing, whatever team it still names.
+    expect(tried({ rules: matched(1, 2) }, false)).toEqual(['start', 'hours', 'rule-1', 'rule-2', 'distribution', 'general'])
   })
 })

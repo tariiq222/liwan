@@ -131,7 +131,7 @@ class LiwanInboxInbound(models.AbstractModel):
         ], limit=1)
         return conversation or Conversation.create({
             'company_id': channel.owner_company_id.id, 'channel_id': channel.id, 'contact_id': identity.contact_id.id,
-            'identity_id': identity.id, 'team_id': channel.team_id.id,
+            'identity_id': identity.id, 'team_id': channel._liwan_receiving_team().id,
         })
 
     @api.model

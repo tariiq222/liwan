@@ -76,7 +76,6 @@
         "commerce": "رد بمنتجات"
       },
       "actions": {
-        "team": "فريق: {name}",
         "assignee": "إسناد: {name}",
         "tag": "وسم: {name}",
         "priority": "أولوية: {name}"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { InboxSettingsPatchSchema, type InboxSettings, type InboxVisibilityPolicy } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
+import { useInboxTeamOpen } from '@/composables/inbox/inboxFeatures'
 import { useUpdateInboxSettings } from '@/composables/inbox/useInboxSettings'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
@@ -17,23 +18,34 @@ const { mutateAsync: saveSettings } = useUpdateInboxSettings()
 const POLICIES: readonly InboxVisibilityPolicy[] = ['assigned_only', 'team', 'all']
 type PolicyDraft = Pick<InboxSettings, 'visibility_policy' | 'retention_months' | 'report_retention_months'>
 
+const teamsOpen = useInboxTeamOpen()
 const { draft, state, save, revert, reload } = useSettingsForm<InboxSettings, PolicyDraft>({
   source: () => props.settings,
   read: ({ visibility_policy, retention_months, report_retention_months }) => ({ visibility_policy, retention_months, report_retention_months }),
-  save: (values) => {
+  save: ({ visibility_policy, ...rest }, latest) => {
+    // The visibility goes only when it was changed: while teams are off the stored one is not the one shown.
+    const values = visibility_policy === latest.visibility_policy ? rest : { visibility_policy, ...rest }
     if (!InboxSettingsPatchSchema.safeParse(values).success) throw new ApiError(422, 'invalid', t('errors.generic'))
     return saveSettings(values)
   },
   reload: () => props.reloadSettings(),
 })
 const locked = computed(() => !hydrated.value || !props.canEdit || state.value.saving || state.value.reloading)
-const policyItems = computed(() => POLICIES.map(value => ({ value, label: t(`inbox.settings.policy.visibility.${value}`), description: t(`inbox.settings.policy.visibilityHint.${value}`) })))
+/** While teams are off "team members" acts as "everyone" (one shared box), so it is not offered and a stored one shows as that. */
+const visibility = computed<InboxVisibilityPolicy>({
+  get: () => (!teamsOpen.value && draft.value.visibility_policy === 'team' ? 'all' : draft.value.visibility_policy),
+  set: (value) => {
+    const keepsStored = !teamsOpen.value && value === 'all' && props.settings.visibility_policy === 'team'
+    draft.value.visibility_policy = keepsStored ? 'team' : value
+  },
+})
+const policyItems = computed(() => POLICIES.filter(value => value !== 'team' || teamsOpen.value).map(value => ({ value, label: t(`inbox.settings.policy.visibility.${value}`), description: t(`inbox.settings.policy.visibilityHint.${value}`) })))
 </script>
 
 <template>
   <SharedSettingsCard id="policy" v-bind="state" :title="t('inbox.settings.policy.title')" :description="t('inbox.settings.policy.hint')" :can-edit="canEdit" @save="save" @revert="revert" @reload="reload">
     <SharedSettingRow stacked :label="t('inbox.settings.policy.visibilityLabel')" :description="t('inbox.settings.policy.visibilityDescription')" :disabled-reason="supportReason">
-      <SharedOptionCards v-model="draft.visibility_policy" :options="policyItems" :label="t('inbox.settings.policy.visibilityLabel')" :disabled="locked || supportLocked" data-testid="inbox-visibility" />
+      <SharedOptionCards v-model="visibility" :options="policyItems" :label="t('inbox.settings.policy.visibilityLabel')" :disabled="locked || supportLocked" data-testid="inbox-visibility" />
     </SharedSettingRow>
     <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
       <UFormField :label="t('inbox.settings.policy.retention')" name="inbox-retention" :help="t('inbox.settings.policy.retentionHint')">

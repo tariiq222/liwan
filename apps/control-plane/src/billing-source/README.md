@@ -919,8 +919,8 @@ After the reservation:
   over has no founded onboarding, so none is queued.
 - `founding_skipped` names what the workspace was founded without: the values and the logo left out here (subject `subscription:<id>`), and after
   the first delivery what Odoo left out (`subscription:<id>:odoo`), an issue of its own so that the team is alerted. Neither closes by itself.
-- A permanent failure is not retried by itself. The operator recovers the job, or the subscription is ended in Liwan and a new one opened; the
-  chosen address is then lost.
+- A permanent failure is not retried by itself. The operator recovers the job when its effect is present. Otherwise the operator cleans it up
+  (step 5 of "Admission, handover and closure"), the subscription is ended in Liwan and a new one opened; the chosen address is then lost.
 
 Erasing. The deletion of a workspace calls `eraseSnapshot`, which replaces the snapshot's personal values with Liwan's own mask, and the
 chosen address, and sets `erased_at`. `applySnapshot` masks whatever arrives for such a row before it compares or stores it, so the next pull
@@ -948,10 +948,19 @@ Stopping a pending operator retry request changes that request alone; it does no
 4. For closure, publish denial, verify the disabled route and obtain the matching stopped receipt. Verify denial again
    before sending the receipt to the source. Without both proofs, keep the hold even after 72 hours. Record a refund
    already performed outside the system independently of permission to request another payment.
-5. Escalate a surviving per-destination `.pending` writer record or an older runtime gate to the operator. Preserve the
-   database, filestore, journal, gate and admission records. Inspect the worker, effect units, database sessions and
-   delegated container commands. Merely waiting out the lease or stopping the client cannot establish that writing ended.
-   Do not remove the records to make a retry pass.
+5. Escalate a surviving per-destination `.pending` writer record or an older runtime gate to the operator. Inspect the worker, effect
+   units, database sessions and delegated container commands. Merely waiting out the lease or stopping the client cannot establish that
+   writing ended. Do not remove the records by hand. The operator's one tool for them is
+   [`operation-retry --clean-up`](../../../../deploy/control-plane/OPERATIONS.md#clean-up-a-failed-provision), which refuses while a writer
+   is live and removes the failed attempt's database, filestore and records together. It keeps the admission and the stopped receipt.
+   A founded job is cleaned and closed, never queued again (owner decision 2027-01-01): with the `.pending` record gone the closure of
+   step 4 finishes by itself. The team then ends the subscription in Liwan and opens a new one. The chosen address is lost.
+6. Once the execution is `closed` and the clean-up of its attempt ended `cleaned`, in either order, the worker retires the route
+   (`retireCleanedRoutes` in `src/shared/job-recovery.ts`, one pass for every cleaned setup): `enabled=false, retired=true`. Its database is
+   gone, and only a retired target leaves the list that releases and scheduled backups capture. An enabled route, an active onboarding or a job
+   that was queued again is refused. The `cleaned` outcome of an attempt is final: a later `operation-retry` answers `shared_job_cleaned`.
+   Retiring is final too. It does not touch the address: its `workspace_slugs` row stays `active` and the host stays reserved, so the address is a
+   tombstone and a new subscription that asks for it is held with `workspace_slug_unavailable`.
 
 An exact later status can prove the source had already confirmed before the deadline even when both immediate replies
 were lost. If the route was disabled in the meantime, the worker records `confirmed_held` and an audit event under

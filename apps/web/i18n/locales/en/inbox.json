@@ -2361,7 +2361,14 @@
         "notStarted": "Not started",
         "notFinished": "Not finished"
       },
-      "boardLink": "Welcome and questions"
+      "boardLink": "Welcome and questions",
+      "turnOff": {
+        "title": "Messages TikTok sends by itself",
+        "hint": "TikTok keeps sending these until you switch them off here. They can be switched on again only once TikTok is active for the workspace.",
+        "action": "Switch off",
+        "actionFor": "Switch off: {name}",
+        "done": "{name}: switched off at TikTok"
+      }
     },
     "tickets": {
       "title": "Tickets",

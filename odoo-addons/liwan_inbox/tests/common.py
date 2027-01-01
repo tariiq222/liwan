@@ -57,7 +57,7 @@ MESSAGE_KEYS = {
 
 # Every key of InboxChannelSchema (packages/contracts/src/inbox/index.ts).
 CHANNEL_KEYS = {
-    'id', 'name', 'kind', 'state', 'team', 'connection', 'phone_number_id', 'last_error', 'last_event_at', 'health',
+    'id', 'company_id', 'name', 'kind', 'state', 'team', 'connection', 'phone_number_id', 'last_error', 'last_event_at', 'health',
     'needs_reconnect', 'tiktok_welcome_audit', 'tiktok_questions_enabled', 'tiktok_prompts_enabled',
 }
 # Every key of the `connection` object of a channel.

@@ -135,7 +135,7 @@ on `payment_receipts`, `SELECT (restored_at)` on `control_plane_state` and `SELE
 list comes from the registry, and the tests build their role from exactly this output. `CREATE ROLE` and `GRANT CONNECT` are not
 printed: they are in the runbook. `has_column_privilege` is checked before the first row is read, so a missing grant stops the run naming `table.column`.
 
-Generate the role SQL with `billing-archive grants --role <name>` from the active registry before exporting schema 113;
+Generate the role SQL with `billing-archive grants --role <name>` from the active registry before exporting schema 114;
 it includes the selected founding-ledger columns that older roles lack. Demo tables remain excluded and receive no grants.
 Use only this generated column list, never a table-wide grant.
 

@@ -5,10 +5,9 @@ import InboxBoardRuleAfter from '@/components/inbox/board/InboxBoardRuleAfter.vu
 import InboxBoardRuleThen from '@/components/inbox/board/InboxBoardRuleThen.vue'
 import InboxBoardRuleWhen from '@/components/inbox/board/InboxBoardRuleWhen.vue'
 import { emptyRuleDraft, fitRuleDraft, ruleProblem, ruleToDraft, ruleWrite, ruleWriteCandidate } from '@/composables/inbox/inboxAutomation'
-import { RULE_PARTS, draftAfterOf, ruleIdOfUnit, ruleUnitId, rulesOfChannel, teamStop, unitOfStop } from '@/composables/inbox/inboxBoardNodes'
+import { RULE_PARTS, draftAfterOf, inboxModuleOpen, ruleIdOfUnit, ruleUnitId, rulesOfChannel, teamStop, unitOfStop } from '@/composables/inbox/inboxBoardNodes'
 import { stepOrder } from '@/composables/inbox/inboxBoardOrder'
 import { openChannels } from '@/composables/inbox/useInboxBoardChannels'
-import { useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
 import { useAddInboxRule, useDeleteInboxRule, useInboxAutomationChannels, useInboxRules, useReorderInboxRules, useSaveInboxRule } from '@/composables/inbox/useInboxAutomation'
 
 /*
@@ -31,7 +30,7 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
 const route = useRoute()
-const { features } = useInboxBoardGate()
+const gate = useInboxBoardGate()
 
 const rules = useInboxRules()
 const listed = computed(() => rules.data.value?.items ?? [])
@@ -86,7 +85,7 @@ watch(() => rule.value && JSON.stringify(ruleToDraft(rule.value)), (stored) => {
 const ANY = 'any'
 const channelItems = computed(() => {
   // A rule on any other channel would be saved out of the board's reach.
-  const offered = openChannels(features, channels.data.value?.items ?? [])
+  const offered = openChannels(gate, channels.data.value?.items ?? [])
   const stored = rule.value?.channel
   // The stored channel stays the choice of its rule when it is not offered.
   const unlisted = stored && !offered.some(({ id }) => id === stored.id) ? [stored] : []
@@ -113,7 +112,6 @@ const generalError = computed(() => {
   return field && (HEADER_FIELDS.includes(field) || partOfField(field)) ? undefined : refusal.value?.message
 })
 
-const teamWritable = useInboxTeamWritable()
 const { mutateAsync: save, isPending: saving } = useSaveInboxRule(settle)
 const { mutateAsync: add, isPending: adding } = useAddInboxRule()
 const { mutateAsync: remove, isPending: removing } = useDeleteInboxRule(settle)
@@ -136,9 +134,9 @@ async function submit() {
       emit('saved', stopOf(added.rule.id, part.value), added.rule.channel?.id ?? null)
       return
     }
-    // Without the team module an edit leaves the stored team alone.
-    const { team_id: _team, ...rest } = body
-    await save({ id: ruleId.value, body: teamWritable.value ? body : rest })
+    // While the team module is off an edit leaves the stored team and assignee alone.
+    const { team_id: _team, assignee_id: _assignee, ...rest } = body
+    await save({ id: ruleId.value, body: inboxModuleOpen(gate.features, 'inbox.team') ? body : rest })
     toast.add({ title: t('inbox.settings.saved'), color: 'success' })
   } catch (error) {
     const field = (error as { field?: string }).field
@@ -157,7 +155,7 @@ function cancel() {
 /* The order and deleting. */
 const orderAfter = (step: -1 | 1) => (ruleId.value === null
   ? null
-  : stepOrder(listed.value.map(({ id }) => id), rulesOfChannel(listed.value, props.channelId).map(({ id }) => id), ruleId.value, step))
+  : stepOrder(listed.value.map(({ id }) => id), rulesOfChannel(gate, listed.value, props.channelId).map(({ id }) => id), ruleId.value, step))
 const moves = computed(() => ([
   { step: -1, icon: 'i-lucide-arrow-up', label: 'inbox.automation.rules.moveUp', testId: 'inbox-rule-up' },
   { step: 1, icon: 'i-lucide-arrow-down', label: 'inbox.automation.rules.moveDown', testId: 'inbox-rule-down' },

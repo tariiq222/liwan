@@ -16,8 +16,9 @@ import { durationUnits, formatDuration } from '../../../composables/inbox/inboxR
 import { cannedSuggestions, replyWindowOpen, replyWindowRemaining, windowClosedDescriptionKey, windowClosedErrorKey } from '../../../composables/inbox/inboxWindow'
 import { inboxTikTokErrorKey } from '../../../composables/inbox/inboxTikTok'
 import { ApiError } from '../../../composables/useApi'
-import { useInboxChannelRefusal } from '../../../composables/inbox/inboxFeatures'
+import { useInboxChannelRefusal, useInboxFlowsOpen } from '../../../composables/inbox/inboxFeatures'
 import { CHANNEL_KIND_FEATURE } from '../../../composables/inbox/inboxChannelKind'
+import { identity } from '../../../utils/__tests__/renderGated'
 
 const filename = new URL('../InboxComposer.vue', import.meta.url).pathname
 const desktop = Vue.ref(true)
@@ -29,7 +30,7 @@ const TEMPLATE = {
 
 // The component script is compiled and run against stubbed composables, as the other component tests do.
 
-function mountComposer(endsAt: string | null, store = new Map<string, string>(), template: Record<string, unknown> = TEMPLATE, kind: 'whatsapp' | 'tiktok' = 'whatsapp', capabilities: string[] = [], provider?: 'twilio', kindWritable = true) {
+function mountComposer(endsAt: string | null, store = new Map<string, string>(), template: Record<string, unknown> = TEMPLATE, kind: 'whatsapp' | 'tiktok' = 'whatsapp', capabilities: string[] = [], provider?: 'twilio', kindWritable = true, retained: string[] = []) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-composer' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const inboxDrafts = createInboxDrafts(() => ({ getItem: k => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: k => void store.delete(k) }))
@@ -44,12 +45,13 @@ function mountComposer(endsAt: string | null, store = new Map<string, string>(),
   // Reading the identity again is what turns the module off for the screen.
   const off = Vue.ref(!kindWritable)
   const refresh = vi.fn(async () => { off.value = true })
-  vi.stubGlobal('useMe', () => ({ refresh }))
+  vi.stubGlobal('useMe', () => ({ me: Vue.ref(identity(true, undefined, [], retained)), refresh }))
+  vi.stubGlobal('computed', Vue.computed)
   const bindings = {
     _defineComponent: Vue.defineComponent, _unref: Vue.unref, ref: Vue.ref, reactive: Vue.reactive, computed: Vue.computed, watch: Vue.watch,
     onMounted: (fn: () => void) => mounted.push(fn), onBeforeUnmount: (fn: () => void) => unmounting.push(fn),
     useI18n: () => ({ t: (key: string, params?: { time?: string }) => params?.time ? `${key}:${params.time}` : key, locale: Vue.ref('en') }), durationUnits, formatDuration, replyWindowRemaining, useHydrated: () => Vue.ref(true), useToast: () => ({ add: toast }), useMe: () => ({ me: Vue.ref({ id: 3 }) }), useAccess: () => ({ can: (key: string) => capabilities.includes(key) }),
-    useInboxChannelKindOff: () => off, useInboxChannelRefusal, InboxChannelOffNotice: {},
+    useInboxChannelKindOff: () => off, useInboxChannelRefusal, useInboxFlowsOpen, InboxChannelOffNotice: {},
     useMediaQuery: () => desktop, ApiError, InboxTemplatePicker: {}, TWILIO_TEXT_MAX, useInboxTyping: () => notifyTyping, useUploadInboxFile: () => ({ mutateAsync: uploadInboxFile }), INBOX_CAPTION_MAX, inboxAcceptsCaption, inboxFileSize, inboxUploadProblem,
     inboxUploadAccept, channelCarriesTemplates, inboxComposerActions, windowClosedDescriptionKey, windowClosedErrorKey, inboxTikTokErrorKey, emptyInboxDraft,
     buildCommerceContent, emptyCommerceDraft, buildInteractive, emptyInteractiveDraft, buildLocation, emptyLocationDraft,
@@ -335,6 +337,12 @@ describe('InboxComposer', () => {
     await Vue.nextTick()
     expect(state.draft.value).toBe('نص لم يُرسل')
     expect(inboxDrafts.get(3, 5).reply).toBe('نص لم يُرسل')
+  })
+
+  it('lets no message open a form while the forms module is off', () => {
+    const forms = (retained: string[]) => mountComposer('2026-10-28T20:00:00Z', new Map(), TEMPLATE, 'whatsapp', [], undefined, true, retained).state.formsAvailable.value
+    expect(forms([])).toBe(true)
+    expect(forms(['inbox.flows'])).toBe(false)
   })
 
   it('sends an interactive message only when it respects the limits, and keeps it as a draft', async () => {

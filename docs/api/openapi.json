@@ -90719,6 +90719,11 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "company_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
                 "has_meta": {
                   "type": "boolean"
                 },
@@ -90755,6 +90760,7 @@
                 "id",
                 "name",
                 "kind",
+                "company_id",
                 "state"
               ],
               "type": "object"
@@ -90777,6 +90783,11 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "company_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
           "has_meta": {
             "type": "boolean"
           },
@@ -90813,6 +90824,7 @@
           "id",
           "name",
           "kind",
+          "company_id",
           "state"
         ],
         "type": "object"
@@ -97402,6 +97414,11 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "company_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
                 "connection": {
                   "additionalProperties": false,
                   "properties": {
@@ -97794,6 +97811,7 @@
               },
               "required": [
                 "id",
+                "company_id",
                 "name",
                 "kind",
                 "state",
@@ -97905,6 +97923,11 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "company_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
           "connection": {
             "additionalProperties": false,
             "properties": {
@@ -98297,6 +98320,7 @@
         },
         "required": [
           "id",
+          "company_id",
           "name",
           "kind",
           "state",
@@ -98436,6 +98460,11 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "company_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
                 "has_meta": {
                   "type": "boolean"
                 },
@@ -98488,6 +98517,7 @@
                 "id",
                 "name",
                 "kind",
+                "company_id",
                 "team"
               ],
               "type": "object"
@@ -98510,6 +98540,11 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "company_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
           "has_meta": {
             "type": "boolean"
           },
@@ -98562,6 +98597,7 @@
           "id",
           "name",
           "kind",
+          "company_id",
           "team"
         ],
         "type": "object"
@@ -226018,7 +226054,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "enable_shortcuts",
+        "summary": "Switch one kind on or off at TikTok; off needs no TikTok module, because TikTok sends these messages without LiwanOS.",
         "tags": [
           "liwan_inbox"
         ],
@@ -226030,8 +226066,7 @@
           "contract_namespace": "inbox",
           "controller": "TikTokSettingsController",
           "feature_keys": [
-            "inbox.enabled",
-            "inbox.tiktok"
+            "inbox.enabled"
           ],
           "feature_operation": "write",
           "handler": "enable_shortcuts",

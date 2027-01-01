@@ -116,12 +116,13 @@ def dump_template(template):
 
 
 def dump_channel_work(channel):
-    """A channel the caller works on (its conversations, templates, forms, automation or catalog): id, name, kind and team only.
+    """A channel the caller works on (its conversations, templates, forms, automation or catalog): id, company, name, kind and team only.
 
     Nothing an administrator sees (provider ids, secrets, health) belongs in this reference list.
     """
     return {
-        'id': channel.id, 'name': channel.name, 'kind': channel.kind, 'team': dump_ref(channel.team_id) if channel.team_id.has_access('read') else None,
+        'id': channel.id, 'company_id': channel.owner_company_id.id, 'name': channel.name, 'kind': channel.kind,
+        'team': dump_ref(channel.team_id) if channel.team_id.has_access('read') else None,
         **dump_channel_provider(channel),
     }
 
@@ -159,6 +160,7 @@ def dump_channel(channel):
     return {
         **twilio_details,
         'id': channel.id,
+        'company_id': channel.owner_company_id.id,
         'name': channel.name,
         'kind': channel.kind,
         'state': channel.state,

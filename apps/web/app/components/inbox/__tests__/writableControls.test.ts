@@ -241,6 +241,16 @@ describe('the inbox workspace', () => {
     expect(reader.child('InboxAvailabilitySwitch')).toEqual([])
     expect([...assignable(reader, 'InboxContactPanel'), ...assignable(reader, 'InboxConversationActions')]).toEqual([false, false])
   })
+
+  it('offers products in the composer only while the catalog module is on, and keeps the orders readable', async () => {
+    const products = async (retained: string[]) => {
+      const screen = await renderGated({ ...workspace, retained, data: { ...workspace.data, useInboxChannelCommerce: { catalog: { id: 2, name: 'Shop' } } } }, true)
+      expect(screen.control('inbox-orders-toggle')).toHaveLength(1)
+      return screen.child('InboxComposer').map(found => found.attrs.commerceReady)
+    }
+    expect(await products([])).toEqual([true])
+    expect(await products(['inbox.catalog'])).toEqual([false])
+  })
 })
 
 describe('the canned replies page', () => {
