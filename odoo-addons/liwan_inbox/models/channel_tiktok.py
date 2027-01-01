@@ -29,6 +29,19 @@ _logger = logging.getLogger(__name__)
 RELAY_TIMEOUT_SECONDS = 5
 RELAY_TOKEN_HEADER = 'X-Liwan-Proxy-Token'
 WELCOME_TYPE = 'WELCOME_MESSAGE'
+# The automatic messages TikTok sends by itself, in the order the administrator sees them: TikTok's own type of each, and
+# the channel switch that holds the tenant's choice.
+PROVIDER_TYPES = {'welcome': WELCOME_TYPE, **AUTO_TYPES}
+SWITCH_FIELDS = {'welcome': 'welcome_enabled', **ENABLED_FIELDS}
+
+
+class TikTokStopRefused(LiwanAccessRule):
+    """TikTok kept a channel from being deleted; `pauses` holds the rows (`liwan.inbox.tiktok.pause` values) of what it may have
+    switched off before, so that the kept channel gets it back."""
+
+    def __init__(self, refusal, pauses):
+        super().__init__(refusal.code, refusal.message, refusal.field, refusal.status, refusal.details)
+        self.pauses = pauses
 
 
 def _liwan_tiktok_relay_config():
@@ -88,6 +101,8 @@ class LiwanInboxChannel(models.Model):
     tiktok_questions_enabled = fields.Boolean(default=False, copy=False)
     tiktok_prompts_enabled = fields.Boolean(default=False, copy=False)
     tiktok_shortcut_ids = fields.One2many('liwan.inbox.tiktok.shortcut', 'channel_id')
+    # The automatic messages held back while the TikTok module is off; the switches above stay the tenant's choice.
+    tiktok_pause_ids = fields.One2many('liwan.inbox.tiktok.pause', 'channel_id')
 
     # One TikTok account is one channel: the webhook is routed by the account alone.
     _tiktok_connection_unique = models.UniqueIndex(
@@ -144,21 +159,30 @@ class LiwanInboxChannel(models.Model):
         """Switch off what TikTok sends by itself for the channels: without the row LiwanOS could no longer stop it.
 
         The ORM asks this after every local refusal (the checks of `unlink`, the approval fence, the access rights) and
-        before the rows go, so a refused deletion changes nothing at TikTok. A refusal of TikTok, or a failure that may
-        pass, keeps the channel. An account LiwanOS cannot speak for any more (disabled, or to be connected again) does not.
+        before the rows go, so a deletion refused here changes nothing at TikTok. A refusal of TikTok, or a failure that may
+        pass, keeps the channel, and `TikTokStopRefused` names what TikTok may have switched off. An account LiwanOS cannot
+        speak for any more (disabled, or to be connected again) does not keep it; on a marked account only a definite refusal
+        proves that, never an outage or an unconfirmed answer.
         """
         if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
             return
+        pauses = []
         for channel in self.filtered(lambda channel: channel.kind == 'tiktok' and channel.connection_id.state != 'disabled'):
             lost = channel.connection_id.state == 'error'
             try:
                 for auto_type in channel._liwan_tiktok_held_types():
                     channel._liwan_tiktok_switch(auto_type, False)
+                    pauses.append({'channel_id': channel.id, 'auto_type': auto_type, 'state': 'stopped'})
             except ReconnectRequired:
                 _logger.info('tiktok channel %s is deleted without its account: it must be connected again', channel.id)
-            except LiwanAccessRule:
-                if not lost:
-                    raise
+            except LiwanAccessRule as refusal:
+                cause = refusal.__cause__
+                uncertain = isinstance(cause, errors.ProviderError) and (cause.retryable or cause.unconfirmed)
+                if uncertain:
+                    # TikTok may have carried the call out: the restore reads its status first, so a needless one changes nothing.
+                    pauses.append({'channel_id': channel.id, 'auto_type': auto_type, 'state': 'restoring'})
+                if uncertain or not lost or not isinstance(cause, errors.ProviderError):
+                    raise TikTokStopRefused(refusal, pauses) from refusal
                 _logger.info('tiktok channel %s is deleted although its marked account refused the call', channel.id)
 
     @api.model
@@ -221,20 +245,35 @@ class LiwanInboxChannel(models.Model):
     # automation
 
     def write(self, vals):
-        """Switch the account's own welcome off at TikTok when the welcome is disabled here (D10).
+        """Switch the account's own welcome off at TikTok when the welcome is disabled here, and on again with it (D10).
 
         Only a real change of the switch counts: the automation form sends the stored value back with every save. While the
-        TikTok module is off the welcome can still be switched off, because TikTok keeps sending it; switching it on is refused.
+        TikTok module is off the welcome can still be switched off, so that it does not come back with the module; switching it
+        on is refused.
         """
         switched = self.browse()
         if 'welcome_enabled' in vals:
             switched = self.filtered(lambda channel: channel.kind == 'tiktok' and channel.welcome_enabled != vals['welcome_enabled'])
         if switched and vals['welcome_enabled'] and self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
             self._liwan_require_kind('tiktok')
+        held = switched.filtered('tiktok_welcome_id')
         result = super().write(vals)
         for channel in switched.filtered(lambda channel: not channel.welcome_enabled):
             channel._liwan_tiktok_push_welcome()
+        # An update of the item does not switch its type on again, so the type is switched on with the welcome.
+        for channel in held.filtered('welcome_enabled'):
+            channel._liwan_tiktok_resume_welcome()
         return result
+
+    def _liwan_tiktok_resume_welcome(self):
+        """Switch the welcome that TikTok already holds on again; a demo calls nobody."""
+        self.ensure_one()
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return
+        try:
+            self._liwan_tiktok_enable('welcome')
+        except errors.ProviderError as error:
+            raise self._liwan_tiktok_refusal(error) from error
 
     def _liwan_set_auto_message(self, purpose, content):
         """Store the welcome record and mirror it to TikTok; the away and rule replies stay LiwanOS's own.
@@ -262,7 +301,7 @@ class LiwanInboxChannel(models.Model):
         if not self.welcome_enabled and not self.tiktok_welcome_id:
             return  # TikTok holds no welcome to switch off.
         if not self.welcome_enabled:
-            self._liwan_tiktok_switch(WELCOME_TYPE, False)
+            self._liwan_tiktok_switch_off('welcome')
             return
         credentials = self._liwan_credentials()
         try:
@@ -290,9 +329,32 @@ class LiwanInboxChannel(models.Model):
     def _liwan_tiktok_switch(self, auto_type, enabled):
         """Switch one automatic message type of the account; switching off works with the TikTok module off too."""
         try:
-            tiktok.set_auto_message_status(self._liwan_credentials(closing=not enabled), auto_type, enabled)
+            tiktok.set_auto_message_status(self._liwan_credentials(closing=not enabled), PROVIDER_TYPES[auto_type], enabled)
         except errors.ProviderError as error:
             raise self._liwan_tiktok_refusal(error) from error
+
+    def _liwan_tiktok_switch_off(self, auto_type):
+        """The tenant's own switch-off of one type, which ends its pause: nothing comes back with the module.
+
+        The pause goes first, so a cron run that is working on it finishes before this call to TikTok.
+        """
+        self.tiktok_pause_ids.filtered(lambda pause: pause.auto_type == auto_type).unlink()
+        self._liwan_tiktok_switch(auto_type, False)
+
+    def _liwan_tiktok_enable(self, auto_type):
+        """Switch one type on at TikTok unless it is on there already; raises the provider's own error.
+
+        The items are queued again before the call: a conflict with another writer must surface while TikTok has not yet
+        disabled them.
+        """
+        self.ensure_one()
+        credentials = self._liwan_credentials()
+        enabled, _audits = self._liwan_tiktok_auto_messages(credentials, PROVIDER_TYPES[auto_type])
+        if enabled:
+            return
+        if auto_type in AUTO_TYPES:
+            self._liwan_tiktok_requeue(auto_type)
+        tiktok.set_auto_message_status(credentials, PROVIDER_TYPES[auto_type], True)
 
     def _liwan_tiktok_held_types(self):
         """The automatic message types TikTok may still send for the channel: it holds an item of the type, or has it switched on.
@@ -300,28 +362,50 @@ class LiwanInboxChannel(models.Model):
         A welcome switched off here is off there too, unlike an item pushed while its kind was never switched from here.
         """
         self.ensure_one()
-        held = [WELCOME_TYPE] if self.tiktok_welcome_id and self.welcome_enabled else []
+        held = ['welcome'] if self.tiktok_welcome_id and self.welcome_enabled else []
         pushed = set(self.tiktok_shortcut_ids.filtered('provider_id').mapped('kind'))
-        return held + [auto_type for kind, auto_type in AUTO_TYPES.items() if kind in pushed or self[ENABLED_FIELDS[kind]]]
+        return held + [kind for kind in AUTO_TYPES if kind in pushed or self[ENABLED_FIELDS[kind]]]
+
+    def _liwan_tiktok_wants(self, auto_type):
+        """Whether the tenant has one type switched on and TikTok has something to send for it."""
+        return self[SWITCH_FIELDS[auto_type]] and auto_type in self._liwan_tiktok_held_types()
+
+    def _liwan_tiktok_shown_pauses(self):
+        """The pauses the administrator sees, in the order of the types; a stopped type the tenant has off is no news."""
+        self.ensure_one()
+        order = list(PROVIDER_TYPES)
+        return self.tiktok_pause_ids.filtered(
+            lambda pause: pause.state != 'stopped' or self[SWITCH_FIELDS[pause.auto_type]],
+        ).sorted(lambda pause: order.index(pause.auto_type))
 
     def _liwan_tiktok_set_enabled(self, kind, enabled):
-        """Switch one kind of automatic message on or off; enabling recreates every stored item.
+        """Switch one kind of automatic message on or off; enabling recreates every stored item."""
+        self.ensure_one()
+        if enabled:
+            self._liwan_tiktok_switch(kind, True)
+            self._liwan_tiktok_requeue(kind)
+        else:
+            self._liwan_tiktok_switch_off(kind)
+        self.write({ENABLED_FIELDS[kind]: enabled})
+
+    def _liwan_tiktok_requeue(self, kind):
+        """Queue every stored item of one kind to be created again at TikTok.
 
         TikTok disables every existing item of the kind when the kind is enabled, so the stored items are
         created again (a new provider id) instead of being updated: they are queued and the cron pushes them.
         """
-        self.ensure_one()
-        self._liwan_tiktok_switch(AUTO_TYPES[kind], enabled)
-        self.write({ENABLED_FIELDS[kind]: enabled})
-        if not enabled:
-            return
         shortcuts = self.tiktok_shortcut_ids.filtered(lambda shortcut: shortcut.kind == kind)
         shortcuts.write({'provider_id': False})
         shortcuts._liwan_queue_push()
+        shortcuts.flush_recordset()
 
     def _liwan_tiktok_refresh_audit(self):
-        """Read TikTok's audit answer and enabled status back for the welcome, the questions and the prompts."""
+        """Read TikTok's audit answer and enabled status back for the welcome, the questions and the prompts.
+
+        A paused type is off at TikTok because LiwanOS stopped it, so its status never replaces the tenant's switch.
+        """
         self.ensure_one()
+        paused = set(self.tiktok_pause_ids.mapped('auto_type'))
         credentials = self._liwan_credentials()
         if self.tiktok_welcome_id:
             _enabled, audits = self._liwan_tiktok_auto_messages(credentials, WELCOME_TYPE)
@@ -333,7 +417,8 @@ class LiwanInboxChannel(models.Model):
             if not shortcuts and not self[ENABLED_FIELDS[kind]]:
                 continue
             enabled, audits = self._liwan_tiktok_auto_messages(credentials, auto_type)
-            self[ENABLED_FIELDS[kind]] = enabled
+            if kind not in paused:
+                self[ENABLED_FIELDS[kind]] = enabled
             for shortcut in shortcuts:
                 audit = audits.get(shortcut.provider_id)
                 if audit:

@@ -97773,6 +97773,43 @@
                     }
                   ]
                 },
+                "tiktok_pauses": {
+                  "default": [],
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "error": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "state": {
+                        "enum": [
+                          "stopping",
+                          "stopped",
+                          "restoring"
+                        ],
+                        "type": "string"
+                      },
+                      "type": {
+                        "enum": [
+                          "welcome",
+                          "question",
+                          "prompt"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "state",
+                      "error"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "tiktok_prompts_enabled": {
                   "default": false,
                   "type": "boolean"
@@ -97824,7 +97861,8 @@
                 "needs_reconnect",
                 "tiktok_welcome_audit",
                 "tiktok_questions_enabled",
-                "tiktok_prompts_enabled"
+                "tiktok_prompts_enabled",
+                "tiktok_pauses"
               ],
               "type": "object"
             },
@@ -98282,6 +98320,43 @@
               }
             ]
           },
+          "tiktok_pauses": {
+            "default": [],
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "stopping",
+                    "stopped",
+                    "restoring"
+                  ],
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "welcome",
+                    "question",
+                    "prompt"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "state",
+                "error"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "tiktok_prompts_enabled": {
             "default": false,
             "type": "boolean"
@@ -98333,7 +98408,8 @@
           "needs_reconnect",
           "tiktok_welcome_audit",
           "tiktok_questions_enabled",
-          "tiktok_prompts_enabled"
+          "tiktok_prompts_enabled",
+          "tiktok_pauses"
         ],
         "type": "object"
       },
@@ -119063,6 +119139,49 @@
           "reviewing",
           "approved",
           "rejected"
+        ],
+        "type": "string"
+      },
+      "InboxTikTokPauseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "stopping",
+              "stopped",
+              "restoring"
+            ],
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "welcome",
+              "question",
+              "prompt"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "state",
+          "error"
+        ],
+        "type": "object"
+      },
+      "InboxTikTokPauseStateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "stopping",
+          "stopped",
+          "restoring"
         ],
         "type": "string"
       },

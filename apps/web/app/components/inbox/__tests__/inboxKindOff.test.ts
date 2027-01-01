@@ -315,7 +315,7 @@ describe('the Meta account of a Twilio channel while WhatsApp is off', () => {
   it('saves an unlink and no other change of the account while WhatsApp is off', async () => {
     const idle = () => ({ mutate: vi.fn(), isPending: Vue.ref(false) })
     const { state, stop } = mountScript(new URL('../../../pages/settings/apps/inbox/channels/[id]/index.vue', import.meta.url), {
-      InboxChannelFailedDeliveries: null, InboxTikTokTurnOff: null, InboxTwilioWebhook: null, InboxMetaLinkFields: null, InboxChannelTabs: null,
+      InboxChannelFailedDeliveries: null, InboxTikTokPauses: null, InboxTwilioWebhook: null, InboxMetaLinkFields: null, InboxChannelTabs: null,
       statusTag: () => ({}), channelKindLabelKey: () => '', CHANNEL_STATE_TONE: {}, SHORTCUT_AUDIT_TONE: {},
       channelCanManageMeta: () => false, connectionOptionLabel: () => '', connectionPagePath: () => '', selectableAccounts: () => [],
       inboxTikTokErrorKey: () => null,
