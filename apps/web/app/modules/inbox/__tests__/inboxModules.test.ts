@@ -63,14 +63,15 @@ describe('customer messages base and independent modules', () => {
 
   it('links to the teams only while the board draws them', () => {
     const TEAMS = '/inbox/rules?node=general'
-    const tenant = (readable: string[], writable: string[]) => ({ capabilities: ['inbox.settings.manage'], platform: { readable_features: ['inbox.enabled', ...readable], writable_features: writable } })
+    const tenant = (readable: string[], writable: string[], included = readable) => ({ capabilities: ['inbox.settings.manage'], entitlements: Object.fromEntries(['inbox.enabled', ...included].map(feature => [feature, true])), platform: { readable_features: ['inbox.enabled', ...readable], writable_features: writable } })
     // Switched off and kept for reading: the board draws no team.
-    const off = tenant(['inbox.team'], ['inbox.enabled'])
+    const off = tenant(['inbox.team'], ['inbox.enabled'], [])
     expect(parts(off)).not.toContain('teams')
     expect(canReach(off, 'inbox.settings.manage', TEAMS)).toBe(false)
     expect(canReachPath(off, '/inbox/rules')).toBe(true)
-    // A tenant that can only read keeps its modules.
+    // A tenant that can only read keeps the teams its policy has, and no others.
     expect(parts(tenant(['inbox.team'], []))).toContain('teams')
+    expect(parts(tenant(['inbox.team'], [], []))).not.toContain('teams')
     expect(parts(tenant(['inbox.team'], ['inbox.enabled', 'inbox.team']))).toContain('teams')
   })
 

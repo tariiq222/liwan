@@ -563,6 +563,9 @@ class TestTelephonyQueueSettingsRoutes(LiwanTelephonyQueueApiCase):
             'recording': ['policy', 'never'],
             'destinationType': ['extension', 'queue', 'announcement', 'external', 'hangup'],
             'announcement': ['unavailable', 'try_later', 'closed'],
+            'reportHandleTimeMode': ['talk', 'talk_plus_wrap_up'],
+            'reportExportPolicy': ['manager', 'supervisor'],
+            'monitorAgentNotice': ['none', 'indicator'],
         })
         self.assertEqual(
             (options['defaults']['maxWaitSeconds'], options['defaults']['agentStatusPolicy']), (300, 'both'),

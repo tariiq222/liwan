@@ -28,9 +28,14 @@ from odoo.addons.liwan_telephony.models.agent_client import (
     TIMESTAMP_HEADER,
     _liwan_sign_reverse,
 )
-from odoo.addons.liwan_telephony.models.feature_registry import EVENTS_FEATURE
+from odoo.addons.liwan_telephony.models.feature_registry import (
+    EVENTS_FEATURE,
+    MONITORING_FEATURE,
+    QUEUES_FEATURE,
+)
 
 SETTINGS = '/api/v1/telephony/settings'
+OPTIONS = '/api/v1/telephony/settings/options'
 SWITCH_COMPANY = '/api/v1/me/company'
 SETTINGS_LOGGER = 'odoo.addons.liwan_telephony.models.telephony_settings'
 BRANCH_PHONE_USER = 'telephony_branch_phone_user'
@@ -48,6 +53,13 @@ QUEUE_DEFAULTS = {
     'agentStatusPolicy': 'both',
     'agentAutoUnavailableMissedCalls': 3,
 }
+REPORT_DEFAULTS = {'reportHandleTimeMode': 'talk_plus_wrap_up', 'reportExportPolicy': 'manager'}
+MONITOR_DEFAULTS = {'monitorAgentNotice': 'none'}
+# What a save of the recording keys alone leaves as it was.
+OTHER_DEFAULTS = {**QUEUE_DEFAULTS, **REPORT_DEFAULTS, **MONITOR_DEFAULTS}
+REPORT_SAVED = {'reportHandleTimeMode': 'talk', 'reportExportPolicy': 'supervisor'}
+MONITOR_SAVED = {'monitorAgentNotice': 'indicator'}
+REPORT_AND_MONITOR_SAVED = {**REPORT_SAVED, **MONITOR_SAVED}
 SAVED = {'recordingPolicy': 'always', 'recordingAnnouncement': False, 'recordingRetentionDays': 30}
 SAVED_MODEL = {'recording_policy': 'always', 'recording_announcement': False, 'recording_retention_days': 30}
 BRANCH_VALUES = {'recordingPolicy': 'off', 'recordingAnnouncement': True, 'recordingRetentionDays': 3650}
@@ -91,25 +103,25 @@ class TestTelephonySettings(LiwanTelephonyCase):
 
     def test_the_database_has_one_settings_row_at_the_declared_defaults(self):
         """A fresh database answers the declared defaults from its one installed record, never a 404."""
-        self.assertEqual(self.api('GET', SETTINGS).json(), {**QUEUE_DEFAULTS, **DEFAULTS})
+        self.assertEqual(self.api('GET', SETTINGS).json(), {**OTHER_DEFAULTS, **DEFAULTS})
         self.assertEqual(self.env['liwan.telephony.settings'].search([]), self.saved_row())
         self.assert_saved_values(DEFAULTS)
 
     def test_a_save_persists_and_answers_the_new_values(self):
         saved = self.api('PATCH', SETTINGS, json=SAVED)
-        self.assertEqual((saved.status_code, saved.json()), (200, {**QUEUE_DEFAULTS, **SAVED}))
-        self.assertEqual(self.api('GET', SETTINGS).json(), {**QUEUE_DEFAULTS, **SAVED})
+        self.assertEqual((saved.status_code, saved.json()), (200, {**OTHER_DEFAULTS, **SAVED}))
+        self.assertEqual(self.api('GET', SETTINGS).json(), {**OTHER_DEFAULTS, **SAVED})
         self.assert_saved_values(SAVED)
         # An omitted key keeps its saved value: the page only sends what it changed.
         partial = self.api('PATCH', SETTINGS, json={'recordingRetentionDays': 7})
         self.assertEqual(
-            (partial.status_code, partial.json()), (200, {**QUEUE_DEFAULTS, **SAVED, 'recordingRetentionDays': 7}),
+            (partial.status_code, partial.json()), (200, {**OTHER_DEFAULTS, **SAVED, 'recordingRetentionDays': 7}),
         )
         self.assert_saved_values({**SAVED, 'recordingRetentionDays': 7})
 
     def test_only_a_manager_saves_the_settings(self):
         self.sign_in(self.phone_user, PHONE_USER_PASSWORD)
-        self.assertEqual(self.api('GET', SETTINGS).json(), {**QUEUE_DEFAULTS, **DEFAULTS})
+        self.assertEqual(self.api('GET', SETTINGS).json(), {**OTHER_DEFAULTS, **DEFAULTS})
         assert_refused(self, self.api('PATCH', SETTINGS, json=SAVED), 403, 'forbidden')
         self.assert_saved_values(DEFAULTS)
 
@@ -133,7 +145,7 @@ class TestTelephonySettings(LiwanTelephonyCase):
         """The one policy binds the database: a user of another company reads the root manager's saved values."""
         self.assertEqual(self.api('PATCH', SETTINGS, json=SAVED).status_code, 200)
         self.sign_in_branch_user(BRANCH_PHONE_USER, 'liwan_core.role_employee')
-        self.assertEqual(self.api('GET', SETTINGS).json(), {**QUEUE_DEFAULTS, **SAVED})
+        self.assertEqual(self.api('GET', SETTINGS).json(), {**OTHER_DEFAULTS, **SAVED})
         self.assertEqual(self.env['liwan.telephony.settings'].search_count([]), 1)
         self.assert_saved_values(SAVED)
 
@@ -142,7 +154,7 @@ class TestTelephonySettings(LiwanTelephonyCase):
         the effect is one pbx row for the whole database, so only the root company's managers change it."""
         self.assertEqual(self.api('PATCH', SETTINGS, json=SAVED).status_code, 200)
         self.sign_in_branch_user(BRANCH_MANAGER, 'liwan_telephony.role_telephony_manager')
-        self.assertEqual(self.api('GET', SETTINGS).json(), {**QUEUE_DEFAULTS, **SAVED})
+        self.assertEqual(self.api('GET', SETTINGS).json(), {**OTHER_DEFAULTS, **SAVED})
         assert_refused(self, self.api('PATCH', SETTINGS, json=BRANCH_VALUES), 403, 'forbidden')
         self.assert_saved_values(SAVED)
 
@@ -171,6 +183,107 @@ class TestTelephonySettings(LiwanTelephonyCase):
         self.assertEqual(switched.status_code, 200, switched.text)
         assert_refused(self, self.api('PATCH', SETTINGS, json=BRANCH_VALUES), 403, 'forbidden')
         self.assert_saved_values(SAVED)
+
+    def open_report_and_monitoring(self):
+        for key in (QUEUES_FEATURE, MONITORING_FEATURE):
+            set_feature(self, key)
+
+    def assert_report_and_monitor_values(self, expected):
+        """The stored columns, and the same values on the wire for whoever is signed in."""
+        self.env.invalidate_all()
+        row = self.saved_row()
+        self.assertEqual({
+            'reportHandleTimeMode': row.report_handle_time_mode,
+            'reportExportPolicy': row.report_export_policy,
+            'monitorAgentNotice': row.monitor_agent_notice,
+        }, expected)
+        body = self.api('GET', SETTINGS).json()
+        self.assertEqual({key: body[key] for key in expected}, expected)
+
+    def test_the_report_and_monitor_keys_round_trip(self):
+        self.open_report_and_monitoring()
+        saved = self.api('PATCH', SETTINGS, json=REPORT_AND_MONITOR_SAVED)
+        self.assertEqual(
+            (saved.status_code, saved.json()), (200, {**QUEUE_DEFAULTS, **DEFAULTS, **REPORT_AND_MONITOR_SAVED}),
+        )
+        self.assert_report_and_monitor_values(REPORT_AND_MONITOR_SAVED)
+        # Each key is saved alone: the omitted ones keep their value.
+        partial = self.api('PATCH', SETTINGS, json={'reportExportPolicy': 'manager'})
+        self.assertEqual(partial.status_code, 200, partial.text)
+        self.assert_report_and_monitor_values({**REPORT_AND_MONITOR_SAVED, 'reportExportPolicy': 'manager'})
+
+    def test_the_monitor_key_needs_the_monitoring_feature(self):
+        self.open_report_and_monitoring()
+        set_feature(self, MONITORING_FEATURE, False)
+        # A refused key takes the rest of the same save with it.
+        for payload in (MONITOR_SAVED, REPORT_AND_MONITOR_SAVED, {**MONITOR_SAVED, **SAVED}):
+            with self.subTest(payload=payload):
+                assert_refused(self, self.api('PATCH', SETTINGS, json=payload), 403, 'feature_not_included')
+                self.assert_report_and_monitor_values({**REPORT_DEFAULTS, **MONITOR_DEFAULTS})
+                self.assert_saved_values(DEFAULTS)
+        # The report keys follow the queues alone.
+        self.assertEqual(self.api('PATCH', SETTINGS, json=REPORT_SAVED).status_code, 200)
+        self.assert_report_and_monitor_values({**REPORT_SAVED, **MONITOR_DEFAULTS})
+
+    def test_the_report_keys_need_the_queues_feature(self):
+        self.open_report_and_monitoring()
+        set_feature(self, QUEUES_FEATURE, False)
+        for key, value in REPORT_SAVED.items():
+            with self.subTest(key=key):
+                refused = self.api('PATCH', SETTINGS, json={key: value, **MONITOR_SAVED})
+                assert_refused(self, refused, 403, 'feature_not_included')
+                self.assert_report_and_monitor_values({**REPORT_DEFAULTS, **MONITOR_DEFAULTS})
+        # The monitor key follows the monitoring alone.
+        self.assertEqual(self.api('PATCH', SETTINGS, json=MONITOR_SAVED).status_code, 200)
+        self.assert_report_and_monitor_values({**REPORT_DEFAULTS, **MONITOR_SAVED})
+
+    def test_a_phone_user_reads_the_report_and_monitor_keys_and_writes_none(self):
+        self.open_report_and_monitoring()
+        self.sign_in(self.phone_user, PHONE_USER_PASSWORD)
+        for key, value in REPORT_AND_MONITOR_SAVED.items():
+            with self.subTest(key=key):
+                assert_refused(self, self.api('PATCH', SETTINGS, json={key: value}), 403, 'forbidden')
+        self.assert_report_and_monitor_values({**REPORT_DEFAULTS, **MONITOR_DEFAULTS})
+
+    def test_a_manager_of_a_non_root_company_writes_no_report_or_monitor_key(self):
+        self.open_report_and_monitoring()
+        self.sign_in_branch_user(BRANCH_MANAGER, 'liwan_telephony.role_telephony_manager')
+        for key, value in REPORT_AND_MONITOR_SAVED.items():
+            with self.subTest(key=key):
+                assert_refused(self, self.api('PATCH', SETTINGS, json={key: value}), 403, 'forbidden')
+        self.assert_report_and_monitor_values({**REPORT_DEFAULTS, **MONITOR_DEFAULTS})
+
+    def test_unknown_report_and_monitor_values_answer_422(self):
+        self.open_report_and_monitoring()
+        for key in REPORT_AND_MONITOR_SAVED:
+            for value in ('unknown', '', None, True, ['talk']):
+                with self.subTest(key=key, value=value):
+                    assert_refused(self, self.api('PATCH', SETTINGS, json={key: value}), 422, 'invalid', key)
+        self.assert_report_and_monitor_values({**REPORT_DEFAULTS, **MONITOR_DEFAULTS})
+
+    def test_the_report_and_monitor_keys_do_not_push_the_queue_config(self):
+        """Under ``HttpCase`` the post-commit requests are dropped, so the queued push itself is what is counted."""
+        self.open_report_and_monitoring()
+        pushed = []
+        self.patch(
+            type(self.env['liwan.telephony.settings']), '_liwan_queue_agent_config_push',
+            lambda settings: pushed.append(settings.id),
+        )
+        self.assertEqual(self.api('PATCH', SETTINGS, json=REPORT_AND_MONITOR_SAVED).status_code, 200)
+        self.assertEqual(pushed, [])
+        mixed = self.api('PATCH', SETTINGS, json={**REPORT_AND_MONITOR_SAVED, 'queueRingSeconds': 30})
+        self.assertEqual(mixed.status_code, 200, mixed.text)
+        self.assertEqual(pushed, [self.saved_row().id])
+
+    def test_the_options_list_the_report_and_monitor_choices_and_defaults(self):
+        options = self.api('GET', OPTIONS).json()
+        choices = {
+            'reportHandleTimeMode': ['talk', 'talk_plus_wrap_up'],
+            'reportExportPolicy': ['manager', 'supervisor'],
+            'monitorAgentNotice': ['none', 'indicator'],
+        }
+        self.assertEqual({key: options['enums'][key] for key in choices}, choices)
+        self.assertEqual({key: options['defaults'][key] for key in choices}, {**REPORT_DEFAULTS, **MONITOR_DEFAULTS})
 
     def test_a_missing_settings_record_answers_404(self):
         """A database whose installed record is gone answers a structured 404, not a 500 with a traceback."""

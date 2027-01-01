@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The database's telephony settings: whether calls are recorded, whether the answering party hears the notice, how
-long the recordings are kept, and how queues and their agents behave.
+long the recordings are kept, how queues and their agents behave, how the report counts handling time and who exports it,
+and whether an agent sees that a supervisor is listening.
 
 Recording is a tenant-level control, because the effect is: one ``liwan_recording_config`` row in the pbx database and
 one dialplan read one policy for the whole Odoo database. The ring and wrap-up times are tenant-level for the same
@@ -31,6 +32,12 @@ WRAP_UP_SECONDS_RANGE = (0, 600)
 ABANDONED_THRESHOLD_SECONDS_RANGE = (0, 120)
 # Zero never takes an agent off the queues.
 MISSED_CALLS_RANGE = (0, 20)
+# What the report counts as the time an agent spends on a call.
+REPORT_HANDLE_TIME_MODES = (('talk', 'Talk time'), ('talk_plus_wrap_up', 'Talk and wrap-up time'))
+# The least role that may export the report.
+REPORT_EXPORT_POLICIES = (('manager', 'Telephony managers'), ('supervisor', 'Supervisors and telephony managers'))
+# What an agent is shown while a supervisor listens to their call.
+MONITOR_AGENT_NOTICES = (('none', 'No notice'), ('indicator', 'An indicator on the agent screen'))
 DEFAULT_QUEUE_STRATEGY = 'longest_idle'
 DEFAULT_RING_SECONDS = 20
 DEFAULT_WRAP_UP_SECONDS = 10
@@ -39,6 +46,9 @@ DEFAULT_HOLD_MUSIC = 'default'
 DEFAULT_ABANDONED_THRESHOLD_SECONDS = 5
 DEFAULT_AGENT_STATUS_POLICY = 'both'
 DEFAULT_MISSED_CALLS = 3
+DEFAULT_REPORT_HANDLE_TIME_MODE = 'talk_plus_wrap_up'
+DEFAULT_REPORT_EXPORT_POLICY = 'manager'
+DEFAULT_MONITOR_AGENT_NOTICE = 'none'
 QUEUE_CONFIG_PATH = '/queues/config'
 
 
@@ -49,6 +59,7 @@ class LiwanTelephonySettings(models.Model):
     _liwan_scope = 'tenant'
     _liwan_approval_fields = frozenset({
         'agent_status_policy', 'recording_policy', 'recording_announcement', 'recording_retention_days',
+        'report_export_policy', 'monitor_agent_notice',
     })
 
     recording_policy = fields.Selection(
@@ -71,6 +82,11 @@ class LiwanTelephonySettings(models.Model):
     agent_status_policy = fields.Selection(AGENT_STATUS_POLICIES, required=True, default=DEFAULT_AGENT_STATUS_POLICY)
     # How many unanswered offers in a row put an agent on a break.
     agent_auto_unavailable_missed_calls = fields.Integer(required=True, default=DEFAULT_MISSED_CALLS)
+    report_handle_time_mode = fields.Selection(
+        REPORT_HANDLE_TIME_MODES, required=True, default=DEFAULT_REPORT_HANDLE_TIME_MODE,
+    )
+    report_export_policy = fields.Selection(REPORT_EXPORT_POLICIES, required=True, default=DEFAULT_REPORT_EXPORT_POLICY)
+    monitor_agent_notice = fields.Selection(MONITOR_AGENT_NOTICES, required=True, default=DEFAULT_MONITOR_AGENT_NOTICE)
 
     _retention_days_range = models.Constraint(
         'CHECK(recording_retention_days BETWEEN %d AND %d)' % RETENTION_DAYS_RANGE,

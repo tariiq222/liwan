@@ -61,6 +61,9 @@ const SAVED: SettingsWire = {
   abandonedThresholdSeconds: 5,
   agentStatusPolicy: 'both',
   agentAutoUnavailableMissedCalls: 3,
+  reportHandleTimeMode: 'talk_plus_wrap_up',
+  reportExportPolicy: 'manager',
+  monitorAgentNotice: 'none',
 }
 const POLICY_TAKEN = 'هذه السياسة غير معروفة'
 const FORBIDDEN = 'لا تملك صلاحية إدارة الاتصالات'

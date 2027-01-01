@@ -12,6 +12,7 @@ from pbx_agent.events import (  # noqa: E402
     cdr_call_event,
     esl_call_event,
     parse_esl_time,
+    queue_offer_event,
     recording_ready_event,
 )
 
@@ -376,6 +377,15 @@ class QueueCallTest(unittest.TestCase):
         for call in (esl(event)["call"], cdr(record)["call"]):
             self.assert_facts(call, 7, None, None, None)
 
+    def test_queue_offer_event_names_the_agent_and_the_queue(self) -> None:
+        event = queue_offer_event("tenant_db", "1003", 6, now=1798707600.0)
+        self.assertEqual(
+            event["offer"],
+            {"extension": "1003", "queue_id": 6, "outcome": "missed", "offered_at": "2026-12-31T09:00:00Z"},
+        )
+        self.assertNotIn("call", event)
+        self.assertNotIn("agent", event)
+
 
 class ContractTest(unittest.TestCase):
     def assert_matches(self, payload: dict, fields: dict[str, str]) -> None:
@@ -403,6 +413,10 @@ class ContractTest(unittest.TestCase):
         agent = agent_break_event("liwan_acme", "1001", now=float(JOINED))
         self.assertEqual({*agent, "event_id"}, {*envelope, "agent"})
         self.assert_matches(agent["agent"], contract_fields("export const TelephonyEventAgentSchema = ", 4))
+
+        offer = queue_offer_event("liwan_acme", "1001", 4, now=float(JOINED))
+        self.assertEqual({*offer, "event_id"}, {*envelope, "offer"})
+        self.assert_matches(offer["offer"], contract_fields("export const TelephonyEventOfferSchema = ", 4))
 
 
 if __name__ == "__main__":

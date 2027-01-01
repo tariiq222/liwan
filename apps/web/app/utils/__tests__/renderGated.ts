@@ -50,6 +50,8 @@ export const identity = (
   const features = FEATURES.filter(feature => !featuresOff.includes(feature))
   return {
     id: 1, tz: 'Asia/Riyadh', capabilities: [...capabilities], company: { id: 1, name: 'Company' },
+    // The tenant's policy, as `/me` carries it: a feature switched off but kept for reading is not in it.
+    entitlements: Object.fromEntries(features.map(feature => [feature, !retained.includes(feature)])),
     platform: { readable_features: features, writable_features: writable ? features.filter(feature => !retained.includes(feature)) : [] },
   }
 }
