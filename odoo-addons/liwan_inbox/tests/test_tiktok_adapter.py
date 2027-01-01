@@ -166,7 +166,7 @@ class TestTikTokAdapter(BaseCase):
             ('not json', unreadable, (False, True)),
             ('no object', response(['OK']), (False, True)),
             ('no data', response({'code': 0, 'message': 'OK'}), (False, True)),
-            *((code, response({'code': code, 'message': 'later'}), (True, False)) for code in (40016, 40100, 40133, 50000, 51065, 60001)),
+            *((code, response({'code': code, 'message': 'later'}), (True, False)) for code in (40016, 40100, 40133, 50000, 51001, 51002, 51004, 51041, 51043, 51065, 60001)),
             ('code as text', response({'code': '40100', 'message': 'later'}), (True, False)),
             *((code, response({'code': code, 'message': 'refused'}), (False, False)) for code in (40001, 40002, 40105)),
         ]

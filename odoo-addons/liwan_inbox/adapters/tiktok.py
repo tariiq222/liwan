@@ -48,8 +48,11 @@ MEDIA_DOMAINS = ('tiktok.com', 'tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokv.com
 CONVERSATION_PAGE = 100
 # The `code` of an answer with HTTP 200 that asks for a later attempt: rate limits (40016, 40100, 40133), system errors (50000,
 # 51065) and maintenance (60001). TikTok's own list is not readable without a browser; these are the codes two integrations
-# retry (Airbyte's TikTok Marketing source, SleekFlow's Business Messaging guide).
-TRANSIENT_CODES = frozenset({'40016', '40100', '40133', '50000', '51065', '60001'})
+# retry (Airbyte's TikTok Marketing source, SleekFlow's Business Messaging guide). 51001, 51002, 51004, 51041 and 51043
+# come from the Airbyte source only, and none of these five is verified at TikTok.
+TRANSIENT_CODES = frozenset({
+    '40016', '40100', '40133', '50000', '51001', '51002', '51004', '51041', '51043', '51065', '60001',
+})
 ERROR_TEXT_LENGTH = 200
 # The message types of the webhook content (lowercase) and of the REST answers (uppercase), read as one.
 MESSAGE_KINDS = {
