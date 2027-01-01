@@ -19,20 +19,26 @@ async function render(inherited: boolean, disabled = false, roleOptions: Array<{
 }
 
 describe('branch role assignments', () => {
-  it('keeps existing inactive grants visible and permits removal only', async () => {
-    const model = ref([{ id: 2, name: 'Branch', role_ids: [7] }])
+  it.each([
+    ['disabled role', { active: false }, 'access.roles.disabledExistingAssignments'],
+    ['role of a closed application', { active: true, offered: false }, 'access.roles.closedApplication'],
+  ])('keeps an existing grant of a %s removable in its branch and never grants it in another', async (_name, state, description) => {
+    const model = ref([{ id: 2, name: 'Branch', role_ids: [7] }, { id: 3, name: 'Other branch', role_ids: [] as number[] }])
     const app = hostRenderer.createApp({ render: () => h(loadShared(resolve(import.meta.dirname, '../BranchRoleAssignments.vue')), {
-      modelValue: model.value, roles: [{ ...roles[0]!, active: false }],
+      modelValue: model.value, roles: [{ ...roles[0]!, ...state }],
       'onUpdate:modelValue': (value: typeof model.value) => { model.value = value },
     }) })
     app.component('SharedSubCard', defineComponent({ setup: (_, { slots }) => () => h('section', slots.default?.()) }))
-    app.component('UCheckbox', defineComponent({ props: ['modelValue', 'label', 'disabled'], emits: ['update:modelValue'], setup: (props, { emit }) => () => h('input', {
-      checked: props.modelValue, disabled: props.disabled, onChange: () => emit('update:modelValue', !props.modelValue),
+    app.component('UCheckbox', defineComponent({ props: ['modelValue', 'label', 'description', 'disabled'], emits: ['update:modelValue'], setup: (props, { emit }) => () => h('input', {
+      checked: props.modelValue, disabled: props.disabled, 'aria-description': props.description, onChange: () => emit('update:modelValue', !props.modelValue),
     }) }))
     const root = createHostNode()
     app.mount(root)
     try {
-      const checkbox = () => findNode(root, node => node.type === 'input')!
+      const branch = (name: string) => findNode(root, node => node.type === 'section' && !!findNode(node, child => child.text === name))!
+      const checkbox = (name = 'Branch') => findNode(branch(name), node => node.type === 'input')!
+      expect(checkbox().props['aria-description']).toBe(description)
+      expect([checkbox('Other branch').props.checked, checkbox('Other branch').props.disabled]).toEqual([false, true])
       expect(checkbox().props.checked).toBe(true)
       expect(checkbox().props.disabled).toBe(false)
       ;(checkbox().props.onChange as () => void)()

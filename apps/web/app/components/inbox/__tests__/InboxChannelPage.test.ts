@@ -7,7 +7,7 @@ import * as connections from '../../../composables/inbox/inboxChannelConnection'
 import { channelKindLabelKey } from '../../../composables/inbox/inboxChannelKind'
 import { openChannels } from '../../../composables/inbox/useInboxBoardChannels'
 import { hasFeature } from '../../../modules/registry'
-import { CHANNEL_STATE_TONE } from '../../../composables/inbox/inboxPresentation'
+import { channelStatus } from '../../../composables/inbox/inboxPresentation'
 import { renderShared } from '@liwan/ui/test/helpers/renderShared'
 
 const section = Vue.defineComponent({ inheritAttrs: false, props: ['title', 'description'], setup: (props, { attrs, slots }) => () => Vue.h('section', { 'data-testid': attrs['data-testid'] }, [Vue.h('h2', props.title), Vue.h('p', props.description), slots.default?.()]) })
@@ -46,9 +46,11 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
       '@/components/inbox/InboxChannelTabs.vue': empty,
       '@/composables/inbox/inboxProviderError': { useInboxProviderError: () => ({ providerText: (value: string) => `Meta: ${value}` }) },
       '@/composables/inbox/useInboxCatalog': { useInboxCatalogEnabled: () => Vue.ref(true) },
-      '@/composables/inbox/inboxFeatures': { useInboxFlowsEnabled: () => Vue.ref(true), useInboxWhatsAppEnabled: () => Vue.ref(true), useInboxTeamOpen: () => Vue.ref(true), useInboxChannelKindWritable: () => Vue.ref(true) },
+      '@/composables/inbox/inboxFeatures': { useInboxFlowsEnabled: () => Vue.ref(true), useInboxWhatsAppEnabled: () => Vue.ref(true), useInboxTeamOpen: () => Vue.ref(true), useInboxChannelKindWritable: () => Vue.ref(true), useInboxChannelKindOff: () => Vue.ref(false) },
       '@/composables/inbox/inboxChannelKind': { channelKindLabelKey },
-      '@/composables/inbox/inboxPresentation': { CHANNEL_STATE_TONE },
+      '@/composables/inbox/inboxPresentation': { channelStatus },
+      '@/components/inbox/InboxChannelOffNotice.vue': empty,
+      '@/lib/vueQuerySsr': { useSsrQuerySeed: vi.fn() },
       '@/composables/inbox/inboxChannelConnection': connections,
       '@/composables/inbox/inboxTikTok': { inboxTikTokErrorKey: vi.fn() },
       '@/composables/inbox/inboxTikTokShortcuts': { SHORTCUT_AUDIT_TONE: {} },

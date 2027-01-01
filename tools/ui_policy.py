@@ -53,7 +53,7 @@ LAYER_COMPONENTS = frozenset(
         'SettingsSaveBar',
         'StandalonePage', 'SubCard', 'TimelineFrame', 'LinkCard', 'IdentityCard', 'HeaderTags')]
     + ['shared/data/' + name + '.vue' for name in (
-        'ChartPanel', 'DataTable', 'FilterBar', 'FilterChip', 'FilterChoice', 'FilterField', 'FilterPopover', 'MetricTile', 'Pagination',
+        'ChartPanel', 'ColumnPicker', 'DataTable', 'FilterBar', 'FilterChip', 'FilterChoice', 'FilterField', 'FilterPopover', 'MetricTile', 'Pagination',
         'PersonAvatar', 'Progress', 'RecordNumber', 'RowActions', 'SegmentedControl', 'StatusBadge', 'ViewSwitch', 'ListFooter', 'FollowUpTasks', 'FlowBoard')]
     + ['shared/form/' + name + '.vue' for name in ('DateField', 'TimeSelect', 'ErrorSummary', 'FileField', 'FormActions', 'FormField', 'InlineConfirm', 'InlineText', 'MoneyField', 'MoneyListField', 'OptionCards', 'RichText', 'UnsavedChanges')]
     + ['shell/' + name + '.vue' for name in ('ShellAppTile', 'ShellBreadcrumb', 'ShellCallChip', 'ShellCoreApps', 'ShellFooterBar', 'ShellFrame', 'ShellNavRow', 'ShellNavSection', 'ShellOrgCard', 'ShellPanelRow', 'ShellPanelStatus', 'ShellSidebar', 'ShellSlideOver', 'ShellTabBar', 'ShellTip', 'ShellToolButton', 'ShellTopBar')]
@@ -157,7 +157,7 @@ STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'telephony/TelephonyQueueReportTable.vue',
     'telephony/TelephonyReportSchedulesCard.vue', 'telephony/TelephonyReportScheduleForm.vue',
     'shared/layout/SubCard.vue', 'shared/layout/KpiStrip.vue', 'shared/data/Progress.vue', 'shared/layout/LinkCard.vue', 'shared/layout/IdentityCard.vue', 'shared/layout/HeaderTags.vue',
-    'shared/data/FilterPopover.vue', 'shared/feedback/SaduLoader.vue', 'shared/layout/SaduDivider.vue', 'shared/layout/KpiToggle.vue',
+    'shared/data/FilterPopover.vue', 'shared/data/ColumnPicker.vue', 'shared/feedback/SaduLoader.vue', 'shared/layout/SaduDivider.vue', 'shared/layout/KpiToggle.vue',
     'shared/form/LinesEditor.vue', 'shared/form/ProductPicker.vue', 'shared/form/CustomFieldsEditor.vue', 'shared/data/CustomFieldRows.vue',
     'sales/SalesOrderSubscription.vue', 'sales/SalesOrderSubscriptionForm.vue',
     'subscriptions/SubscriptionsContract.vue',

@@ -6,7 +6,7 @@ import { compileTemplate, parse } from '@vue/compiler-sfc'
 import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
 import { setupSfc, mutation } from './sfcSetup'
-import { heldRoleOptions, offerableRoles } from '../memberRoles'
+import { heldRoleOptions, heldRoles, offerableRoles } from '../memberRoles'
 import { ApiError as RealApiError } from '../../../composables/useApi'
 import { queryPositiveInt } from '../../../utils/routeQuery'
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
@@ -14,11 +14,11 @@ import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message) }
 }
-const role = (id: number) => ({ id, key: `r${id}`, name: { ar: `دور ${id}`, en: `Role ${id}` }, type: 'custom', protected: false })
-const member = (id: number, roleIds: number[], version = `v${id}`) => ({
+const role = (id: number, type = 'custom') => ({ id, key: `r${id}`, name: { ar: `دور ${id}`, en: `Role ${id}` }, type, protected: false })
+const member = (id: number, roleIds: number[], version = `v${id}`, type?: string) => ({
   id, name: `Person ${id}`, login: `p${id}@example.com`, version,
   home_company: { id: 9, name: 'Home' }, company: { id: 1, name: 'Here' },
-  assignments: roleIds.map(roleId => ({ id: 100 + roleId, role: role(roleId), scope: { kind: 'company', id: 1, name: 'Here' } })),
+  assignments: roleIds.map(roleId => ({ id: 100 + roleId, role: role(roleId, type), scope: { kind: 'company', id: 1, name: 'Here' } })),
 })
 
 function members(over: { companyId?: number, roles?: unknown[], caps?: string[], remove?: (...args: any[]) => Promise<unknown> } = {}) {
@@ -51,11 +51,11 @@ async function renderedMembers(over: Parameters<typeof members>[0] = {}) {
   return { state, remove, memberships, nodes }
 }
 
-function rolesForm(over: { companyId?: number, roles?: unknown[], memberRoles?: number[], update?: (...args: any[]) => Promise<unknown>, reload?: (...args: any[]) => Promise<unknown> } = {}) {
+function rolesForm(over: { companyId?: number, roles?: unknown[], memberRoles?: number[], update?: (...args: any[]) => Promise<unknown>, reload?: (...args: any[]) => Promise<unknown>, heldType?: string } = {}) {
   const update = vi.fn(over.update ?? (async () => ({})))
   const reloadMember = vi.fn(over.reload ?? (async () => ({ items: [member(21, [4])] })))
-  const { state, emit } = setupSfc(resolve(import.meta.dirname, '../users/MemberRolesForm.vue'), { member: member(21, over.memberRoles ?? [4]), roles: over.roles ?? [], ...(over.companyId ? { companyId: over.companyId } : {}), reloadMember }, {
-    ApiError: RealApiError, RoleCheckboxes: {}, heldRoleOptions, accessErrorMessage: (cause: Error) => `mapped:${cause.message}`,
+  const { state, emit } = setupSfc(resolve(import.meta.dirname, '../users/MemberRolesForm.vue'), { member: member(21, over.memberRoles ?? [4], 'v21', over.heldType), roles: over.roles ?? [], ...(over.companyId ? { companyId: over.companyId } : {}), reloadMember }, {
+    ApiError: RealApiError, RoleCheckboxes: {}, heldRoleOptions, heldRoles, accessErrorMessage: (cause: Error) => `mapped:${cause.message}`,
     useMe: () => ({ me: Vue.ref({ company: { id: 1 } }) }), useUpdateMembershipRoles: () => mutation(update), useId: () => 'roles-form',
   })
   return { state, emit, update, reloadMember }
@@ -210,6 +210,15 @@ describe('the roles form of one member', () => {
   it('shows a role the member holds even when it is inactive, warned and clearable', () => {
     const { state } = rolesForm({ roles: [{ id: 4, name: { ar: 'x', en: 'x' }, active: false, assignable: true }] })
     expect(state.options.value).toEqual([{ id: 4, name: { ar: 'x', en: 'x' }, warning: 'access.roles.disabledExistingAssignments', disabled: false }])
+  })
+})
+
+describe('a held role the plan no longer lists', () => {
+  it('stays on the member form, checked and clearable', () => {
+    const { state } = rolesForm({ roles: [{ id: 5, name: { ar: 'x', en: 'x' }, active: true, assignable: true }], heldType: 'built_in' })
+    expect(state.options.value.map((option: { id: number }) => option.id)).toEqual([5, 4])
+    expect(state.options.value[1]).toMatchObject({ warning: 'access.roles.closedApplication', disabled: false })
+    expect(state.roleIds.value).toEqual([4])
   })
 })
 

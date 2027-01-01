@@ -1,0 +1,41 @@
+[Unit]
+Description=Reviewed internal staging web activation
+Requisite=liwan-staging-web.socket
+After=liwan-staging-web.socket
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+LoadCredentialEncrypted=liwan-staging-web-ghcr:/etc/credstore.encrypted/liwan-staging-web-ghcr
+RuntimeDirectory=liwan-release/staging-web/docker-config
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=no
+Environment=DOCKER_CONFIG=/run/liwan-release/staging-web/docker-config
+ExecStartPre=/usr/bin/test ! -e /run/liwan-release/staging-web/docker-config/config.json
+ExecStartPre=/usr/bin/test ! -L /run/liwan-release/staging-web/docker-config/config.json
+ExecStartPre=/usr/bin/install -m 0600 -T -- %d/liwan-staging-web-ghcr /run/liwan-release/staging-web/docker-config/config.json
+ExecStart=/usr/bin/python3 -I -B /opt/liwan/release-engine/@CONTROLLER_SHA@/deploy/release/web_activate.py activate
+RemainAfterExit=no
+Restart=no
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/liwan-release /etc/liwan-release/staging-web
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+TasksMax=64
+MemoryMax=512M
+LimitNOFILE=4096
+TimeoutStartSec=840s

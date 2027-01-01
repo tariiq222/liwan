@@ -94,14 +94,13 @@ class TestInboxTeamModule(AgentCase):
         self.login(self.manager)
         body = self.get(SETTINGS).json()
         self.assertEqual({key: body[key] for key in stored}, stored)
-        self.assertNeedsTeam(self.api('PATCH', SETTINGS, {'assignment_policy': 'least_open'}))
         unchanged = self.api('PATCH', SETTINGS, {**stored, 'auto_close_hours': 48})
         self.assertEqual((unchanged.status_code, unchanged.json()['auto_close_hours']), (200, 48))
         cleared = self.api('PATCH', SETTINGS, TEAM_DEFAULTS)
         self.assertEqual(cleared.status_code, 200, cleared.text)
         self.assertEqual({key: cleared.json()[key] for key in TEAM_DEFAULTS}, TEAM_DEFAULTS)
-        for key, value in stored.items():
-            self.assertNeedsTeam(self.api('PATCH', SETTINGS, {key: value}))
+        for key in ('agent_shifts_enabled', 'unavailable_release'):
+            self.assertNeedsTeam(self.api('PATCH', SETTINGS, {key: stored[key]}))
 
     def test_a_new_team_link_needs_the_module(self):
         conversation = self.make_conversation(team_id=self.team.id)
@@ -160,11 +159,6 @@ class TestInboxTeamModule(AgentCase):
         self.assertEqual(conversation.priority, 'normal')
         late, _event = self.deliver('late', wa_id='966500030002', at=fields.Datetime.now() - timedelta(days=2))
         self.assertFalse(late.conversation_id.assignee_id)
-
-    def test_no_auto_assignment_without_team(self):
-        self.distribute('round_robin', self.agent)
-        self.switch(TEAM_FEATURE, enabled=False)
-        self.assertFalse(self.new_conversation(1).assignee_id)
 
     def test_a_rule_neither_assigns_nor_moves_while_the_module_is_off(self):
         self.team.member_ids = self.agent

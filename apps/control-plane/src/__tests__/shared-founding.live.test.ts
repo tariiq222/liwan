@@ -30,7 +30,7 @@ import { hostOperatorActor } from '../shared/registry-store.js'
 import { loadSharedRuntimeConfig } from '../shared/runtime-config.js'
 import { setup, url } from './commercial-helpers.js'
 
-vi.mock('../shared/effect-channel.js', () => ({ openEffectChannel: vi.fn() }))
+vi.mock('../shared/effect-channel.js', async original => ({ ...await original<typeof import('../shared/effect-channel.js')>(), openEffectChannel: vi.fn() }))
 vi.mock('../billing-source/client.js', async original => ({ ...await original<typeof import('../billing-source/client.js')>(), createSourceClient: vi.fn() }))
 
 const suite = url ? describe : describe.skip

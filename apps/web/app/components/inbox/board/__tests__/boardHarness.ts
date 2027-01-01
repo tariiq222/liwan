@@ -175,7 +175,7 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
     switch (`${method} ${path.replace(/\/\d+$/, '/id')}`) {
       case 'GET /channels/id': {
         const channel = server.channels.find(item => item.id === id)!
-        return { ...channel, tiktok_questions_enabled: server.shortcutsEnabled.question, tiktok_prompts_enabled: server.shortcutsEnabled.prompt }
+        return { ...channel, tiktok_pauses: [], tiktok_questions_enabled: server.shortcutsEnabled.question, tiktok_prompts_enabled: server.shortcutsEnabled.prompt }
       }
       case 'GET /channels':
       case 'GET /channels/work': return list(server.channels.map(channel => ({ ...channel })))

@@ -234,6 +234,7 @@ describe('role and permission schemas', () => {
     const detail = RoleDetailSchema.parse({
       ...roleSummary,
       permissions: ['pmo.projects.read', 'pmo.tasks.read', 'pmo.tasks.write'],
+      closed_permissions: [],
       allowed_actions: ['read', 'edit', 'disable', 'enable', 'delete', 'clone'],
     })
     expect(detail.permissions).toContain('pmo.tasks.write')
@@ -286,7 +287,7 @@ describe('role and permission schemas', () => {
     for (const scope of [{ kind: 'region', assignable: true }, { kind: 'Region', assignable: false }, { kind: 'sales region', assignable: false }, { kind: 'company', assignable: true }]) {
       expect(() => PermissionDefinitionSchema.parse({ ...sales, scopes: [...sales.scopes, scope] })).toThrow()
     }
-    expect(RoleDetailSchema.parse({ ...roleSummary, permissions: ['sales.orders.read', 'sales.orders.write'], allowed_actions: ['read'] }).permissions)
+    expect(RoleDetailSchema.parse({ ...roleSummary, permissions: ['sales.orders.read', 'sales.orders.write'], closed_permissions: [sales], allowed_actions: ['read'] }).permissions)
       .toEqual(['sales.orders.read', 'sales.orders.write'])
     expect(RoleCreateInputSchema.parse({ name: { ar: 'مبيعات', en: null }, description: '', permissions: ['sales.orders.read'] }).permissions)
       .toEqual(['sales.orders.read'])

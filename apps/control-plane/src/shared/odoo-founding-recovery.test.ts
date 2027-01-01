@@ -10,7 +10,7 @@ import { openEffectChannel } from './effect-channel.js'
 import { createOdooAdapter } from './odoo-adapter.js'
 import { bindJob, businessKey, payloadDigest } from './provisioning.js'
 
-vi.mock('./effect-channel.js', () => ({ openEffectChannel: vi.fn() }))
+vi.mock('./effect-channel.js', async original => ({ ...await original<typeof import('./effect-channel.js')>(), openEffectChannel: vi.fn() }))
 vi.mock('../billing-source/client.js', async original => ({ ...await original<typeof import('../billing-source/client.js')>(), createSourceClient: vi.fn() }))
 const roots: string[] = []
 afterEach(() => { vi.restoreAllMocks(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })

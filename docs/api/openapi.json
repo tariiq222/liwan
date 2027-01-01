@@ -10708,6 +10708,9 @@
                     "en"
                   ],
                   "type": "object"
+                },
+                "offered": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -10715,7 +10718,8 @@
                 "key",
                 "name",
                 "company_id",
-                "active"
+                "active",
+                "offered"
               ],
               "type": "object"
             },
@@ -161495,6 +161499,113 @@
           "assignable": {
             "type": "boolean"
           },
+          "closed_permissions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "type": "string"
+                },
+                "custom_role_allowed": {
+                  "type": "boolean"
+                },
+                "dependencies": {
+                  "items": {
+                    "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "description": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "ar": {
+                      "type": "string"
+                    },
+                    "en": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ar",
+                    "en"
+                  ],
+                  "type": "object"
+                },
+                "domain": {
+                  "pattern": "^[a-z][a-z0-9_]*$",
+                  "type": "string"
+                },
+                "key": {
+                  "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+                  "type": "string"
+                },
+                "label": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "ar": {
+                      "type": "string"
+                    },
+                    "en": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ar",
+                    "en"
+                  ],
+                  "type": "object"
+                },
+                "resource": {
+                  "type": "string"
+                },
+                "scopes": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "assignable": {
+                        "type": "boolean"
+                      },
+                      "kind": {
+                        "pattern": "^[a-z][a-z0-9_]*$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "assignable"
+                    ],
+                    "type": "object"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "sensitive": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "key",
+                "domain",
+                "resource",
+                "action",
+                "label",
+                "description",
+                "dependencies",
+                "scopes",
+                "custom_role_allowed",
+                "sensitive"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "description": {
             "type": "string"
           },
@@ -161565,6 +161676,7 @@
           "user_count",
           "version",
           "permissions",
+          "closed_permissions",
           "allowed_actions"
         ],
         "type": "object"
@@ -185042,6 +185154,9 @@
                     "en"
                   ],
                   "type": "object"
+                },
+                "offered": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -185049,7 +185164,8 @@
                 "key",
                 "name",
                 "company_id",
-                "active"
+                "active",
+                "offered"
               ],
               "type": "object"
             },

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { recoverySchema } from '@liwan/commercial-contracts'
 import { describe, expect, it } from 'vitest'
 import { canRecoverJob, recoveryTextKey } from '../sharedJobRecovery'
 
@@ -22,6 +25,10 @@ describe('recover control for a stuck shared job', () => {
 })
 
 describe('the sentence for a recovery request', () => {
+  it.each(['ar', 'en'])('%s words every state the request can end in', (code) => {
+    const words = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'i18n', 'locales', code, 'vendor.json'), 'utf8')).vendor.operations.recover.states
+    for (const state of recoverySchema.shape.state.options) expect(words, state).toHaveProperty([state])
+  })
   it('gives an identity mismatch its own text and every other outcome its state text', () => {
     expect(recoveryTextKey({ state: 'failed', error: 'effect_identity_mismatch' })).toBe('vendor.operations.recover.errors.effect_identity_mismatch')
     expect(recoveryTextKey({ state: 'failed', error: 'authority_lost' })).toBe('vendor.operations.recover.states.failed')

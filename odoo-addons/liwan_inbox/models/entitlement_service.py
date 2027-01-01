@@ -30,6 +30,16 @@ class LiwanInboxEntitlementService(models.AbstractModel):
         return self._liwan_feature_included(TEAM_FEATURE) or not self._liwan_feature_included(INBOX_FEATURE)
 
     @api.model
+    def _liwan_inbox_distribution_acts(self):
+        """Whether new conversations are assigned automatically: by the team module, or in one shared box by the company's policy.
+
+        Distribution is a write, so an unpaid or expired tenant gets none (owner decision 2027-01-01).
+        """
+        return self._liwan_feature_write(TEAM_FEATURE) or (
+            self._liwan_feature_write(INBOX_FEATURE) and not self._liwan_inbox_teams_act()
+        )
+
+    @api.model
     def _liwan_count_usage(self, limit_key):
         if limit_key == CHANNELS_LIMIT:
             return self._liwan_count_channels()

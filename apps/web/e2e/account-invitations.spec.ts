@@ -47,7 +47,7 @@ async function mockAdmin(page: Page, options: { seats?: unknown; user?: ReturnTy
   const reads: Record<string, unknown> = {
     '/users/seats': SeatUsageSchema.parse(options.seats ?? { used: 6, limit: 10, read_only: 0 }),
     '/roles': RoleListSchema.parse({ items: [{ ...ROLE, description: '', active: true, assignable: true, user_count: 2, version: 'r3' }], total: 1 }),
-    '/roles/3': RoleDetailSchema.parse({ ...ROLE, description: '', active: true, assignable: true, user_count: 2, version: 'r3', permissions: [], allowed_actions: ['read'] }),
+    '/roles/3': RoleDetailSchema.parse({ ...ROLE, description: '', active: true, assignable: true, user_count: 2, version: 'r3', permissions: [], closed_permissions: [], allowed_actions: ['read'] }),
     '/permissions': PermissionCatalogSchema.parse({ items: [], total: 0, version: 'p1' }),
     [`/users/${user.id}`]: user,
   }
