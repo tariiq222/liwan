@@ -21,5 +21,5 @@ const range: Story['render'] = args => ({
 })
 
 export const Range: Story = { name: 'فترة دوام', render: range }
-export const BetweenSteps: Story = { name: 'وقت محفوظ بين خطوتين', args: { modelValue: '08:15' }, render: range }
+export const BetweenSteps: Story = { name: 'وقت محفوظ بين خطوتين', args: { modelValue: '08:10' }, render: range }
 export const Disabled: Story = { name: 'معطّل', args: { disabled: true }, render: range }

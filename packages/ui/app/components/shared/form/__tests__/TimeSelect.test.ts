@@ -13,15 +13,15 @@ const render = async (props: Record<string, unknown>, hydrated = true) => {
 }
 
 describe('SharedTimeSelect', () => {
-  it('offers the whole day in steps of 30 minutes', async () => {
+  it('offers the whole day in steps of 15 minutes', async () => {
     const { times } = await render({ modelValue: '09:00' })
-    expect(times).toHaveLength(48)
-    expect([times[0], times[1], times.at(-1)]).toEqual(['00:00', '00:30', '23:30'])
+    expect(times).toHaveLength(96)
+    expect([times[0], times[1], times.at(-1)]).toEqual(['00:00', '00:15', '23:45'])
   })
 
-  it.each(['08:15', '24:00'])('keeps a stored %s selectable, in its place', async (stored) => {
+  it.each(['08:10', '24:00'])('keeps a stored %s selectable, in its place', async (stored) => {
     const { html, times } = await render({ modelValue: stored })
-    expect(times).toHaveLength(49)
+    expect(times).toHaveLength(97)
     expect(times).toEqual([...times].sort())
     expect(times).toContain(stored)
     expect(html).toContain(`value="${stored}"`)
@@ -29,10 +29,10 @@ describe('SharedTimeSelect', () => {
 
   it('offers the end of the day for a closing time only', async () => {
     const { times } = await render({ modelValue: '17:00', closing: true })
-    expect(times).toHaveLength(49)
+    expect(times).toHaveLength(97)
     expect(times.at(-1)).toBe('24:00')
     expect((await render({ modelValue: '24:00', closing: true })).times).toEqual(times)
-    expect((await render({ modelValue: '08:15', closing: true })).times.slice(-1)).toEqual(['24:00'])
+    expect((await render({ modelValue: '08:10', closing: true })).times.slice(-1)).toEqual(['24:00'])
   })
 
   it('reads left to right, and waits for hydration', async () => {
