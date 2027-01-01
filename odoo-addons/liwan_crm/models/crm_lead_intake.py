@@ -15,6 +15,7 @@ from odoo.exceptions import ConcurrencyError, UserError, ValidationError
 from odoo.tools import plaintext2html
 
 from odoo.addons.liwan_crm.models.crm_lead import NAME_MAX
+from odoo.addons.liwan_integrations_sa.models.constants import TURNSTILE_PROVIDER
 
 MODES = ('server', 'web_form')
 DEDUPS = ('email', 'phone', 'email_or_phone')
@@ -23,9 +24,6 @@ PHONE_DEDUPS = ('phone', 'email_or_phone')
 HUMAN_CHECKS = ('off', 'turnstile')
 RATE_LIMIT_RANGE = (1, 600)
 PER_CLIENT_LIMIT_RANGE = (1, 60)
-TURNSTILE_PROVIDER = 'turnstile'
-# The registered use of the Turnstile connection (models/integration_registry.py).
-TURNSTILE_USE = 'crm.turnstile'
 PHONE_RACE = 'the open lead that holds this phone is not visible to this snapshot yet; the request is replayed'
 EMAIL_RACE = 'an open lead with this email was stored after this snapshot opened; the request is replayed'
 
@@ -109,9 +107,9 @@ class CrmLeadIntake(models.Model):
     def _liwan_turnstile_connection(self):
         """The usable Turnstile connection of the current company, or an empty recordset.
 
-        Read as the caller: a CRM settings reader and the machine identity of the lead route each hold a read row on the
-        connection (``security/ir.model.access.csv``), the identity only for a Turnstile connection of its own company
-        (``security/crm_settings_rules.xml``). Usable means connected: its probe passed and nobody disabled it.
+        Read as the caller: a CRM settings reader holds a read row on the connection (``security/ir.model.access.csv``),
+        the machine identity of the lead route one of ``liwan_integrations_sa``, only for a Turnstile connection of its
+        own company. Usable means connected: its probe passed and nobody disabled it.
         When a company has several, the one with the lowest id is used.
         """
         return self.env['liwan.integration.connection'].search([

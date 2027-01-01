@@ -5,15 +5,10 @@ The order of the checks is the abuse defence: the guard authenticates, the intak
 validated, and only then do the limits and the human check run, so a failed check reaches no counter but the per-client one
 (or the intake's overflow budget, for a client the key's counters can no longer tell apart), and neither the store nor dedup.
 """
-import logging
-from urllib.parse import urlsplit
-
 from odoo import fields, http
-from odoo.exceptions import UserError
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import ApiError
-from odoo.addons.liwan_crm.models.crm_lead_intake import TURNSTILE_USE
 from odoo.addons.liwan_crm.models.crm_lead_intake_bucket import (
     INTAKE,
     OVERFLOW,
@@ -23,9 +18,9 @@ from odoo.addons.liwan_crm.models.integration_registry import (
     INTAKE_MODEL,
     LEADS_CREATE_SCOPE,
 )
-from odoo.addons.liwan_crm.providers import turnstile
 from odoo.addons.liwan_crm.serializers.free_mail import is_business_email
 from odoo.addons.liwan_crm.serializers.intake import parse_lead_body
+from odoo.addons.liwan_integrations_sa.controllers.human_check import verify_human
 from odoo.addons.liwan_integrations_sa.controllers.integration import (
     charge_publishable_key,
     integration_client_requests,
@@ -36,26 +31,15 @@ from odoo.addons.liwan_integrations_sa.models.errors import (
     IntegrationRateLimited,
     IntegrationRefused,
 )
-from odoo.addons.liwan_integrations_sa.models.ir_http import (
-    client_address,
-    once_per_request,
-)
-from odoo.addons.liwan_integrations_sa.providers.errors import ProviderError
-
-_logger = logging.getLogger(__name__)
+from odoo.addons.liwan_integrations_sa.models.ir_http import once_per_request
 
 # The intake mode each kind of key may post to; any other pairing is the single refusal.
 MODE_OF_KIND = {'publishable': 'web_form', 'secret': 'server'}
 
-# Request slots (``once_per_request``): Odoo replays a whole request after a serialization failure, and neither the
-# Cloudflare verdict nor the intake's counter (committed on its own cursor) may be spent a second time by a replay.
-HUMAN_CHECK_SLOT = 'liwan_crm_human_check'
+# Request slots (``once_per_request``): Odoo replays a whole request after a serialization failure, and the intake's
+# counters (committed on their own cursor) may not be spent a second time by a replay.
 INTAKE_CHARGE_SLOT = 'liwan_crm_intake_charge'
 OVERFLOW_CHARGE_SLOT = 'liwan_crm_overflow_charge'
-
-
-def _invalid_human_check():
-    return ApiError(422, 'invalid', 'the human check failed', field='human_check')
 
 
 def _seconds_to_next_minute():
@@ -76,36 +60,6 @@ def _normalized_phone(submission):
     if not phone:
         raise ApiError(422, 'invalid', 'must be a valid phone number', field='phone')
     return phone
-
-
-def _human_verdict(key, token):
-    """Whether Cloudflare accepts ``token`` for a host the key allows.
-
-    Fails closed: no token, no usable Turnstile connection, an unreachable Cloudflare, a refused secret or any
-    other failure of the check all fail.
-    """
-    connection = request.env[INTAKE_MODEL]._liwan_turnstile_connection()
-    if not token or not connection:
-        return False
-    try:
-        secret = connection._liwan_access(TURNSTILE_USE)['secret_key']
-    except UserError:
-        return False
-    try:
-        answer = turnstile.verify(secret, token, client_address())
-        hosts = {urlsplit(origin).hostname for origin in key.allowed_origins or ()}
-        return bool(answer['success']) and answer['hostname'] in hosts
-    except ProviderError:
-        return False
-    except Exception as error:  # noqa: BLE001 - an unexpected failure of the check is a failed check, never a 500
-        _logger.warning('the Turnstile check failed unexpectedly: %s', type(error).__name__)
-        return False
-
-
-def _verify_human(key, token):
-    """422 ``human_check`` unless the human check passes; the verdict is asked once per request, replays included."""
-    if not once_per_request(HUMAN_CHECK_SLOT, key.id, lambda: _human_verdict(key, token)):
-        raise _invalid_human_check()
 
 
 def _charge(slot, key, intake, kind):
@@ -138,7 +92,7 @@ def _check_limits(intake, key, token):
     """
     if key.kind == 'publishable':
         _check_client(key, intake)
-        _verify_human(key, token)
+        verify_human(key, token, request.env[INTAKE_MODEL]._liwan_turnstile_connection())
         charge_publishable_key(key)
     _charge(INTAKE_CHARGE_SLOT, key, intake, INTAKE)
 
