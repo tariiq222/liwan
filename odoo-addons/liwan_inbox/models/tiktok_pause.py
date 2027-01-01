@@ -1,9 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The automatic messages of a TikTok account held back while the TikTok module is off.
+"""The automatic messages of a TikTok account being stopped or restored, mostly with the TikTok module.
 
 TikTok sends the welcome, the suggested questions and the chat prompts by itself, so switching the module off does not
 stop them. One row per channel and type carries the stop, and later the restore, to TikTok. The tenant's own switches are
-never touched: they say what comes back.
+never touched: they say what comes back. A welcome switched on again by hand, and a deletion TikTok refused halfway, leave
+their restore here too.
 """
 import logging
 from datetime import timedelta
@@ -28,6 +29,11 @@ SLOW_RETRY = timedelta(days=1)
 ERROR_TEXT_LENGTH = 200
 # The values of a row whose next call is a first attempt, or that needs none.
 NO_FAILURE = {'attempts': 0, 'error': False, 'next_attempt_at': False}
+
+
+def retry_delay(attempts):
+    """How long a row waits after its failed call number `attempts`."""
+    return SLOW_RETRY if attempts >= MAX_ATTEMPTS else timedelta(minutes=BACKOFF_MINUTES[attempts - 1])
 
 
 class LiwanInboxTikTokPause(models.Model):
@@ -71,6 +77,7 @@ class LiwanInboxTikTokPause(models.Model):
             self._liwan_queue_stops()
         else:
             self._liwan_queue_restores()
+        self._liwan_retry_reconnected()
         due = self.search([
             ('state', '!=', 'stopped'),
             '|', ('next_attempt_at', '=', False), ('next_attempt_at', '<=', fields.Datetime.now()),
@@ -97,8 +104,18 @@ class LiwanInboxTikTokPause(models.Model):
         wanted.write({'state': 'restoring', **NO_FAILURE})
 
     @api.model
-    def _liwan_keep(self, pauses):
-        """Store what a refused deletion left switched off at TikTok (`TikTokStopRefused.pauses`); the cron restores it."""
+    def _liwan_retry_reconnected(self):
+        """Make the failed calls of an account due now when it was connected or tested successfully after they failed."""
+        def reconnected(pause):
+            connection = pause.channel_id.connection_id
+            failed_at = pause.next_attempt_at - retry_delay(pause.attempts)
+            return connection.state == 'connected' and connection.last_checked and connection.last_checked > failed_at
+
+        self.search([('next_attempt_at', '>', fields.Datetime.now())]).filtered(reconnected).write(NO_FAILURE)
+
+    @api.model
+    def _liwan_replace(self, pauses):
+        """Store these rows (`values` dicts) in place of any their channels hold for the same types, and wake the cron."""
         for values in pauses:
             self.search([('channel_id', '=', values['channel_id']), ('auto_type', '=', values['auto_type'])]).unlink()
         if self.create(pauses):
@@ -141,9 +158,9 @@ class LiwanInboxTikTokPause(models.Model):
         """Count one failed call and keep its reason for the administrator; the quick retries are followed by a daily one."""
         attempts = self.attempts + 1
         reason = str(error) if isinstance(error, (errors.ProviderError, UserError)) else type(error).__name__
-        delay = SLOW_RETRY if attempts >= MAX_ATTEMPTS else timedelta(minutes=BACKOFF_MINUTES[attempts - 1])
         self.write({
-            'attempts': attempts, 'error': reason[:ERROR_TEXT_LENGTH], 'next_attempt_at': fields.Datetime.now() + delay,
+            'attempts': attempts, 'error': reason[:ERROR_TEXT_LENGTH],
+            'next_attempt_at': fields.Datetime.now() + retry_delay(attempts),
         })
         level = logging.ERROR if attempts == MAX_ATTEMPTS else logging.WARNING
         _logger.log(level, 'tiktok pause %s (%s) failed (attempt %s): %s', self.id, self.state, attempts, type(error).__name__)

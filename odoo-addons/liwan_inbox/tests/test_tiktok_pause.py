@@ -12,7 +12,7 @@ from odoo.tests import tagged
 from odoo.tools import mute_logger
 
 from . import tiktok_payloads as tt
-from .common import LiwanInboxCase
+from .common import LiwanInboxCase, tiktok_grant
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_inbox.adapters import errors, tiktok
 from odoo.addons.liwan_inbox.models.constants import (
@@ -109,6 +109,14 @@ class TikTokPauseCase(LiwanInboxCase):
         self.module(False)
         self.run_cron()
 
+    def triggers(self):
+        return self.env['ir.cron.trigger'].search_count([('cron_id', '=', self.env.ref(TIKTOK_PAUSE_CRON).id)])
+
+    def make_demo(self):
+        self.set_mode('saas')
+        profile = self.env.ref('liwan_platform.tenant_profile')
+        profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'is_demo': True})
+
     def switches(self):
         self.env.invalidate_all()
         return self.tiktok.welcome_enabled, self.tiktok.tiktok_questions_enabled, self.tiktok.tiktok_prompts_enabled
@@ -183,9 +191,7 @@ class TestTikTokPause(TikTokPauseCase):
 
     def test_a_demo_calls_nobody(self):
         self.module(False)
-        self.set_mode('saas')
-        profile = self.env.ref('liwan_platform.tenant_profile')
-        profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'is_demo': True})
+        self.make_demo()
         with patch.object(requests, 'request') as request:
             self.env['liwan.inbox.tiktok.pause']._liwan_run_pauses()
         request.assert_not_called()
@@ -209,6 +215,19 @@ class TestTikTokPause(TikTokPauseCase):
         self.run_cron()
         pause = self.pauses()['welcome']
         self.assertEqual((pause.state, pause.attempts, pause.error, pause.next_attempt_at), ('stopped', 0, False, False))
+
+    def test_connecting_the_account_again_retries_at_once(self):
+        now, connection = fields.Datetime.now(), self.tiktok.connection_id
+        self.module(False)
+        self.fake.fail = {(auto_type, False): (refusal(), False) for auto_type in (WELCOME, QUESTION, PROMPT)}
+        self.run_cron()
+        connection.last_checked = now - timedelta(hours=2)
+        # The last attempt failed an hour ago and the daily one is next.
+        self.tiktok.tiktok_pause_ids.write({'attempts': MAX_ATTEMPTS, 'next_attempt_at': now + timedelta(hours=23)})
+        self.assertEqual(self.run_cron(), [])
+        connection._liwan_oauth_store(tiktok_grant())
+        self.fake.fail.clear()
+        self.assertEqual(self.run_cron(), [(WELCOME, False), (QUESTION, False), (PROMPT, False)])
 
     def test_a_lost_connection_is_shown_on_the_row(self):
         self.tiktok.connection_id.write({'state': 'disabled'})
@@ -276,19 +295,14 @@ class TestTikTokPause(TikTokPauseCase):
         self.assertEqual(self.switches(), (True, False, False))
 
     def test_a_change_of_the_features_wakes_the_cron(self):
-        cron = self.env.ref(TIKTOK_PAUSE_CRON)
         profile = self.env.ref('liwan_platform.tenant_profile').sudo().with_context(**{OPERATOR_CONTEXT: True})
-
-        def triggers():
-            return self.env['ir.cron.trigger'].search_count([('cron_id', '=', cron.id)])
-
-        before = triggers()
+        before = self.triggers()
         with patch.object(requests, 'request') as request:
             self.module(False)
         request.assert_not_called()
-        self.assertEqual(triggers(), before + 1)
+        self.assertEqual(self.triggers(), before + 1)
         profile.write({'terminology': {}})
-        self.assertEqual(triggers(), before + 1)
+        self.assertEqual(self.triggers(), before + 1)
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -336,28 +350,64 @@ class TestTikTokPauseRequests(TikTokPauseCase):
         self.assertError(response, 422, 'invalid')
         self.assertEqual(self.states()['prompt'], 'stopped')
 
+    def save_welcome(self, **block):
+        with self.fake.patched():
+            return self.api('PATCH', f'{self.path}/automation', {'welcome': block})
+
+    def switch_welcome_off(self):
+        self.env['liwan.inbox.auto.message'].create({'purpose': 'welcome', 'channel_id': self.tiktok.id, 'body': 'Welcome'})
+        self.assertEqual(self.save_welcome(enabled=False).status_code, 200)
+        self.assertEqual((self.switches()[0], self.fake.on[WELCOME], self.states()), (False, False, {}))
+
     def test_a_welcome_switched_off_and_on_is_sent_again(self):
         """TikTok keeps the type as the last status call left it: updating the item alone would leave the welcome off."""
-        self.env['liwan.inbox.auto.message'].create({'purpose': 'welcome', 'channel_id': self.tiktok.id, 'body': 'Welcome'})
-        with self.fake.patched():
-            for enabled in (False, True):
-                response = self.api('PATCH', f'{self.path}/automation', {'welcome': {'enabled': enabled, 'content': {'body': 'Hello'}}})
-                self.assertEqual(response.status_code, 200, response.text)
-                self.assertEqual(self.fake.on[WELCOME], enabled)
-            self.fake.on[WELCOME] = False
-            self.fake.fail[WELCOME, True] = (refusal(), False)
-            self.api('PATCH', f'{self.path}/automation', {'welcome': {'enabled': False}})
-            response = self.api('PATCH', f'{self.path}/automation', {'welcome': {'enabled': True}})
+        self.switch_welcome_off()
+        calls = len(self.fake.calls)
+        response = self.save_welcome(enabled=True, content={'body': 'Hello'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.fake.calls[calls:], [], 'the type is switched on after the change is stored')
+        self.assertEqual((self.switches()[0], self.states()), (True, {'welcome': 'restoring'}))
+        self.assertEqual(self.run_cron(), [(WELCOME, True)])
+        self.assertEqual((self.states(), self.fake.on[WELCOME]), ({}, True))
+
+    def test_a_refused_text_leaves_the_welcome_off_on_both_sides(self):
+        self.switch_welcome_off()
+        with self.fake.patched(), patch.object(tiktok, 'update_auto_message', side_effect=refusal()):
+            response = self.api('PATCH', f'{self.path}/automation', {'welcome': {'enabled': True, 'content': {'body': 'Hello'}}})
         self.assertError(response, 422, 'invalid')
-        self.assertFalse(self.switches()[0], 'a refused switch must not be stored as enabled')
+        self.run_cron()
+        self.assertEqual((self.switches()[0], self.fake.on[WELCOME], self.states()), (False, False, {}))
+
+    def test_a_switch_on_without_an_answer_ends_on_on_both_sides(self):
+        self.switch_welcome_off()
+        self.fake.fail[WELCOME, True] = (unconfirmed(), True)
+        response = self.save_welcome(enabled=True)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.run_cron()
+        self.assertEqual(self.pauses()['welcome'].error, 'provider did not confirm the send')
+        self.fake.fail.clear()
+        self.due()
+        self.run_cron()
+        self.assertEqual((self.switches()[0], self.fake.on[WELCOME], self.states()), (True, True, {}))
+
+    def test_a_demo_switches_the_welcome_without_calling_anybody(self):
+        self.make_demo()
+        with patch.object(requests, 'request') as request:
+            for enabled in (False, True):
+                self.tiktok.welcome_enabled = enabled
+                self.env['liwan.inbox.tiktok.pause']._liwan_run_pauses()
+                self.assertEqual((self.switches()[0], self.states()), (enabled, {}))
+        request.assert_not_called()
 
     def test_a_deletion_tiktok_refuses_halfway_restores_the_rest(self):
         self.fake.fail[QUESTION, False] = (refusal(), False)
+        before = self.triggers()
         with self.fake.patched():
             response = self.api('DELETE', self.path)
         self.assertError(response, 422, 'invalid')
         self.assertEqual(response.json()['details'], {'reason': 'inbox_tiktok_auto_message_refused'})
         self.assertEqual((self.states(), self.fake.on[WELCOME]), ({'welcome': 'stopped'}, False))
+        self.assertEqual(self.triggers(), before + 1, 'the cron restores it at once')
         self.run_cron()
         self.assertEqual((self.states(), self.fake.on[WELCOME]), ({}, True))
 
@@ -371,6 +421,15 @@ class TestTikTokPauseRequests(TikTokPauseCase):
         self.fake.fail.clear()
         self.assertEqual(self.run_cron(), [(PROMPT, False)])
         self.assertEqual(self.states(), dict.fromkeys(('welcome', 'question', 'prompt'), 'stopped'))
+
+    def test_a_deletion_takes_the_pauses_with_it(self):
+        self.stop()
+        pauses = self.tiktok.tiktok_pause_ids
+        self.assertEqual(len(pauses), 3)
+        with self.fake.patched():
+            self.assertEqual(self.api('DELETE', self.path).status_code, 204)
+        self.env.invalidate_all()
+        self.assertFalse(self.tiktok.exists() or pauses.exists())
 
     def test_a_deletion_without_an_answer_restores_what_tiktok_switched_off(self):
         self.fake.fail[WELCOME, False] = (unconfirmed(), True)

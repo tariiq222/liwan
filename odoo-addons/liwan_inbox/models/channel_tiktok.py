@@ -101,7 +101,7 @@ class LiwanInboxChannel(models.Model):
     tiktok_questions_enabled = fields.Boolean(default=False, copy=False)
     tiktok_prompts_enabled = fields.Boolean(default=False, copy=False)
     tiktok_shortcut_ids = fields.One2many('liwan.inbox.tiktok.shortcut', 'channel_id')
-    # The automatic messages held back while the TikTok module is off; the switches above stay the tenant's choice.
+    # The automatic messages being stopped or restored at TikTok; the switches above stay the tenant's choice.
     tiktok_pause_ids = fields.One2many('liwan.inbox.tiktok.pause', 'channel_id')
 
     # One TikTok account is one channel: the webhook is routed by the account alone.
@@ -163,7 +163,10 @@ class LiwanInboxChannel(models.Model):
         pass, keeps the channel, and `TikTokStopRefused` names what TikTok may have switched off. An account LiwanOS cannot
         speak for any more (disabled, or to be connected again) does not keep it; on a marked account only a definite refusal
         proves that, never an outage or an unconfirmed answer.
+
+        The pauses go first: a restore the cron is making ends before this stops the same type, and none starts after it.
         """
+        self.tiktok_pause_ids.unlink()
         if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
             return
         pauses = []
@@ -260,20 +263,14 @@ class LiwanInboxChannel(models.Model):
         result = super().write(vals)
         for channel in switched.filtered(lambda channel: not channel.welcome_enabled):
             channel._liwan_tiktok_push_welcome()
-        # An update of the item does not switch its type on again, so the type is switched on with the welcome.
-        for channel in held.filtered('welcome_enabled'):
-            channel._liwan_tiktok_resume_welcome()
+        # An update of the item does not switch its type on again. The pause cron does, after this change is committed: the same
+        # request may still push a new text that TikTok refuses, and a call without an answer is made again.
+        resumed = held.filtered('welcome_enabled')
+        if resumed and self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            self.env['liwan.inbox.tiktok.pause']._liwan_replace([
+                {'channel_id': channel.id, 'auto_type': 'welcome', 'state': 'restoring'} for channel in resumed
+            ])
         return result
-
-    def _liwan_tiktok_resume_welcome(self):
-        """Switch the welcome that TikTok already holds on again; a demo calls nobody."""
-        self.ensure_one()
-        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
-            return
-        try:
-            self._liwan_tiktok_enable('welcome')
-        except errors.ProviderError as error:
-            raise self._liwan_tiktok_refusal(error) from error
 
     def _liwan_set_auto_message(self, purpose, content):
         """Store the welcome record and mirror it to TikTok; the away and rule replies stay LiwanOS's own.

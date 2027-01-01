@@ -491,8 +491,7 @@ class TestChannelModuleAutomation(ChannelModuleCase):
         ):
             with self.subTest(retained=retained, block=block):
                 self.switch_on(TIKTOK_FEATURE)
-                with patch.object(tiktok, 'create_auto_message', return_value='am-welcome'), patch.object(tiktok, 'update_auto_message'), \
-                        patch.object(tiktok, 'get_auto_messages', return_value=('ENABLE', [])):
+                with patch.object(tiktok, 'create_auto_message', return_value='am-welcome'), patch.object(tiktok, 'update_auto_message'):
                     channel._liwan_set_auto_message('welcome', {'body': 'Welcome'})
                     channel.write({'welcome_enabled': True, 'tiktok_welcome_id': 'am-welcome'})
                 self.switch_off(TIKTOK_FEATURE, retained=retained)

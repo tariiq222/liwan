@@ -159,6 +159,28 @@ class TestTikTokAdapter(BaseCase):
                 tiktok.get_auto_messages(CREDENTIALS, 'WELCOME_MESSAGE')
         self.assertFalse(caught.exception.retryable)
 
+    def test_a_status_call_tells_an_unknown_outcome_from_a_refusal(self):
+        unreadable = response()
+        unreadable.json.side_effect = ValueError('not json')
+        cases = [
+            ('not json', unreadable, (False, True)),
+            ('no object', response(['OK']), (False, True)),
+            ('no data', response({'code': 0, 'message': 'OK'}), (False, True)),
+            *((code, response({'code': code, 'message': 'later'}), (True, False)) for code in (40016, 40100, 40133, 50000, 51065, 60001)),
+            ('code as text', response({'code': '40100', 'message': 'later'}), (True, False)),
+            *((code, response({'code': code, 'message': 'refused'}), (False, False)) for code in (40001, 40002, 40105)),
+        ]
+        for name, answer, expected in cases:
+            with self.subTest(case=name), patch.object(requests, 'request', return_value=answer):
+                with self.assertRaises(errors.ProviderError) as caught:
+                    tiktok.set_auto_message_status(CREDENTIALS, 'WELCOME_MESSAGE', False)
+                self.assertEqual((caught.exception.retryable, caught.exception.unconfirmed), expected)
+        # A send keeps its own rule: repeating it could reach the customer twice.
+        with patch.object(requests, 'request', return_value=response({'code': 50000, 'message': 'later'})):
+            with self.assertRaises(errors.ProviderError) as caught:
+                tiktok.send_text(CREDENTIALS, tt.CONVERSATION_ID, 'Hello')
+        self.assertFalse(caught.exception.retryable)
+
     def test_send_text_with_quote(self):
         answer = response(tt.answer({'message': {'message_id': 'msg-out-1'}}))
         with patch.object(requests, 'request', return_value=answer) as request:

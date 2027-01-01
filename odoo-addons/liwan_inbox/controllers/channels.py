@@ -284,7 +284,7 @@ class ChannelController(http.Controller):
                 channel.unlink()
         except TikTokStopRefused as refusal:
             # Returned, not raised: what TikTok switched off before it refused is stored, and the cron restores it.
-            request.env['liwan.inbox.tiktok.pause']._liwan_keep(refusal.pauses)
+            request.env['liwan.inbox.tiktok.pause']._liwan_replace(refusal.pauses)
             return error_response(refusal.status, refusal.code, refusal.message, refusal.field, refusal.details)
         return no_content()
 
