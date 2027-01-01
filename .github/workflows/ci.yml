@@ -362,7 +362,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: *checkout-default-depth
-      - *prepare-staging-web-source
+      - name: Prepare the pinned staging web test copy
+        if: inputs.staging_web
+        run: python3 -B -m deploy.ci.lib.web_checkout --test-copy
       - uses: ./.github/actions/setup
         with:
           node: 'false'
@@ -409,7 +411,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: *checkout-default-depth
-      - *prepare-staging-web-source
+      - name: Prepare the pinned staging web test copy
+        if: inputs.staging_web
+        run: python3 -B -m deploy.ci.lib.web_checkout --test-copy
       - uses: ./.github/actions/setup
         with:
           node: 'false'
@@ -570,7 +574,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: *checkout-default-depth
-      - *prepare-staging-web-source
+      - name: Prepare the pinned staging web test copy
+        if: inputs.staging_web
+        run: python3 -B -m deploy.ci.lib.web_checkout --test-copy
       - uses: ./.github/actions/setup
         with:
           node: 'false'
@@ -665,7 +671,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: *checkout-default-depth
-      - *prepare-staging-web-source
+      - name: Prepare the pinned staging web test copy
+        if: inputs.staging_web
+        run: python3 -B -m deploy.ci.lib.web_checkout --test-copy
       - uses: ./.github/actions/setup
         with:
           playwright: 'true'

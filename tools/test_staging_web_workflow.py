@@ -19,6 +19,7 @@ SOURCE_JOBS = (
 FULL_DEPTH_JOBS = {'scope', 'static', 'upgrade'}
 CHECKOUT = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
 PREPARE = 'python3 -B -m deploy.ci.lib.web_checkout'
+TEST_COPY_JOBS = {'odoo', 'odoo-app-standalone', 'contract-fixtures-record', 'e2e-mock'}
 
 
 def context(*, staging=False, full=False, event='workflow_dispatch', ref='refs/heads/main', draft=False):
@@ -130,7 +131,8 @@ class StagingWebWorkflowTest(unittest.TestCase):
                 self.assertEqual(expression(field(checkout, 'persist-credentials', 10), values), not staging)
                 self.assertEqual(expression(field(checkout, 'fetch-tags', 10), values), staging)
             self.assertEqual(field(selected[1], 'if', 8), 'inputs.staging_web')
-            self.assertEqual(field(selected[1], 'run', 8), PREPARE)
+            command = PREPARE + (' --test-copy' if name in TEST_COPY_JOBS else '')
+            self.assertEqual(field(selected[1], 'run', 8), command)
             self.assertEqual(sum(PREPARE in step for step in selected), 1)
 
     def test_every_source_job_checks_out_trusted_main_then_switches_before_any_other_command(self):
@@ -138,6 +140,40 @@ class StagingWebWorkflowTest(unittest.TestCase):
         all_checkouts = {name for name in re.findall(r'(?m)^  ([a-z][a-z0-9-]*):$', self.workflow.split('\njobs:\n', 1)[1])
                          if CHECKOUT in job(self.workflow, name)}
         self.assertEqual(all_checkouts, set(SOURCE_JOBS) | {'main-alert'})
+
+    def test_test_copy_is_limited_to_the_four_opted_in_test_jobs(self):
+        opted_in = {name for name in SOURCE_JOBS
+                    if field(steps(job(self.workflow, name))[1], 'run', 8) == PREPARE + ' --test-copy'}
+        self.assertEqual(opted_in, TEST_COPY_JOBS)
+        self.assertEqual(self.workflow.count('--test-copy'), len(TEST_COPY_JOBS))
+        for name in SOURCE_JOBS:
+            guard = field(steps(job(self.workflow, name))[1], 'if', 8)
+            for event in ('workflow_dispatch', 'push', 'pull_request', 'merge_group'):
+                for staging in (False, True):
+                    with self.subTest(job=name, event=event, staging=staging):
+                        self.assertEqual(expression(guard, context(staging=staging, event=event)), staging)
+
+    def test_wrong_partition_and_malformed_or_extra_checkout_options_are_detected(self):
+        for name in SOURCE_JOBS:
+            prepare = steps(job(self.workflow, name))[1]
+            correct = field(prepare, 'run', 8)
+            wrong_partition = PREPARE if name in TEST_COPY_JOBS else PREPARE + ' --test-copy'
+            for command in (wrong_partition, PREPARE + ' --test-copy=true',
+                            PREPARE + ' --test-copy --test-copy', correct + ' --extra',
+                            correct + ' && echo untrusted'):
+                body = job(self.workflow, name)
+                mutated_body = body.replace('        run: ' + correct + '\n',
+                                            '        run: ' + command + '\n', 1)
+                mutated = self.workflow.replace(body, mutated_body, 1)
+                with self.subTest(job=name, command=command), self.assertRaises(AssertionError):
+                    self.assert_source_switch(mutated)
+            for guard in ('true', '!inputs.staging_web', 'inputs.full'):
+                body = job(self.workflow, name)
+                mutated_body = body.replace('        if: inputs.staging_web\n',
+                                            '        if: ' + guard + '\n', 1)
+                mutated = self.workflow.replace(body, mutated_body, 1)
+                with self.subTest(job=name, guard=guard), self.assertRaises(AssertionError):
+                    self.assert_source_switch(mutated)
 
     def test_omitting_checkout_or_running_setup_before_the_switch_is_detected(self):
         first = steps(job(self.workflow, 'scope'))[0]
