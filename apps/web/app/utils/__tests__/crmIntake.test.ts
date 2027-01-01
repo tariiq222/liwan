@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { CrmIntake } from '@liwan/contracts'
-import { crmIntakeCreateBody, crmIntakeDraftOf, crmIntakePatchBody, crmIntakeSnippet } from '../crmIntake'
+import type { CrmIntake, IntegrationSite } from '@liwan/contracts'
+import { crmIntakeCreateBody, crmIntakeDraftOf, crmIntakePatchBody, crmIntakeSiteForms, crmIntakeSnippet } from '../crmIntake'
 
 const intake: CrmIntake = {
   id: 4,
@@ -18,28 +18,28 @@ const intake: CrmIntake = {
   tags: [],
   dedup: 'email_or_phone',
   business_email_only: false, allow_sales_requests: false,
-  human_check: 'turnstile',
-  human_check_available: true,
-  turnstile_site_key: '0x4AAAA',
   rate_limit_per_minute: 60,
-  per_client_limit_per_minute: 5,
   revision: 3,
 }
 
 describe('crmIntakeCreateBody', () => {
-  it('builds a server intake with the human check off', () => {
+  it('builds a server intake from the trimmed draft', () => {
     const draft = { ...crmIntakeDraftOf(), name: ' طلبات النظام ', sourceId: 2 }
-    expect(crmIntakeCreateBody(draft)).toMatchObject({ body: { mode: 'server', name: 'طلبات النظام', source_id: 2, human_check: 'off' } })
+    expect(crmIntakeCreateBody(draft)).toMatchObject({ body: { mode: 'server', name: 'طلبات النظام', source_id: 2 } })
   })
 
-  it('forces Turnstile on a web form', () => {
+  it('builds an intake body without human_check and per_client_limit_per_minute', () => {
     const draft = { ...crmIntakeDraftOf(), mode: 'web_form' as const, name: 'نموذج', sourceId: 2 }
-    expect(crmIntakeCreateBody(draft)).toMatchObject({ body: { mode: 'web_form', human_check: 'turnstile' } })
+    const result = crmIntakeCreateBody(draft)
+    expect(result).toMatchObject({ body: { mode: 'web_form' } })
+    const keys = Object.keys('body' in result ? result.body : {})
+    expect(keys).not.toContain('human_check')
+    expect(keys).not.toContain('per_client_limit_per_minute')
   })
 
   it('names the fields that are wrong', () => {
     expect(crmIntakeCreateBody({ ...crmIntakeDraftOf(), name: '  ', sourceId: null })).toEqual({ errors: { name: 'nameRequired', source_id: 'sourceRequired' } })
-    expect(crmIntakeCreateBody({ ...crmIntakeDraftOf(), name: 'x', sourceId: 2, rateLimit: '', perClientLimit: '61' })).toEqual({ errors: { rate_limit_per_minute: 'limitRange', per_client_limit_per_minute: 'limitRange' } })
+    expect(crmIntakeCreateBody({ ...crmIntakeDraftOf(), name: 'x', sourceId: 2, rateLimit: '' })).toEqual({ errors: { rate_limit_per_minute: 'limitRange' } })
   })
 })
 
@@ -54,7 +54,7 @@ describe('crmIntakePatchBody', () => {
   })
 
   it('refuses a limit outside its range', () => {
-    expect(crmIntakePatchBody(intake, { ...crmIntakeDraftOf(intake), perClientLimit: '0' })).toEqual({ errors: { per_client_limit_per_minute: 'limitRange' } })
+    expect(crmIntakePatchBody(intake, { ...crmIntakeDraftOf(intake), rateLimit: '0' })).toEqual({ errors: { rate_limit_per_minute: 'limitRange' } })
   })
 })
 
@@ -62,16 +62,22 @@ describe('crmIntakeSnippet', () => {
   const labels = { name: 'الاسم', email: 'البريد', phone: 'الجوال', message: 'رسالة', submit: 'إرسال', sent: 'وصل', failed: 'فشل' }
 
   it('posts to the lead route with the site key and no real key', () => {
-    const code = crmIntakeSnippet({ origin: 'https://acme.example', siteKey: '0x4AAAA', labels })
+    const code = crmIntakeSnippet({ origin: 'https://acme.example', siteKey: '0x4AAAA', formName: 'default', labels })
     expect(code).toContain('data-sitekey="0x4AAAA"')
     expect(code).toContain('"https://acme.example/api/v1/integration/crm/leads"')
-    expect(code).toContain('Bearer YOUR_PUBLISHABLE_KEY')
+    expect(code).toContain('Bearer YOUR_WEBSITE_KEY')
     expect(code).toContain('human_check_token')
     expect(code).not.toContain('liwan_pk_')
   })
 
+  it('adds form to the snippet body for a named form and omits it for default', () => {
+    const snippet = (formName: string) => crmIntakeSnippet({ origin: 'https://acme.example', siteKey: '0x4AAAA', formName, labels })
+    expect(snippet('landing_page')).toContain('body.form = "landing_page"')
+    expect(snippet('default')).not.toContain('body.form')
+  })
+
   it('sends the page without its query and fragment, and only one request at a time', () => {
-    const code = crmIntakeSnippet({ origin: 'https://acme.example', siteKey: '0x4AAAA', labels })
+    const code = crmIntakeSnippet({ origin: 'https://acme.example', siteKey: '0x4AAAA', formName: 'default', labels })
     expect(code).toContain('location.origin + location.pathname')
     expect(code).not.toContain('location.href')
     expect(code).toContain('page.length <= 2048')
@@ -81,7 +87,7 @@ describe('crmIntakeSnippet', () => {
   })
 
   it('keeps its script out of the host page globals', () => {
-    const code = crmIntakeSnippet({ origin: 'https://acme.example', siteKey: '0x4AAAA', labels })
+    const code = crmIntakeSnippet({ origin: 'https://acme.example', siteKey: '0x4AAAA', formName: 'default', labels })
     const body = code.slice(code.indexOf('<script>\n') + '<script>\n'.length, code.lastIndexOf('</script>'))
     expect(body.trimStart().startsWith('(() => {')).toBe(true)
     expect(body.trimEnd().endsWith('})()')).toBe(true)
@@ -90,7 +96,7 @@ describe('crmIntakeSnippet', () => {
   })
 
   it('shows a placeholder while no site key exists and escapes the labels', () => {
-    const code = crmIntakeSnippet({ origin: 'https://acme.example', siteKey: null, labels: { ...labels, name: 'a"<b' } })
+    const code = crmIntakeSnippet({ origin: 'https://acme.example', siteKey: null, formName: 'default', labels: { ...labels, name: 'a"<b' } })
     expect(code).toContain('data-sitekey="YOUR_TURNSTILE_SITE_KEY"')
     expect(code).toContain('placeholder="a&quot;&lt;b"')
   })
@@ -102,8 +108,47 @@ describe('sales-request intake opt-in', () => {
     expect(crmIntakeCreateBody({ ...crmIntakeDraftOf(), name: 'Demo', sourceId: 2, allowSalesRequests: true })).toMatchObject({ body: { allow_sales_requests: true } })
   })
   it('sends a revisioned opt-in change and strips it from public forms', () => {
-    const server = { ...intake, mode: 'server' as const, human_check: 'off' as const, allow_sales_requests: false }
+    const server = { ...intake, mode: 'server' as const, allow_sales_requests: false }
     expect(crmIntakePatchBody(server, { ...crmIntakeDraftOf(server), allowSalesRequests: true })).toEqual({ body: { revision: 3, allow_sales_requests: true } })
     expect(crmIntakeCreateBody({ ...crmIntakeDraftOf(), name: 'Public', sourceId: 2, mode: 'web_form', allowSalesRequests: true })).toMatchObject({ body: { allow_sales_requests: false } })
+  })
+})
+
+describe('crmIntakeSiteForms', () => {
+  const row = (id: number, name: string, intakeId: number) => ({ id, name, intake_id: { id: intakeId, name: 'قناة' } })
+  const leadForm = (rows: ReturnType<typeof row>[], enabled = true) => ({ key: 'crm.lead_form', enabled, values: { crm_form_ids: rows } })
+  const site = (id: number, over: Partial<IntegrationSite> = {}): IntegrationSite => ({
+    id,
+    company_id: 1,
+    name: `موقع ${id}`,
+    active: true,
+    revision: 1,
+    created_at: '2030-01-10T09:00:00Z',
+    human_check_connection: { id: 5, label: '', site_key: `0x-${id}` },
+    visitor_limit_per_minute: 5,
+    key: { prefix: 'Zx8yW7vU6tSr', allowed_origins: ['https://www.example.com'], rate_limit_per_minute: 60, last_used_at: null, rotated_at: null },
+    components: [],
+    ...over,
+  })
+
+  it('lists the site forms that send to this intake and no other', () => {
+    const list = [
+      site(1, { components: [leadForm([row(1, 'default', 4), row(2, 'other', 9), row(3, 'landing', 4)])] }),
+      site(2, { human_check_connection: null, components: [leadForm([row(4, 'default', 4)])] }),
+      site(3, { components: [leadForm([row(5, 'default', 9)]), { key: 'x.other', enabled: true, values: { crm_form_ids: [row(6, 'default', 4)] } }] }),
+    ]
+    expect(crmIntakeSiteForms(list, 4)).toEqual([
+      { siteId: 1, siteName: 'موقع 1', formName: 'default', turnstileSiteKey: '0x-1' },
+      { siteId: 1, siteName: 'موقع 1', formName: 'landing', turnstileSiteKey: '0x-1' },
+      { siteId: 2, siteName: 'موقع 2', formName: 'default', turnstileSiteKey: null },
+    ])
+  })
+
+  it('leaves out a paused website and a switched-off lead form, which send nothing', () => {
+    const list = [
+      site(1, { active: false, components: [leadForm([row(1, 'default', 4)])] }),
+      site(2, { components: [leadForm([row(2, 'default', 4)], false)] }),
+    ]
+    expect(crmIntakeSiteForms(list, 4)).toEqual([])
   })
 })

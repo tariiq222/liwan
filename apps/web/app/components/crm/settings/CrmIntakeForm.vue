@@ -4,11 +4,11 @@ import { ApiError } from '@/composables/useApi'
 import { useCreateCrmIntake, usePatchCrmIntake } from '@/composables/crm/useCrmIntakes'
 import { useCrmSources } from '@/composables/crm/useCrmLists'
 import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
-import { CRM_INTAKE_TURNSTILE_CONNECT, crmIntakeCreateBody, crmIntakeDraftOf, crmIntakePatchBody } from '@/utils/crmIntake'
+import { crmIntakeCreateBody, crmIntakeDraftOf, crmIntakePatchBody } from '@/utils/crmIntake'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
 // The form of the create panel and of the intake's edit page: a name, the way leads arrive (fixed once created), the
-// source every lead of the intake carries, the owner they go to, how a repeat visitor is matched, and the limits. The same
+// source every lead of the intake carries, the owner they go to, how a repeat visitor is matched, and the limit. The same
 // rules as the server run first (the contract's schema); a server 422 names its field and shows beside it. Editing
 // sends only what changed with the revision it was made from; a 409 means someone saved first and the page reloads.
 const props = defineProps<{ intake?: CrmIntake }>()
@@ -40,7 +40,6 @@ const sourceItems = computed(() => {
 })
 const modeItems = computed(() => (['server', 'web_form'] as CrmIntakeMode[]).map(value => ({ value, label: t(`crm.settings.intakes.mode.${value}`), description: t(`crm.settings.intakes.modeHint.${value}`) })))
 const dedupItems = computed(() => (['email_or_phone', 'email', 'phone'] as CrmIntakeDedup[]).map(value => ({ value, label: t(`crm.settings.intakes.dedup.${value}`) })))
-const turnstileMissing = computed(() => webForm.value && base.value !== undefined && !base.value.human_check_available)
 const knownOwner = computed(() => (base.value?.user_id && base.value.user_name ? [{ id: base.value.user_id, name: base.value.user_name }] : []))
 const changed = computed(() => {
   const current = base.value
@@ -109,7 +108,7 @@ async function submit() {
     }
     const field = error instanceof ApiError && error.status === 422 ? error.field : undefined
     const text = saveErrorMessage(error, t('errors.generic'), t('errors.saveUncertain'))
-    if (field && ['name', 'source_id', 'user_id', 'rate_limit_per_minute', 'per_client_limit_per_minute', 'human_check'].includes(field)) {
+    if (field && ['name', 'source_id', 'user_id', 'rate_limit_per_minute'].includes(field)) {
       fieldErrors.value = { [field]: text }
       await focusField(field)
     } else failure.value = text
@@ -164,30 +163,12 @@ async function submit() {
         <SharedSettingRow :label="t('crm.settings.intakes.form.businessEmail')" :description="t('crm.settings.intakes.form.businessEmailHint')">
           <USwitch v-model="draft.businessEmailOnly" :aria-label="t('crm.settings.intakes.form.businessEmail')" :disabled="busy" data-testid="crm-intake-business-email" />
         </SharedSettingRow>
-        <div v-if="webForm" class="grid gap-2" data-testid="crm-intake-human-check">
-          <p class="text-sm font-medium text-highlighted">{{ t('crm.settings.intakes.form.humanCheck') }}</p>
-          <p class="text-sm text-muted">{{ t('crm.settings.intakes.form.humanCheckHint') }}</p>
-          <UAlert v-if="turnstileMissing" role="status" color="warning" variant="subtle" icon="i-lucide-shield-alert" :title="t('crm.settings.intakes.form.turnstileMissing')" :description="t('crm.settings.intakes.form.turnstileMissingHint')" data-testid="crm-intake-turnstile-missing">
-            <template #actions>
-              <UButton :to="CRM_INTAKE_TURNSTILE_CONNECT" color="neutral" variant="outline" icon="i-lucide-plug-zap" :label="t('crm.settings.intakes.form.connectTurnstile')" />
-            </template>
-          </UAlert>
-          <p v-else-if="editing" class="text-sm text-highlighted" data-testid="crm-intake-turnstile-ready">{{ t('crm.settings.intakes.form.turnstileReady') }}</p>
-          <p v-else class="text-sm text-muted">
-            {{ t('crm.settings.intakes.form.turnstileNeeded') }}
-            <NuxtLink :to="CRM_INTAKE_TURNSTILE_CONNECT" class="text-primary hover:underline">{{ t('crm.settings.intakes.form.connectTurnstile') }}</NuxtLink>
-          </p>
-          <p v-if="fieldErrors.human_check" class="text-sm text-error" role="alert">{{ fieldErrors.human_check }}</p>
-        </div>
       </div>
     </SharedFormSection>
     <SharedFormSection panel :title="t('crm.settings.intakes.form.limits')">
       <div class="liwan-auto-grid">
         <UFormField :label="t('crm.settings.intakes.form.rateLimit')" :description="t('crm.settings.intakes.form.rateLimitHint')" name="rate_limit_per_minute" :error="fieldErrors.rate_limit_per_minute">
           <UInput :id="fieldId('rate_limit_per_minute')" v-model="draft.rateLimit" type="number" inputmode="numeric" min="1" max="600" dir="ltr" class="w-full" :disabled="busy" data-testid="crm-intake-rate" />
-        </UFormField>
-        <UFormField v-if="webForm" :label="t('crm.settings.intakes.form.perClientLimit')" :description="t('crm.settings.intakes.form.perClientLimitHint')" name="per_client_limit_per_minute" :error="fieldErrors.per_client_limit_per_minute">
-          <UInput :id="fieldId('per_client_limit_per_minute')" v-model="draft.perClientLimit" type="number" inputmode="numeric" min="1" max="60" dir="ltr" class="w-full" :disabled="busy" data-testid="crm-intake-per-client" />
         </UFormField>
       </div>
     </SharedFormSection>

@@ -6,6 +6,7 @@ import {
   type CrmIntakeDedup,
   type CrmIntakeMode,
   type CrmIntakePatch,
+  type IntegrationSite,
 } from '@liwan/contracts'
 import type { ZodError } from 'zod'
 
@@ -15,8 +16,11 @@ export const CRM_INTAKE_MODEL = 'crm.lead.intake'
 export const CRM_INTAKE_SCOPE = 'crm.leads.create'
 /** The route an outside caller posts one lead to, below the company's own host. */
 export const CRM_INTAKE_LEAD_PATH = '/api/v1/integration/crm/leads'
-/** The page of the integrations settings that connects Turnstile, the human check of a web form. */
-export const CRM_INTAKE_TURNSTILE_CONNECT = { path: '/settings/integrations/new', query: { provider: 'turnstile' } } as const
+/** The component a website switches on to send its forms here, and the field of the site that maps each form to an intake. */
+const LEAD_FORM_COMPONENT = 'crm.lead_form'
+const LEAD_FORMS_FIELD = 'crm_form_ids'
+/** The form name the lead route assumes when a request names none. */
+const DEFAULT_FORM_NAME = 'default'
 
 /** What the intake form holds; the body is built from it and checked with the contract's own schema. */
 export interface CrmIntakeDraft {
@@ -29,7 +33,6 @@ export interface CrmIntakeDraft {
   allowSalesRequests: boolean
   businessEmailOnly: boolean
   rateLimit: string
-  perClientLimit: string
 }
 
 export function crmIntakeDraftOf(intake?: CrmIntake): CrmIntakeDraft {
@@ -43,21 +46,17 @@ export function crmIntakeDraftOf(intake?: CrmIntake): CrmIntakeDraft {
     businessEmailOnly: intake?.business_email_only ?? false,
     allowSalesRequests: intake?.allow_sales_requests ?? false,
     rateLimit: String(intake?.rate_limit_per_minute ?? 60),
-    perClientLimit: String(intake?.per_client_limit_per_minute ?? 5),
   }
 }
 
 const number = (text: string) => (text.trim() === '' ? Number.NaN : Number(text))
-
-// A web form is read in a browser, so it always carries the Turnstile check; a server intake has no human to check.
-const humanCheckOf = (mode: CrmIntakeMode) => (mode === 'web_form' ? 'turnstile' : 'off')
 
 /** The first problem per form field of a failed schema check, as locale keys under `crm.settings.intakes.errors`. */
 export function crmIntakeFieldErrors(error: ZodError): Record<string, string> {
   const errors: Record<string, string> = {}
   for (const issue of error.issues) {
     const field = String(issue.path[0] ?? 'name')
-    errors[field] ??= field === 'rate_limit_per_minute' || field === 'per_client_limit_per_minute' ? 'limitRange' : field === 'source_id' ? 'sourceRequired' : 'nameRequired'
+    errors[field] ??= field === 'rate_limit_per_minute' ? 'limitRange' : field === 'source_id' ? 'sourceRequired' : 'nameRequired'
   }
   return errors
 }
@@ -73,9 +72,7 @@ export function crmIntakeCreateBody(draft: CrmIntakeDraft): { body: CrmIntakeCre
     dedup: draft.dedup,
     business_email_only: draft.businessEmailOnly,
     allow_sales_requests: draft.mode === 'server' && draft.allowSalesRequests,
-    human_check: humanCheckOf(draft.mode),
     rate_limit_per_minute: number(draft.rateLimit),
-    per_client_limit_per_minute: number(draft.perClientLimit),
   })
   return parsed.success ? { body: parsed.data } : { errors: crmIntakeFieldErrors(parsed.error) }
 }
@@ -91,29 +88,51 @@ export function crmIntakePatchBody(intake: CrmIntake, draft: CrmIntakeDraft): { 
   if (draft.mode === 'server' && draft.allowSalesRequests !== intake.allow_sales_requests) changes.allow_sales_requests = draft.allowSalesRequests
   if (draft.businessEmailOnly !== intake.business_email_only) changes.business_email_only = draft.businessEmailOnly
   if (number(draft.rateLimit) !== intake.rate_limit_per_minute) changes.rate_limit_per_minute = number(draft.rateLimit)
-  if (number(draft.perClientLimit) !== intake.per_client_limit_per_minute) changes.per_client_limit_per_minute = number(draft.perClientLimit)
   if (Object.keys(changes).length === 0) return { body: null }
   const parsed = CrmIntakePatchSchema.safeParse({ ...changes, revision: intake.revision })
   return parsed.success ? { body: parsed.data } : { errors: crmIntakeFieldErrors(parsed.error) }
 }
 
+/** One form of a website that sends to an intake. */
+export interface CrmIntakeSiteForm {
+  siteId: number
+  siteName: string
+  formName: string
+  /** The public key of the website's Turnstile widget; null while the website has no Turnstile account. */
+  turnstileSiteKey: string | null
+}
+
+/** The website forms that send to one intake. A paused website and a switched-off lead form send nothing. */
+export function crmIntakeSiteForms(sites: readonly IntegrationSite[], intakeId: number): CrmIntakeSiteForm[] {
+  return sites.filter(site => site.active).flatMap((site) => {
+    const component = site.components.find(item => item.key === LEAD_FORM_COMPONENT && item.enabled)
+    const rows = (component?.values[LEAD_FORMS_FIELD] ?? []) as { name?: unknown; intake_id?: { id?: number } }[]
+    return rows
+      .filter(row => row.intake_id?.id === intakeId)
+      .map(row => ({ siteId: site.id, siteName: site.name, formName: String(row.name), turnstileSiteKey: site.human_check_connection?.site_key ?? null }))
+  })
+}
+
 export interface CrmIntakeSnippetInput {
   /** `https://<the company's host>`: the address the form posts to. */
   origin: string
-  /** The intake's public Turnstile site key; null while no Turnstile connection exists. */
+  /** The website's public Turnstile site key; null while it has no Turnstile account. */
   siteKey: string | null
+  /** The website's name for this form; the lead route assumes `default` when a request names none. */
+  formName: string
   labels: { name: string; email: string; phone: string; message: string; submit: string; sent: string; failed: string }
 }
 
 const SITE_KEY_PLACEHOLDER = 'YOUR_TURNSTILE_SITE_KEY'
-const KEY_PLACEHOLDER = 'YOUR_PUBLISHABLE_KEY'
+const KEY_PLACEHOLDER = 'YOUR_WEBSITE_KEY'
 
 /** The attribute-safe form of a visible label: the labels are the customer's own words, the rest is fixed text. */
 const attr = (text: string) => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
 const js = (text: string) => JSON.stringify(text).replace(/</g, '\\u003c')
 
-/** One copyable HTML form with the Turnstile widget that posts a lead as JSON with the publishable key. */
-export function crmIntakeSnippet({ origin, siteKey, labels }: CrmIntakeSnippetInput): string {
+/** One copyable HTML form with the Turnstile widget that posts a lead as JSON with the website's key. */
+export function crmIntakeSnippet({ origin, siteKey, formName, labels }: CrmIntakeSnippetInput): string {
+  const formLine = formName === DEFAULT_FORM_NAME ? '' : `\n        body.form = ${js(formName)}`
   return `<form id="liwan-lead-form">
   <input name="name" placeholder="${attr(labels.name)}" required>
   <input name="email" type="email" placeholder="${attr(labels.email)}">
@@ -142,7 +161,7 @@ export function crmIntakeSnippet({ origin, siteKey, labels }: CrmIntakeSnippetIn
         for (const field of ['name', 'email', 'phone', 'message']) {
           const value = String(data.get(field) ?? '').trim()
           if (value) body[field] = value
-        }
+        }${formLine}
         // The page address without its query or fragment, which can hold anything and make it too long (the limit is 2048).
         const page = location.origin + location.pathname
         if (location.protocol === 'https:' && page.length <= 2048) body.page_url = page

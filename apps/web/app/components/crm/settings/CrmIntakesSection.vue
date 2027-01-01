@@ -4,8 +4,8 @@ import { useCrmIntakes, usePatchCrmIntake } from '@/composables/crm/useCrmIntake
 import { saveErrorMessage } from '@/utils/formFeedback'
 
 // The lead intakes of the company: each is a way leads enter the CRM from outside, a server (secret key) or a web form
-// (publishable key and a human check). Creating opens the route-backed panel, editing opens the intake's page (which also
-// holds its keys); an intake is switched off, never deleted.
+// (reached through a website). Creating opens the route-backed panel, editing opens the intake's page (which holds its
+// keys or shows its websites); an intake is switched off, never deleted.
 const props = defineProps<{ canEdit: boolean }>()
 const route = useRoute()
 const { t } = useI18n()

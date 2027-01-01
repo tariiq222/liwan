@@ -147,3 +147,38 @@ describe('the CRM settings page', () => {
     expect(html).not.toContain('sales-customers-nav-products')
   })
 })
+
+describe('the page of one lead intake', () => {
+  const edit = resolve(import.meta.dirname, '../settings/apps/crm/intakes/[id]/edit.vue')
+  const CARDS = ['CrmIntakeForm', 'CrmIntakeKeysCard', 'CrmIntakeSitesCard', 'CrmIntakeSnippetCard']
+
+  function renderIntake(mode: 'server' | 'web_form') {
+    return renderShared(edit, {}, {}, {
+      stubs: { ...DEFAULT_STUBS, SharedPageContainer: section('main'), SharedPageHeader: section('header'), SharedPageState: PageState, SharedForbiddenState: section('div') },
+      globals: {
+        useAccess: () => ({ can: () => true }),
+        useRoute: () => ({ params: { id: '4' }, query: {} }),
+      },
+      modules: {
+        '@liwan/ui/app/utils/safeReturnTo': { safeReturnTo: (_value: unknown, fallback: string) => fallback },
+        '@/utils/routeQuery': { queryPositiveInt: () => 4 },
+        '@/composables/crm/useCrmIntakes': {
+          useCrmIntake: () => ({ data: Vue.ref({ id: 4, name: 'قناة', mode }), error: Vue.ref(null), isPending: Vue.ref(false), refetch: async () => {} }),
+        },
+        ...Object.fromEntries(CARDS.map(name => [`@/components/crm/settings/${name}.vue`, { __esModule: true, default: marker(name) }])),
+      },
+    })
+  }
+
+  it('a web form page shows the sites card and no keys card; a server page the reverse', async () => {
+    const webForm = await renderIntake('web_form')
+    expect(webForm).toContain('data-list="CrmIntakeSitesCard"')
+    expect(webForm).toContain('data-list="CrmIntakeSnippetCard"')
+    expect(webForm).not.toContain('data-list="CrmIntakeKeysCard"')
+
+    const server = await renderIntake('server')
+    expect(server).toContain('data-list="CrmIntakeKeysCard"')
+    expect(server).not.toContain('data-list="CrmIntakeSitesCard"')
+    expect(server).not.toContain('data-list="CrmIntakeSnippetCard"')
+  })
+})
