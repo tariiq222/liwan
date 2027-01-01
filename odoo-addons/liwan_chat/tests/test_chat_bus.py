@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import json
 import time
+from unittest.mock import patch
 
 from odoo import Command
 from odoo.http import root
@@ -43,6 +44,26 @@ class TestChatBusMembership(WebsocketCase, LiwanApiCase):
         socket = self.websocket_connect(cookie=f'session_id={session.sid};')
         self.subscribe(socket, [], self.env['bus.bus']._bus_last_id())
         return socket
+
+    def _remove_peer_as_employee(self, conversation, company=None):
+        """Remove ``self.peer`` from ``conversation`` over HTTP as the employee.
+
+        ``HttpCase.authenticate`` deletes the session it replaces and rebinds both ``session``
+        and ``opener``, which would take the peer's session away from its open socket. The
+        employee works in a session and opener of its own, patched in for the request only: the
+        peer's are restored afterwards, also when the request fails, and both sessions are
+        deleted when the test ends.
+        """
+        self.addCleanup(root.session_store.delete, self.session)
+        with patch.object(self, 'session', None), patch.object(self, 'opener', None):
+            employee = self.authenticate('api_emp', 'api_emp_pass_123')
+            self.addCleanup(root.session_store.delete, employee)
+            if company:
+                switched = self.api('POST', '/api/v1/me/company', {'company_id': company.id})
+                self.assertEqual(switched.status_code, 200, switched.text)
+            return self.api(
+                'DELETE', f'/api/v1/chat/conversations/{conversation.id}/members/{self.peer.id}',
+            )
 
     def _assert_delivery_after_revocation(self, socket, removed, retained):
         bus = self.env['bus.bus']
@@ -159,12 +180,7 @@ class TestChatBusMembership(WebsocketCase, LiwanApiCase):
             ],
         })
         socket = self._open_peer_socket(company)
-        self.addCleanup(root.session_store.delete, self.session)
-        self.session = None
-        self.authenticate('api_emp', 'api_emp_pass_123')
-        switched = self.api('POST', '/api/v1/me/company', {'company_id': company.id})
-        self.assertEqual(switched.status_code, 200, switched.text)
-        response = self.api('DELETE', f'/api/v1/chat/conversations/{removed.id}/members/{self.peer.id}')
+        response = self._remove_peer_as_employee(removed, company)
         self.assertEqual(response.status_code, 200, response.text)
         self._assert_delivery_after_revocation(socket, removed, retained)
 
@@ -188,11 +204,7 @@ class TestChatBusMembership(WebsocketCase, LiwanApiCase):
     def test_removed_member_open_socket_keeps_only_authorized_subscriptions(self):
         removed, retained = self._group('Removed'), self._group('Retained')
         socket = self._open_peer_socket()
-        # HttpCase.authenticate deletes its previous session; keep the peer's socket alive.
-        self.addCleanup(root.session_store.delete, self.session)
-        self.session = None
-        self.authenticate('api_emp', 'api_emp_pass_123')
-        response = self.api('DELETE', f'/api/v1/chat/conversations/{removed.id}/members/{self.peer.id}')
+        response = self._remove_peer_as_employee(removed)
         self.assertEqual(response.status_code, 200, response.text)
         self._assert_delivery_after_revocation(socket, removed, retained)
 
