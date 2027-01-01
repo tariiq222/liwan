@@ -19,8 +19,13 @@ function parseOverrides(value: unknown): Overrides {
   return Object.fromEntries(Object.entries(value).flatMap(([tableId, columns]) => {
     if (!isRecord(columns)) return []
     const entries = Object.entries(columns).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean')
-    return [[tableId, Object.fromEntries(entries)]]
+    return entries.length ? [[tableId, Object.fromEntries(entries)]] : []
   }))
+}
+
+/** Ids are free text, so `constructor` or `toString` must not find a member of the prototype. */
+function own<T>(record: Record<string, T> | undefined, key: string): T | undefined {
+  return record && Object.hasOwn(record, key) ? record[key] : undefined
 }
 
 /**
@@ -39,7 +44,7 @@ export function useTableColumns(tableId: string, columns: MaybeRefOrGetter<Colum
 
   const choices = computed<ColumnState[]>(() => toValue(columns).map(column => ({
     ...column,
-    visible: column.locked || (state.value[tableId]?.[column.id] ?? !column.defaultHidden),
+    visible: column.locked || (own(own(state.value, tableId), column.id) ?? !column.defaultHidden),
   })))
 
   function isVisible(id: string) {
@@ -49,8 +54,8 @@ export function useTableColumns(tableId: string, columns: MaybeRefOrGetter<Colum
   function setVisible(id: string, visible: boolean) {
     const column = toValue(columns).find(candidate => candidate.id === id)
     if (!column || column.locked) return
-    const { [tableId]: table, ...next } = state.value
-    const { [id]: _previous, ...overrides } = table ?? {}
+    const { [tableId]: _table, ...next } = state.value
+    const { [id]: _previous, ...overrides } = own(state.value, tableId) ?? {}
     if (visible === !!column.defaultHidden) overrides[id] = visible
     if (Object.keys(overrides).length) next[tableId] = overrides
     state.value = next

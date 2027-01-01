@@ -98,6 +98,33 @@ describe('useTableColumns', () => {
     expect(table.isVisible('email')).toBe(true)
   })
 
+  it.each([
+    ['garbage', 'garbage'],
+    ['a value that is not a boolean', { x: { a: 'yes' } }],
+    ['an empty table entry', { x: {} }],
+  ])('writes a clean map on the first choice after %s', (_case, stored) => {
+    request(stored)
+    useTableColumns('hr-directory', COLUMNS).setVisible('email', true)
+    expect(cookie.value).toStrictEqual({ 'hr-directory': { email: true } })
+  })
+
+  it.each(['constructor', 'toString'])('treats %s as an unknown table and column id', (id) => {
+    request({ other: { email: true } })
+    const table = useTableColumns(id, [{ id, label: id }, { id: 'email', label: 'Email', defaultHidden: true }])
+    expect(table.isVisible(id)).toBe(true)
+    expect(table.isVisible('email')).toBe(false)
+    table.setVisible(id, false)
+    expect(table.isVisible(id)).toBe(false)
+    // Not toStrictEqual: it compares `.constructor`, which is a column id here.
+    expect(cookie.value).toEqual({ other: { email: true }, [id]: { [id]: false } })
+  })
+
+  it('shows a column named like a prototype member on a table that has stored choices', () => {
+    request({ 'hr-directory': { email: true } })
+    const table = useTableColumns('hr-directory', [{ id: 'constructor', label: 'Constructor', defaultHidden: true }])
+    expect(table.choices.value[0]!.visible).toBe(false)
+  })
+
   it('shares the choice between callers of one table id', () => {
     const picker = useTableColumns('hr-directory', COLUMNS)
     const table = useTableColumns('hr-directory', COLUMNS)
