@@ -55,6 +55,9 @@ const settings: TelephonySettings = {
   abandonedThresholdSeconds: 5,
   agentStatusPolicy: 'both',
   agentAutoUnavailableMissedCalls: 3,
+  reportHandleTimeMode: 'talk_plus_wrap_up',
+  reportExportPolicy: 'manager',
+  monitorAgentNotice: 'none',
 }
 
 const options: TelephonySettingsOptions = {
@@ -65,6 +68,9 @@ const options: TelephonySettingsOptions = {
     recording: ['policy', 'never'],
     destinationType: ['extension', 'queue', 'announcement', 'external', 'hangup'],
     announcement: ['unavailable', 'try_later', 'closed'],
+    reportHandleTimeMode: ['talk', 'talk_plus_wrap_up'],
+    reportExportPolicy: ['manager', 'supervisor'],
+    monitorAgentNotice: ['none', 'indicator'],
   },
   defaults: { waitTimeAnnouncement: false, positionAnnouncementSeconds: 45 },
   ranges: { positionAnnouncementSeconds: [15, 300] },

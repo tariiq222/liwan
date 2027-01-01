@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Pool } from 'pg'
-import type { SharedJob } from '@liwan/commercial-contracts/shared'
+import type { SharedJob, SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import type { CaptureJob } from './job-worker.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openEffectChannel } from './effect-channel.js'
@@ -11,6 +11,7 @@ import { createOdooAdapter } from './odoo-adapter.js'
 import { bindJob, businessKey, payloadDigest } from './provisioning.js'
 
 vi.mock('./effect-channel.js', () => ({ openEffectChannel: vi.fn() }))
+vi.mock('./subscription-reconfigure.js', () => ({ assertReconfigureAuthority: async () => {} }))
 
 const MINUTE = 60_000
 let root: string
@@ -121,6 +122,42 @@ describe('a provision', () => {
     channel.onLine(JSON.stringify({result:outcome==='missing-receipt'?{closed:true,foundingExecution:proof}:receipt}))
     channel.onClose(outcome==='nonzero-exit'?1:0)
     expect(await closed).toEqual(outcome==='valid'?receipt:'founding_execution_close_unverified')
+  })
+})
+
+describe('a delivery', () => {
+  const job = { binding: { tenantId: 'a', database: 'db_a', filestore: 'db_a', registryRevision: 1 }, host: 'a.local.test', controlTenantId: 'a', authority: {} } as SharedReconfigureJob
+
+  /** A running delivery whose effect is the mocked channel; `ended` is the message of what stopped it. */
+  async function delivering() {
+    const client = { query: async () => ({ rowCount: 0, rows: [] }), release: () => {} }
+    const config = { sharedRuntimeConfigPath: join(root, 'config.json'), tenantRegistryPath: join(root, 'registry.json') } as Parameters<typeof createOdooAdapter>[1]
+    const assertOwned = vi.fn(async () => {}), onMutationPermit = vi.fn()
+    const ended = createOdooAdapter({ ...client, connect: async () => client } as unknown as Pool, config, new AbortController().signal)
+      .subscriptionRunner!({ job, action: 'reconfigure', attemptId: 'a', fence: 1, assertOwned, onMutationPermit }).catch((error: Error) => error.message)
+    await vi.advanceTimersByTimeAsync(0)
+    return { ended, assertOwned, onMutationPermit }
+  }
+
+  it('says that the tenant may write at each permit it grants, and not at a heartbeat', async () => {
+    const { ended, assertOwned, onMutationPermit } = await delivering()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(assertOwned).toHaveBeenCalledTimes(2)
+    expect(onMutationPermit).not.toHaveBeenCalled()
+    channel.onLine('{"permit":"apply"}')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onMutationPermit).toHaveBeenCalledTimes(1)
+    assertOwned.mockRejectedValue(new Error('order_not_released'))
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(await ended).toBe('order_not_released')
+  })
+
+  it('says nothing of the kind when it refuses the permit', async () => {
+    const { ended, assertOwned, onMutationPermit } = await delivering()
+    assertOwned.mockRejectedValue(new Error('order_not_released'))
+    channel.onLine('{"permit":"apply"}')
+    expect(await ended).toBe('order_not_released')
+    expect(onMutationPermit).not.toHaveBeenCalled()
   })
 })
 

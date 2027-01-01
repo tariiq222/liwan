@@ -46,6 +46,10 @@ MAX_MEDIA_BYTES = 16 * 1024 * 1024
 # the host equals one of these or is a subdomain of it.
 MEDIA_DOMAINS = ('tiktok.com', 'tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokv.com')
 CONVERSATION_PAGE = 100
+# The `code` of an answer with HTTP 200 that asks for a later attempt: rate limits (40016, 40100, 40133), system errors (50000,
+# 51065) and maintenance (60001). TikTok's own list is not readable without a browser; these are the codes two integrations
+# retry (Airbyte's TikTok Marketing source, SleekFlow's Business Messaging guide).
+TRANSIENT_CODES = frozenset({'40016', '40100', '40133', '50000', '51065', '60001'})
 ERROR_TEXT_LENGTH = 200
 # The message types of the webhook content (lowercase) and of the REST answers (uppercase), read as one.
 MESSAGE_KINDS = {
@@ -360,7 +364,7 @@ def set_auto_message_status(credentials, auto_type, enabled):
         'business_id': credentials.business_id,
         'auto_message_type': auto_type,
         'operation_status': 'ENABLE' if enabled else 'DISABLE',
-    }))
+    }), repeatable=True)
 
 
 def _api(path):
@@ -388,23 +392,28 @@ def _call(method, url, token=None, timeout=TIMEOUT_SECONDS, headers=None, sends_
     return response
 
 
-def _answer(response):
-    """The `data` object of a TikTok answer; a `code` other than 0 is a permanent provider error."""
+def _answer(response, repeatable=False):
+    """The `data` object of a TikTok answer; a `code` other than 0 is a permanent provider error.
+
+    A `repeatable` call sets a state, so making it twice is harmless: a transient code is retryable, and an answer that cannot
+    be read leaves the outcome unconfirmed.
+    """
     try:
         payload = response.json()
     except ValueError:
         payload = None
     if not isinstance(payload, dict):
         message = 'malformed provider response'
-        raise errors.ProviderError(message, retryable=False)
+        raise errors.ProviderError(message, retryable=False, unconfirmed=repeatable)
     code = payload.get('code')
     if code not in (0, '0'):
         message = _text(payload.get('message'))[:ERROR_TEXT_LENGTH] or 'provider error'
-        raise errors.ProviderError(message, retryable=False, code=code if isinstance(code, (int, str)) else None)
+        retryable = repeatable and str(code) in TRANSIENT_CODES
+        raise errors.ProviderError(message, retryable=retryable, code=code if isinstance(code, (int, str)) else None)
     data = payload.get('data')
     if not isinstance(data, dict):
         message = 'malformed provider response'
-        raise errors.ProviderError(message, retryable=False)
+        raise errors.ProviderError(message, retryable=False, unconfirmed=repeatable)
     return data
 
 

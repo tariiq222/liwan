@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import os
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta
 from threading import Barrier, Thread
@@ -24,6 +25,7 @@ from odoo.addons.liwan_api.tests.common import LiwanApiCase
 
 PASSWORD = 'throttle-pass-123'
 CREDENTIAL = {'type': 'password'}
+GUARD = '172.18.0.5'
 START = datetime(2026, 1, 1, 12, 0, 0)
 # Failures that reach the cap: the first count whose delay is MAX_DELAY.
 CAP_FAILURES = next(count for count in range(FREE_FAILURES, 100) if delay_after(count) == timedelta(seconds=MAX_DELAY))
@@ -48,6 +50,7 @@ class TestLoginThrottle(LiwanApiCase):
         request = self.request = MagicMock()
         request.cookies.get.return_value = None
         request.httprequest.cookies = {}
+        request.httprequest.headers = {}
         request.httprequest.environ = {'REMOTE_ADDR': '10.0.0.1'}
         for module in ('odoo.addons.base.models.res_users', 'odoo.addons.liwan_api.models.res_users'):
             patcher = patch(f'{module}.request', request)
@@ -79,12 +82,13 @@ class TestLoginThrottle(LiwanApiCase):
             self._refused(login, 'wrong')
             self.now += step
 
-    def _spread(self, login, times):
+    def _spread(self, login, times, arrive=None):
         """``times`` wrong attempts, each from an address of its own, so that no per-origin delay applies."""
+        arrive = arrive or self._from
         for number in range(times):
-            self._from(f'10.1.0.{number}')
+            arrive(f'10.1.0.{number}')
             self._refused(login, 'wrong')
-        self._from('10.9.9.9')
+        arrive('10.9.9.9')
 
     def _rows(self, login):
         # The counters are written by raw SQL on another cursor, so the ORM cache of this test cannot know them.
@@ -112,6 +116,17 @@ class TestLoginThrottle(LiwanApiCase):
     def _from(self, address, device_token=None):
         self.request.httprequest.environ = {'REMOTE_ADDR': address}
         self.request.httprequest.cookies = {DEVICE_COOKIE: device_token} if device_token else {}
+
+    def _behind_the_guard(self):
+        """Run the rest of the test as the shared stack's Odoo container does: the deployment says so, not the request."""
+        patcher = patch.dict(os.environ, {'LIWAN_TENANCY_MODE': 'shared'})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _through_guard(self, address, device_token=None):
+        """The next request comes from the guard, which relays ADDRESS as the edge set it (None: no header)."""
+        self._from(GUARD, device_token)
+        self.request.httprequest.headers = {} if address is None else {'X-Liwan-Client-Ip': address}
 
     def _device(self, user):
         return self.env['liwan.login.device']._liwan_issue(user, 'laptop')[1]
@@ -481,6 +496,63 @@ class TestLoginThrottle(LiwanApiCase):
         self.now += login_throttle.IDLE_ROW_AGE
         self._spread(self.alice.login, ACCOUNT_MAX_FAILURES)
         self.assertEqual(len(self.mails), 2)
+
+    def test_behind_the_guard_failures_of_one_visitor_do_not_delay_another(self):
+        self._behind_the_guard()
+        self._through_guard('203.0.113.9')
+        self._fail(self.alice.login, FREE_FAILURES, step=timedelta(seconds=1))
+        self._refused(self.alice.login, PASSWORD)
+        self._through_guard('198.51.100.7')
+        self.assertEqual(self._login(self.alice.login, PASSWORD)['uid'], self.alice.id)
+        self._through_guard('203.0.113.9')
+        self._refused(self.alice.login, PASSWORD)
+
+    def test_behind_the_guard_a_remembered_device_passes_the_cap(self):
+        self._behind_the_guard()
+        token = self._device(self.alice)
+        self._spread(self.alice.login, ACCOUNT_MAX_FAILURES, self._through_guard)
+        self._refused(self.alice.login, PASSWORD)
+        self._through_guard('10.9.9.9', token)
+        self.assertEqual(self._login(self.alice.login, PASSWORD)['uid'], self.alice.id)
+
+    def test_behind_the_guard_an_unknown_device_meets_the_unchanged_cap(self):
+        self._behind_the_guard()
+        self.assertEqual(ACCOUNT_MAX_FAILURES, 50)
+        self._spread(self.alice.login, 49, self._through_guard)
+        self.assertEqual(self._login(self.alice.login, PASSWORD)['uid'], self.alice.id, 'the cap is not reached yet')
+        self._spread(self.alice.login, 50, self._through_guard)
+        for token in (None, 'never-issued', self._device(self.bob)):
+            self._through_guard('198.51.100.7', token)
+            self._refused(self.alice.login, PASSWORD)
+        self.assertEqual(self._account_counts(self.alice.login), (50, 50))
+
+    def test_without_a_valid_header_visitors_share_one_origin(self):
+        self._behind_the_guard()
+        for sent in (None, '', 'unknown', '203.0.113.9, 198.51.100.7', 'fe80::1%eth0'):
+            self._through_guard(sent)
+            self._refused(self.alice.login, 'wrong')
+        self.assertEqual(self._counter(self.alice.login).failures, FREE_FAILURES)
+        self._through_guard('not-an-ip')
+        self._refused(self.alice.login, PASSWORD)
+        self._through_guard('198.51.100.7')
+        self.assertEqual(self._login(self.alice.login, PASSWORD)['uid'], self.alice.id)
+
+    def test_one_ipv6_subscriber_is_one_origin(self):
+        self._behind_the_guard()
+        for number in range(FREE_FAILURES):
+            self._through_guard(f'2001:db8:0:1:{number}::1')
+            self._refused(self.alice.login, 'wrong')
+        self._through_guard('2001:db8:0:1:ffff::1')
+        self._refused(self.alice.login, PASSWORD)
+        self._through_guard('2001:db8:0:2::1')
+        self.assertEqual(self._login(self.alice.login, PASSWORD)['uid'], self.alice.id)
+
+    def test_outside_shared_a_sent_header_opens_no_new_origin(self):
+        for number in range(FREE_FAILURES):
+            self._through_guard(f'203.0.113.{number}')
+            self._refused(self.alice.login, 'wrong')
+        self._through_guard('198.51.100.7')
+        self._refused(self.alice.login, PASSWORD)
 
 
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')

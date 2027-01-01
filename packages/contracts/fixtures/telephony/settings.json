@@ -2,12 +2,15 @@
   "abandonedThresholdSeconds": 5,
   "agentAutoUnavailableMissedCalls": 3,
   "agentStatusPolicy": "both",
+  "monitorAgentNotice": "indicator",
   "queueDefaultHoldMusic": "default",
   "queueDefaultMaxWaitingCallers": 0,
   "queueDefaultStrategy": "longest_idle",
   "queueRingSeconds": 20,
   "queueWrapUpSeconds": 10,
   "recordingAnnouncement": true,
-  "recordingPolicy": "always",
-  "recordingRetentionDays": 90
+  "recordingPolicy": "off",
+  "recordingRetentionDays": 90,
+  "reportExportPolicy": "manager",
+  "reportHandleTimeMode": "talk_plus_wrap_up"
 }

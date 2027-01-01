@@ -1,7 +1,7 @@
 import type { InboxChannelWork, InboxRule } from '@liwan/contracts'
 import type { FlowBoardEdge, FlowBoardNode } from '@liwan/ui/app/utils/flowBoard'
 import { INBOX_COMPANY_HOURS_FEATURES } from '../../modules/inbox/companyHours'
-import { moduleOpen } from '../../modules/registry'
+import { moduleOpen, type FeatureAccess } from '../../modules/registry'
 import { queryText } from '../../utils/routeQuery'
 import { parsePositiveId } from '../../utils/routeParams'
 import { ruleCondition } from './inboxAutomation'
@@ -20,7 +20,7 @@ export type InboxBoardChannel = Pick<InboxChannelWork, 'id' | 'name' | 'kind'> &
 export interface InboxBoardContext {
   t: (key: string, values?: Record<string, unknown>) => string
   /** Whether the tenant holds a feature, for reading or for writing. */
-  features: (key: string, write?: boolean) => boolean
+  features: FeatureAccess
   /** Whether the user holds a capability, whatever its feature. */
   can: (capability: string) => boolean
   /** Whether a record belongs to the company the session works in: a parent also reads those of its branches, whose journey is not the one drawn. */
@@ -63,7 +63,7 @@ export const RULE_PARTS = ['when', 'then', 'after'] as const
 
 export type InboxBoardGate = Pick<InboxBoardContext, 'features' | 'can' | 'ownCompany'>
 
-export const inboxModuleOpen = (features: (key: string, write?: boolean) => boolean, key: string) => moduleOpen(features, key, 'inbox.enabled')
+export const inboxModuleOpen = (features: FeatureAccess, key: string) => moduleOpen(features, key, 'inbox.enabled')
 
 function stateOf(ctx: Pick<InboxBoardGate, 'features'>, readable: boolean, modules: readonly string[] = ['inbox.enabled']): InboxBoardState {
   if (!readable) return 'locked'

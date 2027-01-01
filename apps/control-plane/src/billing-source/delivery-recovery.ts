@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg'
 import { transaction } from '../db.js'
 import { PRE_WRITE_REFUSALS } from '../shared/commercial-recovery.js'
 import { openIssue, resolveIssue } from './issues.js'
+import { deliveryErrorCode } from './releases.js'
 import { reportDelivery } from './writeback.js'
 
 /** Minutes to wait before the first, second and third retry of the same job: after the third the operator decides. */
@@ -11,7 +12,6 @@ const BATCH = 20
 const REPORTED = 'infinity'
 /** The effect refuses with this code only after it observed that the tenant still runs the revision before: no earlier attempt applied the target. */
 const NOT_APPLIED = 'downgrade_below_usage'
-const ERROR_CLASS = /^[a-z0-9_]{1,40}$/
 
 type FailedDelivery = { id: string; control_tenant_id: string; journal: { error_code?: string; may_have_written?: boolean } | null; recovery_attempts: number; recovery_at: Date | null; authorized: boolean; ended: boolean }
 
@@ -55,8 +55,7 @@ async function closeJob(client: PoolClient, job: FailedDelivery): Promise<void> 
 async function reportExhausted(client: PoolClient, job: FailedDelivery): Promise<void> {
   const subscriptionId = await subscriptionOf(client, job.control_tenant_id)
   if (subscriptionId) {
-    const code = job.journal?.error_code && ERROR_CLASS.test(job.journal.error_code) ? job.journal.error_code : 'unknown'
-    await openIssue(client, { kind: 'delivery_failed', subject: `subscription:${subscriptionId}`, detail: { code } })
+    await openIssue(client, { kind: 'delivery_failed', subject: `subscription:${subscriptionId}`, detail: { code: deliveryErrorCode(job.journal?.error_code) } })
     const delivered = (await client.query('SELECT applied_release_id FROM entitlement_state WHERE control_tenant_id=$1', [job.control_tenant_id])).rows[0]?.applied_release_id
     if (!delivered) await reportDelivery(client, { subscriptionId, state: 'failed', reason: 'delivery_failed' })
   }

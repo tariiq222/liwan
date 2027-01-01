@@ -8,6 +8,13 @@ access_line_use,liwan.telephony.line.employee,model_liwan_telephony_line,group_c
 access_line_manage,liwan.telephony.line.manage,model_liwan_telephony_line,group_cap_telephony_manage,1,1,1,1
 access_line_number_use,liwan.telephony.line.number.employee,model_liwan_telephony_line_number,group_cap_telephony_use,1,0,0,0
 access_line_number_manage,liwan.telephony.line.number.manage,model_liwan_telephony_line_number,group_cap_telephony_manage,1,1,1,1
+access_line_remote_range_use,liwan.telephony.line.remote.range.employee,model_liwan_telephony_line_remote_range,group_cap_telephony_use,1,0,0,0
+access_line_remote_range_manage,liwan.telephony.line.remote.range.manage,model_liwan_telephony_line_remote_range,group_cap_telephony_manage,1,1,1,1
+access_queue_offer_use,liwan.telephony.queue.offer.employee,model_liwan_telephony_queue_offer,group_cap_telephony_use,1,0,0,0
+access_queue_offer_events,liwan.telephony.queue.offer.events,model_liwan_telephony_queue_offer,group_telephony_events,1,0,1,0
+access_call_monitor_use,liwan.telephony.call.monitor.employee,model_liwan_telephony_call_monitor,group_cap_telephony_use,1,0,0,0
+access_call_monitor_monitor,liwan.telephony.call.monitor.monitor,model_liwan_telephony_call_monitor,group_cap_telephony_calls_monitor,1,0,1,0
+access_call_monitor_manage,liwan.telephony.call.monitor.manage,model_liwan_telephony_call_monitor,group_cap_telephony_manage,1,0,0,0
 access_recording_access_read,liwan.telephony.recording.access.read,model_liwan_telephony_recording_access,group_cap_telephony_recordings_listen,1,0,1,0
 access_recording_access_manage,liwan.telephony.recording.access.manage,model_liwan_telephony_recording_access,group_cap_telephony_manage,1,0,0,0
 access_event_manage,liwan.telephony.event.manage,model_liwan_telephony_event,group_cap_telephony_manage,1,0,1,0

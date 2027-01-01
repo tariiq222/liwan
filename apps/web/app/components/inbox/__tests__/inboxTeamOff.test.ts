@@ -105,6 +105,27 @@ describe('team fields while the team module is off', () => {
     expect((await renderGated(check, true)).control(key)[0]!.attrs.items).toContainEqual({ value: '3', label: 'Sales' })
   })
 
+  const listedChannel = { ...channel, company_id: 1, connection: { ...channel.connection, label: 'x' } }
+  const channelLists: Array<[string, GatedCase]> = [
+    ['the channels card', { file: 'components/inbox/InboxChannelsSection.vue', data: { useInboxChannels: listed(listedChannel) } }],
+    ['the channels card of an automation manager', {
+      file: 'components/inbox/InboxChannelsSection.vue', capabilities: ['inbox.automation.manage'], data: { useInboxChannelWork: listed(listedChannel) },
+    }],
+    ['the channel picker', {
+      file: 'components/inbox/InboxChannelPicker.vue', props: { section: 'templates' },
+      data: { useInboxChannels: listed(listedChannel, { ...listedChannel, id: 5 }) },
+    }],
+  ]
+
+  it.each(channelLists)('names the team of a channel in %s only while teams act', async (_name, check) => {
+    const named = async (gated: GatedCase, writable = true) => (await renderGated(gated, writable)).html.includes('Sales')
+    expect(await named(check)).toBe(true)
+    expect(await named({ ...check, retained: ['inbox.team'] })).toBe(false)
+    // A tenant that may write nothing is told what its policy says, as the server decides.
+    expect(await named(check, false)).toBe(true)
+    expect(await named({ ...check, retained: ['inbox.team'] }, false)).toBe(false)
+  })
+
   it('narrows the inbox by no team of its address while the module is off', async () => {
     const workspace = async (retained: string[]) => {
       const asked: { teamId: number | null }[] = []
@@ -165,7 +186,7 @@ describe('team fields while the team module is off', () => {
       vi.stubGlobal('computed', Vue.computed)
       vi.stubGlobal('useMe', () => ({ me: Vue.ref(identity(true, undefined, [], teamOn ? [] : ['inbox.team'])) }))
       const { state, stop } = mountScript(new URL(`../../../${channelPage}`, import.meta.url), {
-        InboxChannelFailedDeliveries: null, InboxTikTokTurnOff: null, InboxTwilioWebhook: null, InboxMetaLinkFields: null, InboxChannelTabs: null,
+        InboxChannelFailedDeliveries: null, InboxTikTokPauses: null, InboxTwilioWebhook: null, InboxMetaLinkFields: null, InboxChannelTabs: null,
         statusTag: () => ({}), channelKindLabelKey: () => '', CHANNEL_STATE_TONE: {}, SHORTCUT_AUDIT_TONE: {},
         channelCanManageMeta: () => false, connectionOptionLabel: () => '', connectionPagePath: () => '', selectableAccounts: () => [],
         inboxTikTokErrorKey: () => null,

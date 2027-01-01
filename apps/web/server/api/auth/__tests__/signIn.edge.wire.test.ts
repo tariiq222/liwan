@@ -31,12 +31,16 @@ const actor = {
 
 const sessions = new Map<string, State>()
 let calls: { path: string; method: string; cookie: string }[] = []
+// The address and forwarding headers of each request Odoo served, and the address on each hop the web server sent.
+let origins: { path: string; address?: string | string[]; forwarded?: string | string[] }[] = []
+let webHops: { path: string; address?: string | string[] }[] = []
 let rotateOn = ''
 let quiet = false
 let heldCall: { path: string; entered: () => void; resume: Promise<void> } | undefined
 let serial = 0
 let browsers = 0
 let guardUrl = ''
+let webUrl = ''
 let controlUrl = ''
 let codec: { seal: (sid: string, target: object, startedAt?: number) => string; open: (value: string, target: object) => { sid: string; startedAt: number; remaining: number } }
 let expiredCodec: typeof codec
@@ -129,6 +133,7 @@ beforeAll(async () => {
     for await (const chunk of req) chunks.push(Buffer.from(chunk))
     const cookie = req.headers.cookie ?? ''
     calls.push({ path: req.url!, method: req.method!, cookie })
+    origins.push({ path: req.url!, address: req.headers['x-liwan-client-ip'], forwarded: req.headers['x-forwarded-for'] })
     if (heldCall && heldCall.path === req.url) { heldCall.entered(); await heldCall.resume }
     const answer = odooAnswer(req.method!, req.url!, cookie, Buffer.concat(chunks).toString())
     res.writeHead(answer.status, { 'content-type': 'application/json', 'set-cookie': answer.cookies })
@@ -153,12 +158,15 @@ beforeAll(async () => {
   const app = createApp()
   app.use((await import('../../../middleware/tenant-boundary')).default)
   app.use(router.handler)
-  const webUrl = await listen(http.createServer(toNodeListener(app)))
+  webUrl = await listen(http.createServer(toNodeListener(app)))
 
   const { createGuard, sessionCodec } = await import('../../../../../../deploy/shared/guard.mjs')
   codec = sessionCodec(keys, 'test')
   expiredCodec = sessionCodec(keys, 'test', () => 0)
-  guardUrl = await listen(createGuard({ registryPath, demoRegistryPath, proxyToken: TOKEN, keys, activeKid: 'test', odooUrl, webUrl, wsUrl: odooUrl, releaseRoutesDir: undefined, releaseAssetsDir: undefined }))
+  const guard = createGuard({ registryPath, demoRegistryPath, proxyToken: TOKEN, keys, activeKid: 'test', odooUrl, webUrl, wsUrl: odooUrl, releaseRoutesDir: undefined, releaseAssetsDir: undefined })
+  // Only the web server's own hops carry the proxy token.
+  guard.prependListener('request', (req: http.IncomingMessage) => { if (req.headers['x-liwan-proxy-token']) webHops.push({ path: req.url!, address: req.headers['x-liwan-client-ip'] }) })
+  guardUrl = await listen(guard)
 })
 afterAll(async () => {
   for (const socket of sockets) socket.destroy()
@@ -169,7 +177,7 @@ afterAll(async () => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
-beforeEach(() => { calls = []; rotateOn = ''; quiet = false; heldCall = undefined })
+beforeEach(() => { calls = []; origins = []; webHops = []; rotateOn = ''; quiet = false; heldCall = undefined })
 afterEach(() => { vi.useRealTimers() })
 
 /** A browser: it keeps what the edge sets for the lifetime it is given, drops what the edge clears and sends the rest back. */
@@ -177,14 +185,13 @@ class Browser {
   jar = new Map<string, string>()
   expiry = new Map<string, number>()
   // An address of its own: a test that lives through a week in a second spends the session checks of its address.
-  readonly address = `198.51.100.${++browsers}`
-  constructor(readonly host = tenant.host) {}
+  constructor(readonly host = tenant.host, readonly address = `198.51.100.${++browsers}`) {}
   send(method: string, path: string, options: { body?: unknown; cookie?: string; headers?: Record<string, string> } = {}): Promise<Answer> {
     this.dropExpired()
     const body = options.body === undefined ? undefined : JSON.stringify(options.body)
     const cookie = options.cookie ?? [...this.jar].map(([name, value]) => `${name}=${value}`).join('; ')
     const headers = {
-      host: this.host, 'sec-fetch-site': 'same-origin', 'x-liwan-client-ip': this.address,
+      host: this.host, 'sec-fetch-site': 'same-origin', ...(this.address ? { 'x-liwan-client-ip': this.address } : {}),
       ...(cookie ? { cookie } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) }), ...options.headers,
     }
     return new Promise((resolve, reject) => {
@@ -393,6 +400,72 @@ describe('flows that give a browser a session', () => {
         }
       }
     }
+  })
+})
+
+describe('where a sign-in comes from', () => {
+  const credentials = { login: 'user@acme.com.sa', password: PASSWORD }
+
+  it('password step: Odoo sees the edge address and the device pair', async () => {
+    const browser = new Browser()
+    browser.jar.set('__Host-liwan_device', DEVICE)
+    expect((await browser.login()).status).toBe(200)
+    expect(origins).toEqual([{ path: '/web/session/authenticate', address: browser.address }])
+    expect(calls.map(call => call.cookie)).toEqual([`liwan_device=${DEVICE}`])
+  })
+
+  it('a browser\'s own X-Forwarded-For names no address', async () => {
+    const browser = new Browser()
+    const answer = await browser.send('POST', '/api/auth/login', { body: credentials, headers: { 'x-forwarded-for': '203.0.113.99' } })
+    expect(answer.status).toBe(200)
+    expect(origins).toEqual([{ path: '/web/session/authenticate', address: browser.address }])
+    origins = []
+    await new Browser(tenant.host, '').send('POST', '/api/auth/login', { body: credentials, headers: { 'x-forwarded-for': '203.0.113.99' } })
+    expect(origins).toEqual([{ path: '/web/session/authenticate' }])
+  })
+
+  it('without address or device the password step still works', async () => {
+    const browser = new Browser(tenant.host, '')
+    const answer = await browser.login()
+    expect([answer.status, answer.body]).toEqual([200, { ok: false, mfa: 'code' }])
+    expect(origins).toEqual([{ path: '/web/session/authenticate' }])
+    expect(calls.map(call => call.cookie)).toEqual([''])
+  })
+
+  /** The sign-in as the web server receives it, past the edge and the guard that would refuse such a header first. */
+  const webSignIn = (address: string | string[]) => new Promise<number>((resolve, reject) => {
+    const body = JSON.stringify(credentials)
+    const req = http.request(new URL('/api/auth/login', webUrl), {
+      method: 'POST',
+      headers: {
+        host: tenant.host, 'x-liwan-proxy-token': TOKEN, 'x-liwan-tenant-revision': '1', 'sec-fetch-site': 'same-origin',
+        'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)), 'x-liwan-client-ip': address,
+      },
+    }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode!)) })
+    req.on('error', reject)
+    req.end(body)
+  })
+
+  it.each([
+    '', 'not-an-ip', 'fe80::1%en0', '192.0.2.1:80', '192.0.2.1, 192.0.2.2', ['192.0.2.1', '192.0.2.2'],
+  ])('an address header of %j is not forwarded and the sign-in still works', async (address) => {
+    expect(await webSignIn(address)).toBe(200)
+    expect(webHops).toEqual([{ path: '/web/session/authenticate' }])
+    expect(origins).toEqual([{ path: '/web/session/authenticate' }])
+  })
+
+  it('only the password step sends the address on', async () => {
+    const browser = new Browser()
+    await browser.login()
+    await browser.send('GET', '/api/auth/channels')
+    await browser.send('POST', '/api/auth/code', { body: { channel: 'email' } })
+    await browser.verify()
+    await browser.send('GET', '/api/v1/projects')
+    await browser.logout()
+    expect(webHops.map(hop => hop.path)).toEqual([
+      '/web/session/authenticate', '/api/v1/auth/channels', '/api/v1/auth/code', '/api/v1/auth/verify', '/api/v1/me', '/api/v1/projects', '/web/session/destroy',
+    ])
+    expect(webHops.filter(hop => hop.address !== undefined)).toEqual([{ path: '/web/session/authenticate', address: browser.address }])
   })
 })
 

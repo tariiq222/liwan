@@ -115,6 +115,17 @@
         <field name="active" eval="True"/>
     </record>
 
+    <record id="ir_cron_inbox_tiktok_pauses" model="ir.cron">
+        <field name="name">liwan inbox: stop and restore TikTok's automatic messages with their module</field>
+        <field name="model_id" ref="model_liwan_inbox_tiktok_pause"/>
+        <field name="state">code</field>
+        <field name="code">model._liwan_run_pauses()</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="interval_number">5</field>
+        <field name="interval_type">minutes</field>
+        <field name="active" eval="True"/>
+    </record>
+
     <record id="ir_cron_inbox_tiktok_bind" model="ir.cron">
         <field name="name">liwan inbox: register TikTok accounts with the shared relay</field>
         <field name="model_id" ref="model_liwan_inbox_channel"/>

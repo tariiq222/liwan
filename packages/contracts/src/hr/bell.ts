@@ -60,9 +60,24 @@ export const HrShiftRequestBellRowSchema = z.looseObject({
   is_read: z.boolean(),
 })
 
+export const HrShiftRequestDecidedBellKindSchema = z.literal('hr.shift_request_decided')
+
+/** The outcome of a shift-change request for whoever asked: its `title` is the employee's name and `reason` says why it was rejected. */
+export const HrShiftRequestDecidedBellRowSchema = z.looseObject({
+  id: z.number().int().positive(),
+  kind: HrShiftRequestDecidedBellKindSchema,
+  request_id: z.number().int().positive(),
+  title: z.string(),
+  outcome: z.enum(['applied', 'rejected']),
+  reason: z.string().nullable(),
+  created_at: z.string(),
+  is_read: z.boolean(),
+})
+
 export type HrLeaveBellKind = z.infer<typeof HrLeaveBellKindSchema>
 export type HrLeaveBellRow = z.infer<typeof HrLeaveBellRowSchema>
 export type HrOnboardingStepBellRow = z.infer<typeof HrOnboardingStepBellRowSchema>
 export type HrWarningBellRow = z.infer<typeof HrWarningBellRowSchema>
 export type HrInsuranceBellRow = z.infer<typeof HrInsuranceBellRowSchema>
 export type HrShiftRequestBellRow = z.infer<typeof HrShiftRequestBellRowSchema>
+export type HrShiftRequestDecidedBellRow = z.infer<typeof HrShiftRequestDecidedBellRowSchema>
