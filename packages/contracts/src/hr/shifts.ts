@@ -8,7 +8,10 @@ const isoDate = z.iso.date()
 const nonEmptyTrimmedName = z.string().trim().min(1)
 const requirePatchField = (value: object) => Object.keys(value).length > 0
 const hour = z.number().min(0).max(24)
-export const HrShiftScheduleSchema = HrWorkCalendarSchema.extend({ is_default: z.boolean() }).strict()
+/** The stripe colour of a schedule in the weekly grid; `none` draws no stripe. */
+export const HrShiftColorSchema = z.enum(['none', 'ink', 'teal', 'amber', 'olive', 'blue'])
+
+export const HrShiftScheduleSchema = HrWorkCalendarSchema.extend({ is_default: z.boolean(), color: HrShiftColorSchema }).strict()
 
 export const HrShiftScheduleListSchema = z.object({
   items: z.array(HrShiftScheduleSchema),
@@ -20,6 +23,7 @@ export const HrShiftScheduleCreateSchema = z.object({
   tz: z.string(),
   two_weeks: z.literal(false).optional(),
   attendances: z.array(HrShiftAttendanceSchema).min(1),
+  color: HrShiftColorSchema.optional(),
 }).strict()
 
 export const HrShiftSchedulePatchSchema = z.object({
@@ -27,6 +31,7 @@ export const HrShiftSchedulePatchSchema = z.object({
   tz: z.string().optional(),
   // The set replaces the schedule's lines; an empty set is refused.
   attendances: z.array(HrShiftAttendanceSchema).min(1).optional(),
+  color: HrShiftColorSchema.optional(),
 }).strict().refine(requirePatchField, { message: 'At least one field is required' })
 
 export const HrShiftAssignmentSchema = z.object({
@@ -58,6 +63,7 @@ export const HrShiftAssignmentPatchSchema = z.object({
   date_end: isoDate.nullable().optional(),
 }).strict().refine(requirePatchField, { message: 'At least one field is required' })
 
+export type HrShiftColor = z.infer<typeof HrShiftColorSchema>
 export type HrShiftAttendance = z.infer<typeof HrShiftAttendanceSchema>
 export type HrShiftSchedule = z.infer<typeof HrShiftScheduleSchema>
 export type HrShiftScheduleList = z.infer<typeof HrShiftScheduleListSchema>
@@ -69,9 +75,11 @@ export type HrShiftAssignmentCreate = z.infer<typeof HrShiftAssignmentCreateSche
 export type HrShiftAssignmentPatch = z.infer<typeof HrShiftAssignmentPatchSchema>
 
 /** The weekly shift table: seven days from `week_start`, per employee. */
+export const HrShiftScheduleRefSchema = HrRefSchema.extend({ color: HrShiftColorSchema }).strict()
+
 export const HrShiftRosterDaySchema = z.object({
   date: isoDate,
-  schedule: HrRefSchema.nullable(),
+  schedule: HrShiftScheduleRefSchema.nullable(),
   shifts: z.array(z.object({
     hour_from: hour,
     hour_to: hour,
@@ -81,6 +89,8 @@ export const HrShiftRosterDaySchema = z.object({
 
 export const HrShiftWeekSchema = z.object({
   employee: HrRefSchema,
+  job_title: z.string(),
+  week_hours: z.number().nonnegative(),
   days: z.array(HrShiftRosterDaySchema).length(7),
 }).strict()
 
