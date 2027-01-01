@@ -1039,7 +1039,9 @@ class TestCrmLeadIntake(LiwanCrmCase):
         with patch(VERIFY, side_effect=turnstile.ProviderError('down', retryable=True)):
             self.assertEqual(self.call(value, body, origin=ORIGIN).status_code, 422)
         for error in (KeyError('hostname'), RuntimeError('unexpected')):
-            with patch(VERIFY, side_effect=error), self.assertLogs('odoo.addons.liwan_crm.controllers.lead_intake', 'WARNING'):
+            with patch(VERIFY, side_effect=error), self.assertLogs(
+                'odoo.addons.liwan_integrations_sa.controllers.human_check', 'WARNING',
+            ):
                 self.assertEqual(self.call(value, body, origin=ORIGIN).status_code, 422)
         self.connection.state = 'disabled'
         with patch(VERIFY, return_value=PASSED) as verify:
