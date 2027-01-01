@@ -33,9 +33,9 @@ export function subscriptionRequest(input:{job:SharedReconfigureJob;action:'obse
 }
 /** Source usage/subscription observations must match the current source binding.
  * Isolated restores use separately verified authority and never use the source service. */
-export function subscriptionObservationRequest(binding:{tenantId:string;database:string;filestore:string;registryRevision:number;host:string},input:{database:string}){
+export function subscriptionObservationRequest(binding:{tenantId:string;database:string;filestore:string;registryRevision:number;host:string},input:{database:string;quiet?:true}){
   if(binding.database!==input.database || binding.filestore!==input.database)throw Error('tenant_binding_mismatch')
-  return {action:'observe',tenant:{database:binding.database,host:binding.host},attemptId:randomUUID(),fence:0}
+  return {action:'observe',tenant:{database:binding.database,host:binding.host},attemptId:randomUUID(),fence:0,...(input.quiet?{quiet:true}:{})}
 }
 
 /** The founding part of a provision request, the same for `observe` and `apply`: the stored payload, which the job names by its digest. A job

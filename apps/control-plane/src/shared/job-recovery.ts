@@ -3,8 +3,9 @@ import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import { RECOVERABLE_OPERATIONS, type Recovery } from '@liwan/commercial-contracts'
 import { sharedObservationSchema } from '@liwan/commercial-contracts/shared'
-import { isTransientDatabaseError, transaction } from '../db.js'
+import { isConcurrencyAbort, isTransientDatabaseError, transaction } from '../db.js'
 import { actorLabel } from '../admin-auth/grants.js'
+import { lockStoppedDelivery, settleDelivery } from '../billing-source/delivery-settlement.js'
 import { executionNamesJob, markFoundingExecutionClosing, readFoundingExecution, type FoundingExecutionProof } from '../billing-source/founding-execution.js'
 import { isTenantRetiring } from '../commercial/tenant-deletion-read.js'
 import { billingSourceFeedsSql, hasOpenOrder, openEnrollmentOrderSql } from './commercial-enrollment-authority.js'
@@ -15,20 +16,22 @@ import { assertSameBinding, bindJob, businessKey, payloadDigest } from './provis
 import { resolveRegistryBinding, retireCleanedRoute, type RegistryActor } from './registry-store.js'
 
 /**
- * The one list of operations whose stuck job this recovery can reconcile: the ones `recoverSharedJob` validates through
- * `bindJob`. A `reconfigure` job has its own receipt protocol (`subscription-reconfigure.ts`, resumed on every scheduler
- * tick by `recoverInterrupted`), which can write to Odoo, so it is not reconciled by observation here.
+ * The operations `recoverSharedJob` reconciles, which it validates through `bindJob`. A `reconfigure` job has its own receipt
+ * protocol (`subscription-reconfigure.ts`): a started one is resumed by `recoverInterrupted` on every scheduler tick, and a
+ * stopped one of the billing source is settled by what its tenant runs (`billing-source/delivery-settlement.ts`), under the
+ * same request. No other source's `reconfigure` is accepted here.
  */
 export { RECOVERABLE_OPERATIONS }
 export const isRecoverableOperation = (operation: unknown): operation is typeof RECOVERABLE_OPERATIONS[number] =>
   typeof operation === 'string' && (RECOVERABLE_OPERATIONS as readonly string[]).includes(operation)
 
-/** 409 `shared_job_not_recoverable` naming the operation this recovery does not handle. */
+/** 409 `shared_job_not_recoverable` naming the operation this recovery does not handle, or the code (`refusal`) that stops it for this job now. */
 export class UnsupportedRecoveryOperation extends Error {
   readonly detail: string
-  constructor(operation: unknown) {
+  constructor(operation: unknown, refusal?: string) {
     super('shared_job_not_recoverable')
-    this.detail = `Recovery does not support the '${typeof operation === 'string' ? operation : 'unknown'}' operation`
+    const name = `'${typeof operation === 'string' ? operation : 'unknown'}' operation`
+    this.detail = refusal ? `Recovery cannot settle this ${name} now: ${refusal}` : `Recovery does not support the ${name}`
   }
 }
 
@@ -36,7 +39,8 @@ export class UnsupportedRecoveryOperation extends Error {
 const RECOVERY_BATCH = 5
 
 /**
- * Operator action: ask for a shared job in `needs_intervention` to be reconciled by observation (never re-executed).
+ * Operator action: ask for a shared job in `needs_intervention` to be reconciled by observation (never re-executed), a stopped
+ * delivery of the billing source included.
  * Authority and the job's state are checked here, so a job that cannot be recovered answers `shared_job_not_recoverable`
  * at once. The observation itself needs the worker's Odoo adapter, so this only records the request for
  * `processJobRecoveries`. Asking again while a request is pending replays it. The one audit row names the actor, or
@@ -48,7 +52,10 @@ export async function requestSharedJobRecovery(pool: Pool, controlTenantId: stri
     await requireJobRequestAuthority(client, controlTenantId, actor)
     const job = await client.query("SELECT state,attempt_id,payload->>'operation' AS operation FROM shared_jobs WHERE id=$1 AND control_tenant_id=$2 FOR UPDATE", [jobId, controlTenantId])
     if (job.rows[0]?.state !== 'needs_intervention') throw new Error('shared_job_not_recoverable')
-    if (!isRecoverableOperation(job.rows[0].operation)) throw new UnsupportedRecoveryOperation(job.rows[0].operation)
+    if (job.rows[0].operation === 'reconfigure') {
+      const delivery = await lockStoppedDelivery(client, jobId)
+      if ('refused' in delivery) throw new UnsupportedRecoveryOperation('reconfigure', delivery.refused)
+    } else if (!isRecoverableOperation(job.rows[0].operation)) throw new UnsupportedRecoveryOperation(job.rows[0].operation)
     return storeRequest(client, { jobId, actor, reason, auditActor: auditActor ?? actorLabel(actor), attemptId: job.rows[0].attempt_id, cleanUp: false, dryRun })
   })
 }
@@ -143,7 +150,7 @@ type Request = { job_id: string; issuer: string; actor_uid: string | number; rea
 type Outcome = Exclude<Recovery['state'], 'pending'>
 
 /** What stops this pass and says nothing about the job: the request stays pending for the next one. */
-const isInterruption = (error: unknown) => isTransientDatabaseError(error) || (error instanceof Error && error.message === 'shared_worker_stopping')
+const isInterruption = (error: unknown) => isTransientDatabaseError(error) || isConcurrencyAbort(error) || (error instanceof Error && error.message === 'shared_worker_stopping')
 
 /**
  * Stores a request's outcome and its audit event together. Only the transaction that moves the request out of
@@ -206,26 +213,30 @@ async function cleanUp(pool: Pool, request: Request, actor: RegistryActor, adapt
 }
 
 /**
- * The shared worker's side: runs every pending recovery request through `recoverSharedJob` with the worker's adapter.
- * A clean-up request goes through `cleanUp` first. The outcome is stored on the request and in the audit trail, never swallowed: an effect the observation cannot
+ * The shared worker's side: runs every pending recovery request through `recoverSharedJob` with the worker's adapter, or
+ * through `settleDelivery` when its job is a delivery. A clean-up request goes through `cleanUp` first. The outcome is stored on the request and in the audit trail, never swallowed: an effect the observation cannot
  * confirm leaves the job in `needs_intervention` (`still_needs_intervention`), and a request that cannot run
- * (authority lost, job already resolved) is `failed` with its error. A verification and its request's outcome are one
- * transaction. A transient database error or a stopping worker leaves the request pending for the next pass.
+ * (authority lost, job already resolved) is `failed` with its error. A change of the job and its request's outcome are one
+ * transaction. A transient database error, a deadlock or a stopping worker leaves the request pending for the next pass.
  */
 export async function processJobRecoveries(pool: Pool, adapter: SharedFencedAdapter, input: { log?: (message: string, error?: unknown) => void } = {}): Promise<number> {
   const due = (await pool.query(`SELECT r.job_id,r.issuer,r.actor_uid,r.reason,r.clean_up_attempt_id,r.requested_at::text AS requested_stamp,j.payload->>'operation' AS operation FROM shared_job_recoveries r
     JOIN shared_jobs j ON j.id=r.job_id WHERE r.state='pending' ORDER BY r.requested_at,r.job_id LIMIT $1`, [RECOVERY_BATCH])).rows
   for (const row of due) {
     const actor = { issuer: row.issuer as string, actorUid: Number(row.actor_uid) }
+    const settled = async (client: PoolClient, outcome: Outcome) => { if (!await recordOutcome(client, row, outcome, null)) throw new Error('shared_job_request_changed') }
     let state: Outcome, error: string | null = null
     try {
-      if (!isRecoverableOperation(row.operation)) throw new Error(`operation_unsupported:${row.operation ?? 'unknown'}`)
-      if (await recoveredByThisRequest(pool, row)) state = 'verified'
+      if (row.operation === 'reconfigure') {
+        state = await settleDelivery(pool, row.job_id, { observe: adapter.observeSubscription, actor, reason: row.reason,
+          authorize: (client, tenantId) => requireJobRequestAuthority(client, tenantId, actor), onSettled: settled })
+      } else if (!isRecoverableOperation(row.operation)) throw new Error(`operation_unsupported:${row.operation ?? 'unknown'}`)
+      else if (await recoveredByThisRequest(pool, row)) state = 'verified'
       else {
         const cleaned = row.clean_up_attempt_id ? await cleanUp(pool, row, actor, adapter) : null
         if (cleaned) state = cleaned
         else {
-          const result = await recoverSharedJob(pool, row.job_id, actor, row.reason, adapter, async client => { if (!await recordOutcome(client, row, 'verified', null)) throw new Error('shared_job_request_changed') })
+          const result = await recoverSharedJob(pool, row.job_id, actor, row.reason, adapter, client => settled(client, 'verified'))
           state = result.state === 'verified' ? 'verified' : 'still_needs_intervention'
         }
       }

@@ -10,7 +10,7 @@ import { foundingDigest, type FoundingPayload } from './founding-payload.js'
 import { createOdooAdapter } from './odoo-adapter.js'
 import { bindJob, businessKey, payloadDigest } from './provisioning.js'
 
-vi.mock('./effect-channel.js', () => ({ openEffectChannel: vi.fn() }))
+vi.mock('./effect-channel.js', async original => ({ ...await original<typeof import('./effect-channel.js')>(), openEffectChannel: vi.fn() }))
 vi.mock('./subscription-reconfigure.js', () => ({ assertReconfigureAuthority: async () => {} }))
 
 const MINUTE = 60_000
@@ -158,6 +158,22 @@ describe('a delivery', () => {
     channel.onLine('{"permit":"apply"}')
     expect(await ended).toBe('order_not_released')
     expect(onMutationPermit).not.toHaveBeenCalled()
+  })
+})
+
+describe('a subscription observation', () => {
+  it('refuses a permit, so an effect that would write is stopped without an answer', async () => {
+    const binding = { tenantId: 'a', database: 'db_a', filestore: 'db_a', registryRevision: 1, host: 'a.local.test' }
+    const send = vi.fn()
+    vi.mocked(openEffectChannel).mockImplementation(input => { channel = input; return { send, stop: () => input.onClose(null) } })
+    const config = { sharedRuntimeConfigPath: join(root, 'config.json'), tenantRegistryPath: join(root, 'registry.json') } as Parameters<typeof createOdooAdapter>[1]
+    const ended = createOdooAdapter({ query: async () => ({ rowCount: 1, rows: [binding] }) } as unknown as Pool, config, new AbortController().signal)
+      .observeSubscription!({ tenant_id: 'a', database: 'db_a', quiet: true }).catch((error: Error) => error.message)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(channel.request).toMatchObject({ action: 'observe', quiet: true })
+    channel.onLine('{"permit":"apply"}')
+    expect(await ended).toBe('shared_protocol_invalid')
+    expect(send).not.toHaveBeenCalled()
   })
 })
 

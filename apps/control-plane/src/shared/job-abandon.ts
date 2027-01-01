@@ -17,8 +17,9 @@ import type { RegistryActor } from './registry-store.js'
  * - `restore`: every approval names its own fresh target database, so a new approval is a new job; the abandoned
  *   approval stays consumed and its target is never reused.
  * Refused: `provision` (the onboarding row and the customer's order point at that one job and no path starts a second
- * one, so closing it would strand them) and `reconfigure` (its own receipt protocol can write to Odoo and is resumed by
- * the scheduler, and its order fails through the commercial path).
+ * one, so closing it would strand them) and `reconfigure` (its own receipt protocol can write to Odoo: the scheduler resumes a
+ * started one, a billing order fails through the commercial path, and a stopped delivery of the billing source is settled by
+ * `operation-retry`, which closes it only when the tenant is seen without the change).
  */
 export { ABANDONABLE_OPERATIONS }
 export const isAbandonableOperation = (operation: unknown): operation is typeof ABANDONABLE_OPERATIONS[number] =>
