@@ -41,8 +41,9 @@ async function welcomeFounded(client: PoolClient, tenantId: string, subscription
 
 /**
  * The tenant confirmed the release: in one transaction, the subscription row first, then the release and the state
- * (`markApplied`), then the delivery written back to Liwan (`delivered`, with the workspace URL) and the holds a delivery
- * explains are cleared. A founded workspace then invites its administrator.
+ * (`markApplied`), then the delivery written back to Liwan (`delivered`, with the workspace URL). The holds a delivery
+ * explains are cleared when it was authored for the stored revision; after a change the hold stays for the next evaluation,
+ * which is asked for either way. A founded workspace then invites its administrator.
  */
 async function applied(pool: Pool, input: { releaseId: string }): Promise<void> {
   await transaction(pool, async client => {
@@ -55,8 +56,9 @@ async function applied(pool: Pool, input: { releaseId: string }): Promise<void> 
     const binding = (await client.query('SELECT host FROM shared_registry_bindings WHERE control_tenant_id=$1', [release.control_tenant_id])).rows[0]
     await reportDelivery(client, { subscriptionId, state: 'delivered', ...(binding ? { workspaceUrl: `https://${binding.host}` } : {}) })
     await resolveIssue(client, 'delivery_failed', `subscription:${subscriptionId}`)
-    await client.query(`UPDATE billing_source_subscriptions SET delivery_attempts=0,delivery_attempts_key=NULL WHERE subscription_id=$1`, [subscriptionId])
-    await client.query(`UPDATE billing_source_subscriptions SET hold=NULL,held_since=NULL WHERE subscription_id=$1 AND hold IN ('delivery_in_flight','delivery_failed')`, [subscriptionId])
+    await client.query(`UPDATE billing_source_subscriptions SET hold=NULL,held_since=NULL WHERE subscription_id=$1 AND hold IN ('delivery_in_flight','delivery_failed')
+      AND delivery_attempts_key LIKE revision::text||':%:'||$2::text`, [subscriptionId, release.entitlement.digest])
+    await client.query(`UPDATE billing_source_subscriptions SET delivery_attempts=0,delivery_attempts_key=NULL,evaluated_at=NULL WHERE subscription_id=$1`, [subscriptionId])
     await welcomeFounded(client, release.control_tenant_id, subscriptionId)
   })
 }

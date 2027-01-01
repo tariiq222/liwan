@@ -149,7 +149,7 @@ preparation. A draft runs no stage; its aggregate is named `ci-draft`, ends gree
 concurrency group so a delayed draft event cannot cancel a ready run or replace its required `ci-result`. Marking it
 ready starts the run on the actual candidate and requests review. A newer push to the same PR cancels its older
 run, and a newer push to `main` cancels the older `main` run: only the newest commit gets the full run. What that
-covers is in [GitHub protection policy](agents/integration-rules.md#github-protection-policy-and-live-settings). A manual `workflow_dispatch` run is never cancelled by a push; of several manual runs on
+covers is in [GitHub protection policy](agents/integration-rules.md#github-protection-policy-and-live-settings). A manual `workflow_dispatch` run is never cancelled by a push; within each manual concurrency group on
 `main` one runs and one waits, and a third replaces the waiting one. The required
 status-check policy is current-head `ci-result` only. It fails if a selected stage
 was skipped or missing, or any stage failed/cancelled. Only unselected stages may
@@ -164,8 +164,7 @@ The thirteen stages are `static`, `ai-service`, `control-plane`, `vendor-admin`,
 `rtl-stories`. They are the list `STAGES` in `tools/ci_scope.py`, what the `scope` job selects from. The workflow
 has two more jobs, `contract-fixtures-record` (a matrix of four shards, `deploy/ci/contract-fixtures.sh --shard k/4`)
 and `contract-fixtures` (downloads the four recordings, merges and compares them). They run on every push to
-`main` and on manual dispatch with `full: true`, independently of scope selection. On both events `ci-result`
-requires successful recording and comparison, including when the comparison was skipped after a failed shard.
+`main` and on manual dispatch with `full: true`, independently of scope selection. The aggregate verdict requires successful recording and comparison. A failed shard or a skipped comparison blocks it.
 
 The `static` stage is one job with six matrix parts: `policies` (the policy scripts, the Node tests, the remaining Python unit
 tests and the web type check, for which the workflow first adds a 12 GB swapfile), `deploy` (`deploy/test_*.py`, `deploy/environments`, `deploy/release` and `deploy/stack`),
@@ -311,10 +310,21 @@ counted on their own.
 | Merge-queue entry (`merge_group`) | the same selection, from the queue base | the affected release modules; passed jobs omitted | skipped | skipped |
 | Push to `main` | all thirteen (`ci_scope.py --full`) | every module, every shard and group; nothing omitted | runs | runs |
 | `workflow_dispatch`, `full: false` (the default) | what the diff from `origin/main` to the dispatched commit selects, without the pull-request narrowing; a commit equal to `origin/main` selects `static` alone | every module; nothing omitted | skipped | skipped |
-| `workflow_dispatch`, `full: true` | all thirteen (`ci_scope.py --full`); on `main` the static policies compare with the commit's first parent, as on a push | every module, every shard and group; nothing omitted | runs | skipped |
+| `workflow_dispatch`, `full: true`, ordinary | all thirteen (`ci_scope.py --full`); on `main` the static policies compare with the commit's first parent, as on a push | every module, every shard and group; nothing omitted | runs | skipped |
+| `workflow_dispatch`, `full: true`, `staging_web: true` on `main` | all thirteen using the [verified web tree and its limited test copy](../deploy/release/README.md#independent-staging-web-source) | all modules and matrices for that tree, including its original lockfile | runs | skipped |
+
+Only `odoo`, `odoo-app-standalone`, `contract-fixtures-record` and `e2e-mock` use the
+`--test-copy` checkout in that last row. Compare their logged `testCopy` identity to the pinned
+test tree. The canonical `source` and `checkoutCommit` must match across every source job. Check
+that the comparison uses the original fixtures and the image job uses the original checkout.
+
+Run `gh workflow run ci.yml --ref main -f full=true -f staging_web=true` for the pinned candidate.
+The option defaults to false. A candidate request outside a full manual main dispatch fails before
+source preparation. Its own concurrency group keeps ordinary runs separate. Verify the exact SHA
+and `staging-web-result`, then follow the [two-verdict release rule](agents/integration-rules.md#independent-staging-web-checks-owner-decision-2027-01-01).
 
 A documentation-only pull request runs only the `policies` part of `static`, plus the stages of the two documents named
-above when it changes them. In every row `ci-result` runs last of
+above when it changes them. In every row the aggregate verdict runs last of
 the stage jobs and fails when a selected stage is missing, skipped or red. Skipping the two contract jobs is
 allowed only in the rows marked skipped. `main-alert` runs after `ci-result` and never feeds it.
 

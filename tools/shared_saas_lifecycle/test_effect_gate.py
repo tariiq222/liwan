@@ -973,8 +973,13 @@ class DestructiveClassificationTests(GateCase):
     # `demo_effect` stays separate from `tenant_drop_effect`'s 72h deletion ledger and `LIWAN_TENANT_DELETION_ENABLED`:
     # its schema regex-locks every request to `^liwan_demo_[a-f0-9]{12}$` (impossible to name a customer tenant) and
     # `drop` additionally verifies `liwan_tenant_profile.is_demo = true` as the non-superuser `odoo` role before dropping.
+    # `provision_cleanup_effect` removes the leftovers of a provision that never completed. The name pattern excludes nobody, because every
+    # customer database is a `liwan_scratch_<32 hex>` too. What excludes a delivered workspace is its `.complete` file: a provision writes it
+    # before its result can be verified, no effect removes it, and the cleanup refuses when it is there or cannot be examined. What ties the
+    # rest to the failed attempt is the reservation. Both live in `reservations/`, which the gate requires to belong to its own account and
+    # to be writable by it alone, so the worker can forge neither. Nothing was delivered, so there is no tenant deletion to arm.
     NOT_A_DELETION = {'odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect',
-                      'tenant_status_effect', 'tenant_deletion_arm_effect', 'demo_effect', 'tenant_backup_effect'}
+                      'tenant_status_effect', 'tenant_deletion_arm_effect', 'demo_effect', 'tenant_backup_effect', 'provision_cleanup_effect'}
 
     def test_every_effect_the_gate_serves_is_classified_exactly_once(self):
         classes = [set(gate.ALWAYS_DESTRUCTIVE), set(gate.SAFE_OPERATIONS), self.NOT_A_DELETION]
@@ -1184,6 +1189,18 @@ def largest_provision_request():
     return request
 
 
+def cleanup_request(**over):
+    request = {key: value for key, value in provision_request(action='clean_up').items() if key not in ('admin', 'companyName')}
+    request.update(over)
+    return request
+
+
+def founded_cleanup_request(**over):
+    request = {key: value for key, value in founding_request().items() if key not in ('admin', 'companyName', 'founding')}
+    request.update({'action': 'clean_up', **over})
+    return request
+
+
 def backup_request(**over):
     request = {'action': 'apply', 'job': {'schemaVersion': 1, 'requestId': UUID_A, 'binding': BINDING, 'operation': 'backup'},
                'businessKey': business_key('backup'), 'payloadDigest': DIGEST,
@@ -1213,7 +1230,7 @@ def subscription_request(**over):
                'branches': {'apply': [{'branch_id': UUID_A, 'name': 'Main branch'}], 'archive': [UUID_B], 'restore': [UUID_C]},
                'commercial_valid_until': '2027-01-01', 'commercial_valid_until_revision': 4, 'trial_ends_at': '2026-12-01T00:00:00.000Z',
                'post_trial_features': {'users.limit': 3}, 'post_trial_modules': ['liwan_core'], 'post_trial_digest': DIGEST,
-               'excess_settle': True, 'admin_login': 'admin@example.test', 'attemptId': UUID_B, 'fence': 1,
+               'excess_settle': True, 'accept_application_excess': True, 'admin_login': 'admin@example.test', 'attemptId': UUID_B, 'fence': 1,
                'restore': {'requestId': UUID_A, 'approvalId': UUID_B, 'backupId': UUID_C, 'digest': DIGEST, 'manifestSha256': DIGEST}}
     request.update(over)
     return request
@@ -1371,6 +1388,10 @@ IDENTIFIER_FIELDS = [
 ] + [
     ('tenant_backup_effect', tenant_backup_request, path) for path in (('tenantId',), ('requestId',), ('schemaVersion',))
 ] + [
+    ('provision_cleanup_effect', cleanup_request, path) for path in (
+        ('action',), ('job', 'requestId'), ('job', 'binding', 'tenantId'), ('job', 'binding', 'database'), ('job', 'binding', 'filestore'),
+        ('businessKey',), ('payloadDigest',), ('host',), ('controlTenantId',), ('attemptId',))
+] + [
     ('demo_effect', demo_clone_request, path) for path in (('action',), ('database',), ('host',), ('expires_at',))
 ] + [
     ('demo_effect', demo_rotate_request, path) for path in (('action',), ('database',))
@@ -1421,6 +1442,9 @@ VALID = [
     ('tenant_deletion_arm_effect', arm_request(operation='status')),
     ('tenant_deletion_arm_effect', arm_request(operation='disarm')),
     ('tenant_backup_effect', tenant_backup_request()),
+    ('provision_cleanup_effect', cleanup_request()),
+    ('provision_cleanup_effect', cleanup_request(dryRun=True)),
+    ('provision_cleanup_effect', founded_cleanup_request()),
     ('demo_effect', demo_clone_request()),
     ('demo_effect', demo_clone_request(login='visitor@company.sa', admin_name='أحمد', company_name='شركة المدار')),
     ('demo_effect', demo_clone_request(expires_at='2026-12-22T01:00:00.123456Z')),
@@ -1497,7 +1521,8 @@ class RequestSchemaTests(unittest.TestCase):
                               ('tenant_status_effect', status_request), ('tenant_drop_effect', drop_request),
                               ('tenant_storage_effect', storage_request), ('tenant_telephony_effect', telephony_purge_request),
                               ('tenant_offsite_purge_effect', offsite_request), ('tenant_backup_effect', tenant_backup_request),
-                              ('demo_effect', demo_clone_request), ('demo_effect', demo_drop_request)):
+                              ('demo_effect', demo_clone_request), ('demo_effect', demo_drop_request),
+                              ('provision_cleanup_effect', cleanup_request)):
             with self.subTest(effect=effect):
                 self.refuses(effect, {**build(), 'extra': 1})
                 self.refuses(effect, {**build(), 'config': {}})
@@ -1526,7 +1551,8 @@ class RequestSchemaTests(unittest.TestCase):
                                     ('demo_effect', demo_clone_request, ('host',)),
                                     ('demo_effect', demo_clone_request, ('expires_at',)),
                                     ('demo_effect', demo_extend_request, ('expires_at',)),
-                                    ('demo_effect', demo_drop_request, ('database',))):
+                                    ('demo_effect', demo_drop_request, ('database',)),
+                                    *(('provision_cleanup_effect', cleanup_request, (key,)) for key in cleanup_request())):
             with self.subTest(effect=effect, path=path):
                 self.refuses(effect, at(build(), path, DELETE))
         reconfigure = subscription_request()
@@ -1543,7 +1569,8 @@ class RequestSchemaTests(unittest.TestCase):
                 ('odoo_effect', provision_request, ('action',), 'drop'), ('odoo_effect', provision_request, ('admin',), 'root'),
                 ('odoo_backup', backup_request, ('authority', 'actor', 'actorUid'), '1'), ('odoo_backup', backup_request, ('authority', 'actor', 'actorUid'), 0),
                 ('odoo_backup', backup_request, ('job', 'operation'), 'drop'), ('odoo_backup', restore_request, ('job', 'backup', 'consistency'), 'maybe'),
-                ('subscription_effect', subscription_request, ('excess_settle',), False), ('subscription_effect', subscription_request, ('trial_ends_at',), 'tomorrow'),
+                ('subscription_effect', subscription_request, ('excess_settle',), False),
+                ('subscription_effect', subscription_request, ('accept_application_excess',), False), ('subscription_effect', subscription_request, ('trial_ends_at',), 'tomorrow'),
                 ('subscription_effect', subscription_request, ('branches', 'apply'), {}), ('subscription_effect', subscription_request, ('entitlement', 'features'), []),
                 ('subscription_effect', subscription_request, ('entitlement', 'compiler_version'), True),
                 ('subscription_effect', subscription_request, ('commercial_valid_until_revision',), -1),
@@ -1585,6 +1612,24 @@ class RequestSchemaTests(unittest.TestCase):
         self.refuses('odoo_effect', [])
         self.refuses('odoo_effect', 'x')
         self.refuses('odoo_backup', {})
+
+    def test_the_provision_cleanup_accepts_only_the_scratch_workspace_of_its_own_job(self):
+        for name in ('liwan_acme', DEMO_DB, 'odoo19', 'liwan_dev', 'postgres', SCRATCH[:-1], SCRATCH + '0', SCRATCH.upper()):
+            binding = {**BINDING, 'database': name, 'filestore': name}
+            with self.subTest(name=name):
+                self.refuses('provision_cleanup_effect', cleanup_request(job={**cleanup_request()['job'], 'binding': binding}))
+        self.refuses('provision_cleanup_effect', at(cleanup_request(), ('job', 'binding', 'filestore'), 'liwan_scratch_' + 'c' * 32))
+        for key, value in (('database', SCRATCH), ('admin', provision_request()['admin']), ('companyName', 'Acme'), ('founding', {}), ('dryRun', 1)):
+            with self.subTest(key=key):
+                self.refuses('provision_cleanup_effect', cleanup_request(**{key: value}))
+        for operation in ('backup', 'restore'):
+            self.refuses('provision_cleanup_effect', at(cleanup_request(), ('job', 'operation'), operation))
+
+    def test_a_founded_cleanup_carries_the_proof_of_its_own_attempt(self):
+        self.refuses('provision_cleanup_effect', at(founded_cleanup_request(), ('foundingExecution',), DELETE))
+        self.refuses('provision_cleanup_effect', at(founded_cleanup_request(), ('foundingExecution', 'binding', 'attempt_id'), UUID_C))
+        self.refuses('provision_cleanup_effect', founded_cleanup_request(fence=8))
+        self.refuses('provision_cleanup_effect', cleanup_request(foundingExecution=founded_cleanup_request()['foundingExecution']))
 
     def test_tenant_storage_request_cannot_name_a_resource(self):
         for key in ('bucket', 'bucketName', 'user', 'policy', 'endpointUrl', 'keyId'):
@@ -1854,10 +1899,21 @@ class GateRequestSchemaTests(GateCase):
         lines, code = self.converse({'effect': 'demo_effect'}, demo_drop_request(), validator=schema.validate, scope=gate.NETWORK_SCOPE)
         self.assertEqual(([{'error_code': 'effect_scope_refused'}, {'exit': 2}], 2), (lines, code))
 
+    def test_provision_cleanup_runs_in_the_local_scope_only_and_needs_no_deletion_flag(self):
+        effect = 'provision_cleanup_effect'
+        conn = self.connect({'effect': effect}, cleanup_request(), validator=schema.validate, scope=gate.LOCAL_SCOPE)
+        self.assertEqual(SCRATCH, conn.read_line()['request']['job']['binding']['database'])
+        conn.send({'proceed': True})
+        conn.finish()
+        for scope in (gate.NETWORK_SCOPE, gate.BACKUP_SCOPE, gate.INVALID_SCOPE):
+            with self.subTest(scope=scope):
+                lines, code = self.converse({'effect': effect}, cleanup_request(), validator=schema.validate, scope=scope)
+                self.assertEqual(([{'error_code': 'effect_scope_refused'}, {'exit': 2}], 2), (lines, code))
+
 
 class EntryPointTests(unittest.TestCase):
     def test_effect_map_is_exactly_the_registered_modules(self):
-        self.assertEqual(sorted(gate.EFFECTS), ['admin_password_effect', 'demo_effect', 'odoo_backup', 'odoo_effect', 'subscription_effect',
+        self.assertEqual(sorted(gate.EFFECTS), ['admin_password_effect', 'demo_effect', 'odoo_backup', 'odoo_effect', 'provision_cleanup_effect', 'subscription_effect',
                                                 'tenant_backup_effect', 'tenant_deletion_arm_effect', 'tenant_drop_effect', 'tenant_offsite_purge_effect', 'tenant_status_effect',
                                                 'tenant_storage_effect', 'tenant_telephony_effect'])
         for name, module in gate.EFFECTS.items():

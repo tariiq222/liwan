@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { owningListBack } from '@/utils/recordListOrigin'
 import { hrShiftRequestTone } from '@/utils/hrShiftRequestTone'
+import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { ApiError } from '@/composables/useApi'
 import { useHrShiftRequest } from '@/composables/useHrShiftRequests'
 import ShiftRequestDecision from '@/components/hr/shifts/ShiftRequestDecision.vue'
@@ -52,6 +53,11 @@ const period = useHrShiftPeriod()
         <SharedPropertyRow :label="t('hrShifts.requests.employee')" :value="request.employee.name" />
         <SharedPropertyRow :label="t('hrShifts.requests.requestedBy')" :value="request.requested_by.name" />
         <SharedPropertyRow :label="t('hrShifts.requests.period')" :value="period(request)" />
+        <SharedPropertyRow v-if="request.decided_by" :label="t('hrShifts.requests.decidedBy')" :value="request.decided_by.name" />
+        <SharedPropertyRow v-if="request.decided_at" :label="t('hrShifts.requests.decidedAt')" :value="formatDateTime(request.decided_at)" />
+        <SharedPropertyRow v-if="request.assignment_id" :label="t('hrShifts.requests.appliedSchedule')">
+          <NuxtLink :to="`/hr/shifts/assignments/${request.assignment_id}`" class="text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">{{ t('hrShifts.requests.openAssignment') }}</NuxtLink>
+        </SharedPropertyRow>
       </SharedPropertiesPanel>
     </template>
   </SharedRecordPage>

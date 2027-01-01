@@ -20,7 +20,7 @@ import { signalGroup, terminateGroup } from '../process-group.js'
  * A workspace's on-demand backup (`scope: 'backup'`) runs in a third instance, reached only through `LIWAN_BACKUP_SOCKET` whatever the main
  * socket is: that instance needs the host's own backup settings and locks, so it is never spawned (`effect_backup_socket_missing`).
  */
-export const EFFECT_NAMES = ['odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect', 'tenant_status_effect', 'tenant_drop_effect', 'tenant_storage_effect', 'tenant_telephony_effect', 'tenant_offsite_purge_effect', 'tenant_deletion_arm_effect', 'demo_effect', 'tenant_backup_effect'] as const
+export const EFFECT_NAMES = ['odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect', 'tenant_status_effect', 'tenant_drop_effect', 'tenant_storage_effect', 'tenant_telephony_effect', 'tenant_offsite_purge_effect', 'tenant_deletion_arm_effect', 'demo_effect', 'tenant_backup_effect', 'provision_cleanup_effect'] as const
 export type EffectName = typeof EFFECT_NAMES[number]
 export const EFFECT_GATE_MODULE = 'tools.shared_saas_lifecycle.effect_gate'
 /** The gate itself waits `KILL_GRACE` (60 s) for an effect's cleanup — its `cancel` (25 s) plus the detached odoo restart (30 s) that only a restore may need — so SIGKILL comes only after that. */

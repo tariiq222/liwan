@@ -220,7 +220,7 @@ Pinned Odoo 19 uses `group_ids` on `res.users`, not `groups_id`.
 `deploy/shared/guard.mjs` validates all keys are strings ≥32 bytes and that the
 active kid exists.
 
-Session cookie value format: `base64url(JSON([1,kid,tenantId,registryRevision,exp,sid]))`.`HMAC-SHA256-base64url`
+Session cookie value format: `base64url(JSON([2,kid,tenantId,registryRevision,startedAt,exp,sid]))`.`HMAC-SHA256-base64url`
 
 ## TLS trust mechanism
 

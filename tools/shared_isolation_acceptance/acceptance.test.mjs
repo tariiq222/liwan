@@ -47,7 +47,7 @@ test('pure registry, forged headers/selectors, session expiry/key rotation and r
   for (const value of ['raw_sid', sealed(a) + 'x']) assert.throws(() => requestPlan(req(a, '/api/v1/me', { cookie: `__Host-session_id=${value}` }), r, token, codec))
   assert.throws(() => requestPlan(req(a, '/api/v1/me', { cookie: `${cookie(a)}; ${cookie(a)}` }), r, token, codec))
   const signed = sessionCodec(keys, 'test', () => 1).seal('sid', a)
-  assert.throws(() => sessionCodec(keys, 'test', () => 3601).open(signed, a))
+  assert.throws(() => sessionCodec(keys, 'test', () => 1 + 8 * 60 * 60).open(signed, a))
   assert.throws(() => sessionCodec({ new: 'n'.repeat(40) }, 'new').open(sealed(a), a))
   for (const path of ['/api/v1/branding', '/api/v1/reports/projects/summary', '/api/v1/auth/totp']) {
     assert.equal(requestPlan(req(a, path), r, token, codec).odoo, false, 'external API goes through Nuxt')

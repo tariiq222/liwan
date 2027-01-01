@@ -85,6 +85,14 @@ def _publish(root, path, value):
     write_json(path, value)
 
 
+def _qualification_owner(root, check=None):
+    # Losing one marker must not reopen a partially provisioned/used root to
+    # legacy writers. Reserved roles and its operation lock retain ownership.
+    qualified = (os.path.lexists(root / '.web-qualification-lab')
+                 or any(path.name.startswith('qualification-') for path in root.iterdir()))
+    _require(not qualified or callable(check))
+
+
 def _lab_root(root):
     path = Path(root)
     temporary = Path(tempfile.gettempdir()).resolve()
@@ -223,7 +231,8 @@ def _require_proof(path, expected):
     _require(json.dumps(_json(path), sort_keys=True) == json.dumps(expected, sort_keys=True))
 
 
-def rehearse_web_handover(root, *, tenant, source, target, expected, target_pool, readiness, reverse=False, dry_run=False):
+def rehearse_web_handover(root, *, tenant, source, target, expected, target_pool, readiness, reverse=False, dry_run=False,
+                         _qualification_check=None):
     """CAS one lab route, keeping every accepted generation across a reversal.
 
     Reviewed manifests, fresh harness capacity/activity samples, direct synthetic
@@ -233,6 +242,9 @@ def rehearse_web_handover(root, *, tenant, source, target, expected, target_pool
     """
     try:
         root = _lab_root(root)
+        # A qualified lab has a separate admission owner. Legacy callers cannot
+        # bypass that owner's envelope, sequencing or durable intent journal.
+        _qualification_owner(root, _qualification_check)
         _require(type(reverse) is bool and type(dry_run) is bool)
         source, target = _compatible(source, target)
         expected = dict(_pin(expected))
@@ -244,6 +256,7 @@ def rehearse_web_handover(root, *, tenant, source, target, expected, target_pool
         _identifier(tenant.get('tenantId'))
         with Lock(root / 'lock') as held:
             _require(held)
+            _qualification_owner(root, _qualification_check)
             registry, pool_document = _registry(root), _json(root / 'pools.json')
             _registry_available(root)
             _identity(tenant, registry)
@@ -301,13 +314,21 @@ def rehearse_web_handover(root, *, tenant, source, target, expected, target_pool
             _registry_available(root)
             if reverse:
                 _require_proof(proof_path, proof_record)
+            _qualification_owner(root, _qualification_check)
+            if _qualification_check is not None:
+                _qualification_check('prepare', route, next_route, proof_record)
             if not dry_run:
                 if not reverse:
                     # Publish proof before its target route. A crash leaves either
                     # an unused proof or a route with its exact durable proof.
                     _publish(root, proof_path, proof_record)
                 web_readiness.samples(readiness, proof_identity)
+                _qualification_owner(root, _qualification_check)
+                if _qualification_check is not None:
+                    _qualification_check('publish', route, next_route, proof_record)
                 _publish(root, route_path, next_route)
+                if _qualification_check is not None:
+                    _qualification_check('complete', route, next_route, proof_record)
             return next_route
     except (OSError, ValueError, TypeError, KeyError, OverflowError):
         raise ReleaseError('web_rehearsal_refused', EXIT_REFUSED) from None
@@ -360,11 +381,13 @@ def retire_web_generation(root, *, tenant, expected, generation):
     """
     try:
         root = _lab_root(root)
+        _qualification_owner(root)
         expected, generation = _pin(expected), _pin(generation)
         _require(isinstance(tenant, dict))
         _identifier(tenant.get('tenantId'))
         with Lock(root / 'lock') as held:
             _require(held)
+            _qualification_owner(root)
             registry, pool_document = _registry(root), _json(root / 'pools.json')
             _registry_available(root)
             _identity(tenant, registry)
@@ -382,6 +405,7 @@ def retire_web_generation(root, *, tenant, expected, generation):
             if os.path.lexists(marker):
                 _require(_json(marker) == record)
             else:
+                _qualification_owner(root)
                 _publish(root, marker, record)
             if _leases_block(root, tenant['tenantId'], generation, [route, *route['draining']]):
                 return False
@@ -394,6 +418,7 @@ def retire_web_generation(root, *, tenant, expected, generation):
             retired_route = {**route, 'draining': remaining}
             if not remaining:
                 retired_route.pop('drainMode', None)
+            _qualification_owner(root)
             _publish(root, route_path, retired_route)
             return True
     except (OSError, ValueError, TypeError, KeyError, OverflowError):

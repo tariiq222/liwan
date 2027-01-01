@@ -124,7 +124,7 @@ returns `false` while leases still require that generation and never force-close
 
 Input is exactly one UTF-8 JSON object, at most 65,536 bytes, with EOF within two seconds. Duplicate keys at any depth,
 non-JSON constants, trailing objects, unknown fields and release/host options are refused. `--environment lab` is mandatory;
-`--action` is available only on `rehearse-web`. Repeated environment/action options are refused. Input cannot override the
+For `rehearse-web`, repeated environment/action options are refused. Input cannot override the
 internal `reverse` or `dry_run` flags.
 
 | Actions | Exact top-level input keys |
@@ -179,6 +179,147 @@ code, `RESULT: refused web_rehearsal_refused`, with no request or exception text
 exit 4 with `RESULT: failed web_rehearsal_failed`. The focused fake-host CLI tests are `deploy/release/test_web_command.py`; the measured
 handover and actual-guard tests are `deploy/release/test_web_handover.py` and `deploy/shared/web-handover.test.mjs`.
 They prove isolated code behavior only; operational bootstrap and per-environment acceptance remain separate prerequisites.
+
+### Signed private web qualification
+
+`qualify-web` admits one independently reviewed, signed presentation-only candidate into the same isolated lab CAS.
+It uses `web_admission.verify_qualification`, a distinct Ed25519 lab domain and the `web_candidate` exact source receipt. It
+does not read operational configuration, create release tags, contact GitHub/registries, start services or use a
+maintenance fallback. A successful lab command supplies no serving-environment or deployment approval.
+
+```sh
+python3 -B deploy/release/release.py qualify-web --environment lab --action preflight < wakeup.json
+python3 -B deploy/release/release.py qualify-web --environment lab --action switch < wakeup.json
+python3 -B deploy/release/release.py qualify-web --environment lab --action reverse < wakeup.json
+```
+
+Both options are required exactly once. Only these three actions and `lab` are accepted. The bounded stdin/EOF
+rules above apply. Stdin is exactly `{"root":"/absolute/canonical/private/temp/lab","id":"11111111111111111111111111111111"}`:
+the root is an operator-chosen marked temporary directory and the id is the signed 32-character lowercase hex nonce.
+It carries no token, manifest, clock, observation, key, alternate path or host argument. Repeated keys, unknown fields,
+floats and noncanonical path aliases refuse. JSON whitespace is permitted in this wake-up; the signed envelope must
+use the verifier's exact canonical bytes without a trailing newline.
+
+The independent harness owns the root (0700, current uid, canonical and strictly under the resolved temporary
+directory). It must provision both `.web-handover-lab` containing `isolated-loopback-only\n` and
+`.web-qualification-lab` containing `isolated-qualification-only\n`. The marker or any reserved `qualification-*` role
+prevents legacy rehearsal and retirement writers from touching this root, including partially marked roots; ownership
+is checked again under the route lock and before publication. The host has no private signing key; even the presence of
+`qualification-private.pem` refuses. Issuance occurs in a separate marked disposable root through
+`python3 -B -m deploy.ci.lib.web_qualification --root <issuer-root>`; independently provision the verifier's public
+key and observations, rather than treating incoming wake-up content as authority.
+
+| Fixed role in host root | Harness responsibility |
+| --- | --- |
+| `qualification-public.pem` | Pinned disposable Ed25519 verifier key; 0600. Never a product/host key. |
+| `qualification-envelope.json` | Canonical signed bytes issued separately; 0600, bounded to 128 KiB. |
+| `qualification-observed.json` | Independent exact source/build/check/approval/identity observation; 0600. |
+| `qualification-readiness.json` | Fresh existing `web_readiness.samples` object, with actual harness counts/resources; 0600. |
+| `qualification-probes.json` | Exact `blue`/`green` map of private ephemeral probe strings, each 32–128 ASCII letters, digits, `_` or `-`; 0600. |
+| `qualification-state.json` | Engine-owned durable single-operation journal; never provision/reset it to reuse a permit. |
+| `registry.json`, `pools.json`, tenant route and retained assets | Existing handover layout, provisioned independently with the exact signed pool digest and tenant identity. |
+
+Both pool web URLs must be distinct numeric loopback HTTP listeners; Odoo, websocket and optional AI destinations
+stay identical. Only `release-check.liwan.test` and the signed existing scratch tenant may be targeted. Other validated
+registry entries can serve as isolation sentinels and are never selected or written. The complete registry snapshot
+is checked across probes and retained in the journal for reversal/recovery. The independently measured full public
+receipts' `sourceDigest` values, complete original trees and every retained managed byte must match the signed pins.
+
+In addition to the existing synthetic session challenge, the command makes native direct
+`GET /_liwan/release-readiness` requests with `x-liwan-release-probe`, never a tenant cookie. No proxy, redirect or
+arbitrary path is followed. The response has exactly `releaseId`, `poolId`, `assetsId`, `aiStateVersion`, `assets` and
+must match the selected manifest/pool. Samples contain 1–3 top-level Nuxt `.js` paths and exactly one hashed i18n
+`ar/messages.json` and `en/messages.json` path. Each sample is fetched without the private header and compared byte
+for byte against the complete retained public tree and immutable receipt. Script names may start with a digit or
+hyphen; locale bodies may exceed 1 MiB. Each pool's native HTTP sequence has a two-second deadline covering trickled
+headers/body; local sample verification also rejects once that budget has elapsed. JSON is at most 16 KiB, each asset at most 64 MiB, within the existing
+256 MiB public-tree cap. Native checks and the synthetic challenge use only loopback. Reverse needs only the retained
+baseline listener, while both complete asset generations remain required.
+
+`preflight` performs qualification and probes without consuming the permit or publishing proof/route/journal. The
+operation lock serializes wake-ups. Under the existing handover writer lock, a real action checks the session challenge,
+native endpoint, signed authority, samples and retained bytes; writes durable `switching`/`reversing` intent; uses the
+existing forward proof; then rechecks authority/expiry, samples, assets, registry, pools, exact generation and idle markers
+immediately before route CAS. Existing run/halt/maintenance markers, pending registry publication, and any
+`active-jobs.json`, `uncertain-jobs.json`, `active-trials.json` or `uncertain-trials.json` marker refuse. Missing or stale
+samples never become zero activity. Journal transitions are monotone: `switching → switched → reversing → reversed`.
+The private probe map stays identical for the whole action/recovery; rotating settings after the native check refuses.
+After expensive scans/signature verification, a final lightweight guard re-reads the exact durable journal and forward
+proof, fixed roles and current/proposed/draining generation markers. A fresh clock is sampled after verification and
+last before publication, completion and recovery; expiry or a backwards clock observation refuses. Completion stays
+under the same handover writer lock. Losing proof or expiry during CAS leaves the durable intent uncertain, without
+recording false completion or replaying the route. This guard starts no additional full asset scan or signature check.
+
+This deliberately conservative lab root supports one signed operation and its reversal. Changed/reused ids, sequences,
+approval or envelopes, a second forward, and repeated completed actions refuse. There is no root reset, automatic
+retirement, lease release, pool stop or deletion. Prior generation pins, forward proof and leases remain retained.
+An interrupted intent is never replayed. Recovery succeeds only when exact current **and draining** route readback equals
+the journal's expected target and the original forward proof matches the signed pins. The harness must supply fresh
+readiness for that actual current routeRevision/fence and the original session identity. Recovery repeats native/session
+and local authority checks and records completion without republishing any route. Old-route, mixed, expired, missing-proof
+or otherwise ambiguous states remain refused with their evidence untouched; the command performs no automatic cleanup.
+
+Success emits only `{action,id,sequence,generation,recovered}`; preflight's generation is the proposed target. Refusals
+return exit 2, empty stdout and `RESULT: refused web_qualification_refused`; unexpected defects return exit 4 and
+`RESULT: failed web_qualification_failed`. Neither includes arbitrary content, exception details, tokens or key material.
+`test_web_qualification.py` covers disposable Git composition through issuance and signed loopback switch/reverse,
+concurrency, deadlines, cross-tenant/identity/asset refusals, changed activity/expiry and recovery on both sides of CAS.
+This is synthetic lab evidence; independent full-build/Odoo, operational bootstrap and per-environment acceptance remain
+separate gates.
+
+## Independent staging web source
+
+The controller on protected main owns `deploy/ci/staging-web-source.json`. Change the reviewed
+base and merge pins only through review. The [manual check](../../docs/testing.md#what-each-event-runs)
+reconstructs the exact tree in each disposable runner before the selected source executes. Its local
+commit is a deterministic checkout vehicle with the accepted base as parent. GitHub retains the
+controller SHA for the workflow and no remote branch is created for the composed tree.
+
+Four [test jobs](../../docs/testing.md#what-each-event-runs) also materialize a disposable
+test commit whose parent is that canonical checkout. The only delta is the complete date-test
+correction from merged PR #1653 applied to the original meetings calendar, finance closing and
+payroll settlement tests. The original HR test lacks later features on main, so copying whole
+files from main would introduce unrelated tests. The helper pins both sets of blobs, their
+modes, the complete patch digest and the resulting Git tree. It checks every file on disk.
+The test jobs report the extra commit and tree under `testCopy`. Their `checkoutCommit` always
+identifies the canonical parent. There is no input for an operator-supplied patch. A change to
+the source, the reviewed tests or any pin requires fresh review and verification.
+
+The image job, fixture comparison and publisher always consume the canonical checkout.
+The signer binds the controller commit that selects this fixed test policy, the original
+source identity and both complete CI results. Never build from a test job's workspace.
+
+Check the [two separate verdicts](../../docs/agents/integration-rules.md#independent-staging-web-checks-owner-decision-2027-01-01)
+before building for delivery. The check cannot push images, sign a release or wake OpenShip.
+The lab commands remain private, and `run` retains its maintenance boundary.
+
+### Signed web image and host verification
+
+`staging-web-publish.yml` is separate from the whole-release publisher. For each accepted
+manual run, the two native runners repeat the controller and candidate checks, retain an
+alias of the selected shared customer web image during the smoke and security checks, and
+verify immutable image identities in the existing private `liwan-web` package. The image
+check builds ancillary images locally. Only the web images and the document carrier are
+eligible for upload. An architecture mismatch, failed scan or missing proof blocks delivery.
+
+The signing step binds both digest references, both CI receipts, source and lockfile,
+controller SHA, publisher run and opaque audience to a dedicated Ed25519 signature.
+The envelope has a 900-second lifetime measured from issuance. The private
+`liwan-release:staging-web-<run-id>` carrier holds `/staging-web.json`. The receiver
+reads the file from a container that it never starts, then removes the container. It checks
+the latest first-attempt publisher on the current GitHub main branch, private registry
+identity, the pinned public key and the host's independently established permit. A replay,
+tag change, missing condition or ambiguous response refuses. Public GitHub API reads can be
+rate limited. A receiver refusal must be investigated before issuing a new approval.
+
+The dedicated staging controller exposes two operator checks under the existing release locks.
+Run them only on the [prepared host](../../docs/operations/environment-bringup.md#internal-staging-web-job)
+using the reviewed controller installed at its exact SHA. The fixed `preflight` argument checks
+local authority, live status, trials and capacity. The fixed `verify` argument additionally
+requires current signed delivery evidence. Neither command switches the serving route,
+claims a deployment or consumes the operator permit. A hook acknowledgement records a job
+request only. Verify the serving route, returned web generation and independent rollback
+readiness before reporting deployment. Never attach a hook to a lab command.
 
 ## Who builds and how each environment starts
 
@@ -1404,15 +1545,45 @@ still apply to every production operation. There is no production authorization 
    its protected release configuration. Use `customer` images, the `highest` tag policy and the staging signing
    key and proof directory. Configure neither incoming proof pair. Never use this role for real customers,
    the company or a demo host. Omission leaves the previous gate policy in force.
-2. **Demo.** After a successful staging acceptance for the exact served release, the separate demo operator can
-   use that approved version for new trials. A signed serving proof alone does not assert acceptance or authorize a
-   deployment. Preserve existing sessions until expiry and cleanup.
-3. **Company.** With separate owner authorization, use the dedicated ARM host and `vendor` images. Under the
+2. **Company.** With separate owner authorization, use the dedicated ARM host and `vendor` images. Under the
    approved sequence configure the `explicit` policy with the staging proof pair, the company's own signing pair
    and no self-referencing upstream pair. Verify the exact release before customers can take it.
-4. **Customer production.** With its own approval use `explicit` and `customer` images. Require both staging
-   and company proofs for the same tag, commit and release document. Do not remove either gate or reuse a
-   signing key as its own verification key.
+3. **Saudi customer production and German OVH production.** Follow the
+   [coordinated production release](../../docs/agents/integration-rules.md#coordinated-production-release-owner-decision-2026-12-31)
+   after explicit approval and staging acceptance. The Saudi host uses `explicit` and `customer` images.
+   Require both staging and company proofs for the same tag, commit and release document. Do not remove
+   either gate or reuse a signing key as its own verification key. The separate OVH operator receives
+   only public-site and customer runtime artifacts for its isolated demo. Switch new admissions in the
+   same production window as the Saudi customer switch. Preserve active trials until expiry and cleanup.
+   The existing single-host command does not coordinate the two destinations by itself.
+
+### Local coordination of the two production targets
+
+[`production_batch.py`](production_batch.py) is an operator-side library for the
+[production window](../../docs/agents/integration-rules.md#coordinated-production-release-owner-decision-2026-12-31).
+It has no live command, OpenShip integration or authority to release. Do not use the demo slot journal
+as its journal. Use a separate private directory for one operation, shared by every operator of that
+operation. Keep the deployment lock for the whole window. The library cannot fence another coordinator
+using a different directory. Host executors must also enforce durable deduplication and fencing across restarts.
+
+1. Bind the explicit release identity and the digests of the approved customer runtime images for each
+   destination, website commit and build digest, and demo contract to one operation ID. Verify the exact
+   document bytes, independent staging and company signatures, private staging acceptance and a separate
+   protected production approval. No private signing material or raw evidence belongs in either command.
+2. `prepare` is a bounded preflight. Both adapters must attest to their current inventory, health and
+   last safe point without changing public routing or live data. Germany must verify the website, demo
+   template and slot capacity. The Saudi executor must independently check its release gates.
+3. `activate` is an explicit second step. It requires fresh readiness on both sides and rechecks the
+   approval. It records intent before dispatch. The two hosts switch concurrently, without a guarantee
+   of a simultaneous response. A timeout does not cancel a host operation.
+4. `reconcile` reads both served identities before deciding the outcome. A mixed or unknown result
+   requires a hold on **new German trials only**. Check the closure receipt. Preserve existing trials
+   and Saudi customer traffic. Never automatically replay a migration, reopen admissions or restore
+   backups. A closed demo still needs an authorized reopen and new verification before completion.
+
+The injected adapters in [the tests](test_production_batch.py) exercise this contract with synthetic
+destinations. Before any live use, prove host identity, protected evidence production, cross-operation
+locking, recovery and independent external health checks on the actual deployment path.
 
 ### Transition from an earlier driver
 

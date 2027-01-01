@@ -42,6 +42,15 @@ export async function readTenantFoundingExecution(pool: Pick<PoolClient, 'query'
   return row ? fromRow(row) : undefined
 }
 
+/** Whether the execution was granted for exactly this provision job. The job's fence may be above the granted one: an expired lease raises it. */
+export function executionNamesJob(binding: FoundingExecutionBinding, row: ExecutionRow, host: string): boolean {
+  const job = bindJob(row.payload), fence = Number(row.fence)
+  return job.operation === 'provision' && row.id === binding.job_id && row.control_tenant_id === binding.control_tenant_id && job.requestId === binding.request_id
+    && row.payload_digest === binding.payload_digest && payloadDigest(job) === binding.payload_digest && row.business_key === businessKey(job)
+    && job.foundingSha256 === binding.founding_digest && row.attempt_id === binding.attempt_id && Number.isSafeInteger(fence) && fence >= binding.fence
+    && job.binding.database === binding.database && job.binding.filestore === binding.filestore && host === binding.host
+}
+
 /** Match every original authority in subscription/customer/state/onboarding/job order. A retry marker is never the classifier. */
 async function context(client: PoolClient, jobId: string) {
   const identity = (await client.query('SELECT control_tenant_id FROM shared_jobs WHERE id=$1', [jobId])).rows[0]

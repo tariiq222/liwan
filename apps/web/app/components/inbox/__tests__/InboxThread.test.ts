@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Vue from 'vue'
 import { ApiError } from '../../../composables/useApi'
 import { useInboxChannelRefusal } from '../../../composables/inbox/inboxFeatures'
 import { windowClosedErrorKey } from '../../../composables/inbox/inboxWindow'
 import { mountScript } from './scriptHarness'
+import { renderGated } from '../../../utils/__tests__/renderGated'
 
 const filename = new URL('../InboxThread.vue', import.meta.url)
 const windowClosed = Object.assign(new Error('refused'), { status: 422, details: { reason: 'inbox_window_closed' } })
@@ -73,5 +74,46 @@ describe('InboxThread', () => {
     const { toast, fail } = mount(undefined)
     fail()
     expect(toast).toHaveBeenLastCalledWith({ title: 'refused', color: 'error' })
+  })
+})
+
+const message = (id: number, extra: object = {}) => ({
+  id, direction: 'out', kind: 'text', body: 'Hi', created_at: '2026-10-30T12:00:00Z', delivery_state: 'sent', reactions: { agent: null, customer: null },
+  attachments: [], reply_to: null, author: null, automated: false, campaign: null, template: null, media_failed: false, error: null, unconfirmed: false, ...extra,
+})
+const render = (items: object[], hydrated = true) => renderGated({
+  file: 'components/inbox/InboxThread.vue', props: { conversationId: 5, channelId: 1, channelKind: 'whatsapp', canReply: true, windowOpen: true },
+  hooks: {
+    useHydrated: () => Vue.ref(hydrated),
+    useInboxMessages: () => ({
+      items: Vue.ref(items), isLoading: Vue.ref(false), isError: Vue.ref(false), error: Vue.ref(null), refetch: () => {},
+      hasNextPage: Vue.ref(false), isFetchingNextPage: Vue.ref(false), fetchNextPage: () => {},
+    }),
+    useInboxProviderError: () => ({ providerText: String }),
+  },
+}, true)
+
+describe('InboxThread day separators', () => {
+  afterEach(() => { vi.unstubAllEnvs() })
+  const around = [message(1, { created_at: '2026-10-30T20:30:00Z' }), message(2, { created_at: '2026-10-30T22:30:00Z' })]
+  const separators = (html: string) => [...html.matchAll(/datetime="(\d{4}-\d{2}-\d{2})"/g)].map(match => match[1])
+
+  it('separates messages on both sides of the viewer\'s local midnight', async () => {
+    vi.stubEnv('TZ', 'Asia/Riyadh')
+    expect(separators((await render(around)).html)).toEqual(['2026-10-30', '2026-10-31'])
+  })
+
+  it('draws none before hydration, where the viewer\'s day is not known to the server', async () => {
+    const { html } = await render(around, false)
+    expect(separators(html)).toEqual([])
+    expect(html.match(/data-message-id=/g)).toHaveLength(2)
+  })
+})
+
+describe('InboxThread retry', () => {
+  it('is offered on a failed message, but not on one a campaign sent', async () => {
+    const failed = (campaign: object | null) => message(1, { delivery_state: 'failed', campaign })
+    expect((await render([failed(null)])).control('inbox.thread.retry')).toHaveLength(1)
+    expect((await render([failed({ id: 2, name: 'Offer' })])).control('inbox.thread.retry')).toEqual([])
   })
 })

@@ -44,9 +44,9 @@ export async function insertRelease(client: Queryable, release: { id: string; te
     [release.id, release.tenantId, release.source, release.revisionId, release.entitlement])
 }
 
-/** Withdraws the source's releases of the tenant that are authorized and not applied; returns their ids. */
-export async function revokeUnapplied(client: Queryable, tenantId: string, source: ReleaseSource): Promise<string[]> {
-  const rows = (await client.query('UPDATE entitlement_releases SET authorized=false WHERE control_tenant_id=$1 AND source=$2 AND applied_at IS NULL AND authorized RETURNING id', [tenantId, source])).rows
+/** Withdraws the source's releases of the tenant that are authorized and not applied, except the ids in `keep`; returns their ids. */
+export async function revokeUnapplied(client: Queryable, tenantId: string, source: ReleaseSource, keep: readonly string[] = []): Promise<string[]> {
+  const rows = (await client.query('UPDATE entitlement_releases SET authorized=false WHERE control_tenant_id=$1 AND source=$2 AND applied_at IS NULL AND authorized AND id<>ALL($3::uuid[]) RETURNING id', [tenantId, source, keep])).rows
   return rows.map(row => row.id as string)
 }
 

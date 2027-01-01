@@ -131,8 +131,8 @@ assert('seal + open roundtrip works', () => {
   const tenant = { tenantId: 'accept-a', registryRevision: 1 }
   const sealed = codec.seal('test-sid-123', tenant)
   if (typeof sealed !== 'string' || !sealed.includes('.')) throw new Error('bad seal format')
-  const opened = codec.open(sealed, tenant)
-  if (opened !== 'test-sid-123') throw new Error(`roundtrip failed: got ${opened}`)
+  const { sid } = codec.open(sealed, tenant)
+  if (sid !== 'test-sid-123') throw new Error(`roundtrip failed: got ${sid}`)
 })
 
 assert('short key rejected (< 32 bytes)', () => {

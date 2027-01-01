@@ -350,14 +350,48 @@ class ReconfigureTests(Base):
         self.effect(runner).reconfigure(request)
         self.assertEqual(runner.applies, 1)
 
-    def test_open_application_limit_is_checked(self):
+    def test_open_application_limit_is_checked_unless_the_source_leaves_it_to_the_tenant(self):
         ent = make_request()['entitlement']
         request = make_request(entitlement={**ent, 'features': {**ent['features'], 'pmo.enabled': True, 'projects.max_projects': 2}})
-        runner = FakeRunner(observation(usage={**observation()['usage'], 'projects.max_projects': 3}))
+        runner = FakeRunner(observation(usage={**observation()['usage'], 'projects.max_projects': 3}), apply_state=applied_state(request))
         with self.assertRaises(EffectError) as ctx:
             self.effect(runner).reconfigure(request)
         self.assertEqual(str(ctx.exception), 'downgrade_below_usage')
         self.assertEqual(runner.applies, 0)
+        self.effect(runner).reconfigure({**request, 'accept_application_excess': True})
+        self.assertEqual(runner.applies, 1)
+
+    def test_accepted_application_excess_covers_lowered_and_reopened_limits_of_every_application(self):
+        limits = {'inbox.channels': 'inbox.enabled', 'inbox.campaign_recipients': 'inbox.enabled',
+                  'projects.max_projects': 'pmo.enabled', 'telephony.extensions': 'telephony.enabled'}
+        request = make_request(accept_application_excess=True)
+        request['entitlement']['features'].update({**dict.fromkeys(limits.values(), True), **dict.fromkeys(limits, 0)})
+        before = observation()
+        usage = {**before['usage'], **dict.fromkeys(limits, 4)}
+        gates = {**before['limit_gates'], **{key: [gate] for key, gate in limits.items()}}
+        for label, held in (('unlimited', {**dict.fromkeys(limits.values(), True), **dict.fromkeys(limits, None)}),
+                            ('higher', {**dict.fromkeys(limits.values(), True), **dict.fromkeys(limits, 9)}),
+                            ('closed', {**dict.fromkeys(limits.values(), False), **dict.fromkeys(limits, 0)})):
+            runner = FakeRunner(observation(features={**LOWERABLE, **held}, usage=usage, limit_gates=gates), apply_state=applied_state(request))
+            with self.subTest(label):
+                self.effect(runner).reconfigure(request)
+                self.assertEqual(runner.applies, 1)
+
+    def test_accepted_application_excess_never_covers_platform_limits(self):
+        branches = [{'branch_id': str(i) * 8 + B1[8:], 'state': 'active', 'odoo_company_id': i,
+                     'active': True, 'parent_is_root': True} for i in range(1, 4)]
+        for label, over in (('users', {'usage': {**observation()['usage'], 'users.limit': 11}}),
+                            ('storage', {'usage': {**observation()['usage'], 'storage.limit_mb': 101}}),
+                            ('branches', {'branches': branches})):
+            runner = FakeRunner(observation(features=LOWERABLE, **over))
+            with self.subTest(label), self.assertRaisesRegex(EffectError, 'downgrade_below_usage'):
+                self.effect(runner).reconfigure(make_request(accept_application_excess=True))
+            self.assertEqual(runner.applies, 0)
+
+    def test_accept_application_excess_is_true_or_absent(self):
+        for value in (False, None, 1, 'true'):
+            with self.subTest(value), self.assertRaisesRegex(EffectError, 'input_invalid'):
+                se.validate_reconfigure(make_request(accept_application_excess=value))
 
     def _gated(self, previous, target, projects):
         ent = make_request()['entitlement']
