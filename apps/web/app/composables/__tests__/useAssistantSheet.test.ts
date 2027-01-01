@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, reactive, ref } from 'vue'
 import { withManifests } from '../../modules/manifests'
 import type { AppManifest } from '../../modules/types'
-import { assistantContext, isSurfacePath, useAssistantSheet } from '../useAssistantSheet'
+import { assistantContext, assistantSidebarView, isSurfacePath, useAssistantSheet } from '../useAssistantSheet'
 
 const surface = { capability: 'ai.use', labelKey: 'ai.sheet.label', to: '/ai', load: async () => ({ default: {} }) }
+const surfaceWithSidebar = { ...surface, loadSidebar: async () => ({ default: {} }) }
 const assistantManifest = { id: 'ai', feature: 'ai.enabled', routePrefixes: ['/ai'], rail: [], nav: [], assistant: surface } as unknown as AppManifest
 const projects = { id: 'pmo', feature: 'pmo.enabled', routePrefixes: ['/projects'], rail: [], nav: [], routeScopes: [{ kind: 'project', idFromPath: (path: string) => /^\/projects\/(\d+)/.exec(path)?.[1] ? Number(/^\/projects\/(\d+)/.exec(path)![1]) : null }] } as unknown as AppManifest
 const entitled = { capabilities: ['ai.use'], platform: { readable_features: ['ai.enabled'], writable_features: ['ai.enabled'] } }
@@ -30,10 +31,20 @@ describe('assistantContext', () => {
   })
 })
 
+describe('assistantSidebarView', () => {
+  it('returns null when the surface declares no sidebar loader, and caches one async component when it does', () => {
+    expect(assistantSidebarView(surface)).toBeNull()
+    const first = assistantSidebarView(surfaceWithSidebar)
+    expect(first).not.toBeNull()
+    expect(assistantSidebarView(surfaceWithSidebar)).toBe(first)
+  })
+})
+
 describe('useAssistantSheet', () => {
   const state = new Map<string, ReturnType<typeof ref>>()
-  let route: { path: string }
+  let route: { path: string; fullPath?: string }
   let me: ReturnType<typeof ref>
+  let navigateToMock: ReturnType<typeof vi.fn>
 
   function setup(manifests: AppManifest[] = [assistantManifest]) {
     const scope = effectScope()
@@ -45,10 +56,16 @@ describe('useAssistantSheet', () => {
 
   beforeEach(() => {
     state.clear()
-    route = reactive({ path: '/projects' })
+    route = reactive({ path: '/projects', fullPath: '/projects' })
     me = ref(entitled)
+    navigateToMock = vi.fn(async (target: string) => {
+      const [path = '/'] = target.split(/[?#]/)
+      route.path = path
+      route.fullPath = target
+    })
     vi.stubGlobal('useRoute', () => route)
     vi.stubGlobal('useMe', () => ({ me }))
+    vi.stubGlobal('navigateTo', navigateToMock)
     vi.stubGlobal('useState', (key: string, init: () => unknown) => {
       if (!state.has(key)) state.set(key, ref(init()))
       return state.get(key)
@@ -145,6 +162,86 @@ describe('useAssistantSheet', () => {
       route.path = '/ai'
       expect(sheet.shown.value).toBe(false)
       expect(sheet.pendingPrompt.value).toBeNull()
+    })
+  })
+
+  it('tracks the last non-AI path (ignoring /ai and /login) and returns to it in docked mode with trigger focus handoff', async () => {
+    const trigger = element()
+    const querySelector = vi.fn((selector: string) => (selector === '[data-testid="assistant-button"]' ? trigger : null))
+    vi.stubGlobal('document', { querySelector, activeElement: null, body: {} })
+
+    route.path = '/finance/invoices'
+    route.fullPath = '/finance/invoices?status=open'
+    const sheet = setup()
+    await read([assistantManifest], async () => {
+      expect(sheet.lastNonAiPath.value).toBe('/finance/invoices?status=open')
+
+      route.path = '/ai'
+      route.fullPath = '/ai?context=finance'
+      await nextTick()
+      expect(sheet.lastNonAiPath.value).toBe('/finance/invoices?status=open')
+
+      route.path = '/login'
+      route.fullPath = '/login?next=/ai'
+      await nextTick()
+      expect(sheet.lastNonAiPath.value).toBe('/finance/invoices?status=open')
+
+      route.path = '/ai/memory'
+      route.fullPath = '/ai/memory'
+      await nextTick()
+      expect(sheet.lastNonAiPath.value).toBe('/finance/invoices?status=open')
+
+      await sheet.returnToDocked()
+      expect(navigateToMock).toHaveBeenCalledWith('/finance/invoices?status=open')
+      expect(querySelector).toHaveBeenCalledWith('[data-testid="assistant-button"]')
+      expect(state.get('slide-over')!.value).toBe('assistant')
+      expect(sheet.shown.value).toBe(true)
+
+      // Closing the docked panel restores focus to the top-bar assistant button.
+      sheet.close()
+      await nextTick()
+      expect(trigger.focus).toHaveBeenCalledOnce()
+    })
+  })
+
+  it('resets lastNonAiPath when identity changes on company switch, user switch, or logout', async () => {
+    me.value = { ...entitled, id: 1, company: { id: 10 } }
+    route.path = '/projects/42'
+    route.fullPath = '/projects/42?tab=tasks'
+    const sheet = setup()
+    await read([assistantManifest], async () => {
+      expect(sheet.lastNonAiPath.value).toBe('/projects/42?tab=tasks')
+
+      route.path = '/ai'
+      route.fullPath = '/ai'
+      await nextTick()
+      expect(sheet.lastNonAiPath.value).toBe('/projects/42?tab=tasks')
+
+      // Switching company resets the stored return path so the new company never inherits the previous one.
+      me.value = { ...entitled, id: 1, company: { id: 20 } }
+      expect(sheet.lastNonAiPath.value).toBe('/')
+
+      // Switching user also resets it.
+      route.path = '/hr'
+      route.fullPath = '/hr'
+      await nextTick()
+      expect(sheet.lastNonAiPath.value).toBe('/hr')
+      route.path = '/ai'
+      route.fullPath = '/ai'
+      await nextTick()
+      me.value = { ...entitled, id: 2, company: { id: 20 } }
+      expect(sheet.lastNonAiPath.value).toBe('/')
+
+      // Logging out clears it as well.
+      route.path = '/finance'
+      route.fullPath = '/finance'
+      await nextTick()
+      expect(sheet.lastNonAiPath.value).toBe('/finance')
+      route.path = '/ai'
+      route.fullPath = '/ai'
+      await nextTick()
+      me.value = null
+      expect(sheet.lastNonAiPath.value).toBe('/')
     })
   })
 })

@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { useMediaQuery } from '@vueuse/core'
 import type { ShellFooterTool, ShellNavigationLink } from '@liwan/ui/app/types/shell'
 import { useSwitchCompany } from '@/composables/useSwitchCompany'
 import { companySwitching } from '@/utils/companySwitch'
 import { useApplicationNavigation } from '@/composables/useApplicationNavigation'
+import { assistantSidebarView, useAssistantSheet } from '@/composables/useAssistantSheet'
 import { useCoreApps } from '@/composables/useCoreApps'
 import { useShellModel } from '@/composables/useShellModel'
 import SettingsSearch from '@/components/settings/SettingsSearch.vue'
@@ -35,6 +37,9 @@ async function switchTo(companyId: number) {
 const shell = useShellModel()
 const navigation = useApplicationNavigation()
 const coreItems = useCoreApps()
+const assistant = useAssistantSheet()
+const isDesktop = useMediaQuery('(min-width: 1100px)', { ssrWidth: 1280 })
+const aiSidebar = computed(() => (props.surface === 'sidebar' && isDesktop.value && assistant.onSurfacePage.value && assistant.surface.value?.loadSidebar ? assistantSidebarView(assistant.surface.value) : null))
 
 const prefix = computed(() => props.surface === 'drawer' ? 'mobile-' : '')
 // A person who can work in several companies of the tenant always sees which one the next save goes to: the card
@@ -77,7 +82,9 @@ const switchItems = computed(() => {
 </script>
 
 <template>
+  <component :is="aiSidebar" v-if="aiSidebar" />
   <ShellSidebar
+    v-else
     :label="t('nav.sidebar')"
     :brand-name="t('nav.platformName')"
     :caption="t('nav.platformCaption')"
