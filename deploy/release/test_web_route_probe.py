@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import inspect
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,8 @@ class RouteProbeTest(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         self.layout = _Layout(root=Path(self.folder.name), owner=os.getuid())
         self.layout.operator.mkdir(parents=True)
+        self.bundle = self.layout.operator / 'prepared' / '31'
+        self.bundle.mkdir(parents=True)
         self.edge = self.layout.path('/var/lib/openship/edge/sites-enabled')
         self.edge.mkdir(parents=True)
         self.bodies = {
@@ -59,10 +62,14 @@ class RouteProbeTest(unittest.TestCase):
         for version in ('original', 'candidate'):
             self.proof[version] = {'asset': {'path': ASSETS[version], 'sha256': digest(self.bodies[version][ASSETS[version]])},
                                    'generationSha256': digest(self.bodies[version][GENERATION])}
+        self.policy = {'host': HOST, 'artifacts': artifacts, 'originalGenerationSha256': digest(self.bodies['original'][GENERATION]), 'unaffectedSha256': digest(self.unaffected)}
+        policy_path = self.layout.operator / 'origin-policy.json'
+        policy_path.write_text(json.dumps(self.policy))
+        policy_path.chmod(0o600)
         self.save()
 
     def save(self):
-        path = self.layout.operator / 'route-proof.json'
+        path = self.bundle / 'route-proof.json'
         path.write_text(json.dumps(self.proof))
         path.chmod(0o600)
 
@@ -77,7 +84,26 @@ class RouteProbeTest(unittest.TestCase):
         return self.bodies[version][path]
 
     def probe(self, phase='before', **kwargs):
-        return web_route_probe.RouteProbe(self.layout, kwargs.pop('host', HOST), get=kwargs.pop('get', self.get))(phase)
+        return web_route_probe.RouteProbe(self.layout, kwargs.pop('host', HOST), run_id=31, get=kwargs.pop('get', self.get))(phase)
+
+    def test_origin_policy_proves_original_before_any_candidate_exists(self):
+        calls = []
+        def get(host, port, path, *, tls):
+            calls.append(port)
+            self.assertNotEqual(port, 18181)
+            return self.get(host, port, path, tls=tls)
+        self.assertIn('run_id', inspect.signature(web_route_probe.RouteProbe).parameters, 'run-bound route proof is missing')
+        probe = web_route_probe.RouteProbe(self.layout, HOST, run_id=31, get=get)
+        probe.origin(self.policy)
+        self.assertEqual(calls, [18080, 443, 18080, 443])
+
+    def test_unapproved_artifact_repin_cannot_grant_route_authority(self):
+        path = self.edge / 'stg-liwanos-com.conf'
+        path.write_bytes(b'unapproved conf')
+        self.proof['artifacts']['apex']['conf']['sha256'] = digest(path.read_bytes())
+        self.save()
+        with self.assertRaises(ReleaseError):
+            self.probe()
 
     def test_original_candidate_and_restored_must_match_the_active_origin(self):
         self.assertIsNone(self.probe())
@@ -154,7 +180,7 @@ class RouteProbeTest(unittest.TestCase):
             self.probe()
 
     def test_untrusted_proof_or_symlink_refuses(self):
-        path = self.layout.operator / 'route-proof.json'
+        path = self.bundle / 'route-proof.json'
         path.chmod(0o666)
         with self.assertRaises(ReleaseError):
             self.probe()
@@ -262,7 +288,7 @@ class RouteProbeTest(unittest.TestCase):
         self.save()
         with self.assertRaises(ReleaseError):
             self.probe()
-        path = self.layout.operator / 'route-proof.json'
+        path = self.bundle / 'route-proof.json'
         path.write_bytes(b'{"schemaVersion":1,"schemaVersion":1}')
         with self.assertRaises(ReleaseError):
             self.probe()

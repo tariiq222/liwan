@@ -335,14 +335,21 @@ or the qualified candidate on 18181. Existing connections keep their original pe
 destinations and any assets that active browsers can request until drain is independently proven.
 Do not unlink the registered name or force certificate issuance as a rollback procedure.
 
-The operator must verify the exact signed delivery, provision and qualify the separate
-`liwan-staging-web` slot before activation. [The plan renderer](web_slot.py) consumes the trusted
-normalized Compose model with the baseline images resolved to their approved digest references.
-It emits a sensitive in-memory model. Never persist the entire model in the operator evidence,
-print it or pass it through the panel. Use only the allowlisted projection for the slot evidence.
-Verify the isolated Docker names, network memberships, exact gateway, forwarded client address,
-pinned web digest, full immutable asset inventory and the exact-host Caddy policy against
-the prepared slot. A passing renderer test grants no authority to attach a network or change a route.
+After the first signed verification, [the preparer](web_prepare.py) reserves the run ID,
+checks the operator's pinned origin and prepares only the isolated `liwan-staging-web` slot.
+[The plan renderer](web_slot.py) consumes the trusted normalized Compose model with the baseline
+images resolved to approved digests. The in-memory model contains secrets. Only its allowlisted
+projection may appear in evidence. Verify isolated Docker names, network memberships, the exact
+gateway, forwarded client address and scoped Caddy policy. The only asset fallback is for a
+canonical immutable URL on an eligible 404 response from the guard. The upstream response is
+preserved when it sets a cookie. The activation refuses ambiguous static assets or changed authority.
+
+The same job verifies the delivery again and rechecks capacity, host identities, trials and
+the candidate before switching. It cannot renew an expired signature. A failure before any
+possible selection can remove only this attempt's proven objects. If even one request could
+have reached the candidate, keep its assets, network and containers for drain and reconcile
+with the journal. No global cleanup is appropriate. Candidate preparation and activation
+each have a monotonic run record. Do not reset either one to manufacture a retry.
 
 Install the reviewed controller under its full commit ID. Render the one placeholder in the
 activation unit with that ID. Run systemd verification before enabling any socket. Require

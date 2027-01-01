@@ -1,6 +1,7 @@
 """Read-only, operator-pinned proof for the one staging web selector.
 
-route-proof.json is a root-owned mode-0600 operator artifact, never hook input.
+prepared/<runId>/route-proof.json is a root-owned mode-0600 artifact bound to
+the independent origin-policy.json, never hook input.
 Its three artifact pairs pin command-generated, independently reviewed OpenShip
 bytes and device/inode identities. This is deliberately not an Nginx parser.
 The caller supplies only the already admitted guard.tenant['host'].
@@ -34,6 +35,12 @@ def _require(value):
 
 def _sha(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+def proof_directory(layout, run_id):
+    """One trusted run-bound namespace for preparation, activation and recovery."""
+    _require(type(run_id) is int and 0 < run_id < 2 ** 53)
+    return layout.operator / 'prepared' / str(run_id)
 
 
 def _hex(value):
@@ -110,8 +117,9 @@ class RouteProbe:
     Nuxt paths; generation hashes at GENERATION_PATH must differ. Missing proof
     refuses. `get` is an internal local-test transport seam, never job input.
     """
-    def __init__(self, layout, host, *, get=_get):
+    def __init__(self, layout, host, *, run_id, get=_get):
         self.layout, self.host, self._get = layout, host, get
+        self.proofs = proof_directory(layout, run_id)
 
     def _artifact(self, path, pin):
         _require(type(pin) is dict and set(pin) == {'sha256', 'device', 'inode'}
@@ -134,20 +142,9 @@ class RouteProbe:
         finally:
             os.close(fd)
 
-    def _observe(self):
-        raw = self.layout.read(self.layout.operator / 'route-proof.json', mode=0o600, maximum=32768)
-        proof = _json(raw)
-        _require(type(proof) is dict and set(proof) == {'schemaVersion', 'host', 'artifacts',
-                  'original', 'candidate', 'unaffectedSha256'}
-                 and type(proof['schemaVersion']) is int and proof['schemaVersion'] == 1
-                 and self.host == proof['host'] and type(self.host) is str
-                 and re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.stg\.liwanos\.com', self.host)
-                 and '--' not in self.host
-                 and self.host.split('.')[0] not in {'app', 'admin', 'restore', 'demo'}
-                 and not self.host.startswith(('demo-', 'r-')) and _hex(proof['unaffectedSha256']))
-        artifacts = proof['artifacts']
+    def _artifacts(self, artifacts):
         _require(type(artifacts) is dict and set(artifacts) == {'exact', 'apex', 'wildcard'})
-        identities = [raw]
+        identities = []
         for name, domain, target in (('exact', self.host, 'http://127.0.0.1:18180'),
                                      ('apex', APEX, 'http://127.0.0.1:18080'),
                                      ('wildcard', '*.' + APEX, 'http://127.0.0.1:18080')):
@@ -166,6 +163,37 @@ class RouteProbe:
                         'protection': None, 'edgePages': None}
             _require(route == expected and type(route['tls']) is bool and type(route['terminatesTlsLocally']) is bool
                      and type(route['proxy']['proxyRequestBuffering']) is bool)
+        return identities
+
+    def origin(self, policy):
+        """Prove pinned original route/generation before candidate startup."""
+        _require(type(policy) is dict and policy.get('host') == self.host
+                 and _hex(policy.get('originalGenerationSha256')) and _hex(policy.get('unaffectedSha256')))
+        identities = self._artifacts(policy['artifacts'])
+        for port in (18080, 443):
+            self._fingerprint(self.host, port, GENERATION_PATH, policy['originalGenerationSha256'])
+        for port in (18080, 443):
+            self._fingerprint(APEX, port, '/favicon.ico', policy['unaffectedSha256'])
+        _require(self._artifacts(policy['artifacts']) == identities)
+
+    def _observe(self):
+        raw = self.layout.read(self.proofs / 'route-proof.json', mode=0o600, maximum=32768)
+        proof = _json(raw)
+        _require(type(proof) is dict and set(proof) == {'schemaVersion', 'host', 'artifacts',
+                  'original', 'candidate', 'unaffectedSha256'}
+                 and type(proof['schemaVersion']) is int and proof['schemaVersion'] == 1
+                 and self.host == proof['host'] and type(self.host) is str
+                 and re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.stg\.liwanos\.com', self.host)
+                 and '--' not in self.host
+                 and self.host.split('.')[0] not in {'app', 'admin', 'restore', 'demo'}
+                 and not self.host.startswith(('demo-', 'r-')) and _hex(proof['unaffectedSha256']))
+        policy_raw = self.layout.read(self.layout.operator / 'origin-policy.json', mode=0o600, maximum=32768)
+        policy = _json(policy_raw)
+        _require(type(policy) is dict and policy.get('host') == self.host
+                 and policy.get('artifacts') == proof['artifacts']
+                 and policy.get('originalGenerationSha256') == proof['original']['generationSha256']
+                 and policy.get('unaffectedSha256') == proof['unaffectedSha256'])
+        identities = [raw, policy_raw, *self._artifacts(proof['artifacts'])]
         for name in ('original', 'candidate'):
             version = proof[name]
             _require(type(version) is dict and set(version) == {'asset', 'generationSha256'}

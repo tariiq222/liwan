@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Fixed privileged staging activation/recovery; never provision or accept hook data.
+"""Fixed privileged signed staging preparation/activation/recovery; no hook data.
 
-Operator activation-proof.json and assets-proof.json are mode-0600 independent
-attestations. The latter records complete immutable inventories from the two
-qualified image sources; admission never manufactures that completeness claim.
-The independently measured complete retained union is pinned to its exact
-report bytes; RouteProbe samples live traffic without a bulk fetch on the edge.
+The mode-0600 prepared/<runId> bundle binds measured image inventories to
+independent operator origin-policy.json. Its approved scoped policy and route
+artifacts grant authority; candidate input cannot grant it. The complete retained
+union is pinned to its exact report bytes; RouteProbe samples live traffic
+without a bulk fetch on the edge.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
 from deploy.release import web_delivery, web_slot, web_staging, web_switch  # noqa: E402 - isolated entry
 from deploy.release.common import ReleaseError  # noqa: E402 - isolated entry
 from deploy.release.web_registry import Registry  # noqa: E402 - isolated entry
-from deploy.release.web_route_probe import RouteProbe  # noqa: E402 - isolated entry
+from deploy.release.web_route_probe import RouteProbe, proof_directory  # noqa: E402 - isolated entry
 from deploy.shared.assets import _asset_kind  # noqa: E402 - isolated entry
 
 REFUSED = 'web_activation_refused'
@@ -113,6 +113,29 @@ def slot_projection(plan):
     return result
 
 
+def validate_networks(run, row, service, plan):
+    attachments = plan['services'][SERVICES[service]]['networks']
+    expected = {}
+    for key, config in attachments.items():
+        name = plan['networks'][key]['name'] if key not in {'ingress', 'ui'} else PROJECT + '_' + key
+        expected[name] = config.get('aliases', [])
+    _require(type(row['networks']) is dict and set(row['networks']) == set(expected)
+             and row['networkMode'] in expected)
+    for name, aliases in expected.items():
+        endpoint = row['networks'][name]
+        _require(type(endpoint) is dict and type(endpoint.get('Aliases')) is list)
+        actual = endpoint['Aliases']
+        allowed = {SERVICES[service], row['id'], row['id'][:12],
+                   PROJECT + '-' + SERVICES[service] + '-1', PROJECT + '_' + SERVICES[service] + '_1', *aliases}
+        _require(SERVICES[service] in actual and set(aliases) <= set(actual) and set(actual) <= allowed)
+    raw = run(['/usr/bin/docker', 'network', 'inspect', '--format',
+                    '{"name":{{json .Name}},"internal":{{json .Internal}},"ipam":{{json .IPAM}}}', PROJECT + '_ingress'])
+    network = web_staging._json(raw)
+    pin = plan['networks']['ingress']['ipam']['config'][0]
+    _require(network['name'] == PROJECT + '_ingress' and network['internal'] is True
+             and network['ipam']['Config'] == [{'Subnet': pin['subnet'], 'Gateway': pin['gateway']}])
+
+
 class Authority:
     """Bind a held verified delivery to independently prepared live containers.
 
@@ -134,11 +157,14 @@ class Authority:
         self.snapshot = None
 
     def _read(self):
+        from deploy.release.web_prepare import _policy
         layout = self.layout
-        raw = layout.read(layout.operator / 'activation-proof.json', mode=0o600, maximum=32768)
-        route = layout.read(layout.operator / 'route-proof.json', mode=0o600, maximum=32768)
-        assets = layout.read(layout.operator / 'assets-proof.json', mode=0o600)
-        plan_raw = layout.read(layout.operator / 'slot-plan.json', mode=0o600)
+        policy_raw, policy = _policy(layout, self.guard.tenant['host'])
+        proofs = proof_directory(layout, self.delivery['runId'])
+        raw = layout.read(proofs / 'activation-proof.json', mode=0o600, maximum=32768)
+        route = layout.read(proofs / 'route-proof.json', mode=0o600, maximum=32768)
+        assets = layout.read(proofs / 'assets-proof.json', mode=0o600)
+        plan_raw = layout.read(proofs / 'slot-plan.json', mode=0o600)
         plan = web_staging._json(plan_raw)
         attestation = web_staging._json(raw)
         report = web_staging._json(assets)
@@ -172,7 +198,9 @@ class Authority:
                 union[path] = digest
         _require(report['original'] != report['candidate'] and report['available'] == union)
         self._plan(plan)
-        return raw, route, assets, attestation, report, plan, plan_raw
+        pin = plan['networks']['ingress']['ipam']['config'][0]
+        _require(pin == {'subnet': policy['subnet'], 'gateway': policy['gateway'].removesuffix('/32')})
+        return raw, route, assets, attestation, report, plan, plan_raw, policy_raw
 
     def _plan(self, plan):
         _require(type(plan) is dict and set(plan) == {'schemaVersion', 'name', 'aiEnabled', 'services', 'networks'}
@@ -224,28 +252,6 @@ class Authority:
         actual = [networks[key]['name'] if key not in {'ingress', 'ui'} else PROJECT + '_' + key for key in networks]
         _require(len(set(actual)) == len(actual))
 
-    def _networks(self, row, service, plan):
-        attachments = plan['services'][SERVICES[service]]['networks']
-        expected = {}
-        for key, config in attachments.items():
-            name = plan['networks'][key]['name'] if key not in {'ingress', 'ui'} else PROJECT + '_' + key
-            expected[name] = config.get('aliases', [])
-        _require(type(row['networks']) is dict and set(row['networks']) == set(expected)
-                 and row['networkMode'] in expected)
-        for name, aliases in expected.items():
-            endpoint = row['networks'][name]
-            _require(type(endpoint) is dict and type(endpoint.get('Aliases')) is list)
-            actual = endpoint['Aliases']
-            allowed = {SERVICES[service], row['id'], row['id'][:12],
-                       PROJECT + '-' + SERVICES[service] + '-1', PROJECT + '_' + SERVICES[service] + '_1', *aliases}
-            _require(SERVICES[service] in actual and set(aliases) <= set(actual) and set(actual) <= allowed)
-        raw = self.run(['/usr/bin/docker', 'network', 'inspect', '--format',
-                        '{"name":{{json .Name}},"internal":{{json .Internal}},"ipam":{{json .IPAM}}}', PROJECT + '_ingress'])
-        network = web_staging._json(raw)
-        pin = plan['networks']['ingress']['ipam']['config'][0]
-        _require(network['name'] == PROJECT + '_ingress' and network['internal'] is True
-                 and network['ipam']['Config'] == [{'Subnet': pin['subnet'], 'Gateway': pin['gateway']}])
-
     def _runtime(self, attestation, report, plan):
         ids = self.run(['/usr/bin/docker', 'ps', '-aq', '--no-trunc', '--filter',
                         'label=com.docker.compose.project=' + PROJECT]).splitlines()
@@ -261,7 +267,7 @@ class Authority:
                      and row['health'] == 'healthy' and web_staging._integer(row['memory'], 1)
                      and row['memory'] <= 16 * 1024 ** 3 and _digest(row['image'])
                      and row['configHash'] == attestation['configHashes'][service])
-            self._networks(row, service, plan)
+            validate_networks(self.run, row, service, plan)
             if service == 'web':
                 _require(row['configuredImage'] == attestation['image'] and row['image'] == self.identity['imageId'])
             else:
@@ -290,13 +296,15 @@ class Authority:
         self.snapshot = observed
 
 
-def activate(guard, *, authority=None, route=None, clock=None, runtime=None):
+def activate(guard, *, authority=None, route=None, clock=None, runtime=None, deadline=None):
     """Signed admission must have been obtained under these same held locks."""
     authority = authority or Authority(guard)
-    route = route or RouteProbe(guard._layout, guard.tenant['host'])
+    route = route or RouteProbe(guard._layout, guard.tenant['host'], run_id=guard.delivery['runId'])
     clock = clock or (lambda: int(time.time()))
     runtime = runtime or (lambda: _original_runtime(guard._layout))
     def probe(phase):
+        if phase != 'restored':
+            _require(deadline is None or time.monotonic() < deadline)
         if phase != 'restored':
             authority(phase)
         else:
@@ -307,6 +315,7 @@ def activate(guard, *, authority=None, route=None, clock=None, runtime=None):
         if phase != 'restored':
             authority(phase)
             now = clock()
+            _require(deadline is None or time.monotonic() < deadline)
             _require(web_staging._integer(now, 1) and guard.delivery['issuedAt'] <= now < guard.delivery['expiresAt']
                      and now < guard._snapshot['permit']['expiresAt'])
     receipt = web_switch.switch(guard, guard.delivery, probe, clock=clock)
@@ -352,8 +361,9 @@ def restore(layout, *, route=None, runtime=None):
         record = journal if journal is not None else result
         _require(record is not None)
         host = record['tenant']['host']
+        run_id = record['delivery']['runId']
     runtime = runtime or (lambda: _original_runtime(layout))
-    route = route or RouteProbe(layout, host)
+    route = route or RouteProbe(layout, host, run_id=run_id)
     runtime()
     def probe(phase):
         runtime()
@@ -382,12 +392,14 @@ def main(argv=None):
         sys.stderr.write('web_activate: refused\n')
         return 2
     try:
+        deadline = time.monotonic() + 810  # leave 30s before the fixed 840s unit hard stop
         _installed_controller(web_staging._Layout())
         if args == ['activate']:
             _activation_job(web_staging._Layout())
             with web_staging.staging_guard() as guard:
                 guard.verify()
-                activate(guard)
+                from deploy.release.web_prepare import prepare_and_activate
+                prepare_and_activate(guard, deadline=deadline)
         else:
             with web_staging.staging_locks() as layout:
                 restore(layout)
