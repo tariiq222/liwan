@@ -17,7 +17,6 @@ from .constants import (
     CSAT_SCORES,
     MAX_AUTOMATED_PER_HOUR,
     REPLY_WINDOWS,
-    TEAM_FEATURE,
 )
 from .rule import TEXT_KINDS
 from .settings import MANUAL_ASSIGNMENT
@@ -70,7 +69,7 @@ class LiwanInboxAutomation(models.AbstractModel):
 
     @api.model
     def _liwan_run(self, conversation, message):
-        """Welcome or away message and the rules (automation module), then the auto-assignment (team module), for one inbound message."""
+        """Welcome or away message and the rules (automation module), then the auto-assignment, for one inbound message."""
         if message.automation_done:
             return
         message.automation_done = True
@@ -80,7 +79,7 @@ class LiwanInboxAutomation(models.AbstractModel):
         entitlement = self.env['liwan.entitlement.service']
         if entitlement._liwan_feature_write(AUTOMATION_FEATURE):
             self._liwan_answer(conversation, message, settings)
-        if entitlement._liwan_feature_write(TEAM_FEATURE):
+        if entitlement._liwan_inbox_distribution_acts():
             self._liwan_auto_assign(conversation, settings)
 
     @api.model
@@ -246,14 +245,19 @@ class LiwanInboxAutomation(models.AbstractModel):
 
     @api.model
     def _liwan_auto_assign(self, conversation, settings):
-        """Give an unassigned conversation to an agent by the team's or company's policy (round robin or fewest open)."""
-        policy = conversation.team_id.assignment_policy or settings.assignment_policy
+        """Give an unassigned conversation to an agent by the team's or company's policy (round robin or fewest open).
+
+        In one shared box the policy and the turn are the company's: a team stored on the conversation does nothing.
+        """
+        teams_act = self.env['liwan.entitlement.service']._liwan_inbox_teams_act()
+        team = conversation.team_id if teams_act else conversation.team_id.browse()
+        policy = team.assignment_policy or settings.assignment_policy
         if conversation.assignee_id or policy == MANUAL_ASSIGNMENT or conversation.state != 'open':
             return
         agents = self.env['liwan.inbox.agent']._liwan_available_agents(conversation._liwan_agents(), conversation.company_id).sorted('id')
         if not agents:
             return
-        holder = conversation.team_id or settings
+        holder = team or settings
         if policy == 'round_robin':
             pointer = holder.round_robin_user_id
             chosen = next((agent for agent in agents if pointer and agent.id > pointer.id), agents[0])

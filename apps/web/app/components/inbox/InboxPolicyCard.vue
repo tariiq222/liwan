@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { InboxSettingsPatchSchema, type InboxSettings, type InboxVisibilityPolicy } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
-import { useInboxTeamOpen } from '@/composables/inbox/inboxFeatures'
+import { useInboxSharedBox, useInboxTeamOpen } from '@/composables/inbox/inboxFeatures'
 import { useUpdateInboxSettings } from '@/composables/inbox/useInboxSettings'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
@@ -19,9 +19,7 @@ const POLICIES: readonly InboxVisibilityPolicy[] = ['assigned_only', 'team', 'al
 type PolicyDraft = Pick<InboxSettings, 'visibility_policy' | 'retention_months' | 'report_retention_months'>
 
 const teamsOpen = useInboxTeamOpen()
-const { me } = useMe()
-/** The server's own rule for one shared box reads the policy, not the lifecycle, so a read-only tenant is told too. */
-const teamsOffByPolicy = computed(() => me.value?.entitlements?.['inbox.enabled'] === true && me.value.entitlements['inbox.team'] !== true)
+const sharedBox = useInboxSharedBox()
 const { draft, state, save, revert, reload } = useSettingsForm<InboxSettings, PolicyDraft>({
   source: () => props.settings,
   read: ({ visibility_policy, retention_months, report_retention_months }) => ({ visibility_policy, retention_months, report_retention_months }),
@@ -50,7 +48,7 @@ const policyItems = computed(() => POLICIES.filter(value => value !== 'team' || 
     <SharedSettingRow stacked :label="t('inbox.settings.policy.visibilityLabel')" :description="t('inbox.settings.policy.visibilityDescription')" :disabled-reason="supportReason">
       <SharedOptionCards v-model="visibility" :options="policyItems" :label="t('inbox.settings.policy.visibilityLabel')" :disabled="locked || supportLocked" data-testid="inbox-visibility" />
     </SharedSettingRow>
-    <UAlert v-if="teamsOffByPolicy && visibility === 'assigned_only'" role="status" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('inbox.settings.policy.unassignedNotice')" data-testid="inbox-unassigned-notice" />
+    <UAlert v-if="sharedBox && visibility === 'assigned_only' && settings.assignment_policy === 'manual'" role="status" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('inbox.settings.policy.unassignedNotice')" data-testid="inbox-unassigned-notice" />
     <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
       <UFormField :label="t('inbox.settings.policy.retention')" name="inbox-retention" :help="t('inbox.settings.policy.retentionHint')">
         <UInputNumber id="inbox-retention" v-model="draft.retention_months" class="w-full" :min="1" :max="120" :disabled="locked" data-testid="inbox-retention" />
