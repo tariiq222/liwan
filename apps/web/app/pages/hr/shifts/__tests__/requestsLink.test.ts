@@ -56,10 +56,10 @@ describe('/hr/shifts requests button', () => {
     expect(page.asked).toMatchObject({ enabled: false })
   })
 
-  it('is shown to a reader who has a request, found with a limit-1 query', async () => {
+  it('is shown to a reader who has a request, found with a limit-1 query of their own', async () => {
     const page = await render({ total: 2 })
     expect(page.shown).toBe(true)
-    expect(page.asked).toEqual({ params: { limit: 1, offset: 0 }, enabled: true })
+    expect(page.asked).toEqual({ params: { mine: true, limit: 1, offset: 0 }, enabled: true })
   })
 
   it('is hidden from a reader with no request, and while loading', async () => {

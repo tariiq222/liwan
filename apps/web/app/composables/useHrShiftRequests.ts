@@ -15,6 +15,8 @@ export type { HrShiftRequest }
 export interface HrShiftRequestListParams {
   /** Absent lists every state. */
   state?: HrShiftRequest['state']
+  /** Only the requests the caller raised. */
+  mine?: boolean
   limit: number
   offset: number
 }

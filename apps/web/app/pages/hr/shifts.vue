@@ -32,8 +32,8 @@ const isListRoute = computed(() => {
   return path === '/hr/shifts' || path === '/hr/shifts/new'
 })
 
-// A manager always has the requests page; anyone else only when a request is there for them.
-const ownRequests = useHrShiftRequests({ limit: 1, offset: 0 }, computed(() => !canManage.value))
+// A manager always has the requests page; anyone else only when they raised one.
+const ownRequests = useHrShiftRequests({ mine: true, limit: 1, offset: 0 }, computed(() => !canManage.value))
 const showRequests = computed(() => canManage.value || (ownRequests.data.value?.total ?? 0) > 0)
 
 function positiveInt(value: unknown): number | null {

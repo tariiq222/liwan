@@ -10,6 +10,7 @@ from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import (
     api_handler,
+    parse_bool_arg,
     parse_page,
     requires_capability,
     requires_feature,
@@ -50,6 +51,8 @@ class HrShiftRequestController(http.Controller):
         state = parse_state_filter(args.get('state'))
         if state:
             domain.append(('state', '=', state))
+        if parse_bool_arg(args, 'mine'):
+            domain.append(('requested_by_id', '=', request.env.uid))
         rows = request.env['liwan.hr.shift.request']
         records = rows.search(domain, limit=limit, offset=offset)
         return {'items': [dump_shift_request(record) for record in records], 'total': rows.search_count(domain)}

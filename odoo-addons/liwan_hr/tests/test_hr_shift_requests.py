@@ -127,6 +127,23 @@ class TestHrShiftRequests(LiwanHrCase):
         self.assertEqual(request.state, 'pending')
         self.assertFalse(request.decided_by_id or request.decided_at or request.assignment_id)
 
+    def test_mine_lists_only_the_callers_own_requests(self):
+        colleague = self._submit()
+        reader = self._reader()
+        self._login(reader)
+        self.assertEqual(self.api('GET', f'{ROUTE}?mine=true').json(), {'items': [], 'total': 0})
+        own = self._submit(user=reader)
+        for query, expected in (
+            ('mine=true', [own]), ('mine=true&state=pending', [own]), ('mine=true&state=applied', []),
+            ('mine=false', [own, colleague]), ('', [own, colleague]),
+        ):
+            body = self.api('GET', f'{ROUTE}?{query}').json()
+            self.assertEqual(
+                ([item['id'] for item in body['items']], body['total']),
+                ([request.id for request in expected], len(expected)), query,
+            )
+        self.assert_refused(self.api('GET', f'{ROUTE}?mine=yes'), 422, 'invalid', 'mine')
+
     def test_apply_creates_the_assignment_and_closes_the_request(self):
         request = self._submit()
         self._login(self.manager)
