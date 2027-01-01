@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { findNodes } from '@liwan/ui/test/helpers/hostRenderer'
 import { ApiError } from '../../../../composables/useApi'
-import { HOURS, MANAGE, mountBoard, rule, settle, texts, type BoardOptions, type Screen } from './boardHarness'
+import { HOURS, MANAGE, hrSource, mountBoard, rule, settle, texts, type BoardOptions, type Screen } from './boardHarness'
 
 const open = (options: BoardOptions = {}) => mountBoard({ rules: [rule(1)], ...options })
 const at = (node: string, options: BoardOptions = {}, channel?: number) =>
@@ -16,6 +16,13 @@ const reception = { id: 4, name: 'Reception' }
 /** The first channel starts with the team. */
 const landing: BoardOptions = { prepare: (server) => { server.channels[0]!.team = reception } }
 const withTeam = rule(1, null, { team: reception })
+/** Opens the first day of a member's editor, which is an edit of their shift. */
+const setDay = async (screen: Screen, userId: number) => {
+  const day = findNodes(screen.byId(`inbox-team-member-hours-${userId}`)!, node => node.props['data-testid'] === 'inbox-hours-day-0')[0]!
+  const toggle = findNodes(day, node => node.type === 'USwitch')[0]!
+  ;(toggle.props['onUpdate:modelValue'] as (value: boolean) => void)(true)
+  await settle()
+}
 /** The ranges a weekly editor holds, which the reader changes in place. */
 const firstTime = (screen: Screen, label: string) => findNodes(screen.byId(label)!, node => node.type === 'SharedTimeSelect')[0]!
 const setTime = async (screen: Screen, label: string, value: string) => { (firstTime(screen, label).props['onUpdate:modelValue'] as (value: string) => void)(value); await settle() }
@@ -29,7 +36,86 @@ const openDay = async (screen: Screen, userId: number) => {
 }
 const teamless: BoardOptions['prepare'] = (server) => { server.agents = [...server.agents, { id: 12, name: 'Huda', available: true, in_shift: true }] }
 
+/** The three features that let HR own an agent's working time; Sara's is HR's, Omar's the inbox's. */
+const HR = ['hr.enabled', 'hr.shifts']
+const hrOwnsSara: BoardOptions['prepare'] = (server) => {
+  server.hr[8] = hrSource()
+  server.settings.agent_shifts_enabled = true
+}
+const shiftReads = (screen: Screen, userId: number) => screen.requests.filter(([method, path]) => method === 'GET' && path === `/agents/${userId}/shifts`)
+const sourceReads = (screen: Screen, userId: number) => screen.requests.filter(([, path]) => path === `/agents/${userId}/shift-source`)
+
 describe('teams on the board', () => {
+  it('with the three features on an HR-owned member\'s hours are the HR card and an inbox-owned one\'s the editor', async () => {
+    const screen = await at('team-4', { extra: HR, prepare: hrOwnsSara })
+    await screen.click('inbox-team-member-8')
+    expect(screen.byId('inbox-agent-hr-shifts')).toBeDefined()
+    expect(screen.byId('inbox-hours-editor')).toBeUndefined()
+    expect(shiftReads(screen, 8)).toEqual([])
+    await screen.click('inbox-team-member-9')
+    expect(screen.byId('inbox-agent-hr-shifts')).toBeUndefined()
+    expect(screen.byId('inbox-hours-editor')).toBeDefined()
+    expect(shiftReads(screen, 9)).toHaveLength(1)
+
+    const without = await at('team-4', { extra: ['hr.enabled'], prepare: hrOwnsSara })
+    await without.click('inbox-team-member-8')
+    expect(without.byId('inbox-hours-editor')).toBeDefined()
+    expect(sourceReads(without, 8)).toEqual([])
+  })
+
+  it('an HR-owned member adds nothing to the panel\'s Save', async () => {
+    const screen = await at('team-4', { extra: HR, prepare: hrOwnsSara })
+    await screen.click('inbox-team-member-8')
+    await screen.set('inbox-team-name', 'Front desk')
+    await save(screen)
+    expect(screen.writes()).toEqual([['PATCH', '/teams/4', { name: 'Front desk' }]])
+  })
+
+  it('a 409 shifts_managed_by_hr from a shift save shows the managed text and reads the source again', async () => {
+    let managed = false
+    const screen = await at('team-4', {
+      extra: HR,
+      prepare: (server) => { server.settings.agent_shifts_enabled = true },
+      refuse: (path, { method }) => {
+        if (method !== 'PUT' || path !== '/agents/8/shifts') return false
+        managed = true
+        return new ApiError(409, 'shifts_managed_by_hr', 'HR owns these hours')
+      },
+    })
+    await screen.click('inbox-team-member-8')
+    screen.server.hr[8] = hrSource()
+    await setDay(screen, 8)
+    await save(screen)
+    expect(managed).toBe(true)
+    expect(sourceReads(screen, 8)).toHaveLength(2)
+    expect(text(screen, 'inbox-team-member-hours-8')).toContain('inboxBoard.team.hrHours.managed')
+    // The edit HR refused is gone, so nothing asks to be saved again.
+    expect(savable(screen)).toBe(false)
+  })
+
+  it('an agent in no team gets the same card on the distribution panel', async () => {
+    const screen = await at('distribution', { extra: HR, prepare: (server) => { teamless(server); server.hr[12] = hrSource(); server.settings.agent_shifts_enabled = true } })
+    await screen.click('inbox-team-member-12')
+    expect(screen.byId('inbox-agent-hr-shifts')).toBeDefined()
+    expect(screen.byId('inbox-hours-editor')).toBeUndefined()
+  })
+
+  it('the member-hours switch shows how many follow HR', async () => {
+    const screen = await at('distribution', { extra: HR })
+    expect(text(screen, 'inbox-team-member-hours-followers')).toBe('inboxBoard.team.hrHours.followers 1 3inboxBoard.team.hrHours.followersHint')
+    const without = await at('distribution')
+    expect(without.byId('inbox-team-member-hours-followers')).toBeUndefined()
+    expect(without.requests.some(([, path]) => path === '/hr/shift-ownership')).toBe(false)
+  })
+
+  it('a member named in the address has their hours open', async () => {
+    const screen = await open({ path: '/inbox/rules?node=team-4&member=9', prepare: (server) => { server.settings.agent_shifts_enabled = true } })
+    expect(screen.byId('inbox-team-member-hours-9')).toBeDefined()
+    expect(screen.byId('inbox-team-member-hours-8')).toBeUndefined()
+    await screen.click('inbox-team-member-9')
+    expect(screen.byId('inbox-team-member-hours-9')).toBeUndefined()
+  })
+
   it('the end node names the channel\'s team with its members, and the general inbox when it has none or team is off', async () => {
     const screen = await open(landing)
     expect(screen.errors).toEqual([])

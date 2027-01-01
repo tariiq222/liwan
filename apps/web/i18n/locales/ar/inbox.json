@@ -7,6 +7,10 @@
     "unavailable": "هذه المحادثة غير متاحة لك.",
     "select": "اختر محادثة",
     "selectDescription": "اختر محادثة من القائمة لقراءة الرسائل والرد عليها.",
+    "bell": {
+      "shiftRequestApplied": "طُبّق طلب تغيير دوام {employee}",
+      "shiftRequestRejected": "رُفض طلب تغيير دوام {employee}: {reason}"
+    },
     "nav": {
       "conversations": "المحادثات",
       "reports": "التقارير",

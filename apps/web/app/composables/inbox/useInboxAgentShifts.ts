@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref, type MaybeRefOrGetter } from 'vue'
 import { InboxAgentShiftsSchema, type InboxAgentShifts, type InboxRef } from '@liwan/contracts'
 import { draftToHours, emptyHoursDraft, hoursToDraft, hoursValid, type HoursDraft } from './inboxAutomation'
+import { shiftSourceKey } from '../useInboxAgentHrShifts'
 import { inboxKeys } from './useInbox'
 
 const shiftsKey = (userId: number) => [...inboxKeys.agents, 'shifts', userId] as const
@@ -26,6 +27,10 @@ export function useSaveInboxAgentShifts() {
       // A new shift changes who is in shift now, so the agent list is read again.
       await qc.invalidateQueries({ queryKey: inboxKeys.agents })
       qc.setQueryData(shiftsKey(userId), shifts)
+    },
+    // HR took the hours over since they were opened: who owns them is read again.
+    onError: async (error, { userId }) => {
+      if ((error as { code?: string }).code === 'shifts_managed_by_hr') await qc.invalidateQueries({ queryKey: shiftSourceKey(userId) })
     },
   })
 }

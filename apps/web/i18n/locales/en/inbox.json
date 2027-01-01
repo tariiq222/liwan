@@ -7,6 +7,10 @@
     "unavailable": "This conversation is not available to you.",
     "select": "Select a conversation",
     "selectDescription": "Pick a conversation from the list to read and reply.",
+    "bell": {
+      "shiftRequestApplied": "The schedule change for {employee} was applied",
+      "shiftRequestRejected": "The schedule change for {employee} was rejected: {reason}"
+    },
     "nav": {
       "conversations": "Conversations",
       "reports": "Reports",

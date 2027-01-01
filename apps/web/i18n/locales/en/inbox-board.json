@@ -130,6 +130,25 @@
       "shift": "Hours",
       "memberShift": "Hours of {name}",
       "memberCannotReply": "This member may not reply, so they receive no conversations and have no hours.",
+      "hrHours": {
+        "managed": "HR manages this employee's working time",
+        "request": "Request a change",
+        "from": "From",
+        "to": "To (optional)",
+        "note": "Wanted hours",
+        "send": "Send request",
+        "withdraw": "Withdraw request",
+        "pendingElsewhere": "A request for this employee is already waiting for HR",
+        "off": "Off",
+        "state": {
+          "pending": "Waiting for HR",
+          "applied": "Applied",
+          "rejected": "Rejected: {reason}",
+          "withdrawn": "Withdrawn"
+        },
+        "followers": "{count} of {total} follow HR's roster",
+        "followersHint": "An agent with no shift here now follows HR's work week"
+      },
       "deleteTitle": "Delete the team \"{name}\"?",
       "deleteDescription": "Its conversations stay without a team, and the channels and rules that use it lose it."
     },

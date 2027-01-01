@@ -1,6 +1,7 @@
 import { CHANNEL_KIND_FEATURE } from '../../composables/inbox/inboxChannelKind'
 import type { AppManifest } from '../types'
 import { inboxAppCard } from './appCard'
+import { inboxShiftBellHref, inboxShiftBellTitleInApp } from './bell'
 import { INBOX_AWAY_STEP, INBOX_HOURS_STEP, INBOX_TEAMS_STEP } from '../../utils/inboxBoardLinks'
 import { INBOX_COMPANY_HOURS_FEATURES } from './companyHours'
 import { inboxSidebar } from './sidebar'
@@ -119,12 +120,15 @@ const manifest: AppManifest = {
     { pattern: /^\/settings\/apps\/inbox\/channels\/new$/, capability: 'inbox.channels.manage' },
   ],
   bell: {
-    capabilities: ['inbox.conversations.read', 'inbox.channels.manage'],
+    // Each of these implies no other, so each one that rings a row is listed.
+    capabilities: ['inbox.conversations.read', 'inbox.channels.manage', 'inbox.settings.manage'],
     kinds: [
       { kind: 'inbox.assigned', href: row => `/inbox/${row.conversation_id}` },
       { kind: 'inbox.first_response', href: row => `/inbox/${row.conversation_id}` },
       // Number health rings only for warnings and dangers, and only for the channel managers.
       { kind: 'inbox.channel_health', href: row => `/settings/apps/inbox/channels/${row.channel_id}/health`, title: row => String(row.title) },
+      // The outcome of a shift request asked of HR, for a settings manager without HR rights.
+      { kind: 'inbox.shift_request_decided', href: inboxShiftBellHref, title: inboxShiftBellTitleInApp },
     ],
   },
 }
