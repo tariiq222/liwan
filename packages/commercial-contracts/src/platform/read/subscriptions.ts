@@ -13,6 +13,9 @@ export const platformEntitlementSourceSchema = z.enum(['billing', 'billing_sourc
 export const PLATFORM_SUBSCRIPTION_HOLDS = ['unbound', 'other_source', 'unmapped_code', 'compile_refused', 'awaiting_pull', 'awaiting_status_push',
   'delivery_in_flight', 'delivery_failed', 'tenant_unavailable', 'founding', 'founding_held', 'founding_failed'] as const
 
+/** The refusals of a workspace that the team settles itself, each worded for it; any other failure of a delivery is the technical team's. */
+export const PLATFORM_DELIVERY_REFUSALS = ['downgrade_below_usage'] as const
+
 export const platformUsageMetricKeySchema = z.string().regex(/^[a-z][a-z0-9_.]*$/)
 
 /** One line of the stored snapshot with what the operator mapping makes of its code; `kind` is null for a code the mapping does not name. */
@@ -33,7 +36,8 @@ export const platformSubscriptionApplicationSchema = z.strictObject({
  */
 export const platformSubscriptionStateSchema = z.strictObject({
   subscription_id: z.int().positive(), revision: z.int().min(1), status: z.enum(['founding', 'active', 'suspended', 'ended']),
-  hold: z.strictObject({ reason: z.enum(PLATFORM_SUBSCRIPTION_HOLDS), held_since: platformInstantSchema }).nullable(),
+  /** `refusal`: why the workspace refused the last delivery, while the reason is `delivery_failed` and the team can settle it. */
+  hold: z.strictObject({ reason: z.enum(PLATFORM_SUBSCRIPTION_HOLDS), refusal: z.enum(PLATFORM_DELIVERY_REFUSALS).nullable(), held_since: platformInstantSchema }).nullable(),
   source: platformEntitlementSourceSchema.nullable(),
   workspace: platformWorkspaceSchema.extend({ host: z.string().nullable() }).nullable(),
   entitlement: z.strictObject({ status: z.enum(['active', 'suspended', 'ended']), suspension_reason: z.enum(['non_payment', 'vendor']).nullable() }).nullable(),
