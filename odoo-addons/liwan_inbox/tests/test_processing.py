@@ -14,6 +14,7 @@ from odoo.tests import tagged
 
 from . import whatsapp_payloads as wa
 from .common import PHONE_ID, LiwanInboxCase
+from .test_event_retry import run_when_due
 from odoo.addons.liwan_inbox.adapters import errors, whatsapp
 from odoo.addons.liwan_inbox.models import batch
 from odoo.addons.liwan_inbox.models.constants import MAX_ATTEMPTS, REPLY_WINDOWS
@@ -101,9 +102,9 @@ class TestEventProcessing(LiwanInboxCase):
     def test_a_broken_event_fails_and_is_retried_up_to_five_times(self):
         event = self.store_event(self.channel, '{"entry": "x"')
         for expected in range(1, 6):
-            self.env['liwan.inbox.event']._liwan_run_events()
+            run_when_due(self.env, event)
             self.assertEqual((event.state, event.attempts), ('failed', expected))
-        self.env['liwan.inbox.event']._liwan_run_events()
+        run_when_due(self.env, event)
         self.assertEqual(event.attempts, 5)
         self.assertTrue(event.error)
 
@@ -200,17 +201,16 @@ class TestEventProcessing(LiwanInboxCase):
         self.assertEqual((event.state, event.attempts, event.error), ('failed', 1, 'item 2: RuntimeError'))
 
     def test_the_final_failure_rings_the_channel_managers_once(self):
-        self.store_event(self.channel, self.two_messages())
-        events = self.env['liwan.inbox.event']
+        event = self.store_event(self.channel, self.two_messages())
         channel_model = type(self.env['liwan.inbox.channel'])
         with self.fail_bad_message(), patch.object(
             channel_model, '_liwan_notify_event_failed', autospec=True, side_effect=channel_model._liwan_notify_event_failed,
         ) as ring:
             for _ in range(MAX_ATTEMPTS - 1):
-                events._liwan_run_events()
+                run_when_due(self.env, event)
             self.assertFalse(self.bells())
-            events._liwan_run_events()
-            events._liwan_run_events()
+            run_when_due(self.env, event)
+            run_when_due(self.env, event)
         self.assertEqual(ring.call_count, 1)
         self.assertTrue(self.bells())
         self.assertEqual(set(self.bells().mapped('liwan_inbox_channel_id')), {self.channel.id})
@@ -236,7 +236,7 @@ class TestEventProcessing(LiwanInboxCase):
         event = self.store_event(self.channel, self.two_messages())
         with self.fail_bad_message():
             for _ in range(MAX_ATTEMPTS):
-                self.env['liwan.inbox.event']._liwan_run_events()
+                run_when_due(self.env, event)
         self.assertEqual((event.state, event.attempts), ('failed', MAX_ATTEMPTS))
         event._liwan_reprocess()
         self.assertEqual((event.state, event.attempts, event.error), ('pending', 0, False))
