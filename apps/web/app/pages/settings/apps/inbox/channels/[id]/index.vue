@@ -9,10 +9,11 @@ import InboxTikTokTurnOff from '@/components/inbox/InboxTikTokTurnOff.vue'
 import InboxTwilioWebhook from '@/components/inbox/InboxTwilioWebhook.vue'
 import InboxMetaLinkFields from '@/components/inbox/InboxMetaLinkFields.vue'
 import InboxChannelTabs from '@/components/inbox/InboxChannelTabs.vue'
+import InboxChannelOffNotice from '@/components/inbox/InboxChannelOffNotice.vue'
 import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
-import { useInboxChannelKindWritable, useInboxFlowsEnabled, useInboxTeamOpen, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
+import { useInboxChannelKindOff, useInboxChannelKindWritable, useInboxFlowsEnabled, useInboxTeamOpen, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 import { channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
-import { CHANNEL_STATE_TONE } from '@/composables/inbox/inboxPresentation'
+import { channelStatus } from '@/composables/inbox/inboxPresentation'
 import { channelCanManageMeta, connectionOptionLabel, connectionPagePath, selectableAccounts } from '@/composables/inbox/inboxChannelConnection'
 import { inboxTikTokErrorKey } from '@/composables/inbox/inboxTikTok'
 import { SHORTCUT_AUDIT_TONE } from '@/composables/inbox/inboxTikTokShortcuts'
@@ -20,6 +21,7 @@ import {
   useDeleteInboxChannel, useInboxChannel, useInboxChannelAccounts, useInboxTeams, usePatchInboxChannel, useSyncInboxTemplates, useTestInboxChannel,
 } from '@/composables/inbox/useInboxSettings'
 import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
+import { useSsrQuerySeed } from '@/lib/vueQuerySsr'
 
 // Channel status and settings. The sending account stays fixed, and a Twilio channel can link a Meta management account.
 const route = useRoute()
@@ -81,18 +83,24 @@ const confirmingDelete = ref(false)
 watch(() => channel.value?.id, () => {
   metaError.value = undefined
 })
-watch([() => channel.value?.id, () => channel.value?.name, () => channel.value?.team?.id], () => {
-  const value = channel.value
+function fillDetails(value = channel.value) {
   if (!value) return
   name.value = value.name
   team.value = value.team ? String(value.team.id) : NONE
-}, { immediate: true })
-const savedMetaConnection = computed(() => String(channel.value?.meta_connection?.id ?? NONE))
-const savedMetaPhone = computed(() => channel.value?.meta_phone_number_id ?? '')
-watch([() => channel.value?.id, savedMetaConnection, savedMetaPhone], () => {
+}
+function fillMetaLink() {
   metaConnection.value = savedMetaConnection.value
   metaPhone.value = savedMetaPhone.value
-}, { immediate: true })
+}
+watch([() => channel.value?.id, () => channel.value?.name, () => channel.value?.team?.id], () => fillDetails(), { immediate: true })
+const savedMetaConnection = computed(() => String(channel.value?.meta_connection?.id ?? NONE))
+const savedMetaPhone = computed(() => channel.value?.meta_phone_number_id ?? '')
+watch([() => channel.value?.id, savedMetaConnection, savedMetaPhone], fillMetaLink, { immediate: true })
+// The server gets the channel after setup and no watcher runs again there: without this its form would differ from the browser's.
+useSsrQuerySeed(query, (value) => {
+  fillDetails(value)
+  fillMetaLink()
+})
 watch([metaConnection, metaPhone], () => { metaError.value = undefined })
 // The fields clear the number on a change of account; where only unlinking is allowed, going back restores it.
 watch(metaConnection, (value) => {
@@ -124,7 +132,12 @@ const metaPhoneError = computed(() => metaError.value?.field === 'meta_phone_num
   : !details.value.success && details.value.error.issues.some(issue => issue.path[0] === 'meta_phone_number_id') && metaPhone.value
     ? t('inbox.settings.channels.invalid.meta_phone_number_id')
     : undefined)
-const tags = computed(() => channel.value ? [statusTag({ tone: CHANNEL_STATE_TONE[channel.value.state], label: t(`inbox.channelStates.${channel.value.state}`) })] : [])
+const kindOff = useInboxChannelKindOff(() => channel.value?.kind)
+const tags = computed(() => {
+  if (!channel.value) return []
+  const { tone, labelKey } = channelStatus(channel.value.state, kindOff.value)
+  return [statusTag({ tone, label: t(labelKey) })]
+})
 const lastEvent = computed(() => channel.value?.last_event_at ? new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(channel.value.last_event_at)) : t('inbox.settings.channels.noEvents'))
 const welcomeAudit = computed(() => channel.value?.tiktok_welcome_audit ?? null)
 // A connection in `error`, or a TikTok grant the provider no longer accepts, is fixed on the account's own page.
@@ -196,6 +209,7 @@ function confirmDelete() {
     </template>
 
     <template v-if="channel">
+      <InboxChannelOffNotice :kind="channel.kind" />
       <InboxChannelTabs v-if="readable" :channel-id="channel.id" :kind="channel.kind" />
       <InboxChannelFailedDeliveries v-if="readable && isTikTok" :channel-id="channel.id" :readonly="!manage" />
       <UAlert v-if="channel.last_error" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('inbox.settings.channels.lastError')" :description="channelError" data-testid="inbox-channel-error" />

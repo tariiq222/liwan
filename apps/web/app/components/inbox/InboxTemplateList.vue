@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InboxChannelOffNotice from '@/components/inbox/InboxChannelOffNotice.vue'
 import { TEMPLATE_CATEGORIES, TEMPLATE_CATEGORY_TONE, TEMPLATE_QUALITY_TONE, TEMPLATE_STATUSES, TEMPLATE_STATUS_TONE, templatesRoute } from '@/composables/inbox/inboxTemplate'
 import { useInboxChannelTemplates } from '@/composables/inbox/useInboxSettings'
 import { listPageNumber, useLastPageClamp } from '@/composables/useRouteListFilters'
@@ -52,6 +53,7 @@ function clear() {
     <template #actions>
       <UButton v-if="can('inbox.templates.manage')" :to="templatesRoute(props.channelId, route.query, '/new')" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.templates.create')" data-testid="inbox-template-create" />
     </template>
+    <InboxChannelOffNotice kind="whatsapp" class="m-4" />
     <div class="px-(--liwan-card-pad) py-3">
       <SharedFilterBar embedded class="w-full" :active-count="Number(!!status) + Number(!!category) + Number(!!committedSearch.trim())" :disabled="!hydrated" @clear="clear">
         <template #search>
@@ -65,7 +67,7 @@ function clear() {
     </div>
     <SharedLoadingSkeleton v-if="query.isPending.value" class="m-4" />
     <SharedPageState v-else-if="query.error.value" class="m-4" :error="query.error.value" @retry="query.refetch()" />
-    <p v-else-if="!items.length" class="px-(--liwan-card-pad) py-4 text-sm text-muted" data-testid="inbox-templates-empty">{{ filtered ? t('app.noResults') : t('inbox.templates.empty') }}</p>
+    <p v-else-if="!items.length" class="px-(--liwan-card-pad) py-4 text-sm text-muted" data-testid="inbox-templates-empty">{{ filtered ? t('app.noResults') : t(can('inbox.templates.manage') ? 'inbox.templates.empty' : 'inbox.templates.emptyReadonly') }}</p>
     <template v-else>
       <NuxtLink
         v-for="template in items"

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { refDebounced } from '@vueuse/core'
-import { useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
+import { useInboxTeamOpen, useInboxTeamWritable } from '@/composables/inbox/inboxFeatures'
 import { INBOX_AGENT_STATUS_TONE, inboxAgentStatus } from '@/composables/inbox/inboxAgents'
 import { useInboxAgents, useSetInboxAgentAvailability } from '@/composables/inbox/useInbox'
 
@@ -21,6 +21,7 @@ const { data, isLoading, error, refetch } = useInboxAgents(true, term)
 const searching = computed(() => term.value.trim().length > 0)
 const { mutate: setAvailability, isPending } = useSetInboxAgentAvailability()
 const teamWritable = useInboxTeamWritable()
+const teamsOpen = useInboxTeamOpen()
 const items = computed(() => data.value?.items ?? [])
 const canAssign = computed(() => can('inbox.conversations.assign'))
 const canToggle = (id: number) => teamWritable.value && (canAssign.value || (can('inbox.conversations.reply') && id === me.value?.id))
@@ -34,7 +35,7 @@ function toggle(userId: number, available: boolean) {
 </script>
 
 <template>
-  <SharedRecordSection id="agents" variant="panel" class="liwan-settings-anchor" :title="t('inbox.settings.agents.title')" :description="t('inbox.settings.agents.hint')">
+  <SharedRecordSection id="agents" variant="panel" class="liwan-settings-anchor" :title="t('inbox.settings.agents.title')" :description="t(teamsOpen ? 'inbox.settings.agents.hint' : 'inbox.settings.agents.hintNoTeams')">
     <UInput
       v-model="search"
       class="mb-3 w-full"
