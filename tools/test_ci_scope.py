@@ -121,6 +121,15 @@ class StagesForTest(unittest.TestCase):
             with self.subTest(path=path), self.assertRaisesRegex(ci_scope.ScopeError, re.escape(path)):
                 ci_scope.require_rules([path])
 
+    def test_staging_web_publisher_selects_static_by_exact_path(self):
+        path = 'deploy/ci/lib/web_publish.py'
+        ci_scope.require_rules([path])
+        self.assert_stages(path, ('static',))
+        self.assertEqual(ci_scope.pull_request_stages([path], None), ('static',))
+        for unknown in ('deploy/ci/lib/web_publish_extra.py', 'deploy/ci/lib/web_publish/extra.py'):
+            with self.subTest(path=unknown), self.assertRaisesRegex(ci_scope.ScopeError, re.escape(unknown)):
+                ci_scope.require_rules([unknown])
+
     def test_staging_web_controller_changes_invalidate_the_selected_stage_fingerprint(self):
         for path in ('deploy/ci/lib/web_checkout.py', 'deploy/ci/lib/web_evidence.py',
                      'deploy/ci/staging-web-source.json'):

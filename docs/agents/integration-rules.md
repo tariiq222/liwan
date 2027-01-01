@@ -373,6 +373,15 @@ run succeeds. Never relabel a check, launch the full-stack tag to deliver a web 
 a lab receipt. See [the source check](../../deploy/release/README.md#independent-staging-web-source)
 for the operational boundary.
 
+The independent image publisher is a separate manual action on protected `main`, after
+the two check runs above, in that order, on the same controller SHA. Neither run grants
+permission to launch. A full-release tag, a pull request, a scheduled job and a push to
+`main` cannot launch this workflow. The authorizing operator supplies the reviewed controller
+SHA and the exact tree from the pinned source receipt. Only the [dedicated staging job](../operations/environment-bringup.md#internal-staging-web-job)
+may consume its signal. Keep the previous web generation available until every old connection,
+asset and session can safely finish. Never substitute the maintenance driver or a different
+tenant when verification, isolation or recovery is uncertain.
+
 ## Release numbers
 
 Publishing a `release/19.0.X.Y.Z` tag requires explicit owner authorization. Under the
