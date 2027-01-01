@@ -30,6 +30,8 @@ from .constants import (
     FEATURE,
     INTEGRATION_AUTH,
     INTEGRATION_USER,
+    SITE_COMPONENT_MODEL,
+    SITE_MODEL,
     SITE_VISITOR_LIMIT_MAX,
     SITE_WRITE_VISITOR_ROWS_MAX,
 )
@@ -237,6 +239,26 @@ class LiwanIntegrationsIrHttp(models.AbstractModel):
         return bool(key)
 
     @classmethod
+    def _liwan_integration_sites(cls, scope, keys):
+        """The ids of the websites among the bound records of ``keys`` with a component that lists ``scope`` switched on.
+
+        One search on every path: when none of ``keys`` belongs to a website (a secret, an unknown or a missing key) it
+        looks for the components of website 0, which finds nothing at the same cost.
+        """
+        components = request.env['liwan.integration.registry']._liwan_site_scope_components(scope)
+        site_ids = [key.bound_res_id for key in keys if key.bound_model == SITE_MODEL]
+        rows = request.env[SITE_COMPONENT_MODEL].search_fetch([('site_id', 'in', site_ids or [0])], ['site_id', 'component'])
+        return {row.site_id.id for row in rows if row.component in components}
+
+    @classmethod
+    def _liwan_integration_holds(cls, scope, key, sites):
+        """A website's key holds ``scope`` while its site is one of ``sites`` (``_liwan_integration_sites``); a secret key
+        holds the scopes it was given at create."""
+        if key.kind == 'publishable':
+            return key.bound_model == SITE_MODEL and key.bound_res_id in sites
+        return scope in (key.scopes or [])
+
+    @classmethod
     def _liwan_integration_request(cls, scope, key):
         """Every check on every path, then the decision. Only an accepted request writes (its usage counters)."""
         httprequest = request.httprequest
@@ -244,7 +266,7 @@ class LiwanIntegrationsIrHttp(models.AbstractModel):
         origin = httprequest.headers.get('Origin') or ''
         publishable = key.kind == 'publishable'
         origin_allowed = origin in (key.allowed_origins or [])
-        holds_scope = scope in (key.scopes or [])
+        holds_scope = cls._liwan_integration_holds(scope, key, cls._liwan_integration_sites(scope, key))
         is_open = cls._liwan_integration_open(definition, write=httprequest.method not in READ_METHODS)
         bound = cls._liwan_integration_bound(key)
         # Read on every path, as the other inputs are. Through the guard a publishable key's client must be known.
@@ -273,8 +295,9 @@ class LiwanIntegrationsIrHttp(models.AbstractModel):
 
     @classmethod
     def _liwan_integration_preflight(cls, scope):
-        """A CORS preflight carries no key: it is answered for an origin allowlisted on an active publishable key
-        holding the route's scope whose bound record and owning feature are open, and refused otherwise."""
+        """A CORS preflight carries no key: it is answered for an origin allowlisted on the active publishable key of an
+        open website with a component of the route's scope switched on, whose owning feature is open, and refused
+        otherwise."""
         env = request.env
         origin = request.httprequest.headers.get('Origin') or ''
         definition = env['liwan.integration.registry']._liwan_key_scope_map().get(scope)
@@ -282,8 +305,9 @@ class LiwanIntegrationsIrHttp(models.AbstractModel):
         # binding probe once against the key model, as an unknown key does.
         is_open = cls._liwan_integration_open(definition, write=True)
         keys = env[KEY_MODEL].search_fetch([('kind', '=', 'publishable')], DECISION_FIELDS)
+        sites = cls._liwan_integration_sites(scope, keys)
         verdicts = [
-            (scope in (key.scopes or []) and origin in (key.allowed_origins or []), cls._liwan_integration_bound(key))
+            (cls._liwan_integration_holds(scope, key, sites) and origin in (key.allowed_origins or []), cls._liwan_integration_bound(key))
             for key in keys
         ] or [(False, cls._liwan_integration_bound(env[KEY_MODEL]))]
         if not (is_open and any(allowed and bound for allowed, bound in verdicts)):

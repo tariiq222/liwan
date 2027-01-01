@@ -7,12 +7,13 @@ from odoo.exceptions import UserError
 from odoo.http import request
 from odoo.tests import tagged
 
-from .test_integration_keys_auth import BOUND_MODEL, ORIGIN, IntegrationKeyCase
+from .test_integration_keys_auth import ORIGIN, IntegrationKeyCase
 from odoo.addons.liwan_integrations_sa.controllers.human_check import verify_human
 from odoo.addons.liwan_integrations_sa.controllers.integration import (
     integration_key,
     integration_route,
 )
+from odoo.addons.liwan_integrations_sa.models.constants import SITE_MODEL
 from odoo.addons.liwan_integrations_sa.providers.errors import ProviderError
 
 HUMAN = '/api/v1/integration/test/human'
@@ -31,7 +32,7 @@ class HumanCheckTestController(http.Controller):
     @integration_route(f'{HUMAN}/<int:record_id>', scope='test_keys.bound', methods=['POST'], cors=True)
     def human(self, record_id, token='', **_):
         key = integration_key()
-        key._liwan_require_bound(BOUND_MODEL, record_id)
+        key._liwan_require_bound(SITE_MODEL, record_id)
         connection = request.env['liwan.integration.connection'].search([
             ('company_id', '=', request.env.company.id), ('provider', '=', 'turnstile'), ('state', '=', 'connected'),
         ])
@@ -51,7 +52,7 @@ class TestIntegrationsHumanCheck(IntegrationKeyCase):
         _key, self.value = self.make_publishable()
 
     def check(self, token='tok'):
-        return self.call(f'{HUMAN}/{self.intake.id}', self.value, headers={'Origin': ORIGIN}, body={'token': token})
+        return self.call(f'{HUMAN}/{self.site.id}', self.value, headers={'Origin': ORIGIN}, body={'token': token})
 
     def assertCheckFailed(self, response):
         self.assertError(response, 422, 'invalid')
@@ -61,7 +62,7 @@ class TestIntegrationsHumanCheck(IntegrationKeyCase):
         with patch(VERIFY, return_value=verdict()):
             response = self.check()
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json(), {'id': self.intake.id})
+        self.assertEqual(response.json(), {'id': self.site.id})
         with patch(VERIFY, return_value=verdict(success=False)):
             self.assertCheckFailed(self.check())
 

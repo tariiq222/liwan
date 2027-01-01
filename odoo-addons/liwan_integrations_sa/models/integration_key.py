@@ -16,6 +16,7 @@ from .constants import (
     KEY_RANDOM_BYTES,
     KEY_RATE_LIMIT_DEFAULT,
     KEY_RATE_LIMIT_MAX,
+    SITE_MODEL,
 )
 from .errors import IntegrationRefused
 from .integration_key_usage import (
@@ -29,7 +30,8 @@ from .integration_key_usage import (
 SECONDS_PER_MINUTE = 60
 # `IntegrationKeyOriginSchema`: `https://host[:port]`, lowercase host, no path, no wildcard, no trailing slash.
 ORIGIN = re.compile(r'https://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?')
-# Company, kind, scopes, binding and customer are fixed at create (spec section 8).
+# Company, kind, scopes, binding and customer are fixed at create (spec section 8). What a website's key may do changes with
+# the components of its site, never on the key.
 FIXED_FIELDS = frozenset({'company_id', 'kind', 'scopes', 'bound_model', 'bound_res_id', 'customer_id'})
 AUDIT_ACTIONS = [
     ('create', 'Created'), ('update', 'Updated'), ('rotate', 'Rotated'),
@@ -87,8 +89,9 @@ class LiwanIntegrationKey(models.Model):
     kind = fields.Selection(KEY_KINDS, required=True)
     value_hash = fields.Char(required=True, copy=False)
     prefix = fields.Char(required=True, copy=False)
-    # The registered scope keys the key holds, in the order given at create; checked against the registry.
-    scopes = fields.Json(required=True, copy=False)
+    # The registered scope keys a secret key holds, in the order given at create; checked against the registry. Null on the
+    # key of a website, whose enabled components say what it may do.
+    scopes = fields.Json(copy=False)
     bound_model = fields.Char()
     bound_res_id = fields.Many2oneReference(model_field='bound_model')
     customer_id = fields.Many2one('res.partner', ondelete='restrict', index='btree_not_null')
@@ -105,6 +108,11 @@ class LiwanIntegrationKey(models.Model):
         f'CHECK(rate_limit_per_minute BETWEEN 1 AND {KEY_RATE_LIMIT_MAX})',
         f'The rate limit is 1 to {KEY_RATE_LIMIT_MAX} requests a minute.',
     )
+    _scopes_null_for_a_site = models.Constraint(
+        f"CHECK((scopes IS NULL) = (COALESCE(bound_model, '') = '{SITE_MODEL}'))",
+        'A key holds scopes of its own exactly when it is not the key of a website.',
+    )
+    _site_unique = models.UniqueIndex(f"(bound_res_id) WHERE bound_model = '{SITE_MODEL}'", 'A website has one key.')
 
     @api.depends('usage_ids.last_used_at')
     def _compute_last_used_at(self):
@@ -117,8 +125,12 @@ class LiwanIntegrationKey(models.Model):
     def _check_key_rules(self):
         scope_map = self.env['liwan.integration.registry']._liwan_key_scope_map()
         for key in self:
+            if key.kind == 'publishable':
+                key._liwan_check_publishable()
+                continue
+            if key.allowed_origins:
+                raise ValidationError(self.env._('A secret key has no allowed origins.'))
             definitions = key._liwan_checked_scopes(scope_map)
-            key._liwan_check_kind(definitions)
             key._liwan_check_binding(definitions)
             key._liwan_check_customer(definitions)
 
@@ -131,14 +143,16 @@ class LiwanIntegrationKey(models.Model):
             raise ValidationError(self.env._('The scope %(scope)s is not registered.', scope=unknown[0]))
         return [scope_map[scope] for scope in scopes]
 
-    def _liwan_check_kind(self, definitions):
+    def _liwan_check_publishable(self):
+        """A publishable key is the key of one website: bound to it, with origins, and with no scopes and no customer."""
+        if self.scopes:
+            raise ValidationError(self.env._('A publishable key holds no scopes of its own: its website\'s components give them.'))
+        if self.bound_model != SITE_MODEL or not self.bound_res_id:
+            raise ValidationError(self.env._('A publishable key is bound to a website.'))
+        if self.customer_id:
+            raise ValidationError(self.env._('Only a key whose scopes need a customer names one.'))
+        self._liwan_check_bound_record(SITE_MODEL)
         origins = self.allowed_origins
-        if self.kind == 'secret':
-            if origins:
-                raise ValidationError(self.env._('A secret key has no allowed origins.'))
-            return
-        if not all(definition['browser_safe'] for definition in definitions):
-            raise ValidationError(self.env._('A publishable key holds browser-safe scopes only.'))
         valid = (
             isinstance(origins, list) and 1 <= len(origins) <= KEY_ORIGINS_MAX
             and all(isinstance(origin, str) and ORIGIN.fullmatch(origin) for origin in origins)
@@ -151,6 +165,8 @@ class LiwanIntegrationKey(models.Model):
 
     def _liwan_check_binding(self, definitions):
         models_needed = {definition['binding_model'] for definition in definitions if definition['binding_model']}
+        if SITE_MODEL in models_needed or self.bound_model == SITE_MODEL:
+            raise ValidationError(self.env._('Only a publishable key is bound to a website.'))
         if len(models_needed) > 1:
             raise ValidationError(self.env._('A key cannot hold scopes that need two different bindings.'))
         bound = bool(self.bound_model or self.bound_res_id)
@@ -161,6 +177,9 @@ class LiwanIntegrationKey(models.Model):
         model = next(iter(models_needed))
         if self.bound_model != model or not self.bound_res_id:
             raise ValidationError(self.env._('These scopes need a bound record of %(model)s.', model=model))
+        self._liwan_check_bound_record(model)
+
+    def _liwan_check_bound_record(self, model):
         record = self.env[model].browse(self.bound_res_id).exists()
         if not record or 'company_id' not in record._fields or record.company_id != self.company_id:
             raise ValidationError(self.env._('The bound record must be a record of the key\'s company.'))

@@ -3,6 +3,8 @@ from datetime import timedelta
 
 OWNER = 'liwan_integrations_sa'
 FEATURE = 'integrations.enabled'
+# The sub-feature of the connected websites and of their publishable keys.
+SITES_FEATURE = 'integrations.sites'
 READ = 'integrations.read'
 MANAGE = 'integrations.manage'
 # The capability that reads the logs (messages, calls, event deliveries); no built-in role carries it.
@@ -38,6 +40,9 @@ KEY_PREFIX_LENGTH = 12
 KEY_RATE_LIMIT_DEFAULT = 60
 KEY_RATE_LIMIT_MAX = 600
 KEY_ORIGINS_MAX = 20
+# A website and its switched-on components: the bound record of a publishable key and the only source of its scopes.
+SITE_MODEL = 'liwan.integration.site'
+SITE_COMPONENT_MODEL = 'liwan.integration.site.component'
 # The budgets a key's per-minute counters are kept in, apart from each other: reads never spend the writes' budget.
 BUDGET_REQUESTS = 'requests'
 BUDGET_READS = 'reads'

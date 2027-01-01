@@ -1,8 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The ``integration_key`` auth method and the route guard (spec section 9).
 
-The routes below exist for these tests only, under /api/v1/integration/test/, with test-only scopes that the tests
-register in the key scope registry; the feature that owns them is the probe feature.
+The routes below exist for these tests only, under /api/v1/integration/test/, with test-only scopes and website
+components that the tests register; the feature that owns them is the probe feature. A publishable key is the key of a
+test website, so its bound record is that website; a secret key is bound to ``BOUND_MODEL``.
 """
 import os
 import time
@@ -32,6 +33,7 @@ from odoo.addons.liwan_integrations_sa.models import ir_http
 from odoo.addons.liwan_integrations_sa.models.constants import (
     BUDGET_REQUESTS,
     INTEGRATION_USER,
+    SITE_MODEL,
 )
 from odoo.addons.liwan_integrations_sa.models.errors import IntegrationRefused
 from odoo.addons.liwan_integrations_sa.models.integration_key_usage import (
@@ -45,11 +47,14 @@ OWNER = 'liwan_integrations_sa'
 ECHO = '/api/v1/integration/test/echo'
 BOUND = '/api/v1/integration/test/bound'
 CHARGED = '/api/v1/integration/test/charged'
+ITEMS = '/api/v1/integration/test/items'
 MISSING = '/api/v1/integration/test/missing'
 UNREGISTERED = '/api/v1/integration/test/unregistered'
 REPLAYED = '/api/v1/integration/test/replayed'
 BOUND_MODEL = 'liwan.integration.connection'
 ORIGIN = 'https://forms.example.com'
+FORM_COMPONENT = 'test_keys.form'
+ITEMS_COMPONENT = 'test_keys.items'
 WRONG_VALUE = 'liwan_sk_' + 'A' * 43
 
 
@@ -65,20 +70,35 @@ def scope(key, *, browser_safe=False, binding_model=None, needs_customer=False):
     }
 
 
+def component(key, *scopes, fields=()):
+    return {
+        'key': key, 'owner': OWNER, 'scopes': scopes, 'manage_capability': 'integrations.manage', 'label': f'test.{key}',
+        'fields': fields,
+    }
+
+
 TEST_SCOPES = (
     scope('test_keys.echo'),
     scope('test_keys.spare'),
     scope('test_keys.bound', browser_safe=True, binding_model=BOUND_MODEL),
+    scope('test_keys.items', browser_safe=True, binding_model=SITE_MODEL),
     scope('test_keys.ticket', needs_customer=True),
     scope('test_keys.partner', binding_model='res.partner'),
     scope('test_keys.settings', binding_model='liwan.integration.settings'),
+)
+TEST_COMPONENTS = (
+    component(FORM_COMPONENT, 'test_keys.bound', fields=(
+        {'name': 'visitor_limit_per_minute', 'type': 'integer', 'label': 'test.visitor_limit', 'required': True},
+    )),
+    component(ITEMS_COMPONENT, 'test_keys.items'),
 )
 
 
 def register_test_scopes(case):
     registry = type(case.env['liwan.integration.registry'])
-    original = registry._liwan_key_scope_definitions
+    original, components = registry._liwan_key_scope_definitions, registry._liwan_site_component_definitions
     case.patch(registry, '_liwan_key_scope_definitions', lambda model: (*original(model), *TEST_SCOPES))
+    case.patch(registry, '_liwan_site_component_definitions', lambda model: (*components(model), *TEST_COMPONENTS))
 
 
 class IntegrationKeyTestController(http.Controller):
@@ -90,14 +110,19 @@ class IntegrationKeyTestController(http.Controller):
 
     @integration_route(f'{BOUND}/<int:record_id>', scope='test_keys.bound', methods=['POST'], cors=True)
     def bound(self, record_id, **_):
-        record = integration_key()._liwan_require_bound(BOUND_MODEL, record_id)
+        key = integration_key()
+        record = key._liwan_require_bound(key.bound_model, record_id)
         return {'id': record.id, 'company_id': request.env.company.id}
+
+    @integration_route(f'{ITEMS}/<int:record_id>', scope='test_keys.items', methods=['POST'], cors=True)
+    def items(self, record_id, **_):
+        return {'id': integration_key()._liwan_require_bound(SITE_MODEL, record_id).id}
 
     @integration_route(f'{CHARGED}/<int:record_id>', scope='test_keys.bound', methods=['POST'], cors=True)
     def charged(self, record_id, human_check=True, **_):
         """A route with a human check: a publishable key is charged after it, as the lead intake does."""
         key = integration_key()
-        key._liwan_require_bound(BOUND_MODEL, record_id)
+        key._liwan_require_bound(key.bound_model, record_id)
         if not human_check:
             raise ApiError(422, 'invalid', 'the human check failed', field='human_check')
         if key.kind == 'publishable':
@@ -108,7 +133,7 @@ class IntegrationKeyTestController(http.Controller):
     def replayed(self, record_id, **_):
         """A charged route that fails once with a serialization-style failure, after the counters have committed."""
         key = integration_key()
-        key._liwan_require_bound(BOUND_MODEL, record_id)
+        key._liwan_require_bound(key.bound_model, record_id)
         if key.kind == 'publishable':
             charge_publishable_key(key)
         REPLAY_ATTEMPTS.append(1)
@@ -160,11 +185,20 @@ class IntegrationKeyCase(LiwanIntegrationsCase):
         Key = self.env['liwan.integration.key'].with_company(company or self.env.company)
         return Key._liwan_create_key(values)
 
-    def make_publishable(self, **values):
-        return self.make_key(
-            kind='publishable', scopes=['test_keys.bound'], bound_model=BOUND_MODEL, bound_res_id=self.intake.id,
-            allowed_origins=[ORIGIN], **values,
+    def make_site(self, company=None, *, components=(FORM_COMPONENT,), origins=(ORIGIN,), rate_limit_per_minute=60):
+        """A test website with ``components`` switched on; ``(site, value)``."""
+        Site = self.env[SITE_MODEL].with_company(company or self.env.company)
+        site, value = Site._liwan_create_site(
+            {'name': 'Test site'}, allowed_origins=list(origins), rate_limit_per_minute=rate_limit_per_minute,
         )
+        for key in components:
+            site._liwan_set_component(key, True, {})
+        return site, value
+
+    def make_publishable(self, **values):
+        """``(key, value)`` of a new test website, kept as ``self.site``."""
+        self.site, value = self.make_site(**values)
+        return self.site._liwan_key(), value
 
     def call(self, path, value=None, *, method='POST', scheme='Bearer', headers=None, body=None):
         sent = {'Content-Type': 'application/json', **(headers or {})}
@@ -205,6 +239,10 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         deleted.unlink()
         _spare, spare_value = self.make_key(scopes=['test_keys.spare'])
         _publishable, publishable_value = self.make_publishable()
+        foreign_site, _foreign_value = self.make_site(company=self.other)
+        off_site, off_value = self.make_site(components=(ITEMS_COMPONENT,))
+        archived_site, archived_value = self.make_site()
+        archived_site.active = False
         baseline = self.answer(self.call(ECHO))
         self.assertEqual(baseline[0], 404)
         self.assertEqual(self.call(ECHO).json(), {'code': 'not_found', 'message': 'Record does not exist'})
@@ -218,14 +256,16 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
             'missing scope': lambda: self.call(ECHO, spare_value),
             'unregistered scope': lambda: self.call(UNREGISTERED, value),
             'record outside the binding': lambda: self.call(
-                f'{BOUND}/{self.foreign_intake.id}', publishable_value, headers={'Origin': ORIGIN},
+                f'{BOUND}/{foreign_site.id}', publishable_value, headers={'Origin': ORIGIN},
             ),
-            'publishable without origin': lambda: self.call(f'{BOUND}/{self.intake.id}', publishable_value),
+            'component switched off': lambda: self.call(f'{BOUND}/{off_site.id}', off_value, headers={'Origin': ORIGIN}),
+            'archived site': lambda: self.call(f'{BOUND}/{archived_site.id}', archived_value, headers={'Origin': ORIGIN}),
+            'publishable without origin': lambda: self.call(f'{BOUND}/{self.site.id}', publishable_value),
             'publishable with another origin': lambda: self.call(
-                f'{BOUND}/{self.intake.id}', publishable_value, headers={'Origin': 'https://evil.example.com'},
+                f'{BOUND}/{self.site.id}', publishable_value, headers={'Origin': 'https://evil.example.com'},
             ),
             'preflight of another origin': lambda: self.call(
-                f'{BOUND}/{self.intake.id}', method='OPTIONS', headers={'Origin': 'https://evil.example.com'},
+                f'{BOUND}/{self.site.id}', method='OPTIONS', headers={'Origin': 'https://evil.example.com'},
             ),
         }
         for name, request_it in cases.items():
@@ -235,11 +275,68 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         self.assertEqual(self.answer(self.call(ECHO, value)), baseline, 'feature off')
 
     def test_the_bound_record_of_another_company_is_never_reached(self):
+        foreign_site, _value = self.make_site(company=self.other)
         _key, value = self.make_publishable()
-        allowed = self.call(f'{BOUND}/{self.intake.id}', value, headers={'Origin': ORIGIN})
+        allowed = self.call(f'{BOUND}/{self.site.id}', value, headers={'Origin': ORIGIN})
         self.assertEqual(allowed.status_code, 200, allowed.text)
-        self.assertEqual(allowed.json(), {'id': self.intake.id, 'company_id': self.env.company.id})
-        self.assertEqual(self.call(f'{BOUND}/{self.foreign_intake.id}', value, headers={'Origin': ORIGIN}).status_code, 404)
+        self.assertEqual(allowed.json(), {'id': self.site.id, 'company_id': self.env.company.id})
+        self.assertEqual(self.call(f'{BOUND}/{foreign_site.id}', value, headers={'Origin': ORIGIN}).status_code, 404)
+        _key, secret = self.make_key(scopes=['test_keys.bound'], bound_model=BOUND_MODEL, bound_res_id=self.intake.id)
+        self.assertEqual(self.call(f'{BOUND}/{self.intake.id}', secret).status_code, 200)
+        self.assertEqual(self.call(f'{BOUND}/{self.foreign_intake.id}', secret).status_code, 404)
+
+    def test_a_site_key_reaches_a_route_of_an_enabled_component_only(self):
+        _key, value = self.make_publishable()
+        bound, items = f'{BOUND}/{self.site.id}', f'{ITEMS}/{self.site.id}'
+        self.assertEqual(self.call(bound, value, headers={'Origin': ORIGIN}).status_code, 200)
+        refusal = self.answer(self.call(ECHO))
+        # A scope of a component that is not enabled, and a scope of no component at all.
+        for url in (items, ECHO):
+            with self.subTest(url=url):
+                self.assertEqual(self.answer(self.call(url, value, headers={'Origin': ORIGIN})), refusal)
+        self.assertEqual(self.call(items, method='OPTIONS', headers={'Origin': ORIGIN}).status_code, 404)
+        self.site._liwan_set_component(ITEMS_COMPONENT, True, {})
+        self.assertEqual(self.call(items, method='OPTIONS', headers={'Origin': ORIGIN}).status_code, 204)
+        self.assertEqual(self.call(items, value, headers={'Origin': ORIGIN}).json(), {'id': self.site.id})
+
+    def test_the_component_of_another_site_gives_a_key_nothing(self):
+        """The preflight and the request read the components of the key's own site."""
+        other_origin = 'https://other.example.com'
+        site, value = self.make_site(components=(ITEMS_COMPONENT,), origins=[other_origin])
+        self.make_publishable()
+        for company in (self.env.company, self.other):
+            self.make_site(company=company)
+        self.assertEqual(self.call(f'{BOUND}/{site.id}', value, headers={'Origin': other_origin}).status_code, 404)
+        self.assertEqual(self.call(f'{BOUND}/{site.id}', method='OPTIONS', headers={'Origin': other_origin}).status_code, 404)
+
+    def test_switching_a_component_off_and_on_keeps_the_key_value(self):
+        key, value = self.make_publishable()
+        url, stored = f'{BOUND}/{self.site.id}', (key.value_hash, key.prefix)
+        for enabled, status in ((True, 200), (False, 404), (True, 200)):
+            with self.subTest(enabled=enabled):
+                self.site._liwan_set_component(FORM_COMPONENT, enabled, {})
+                self.assertEqual(self.call(url, value, headers={'Origin': ORIGIN}).status_code, status)
+        self.assertEqual((key.value_hash, key.prefix), stored)
+
+    def test_an_archived_site_and_a_site_of_another_company_are_the_single_404(self):
+        _key, value = self.make_publishable()
+        url, origin = f'{BOUND}/{self.site.id}', {'Origin': ORIGIN}
+        refusal = self.answer(self.call(ECHO))
+        self.assertEqual(self.call(url, value, headers=origin).status_code, 200)
+        self.site.active = False
+        self.assertEqual(self.answer(self.call(url, value, headers=origin)), refusal)
+        self.assertEqual(self.answer(self.call(url, method='OPTIONS', headers=origin)), refusal)
+        self.site.active = True
+        self.assertEqual(self.call(url, value, headers=origin).status_code, 200)
+        self.move_to_the_other_company(self.site)
+        self.assertEqual(self.answer(self.call(url, value, headers=origin)), refusal)
+        self.assertEqual(self.answer(self.call(url, method='OPTIONS', headers=origin)), refusal)
+
+    def move_to_the_other_company(self, site):
+        """The ORM refuses this move; the auth method must not depend on that."""
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE liwan_integration_site SET company_id = %s WHERE id = %s', [self.other.id, site.id])
+        self.env.invalidate_all()
 
     def test_a_key_of_company_b_acts_in_company_b_only(self):
         key, value = self.make_key(company=self.other)
@@ -276,7 +373,7 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
     def test_a_publishable_key_is_charged_by_its_route_after_the_human_check(self):
         self.wait_for_a_fresh_minute()
         key, value = self.make_publishable(rate_limit_per_minute=2)
-        url, origin = f'{CHARGED}/{self.intake.id}', {'Origin': ORIGIN}
+        url, origin = f'{CHARGED}/{self.site.id}', {'Origin': ORIGIN}
         for _ in range(3):
             failed = self.call(url, value, headers=origin, body={'human_check': False})
             self.assertEqual((failed.status_code, failed.json()['field']), (422, 'human_check'), failed.text)
@@ -325,7 +422,7 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         self.wait_for_a_fresh_minute()
         _key, value = self.make_publishable()
         with patch.object(ir_http, 'SITE_WRITE_VISITOR_ROWS_MAX', 0):
-            answer = self.call(f'{CHARGED}/{self.intake.id}', value, headers={'Origin': ORIGIN})
+            answer = self.call(f'{CHARGED}/{self.site.id}', value, headers={'Origin': ORIGIN})
         self.assertEqual(answer.status_code, 200, answer.text)
         self.assertIsNone(answer.json()['client_requests'])
 
@@ -336,7 +433,7 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
     def test_on_the_shared_stack_the_client_is_the_header_the_guard_relays(self):
         self.wait_for_a_fresh_minute()
         key, value = self.make_publishable()
-        url, Bucket = f'{CHARGED}/{self.intake.id}', self.env['liwan.integration.key.bucket']
+        url, Bucket = f'{CHARGED}/{self.site.id}', self.env['liwan.integration.key.bucket']
         sent = {'Origin': ORIGIN}
         with self.shared_stack():
             first = self.call(url, value, headers={**sent, 'X-Liwan-Client-Ip': '203.0.113.9'})
@@ -349,7 +446,7 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
 
     def test_on_the_shared_stack_a_publishable_key_without_a_valid_client_is_the_single_404(self):
         _key, value = self.make_publishable()
-        url, sent = f'{CHARGED}/{self.intake.id}', {'Origin': ORIGIN}
+        url, sent = f'{CHARGED}/{self.site.id}', {'Origin': ORIGIN}
         refusal = self.call(url, value, headers={'Origin': 'https://evil.example.com'})
         self.assertEqual(refusal.status_code, 404)
         with self.shared_stack():
@@ -378,7 +475,7 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         """Whatever ``Host`` a direct caller sends, only the deployment's tenancy mode makes the header count."""
         self.wait_for_a_fresh_minute()
         key, value = self.make_publishable()
-        url = f'{CHARGED}/{self.intake.id}'
+        url = f'{CHARGED}/{self.site.id}'
         for mode in ('', 'dedicated'):
             for forged in ('198.51.100.1', '198.51.100.2', 'not-an-ip'):
                 with self.shared_stack(mode):
@@ -396,7 +493,6 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         secret, secret_value = self.make_key(
             scopes=['test_keys.bound'], bound_model=BOUND_MODEL, bound_res_id=self.intake.id,
         )
-        url = f'{REPLAYED}/{self.intake.id}'
         for key, value, headers in ((publishable, publishable_value, {'Origin': ORIGIN}), (secret, secret_value, {})):
             with self.subTest(kind=key.kind):
                 REPLAY_ATTEMPTS.clear()
@@ -405,7 +501,7 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
                     patch.object(Key, '_liwan_record_use', autospec=True, side_effect=Key._liwan_record_use) as used,
                     patch.object(Key, '_liwan_charge_request', autospec=True, side_effect=Key._liwan_charge_request) as charged,
                 ):
-                    answer = self.call(url, value, headers=headers)
+                    answer = self.call(f'{REPLAYED}/{key.bound_res_id}', value, headers=headers)
                 self.assertEqual(answer.status_code, 200, answer.text)
                 self.assertEqual(len(REPLAY_ATTEMPTS), 2, 'the request was replayed once')
                 self.assertEqual(used.call_count, 1, 'the use and its counters are written once')
@@ -436,7 +532,7 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         Bucket, Usage = self.env['liwan.integration.key.bucket'], self.env['liwan.integration.key.usage']
         before = (Bucket.search_count([]), Usage.search_count([]))
         for headers in ({}, {'Origin': 'https://evil.example.com'}):
-            self.call(f'{BOUND}/{self.intake.id}', value, headers=headers)
+            self.call(f'{BOUND}/{self.site.id}', value, headers=headers)
         self.call(ECHO, WRONG_VALUE)
         self.assertEqual((Bucket.search_count([]), Usage.search_count([])), before)
         self.assertFalse(key.last_used_at)
@@ -463,6 +559,39 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         }
         self.assertEqual(len(set(counts.values())), 1, counts)
 
+    def test_every_refusal_of_a_website_route_does_the_same_queries(self):
+        _secret, secret_value = self.make_key()
+        _key, value = self.make_publishable()
+        _off, off_value = self.make_site(components=(ITEMS_COMPONENT,))
+        _bare, bare_value = self.make_site(components=())
+        archived, archived_value = self.make_site()
+        archived.active = False
+        moved, moved_value = self.make_site()
+        self.move_to_the_other_company(moved)
+        url = f'{BOUND}/{self.site.id}'
+
+        def queries(value, origin=ORIGIN):
+            self.env.flush_all()
+            before = self.env.cr.sql_log_count
+            response = self.call(url, value, headers={'Origin': origin})
+            self.assertEqual(response.status_code, 404)
+            return self.env.cr.sql_log_count - before
+
+        # Warm the caches the measured calls share: the access rules of the key model and of the site model.
+        queries(WRONG_VALUE)
+        queries(off_value)
+        counts = {
+            'no header': queries(None),
+            'wrong value': queries(WRONG_VALUE),
+            'secret key without the scope': queries(secret_value),
+            'another origin': queries(value, origin='https://evil.example.com'),
+            'component switched off': queries(off_value),
+            'no component at all': queries(bare_value),
+            'archived site': queries(archived_value),
+            'site of another company': queries(moved_value),
+        }
+        self.assertEqual(len(set(counts.values())), 1, counts)
+
     def test_a_disabled_key_is_refused_with_its_id_in_the_log(self):
         key, value = self.make_key()
         key.active = False
@@ -481,7 +610,7 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
 
     def test_every_preflight_refusal_does_the_same_queries(self):
         key, _value = self.make_publishable()
-        url = f'{BOUND}/{self.intake.id}'
+        url = f'{BOUND}/{self.site.id}'
 
         def queries(origin):
             self.env.flush_all()
@@ -493,8 +622,14 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         self.call(url, method='OPTIONS', headers={'Origin': 'https://warm.example.com'})
         refused = queries('https://evil.example.com')
         self.assertEqual(self.call(url, method='OPTIONS', headers={'Origin': ORIGIN}).status_code, 204)
-        self.intake.company_id = self.other
-        self.assertEqual(queries(ORIGIN), refused, 'an allowed origin whose record left the key company')
+        self.site._liwan_set_component(FORM_COMPONENT, False, {})
+        self.assertEqual(queries(ORIGIN), refused, 'an allowed origin whose site has the component switched off')
+        self.site._liwan_set_component(FORM_COMPONENT, True, {})
+        self.site.active = False
+        self.assertEqual(queries(ORIGIN), refused, 'an allowed origin whose site is archived')
+        self.site.active = True
+        self.move_to_the_other_company(self.site)
+        self.assertEqual(queries(ORIGIN), refused, 'an allowed origin whose site left the key company')
         set_probe_feature(self, enabled=False)
         queries(ORIGIN)  # the first request after a feature change refills the entitlement caches
         self.assertEqual(queries(ORIGIN), refused, 'a closed feature')
@@ -513,10 +648,7 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
     def test_an_origin_is_matched_whole(self):
         for origin in (f'{ORIGIN}\n', f'{ORIGIN}/', f' {ORIGIN}', 'http://forms.example.com', 'https://*.example.com'):
             with self.subTest(origin=origin), self.assertRaises(ValidationError):
-                self.make_key(
-                    kind='publishable', scopes=['test_keys.bound'], bound_model=BOUND_MODEL,
-                    bound_res_id=self.intake.id, allowed_origins=[origin],
-                )
+                self.make_publishable(origins=[origin])
 
     def test_the_audit_trail_is_read_by_the_manage_capability(self):
         manage = self.env.ref('liwan_integrations_sa.group_cap_integrations_manage')
@@ -573,12 +705,12 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         with self.assertRaises(IntegrationRefused):
             key._liwan_require_bound('res.partner', partner)
 
-    def test_a_publishable_request_for_a_record_moved_to_another_company_is_refused(self):
-        _key, value = self.make_publishable()
+    def test_a_request_for_a_record_moved_to_another_company_is_refused(self):
+        _key, value = self.make_key(scopes=['test_keys.bound'], bound_model=BOUND_MODEL, bound_res_id=self.intake.id)
         url = f'{BOUND}/{self.intake.id}'
-        self.assertEqual(self.call(url, value, headers={'Origin': ORIGIN}).status_code, 200)
+        self.assertEqual(self.call(url, value).status_code, 200)
         self.intake.company_id = self.other
-        self.assertEqual(self.call(url, value, headers={'Origin': ORIGIN}).status_code, 404)
+        self.assertEqual(self.call(url, value).status_code, 404)
 
     def test_old_buckets_are_purged(self):
         key, _value = self.make_key()
@@ -591,14 +723,14 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
 
     def test_cors_preflight_and_answer_headers(self):
         _key, value = self.make_publishable()
-        preflight = self.call(f'{BOUND}/{self.intake.id}', method='OPTIONS', headers={'Origin': ORIGIN})
+        preflight = self.call(f'{BOUND}/{self.site.id}', method='OPTIONS', headers={'Origin': ORIGIN})
         self.assertEqual(preflight.status_code, 204, preflight.text)
         self.assertEqual(preflight.headers['Access-Control-Allow-Origin'], ORIGIN)
         self.assertEqual(preflight.headers['Access-Control-Allow-Methods'], 'POST')
         self.assertEqual(preflight.headers['Access-Control-Allow-Headers'], 'Authorization, Content-Type')
         self.assertEqual(preflight.headers['Vary'], 'Origin')
         self.assertNotIn('Access-Control-Allow-Credentials', preflight.headers)
-        answer = self.call(f'{BOUND}/{self.intake.id}', value, headers={'Origin': ORIGIN})
+        answer = self.call(f'{BOUND}/{self.site.id}', value, headers={'Origin': ORIGIN})
         self.assertEqual(answer.headers['Access-Control-Allow-Origin'], ORIGIN)
         self.assertEqual(answer.headers['Access-Control-Expose-Headers'], 'Retry-After')
         self.assertNotIn('Set-Cookie', answer.headers)
@@ -659,7 +791,7 @@ class TestIntegrationKeyMachineIdentity(IntegrationKeyCase):
         pinned = self.as_machine('liwan.integration.key', self.other).search([])
         self.assertEqual(pinned & (mine | foreign), foreign)
 
-    def test_the_addon_grants_the_identity_keys_counters_modules_and_turnstile(self):
+    def test_the_addon_grants_the_identity_keys_counters_sites_modules_and_turnstile(self):
         """What this addon guarantees by itself: an application grants what its own routes read, in its own rows."""
         group = self.env.ref('liwan_integrations_sa.group_integration_key')
         self.assertFalse(group.implied_ids)
@@ -668,7 +800,8 @@ class TestIntegrationKeyMachineIdentity(IntegrationKeyCase):
         granted = rows.filtered(lambda row: row.group_id == group or not row.group_id)
         self.assertEqual(sorted(granted.mapped('model_id.model')), [
             'ir.module.module', 'liwan.integration.connection', 'liwan.integration.key', 'liwan.integration.key.bucket',
-            'liwan.integration.key.usage', 'liwan.integration.secret',
+            'liwan.integration.key.usage', 'liwan.integration.secret', 'liwan.integration.site',
+            'liwan.integration.site.component',
         ])
 
     def test_the_identity_reads_nothing_else(self):

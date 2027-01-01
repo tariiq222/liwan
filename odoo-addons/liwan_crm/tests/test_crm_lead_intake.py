@@ -30,7 +30,7 @@ from odoo.addons.liwan_crm.serializers import free_mail
 from odoo.addons.liwan_integrations_sa.controllers.integration import (
     charge_publishable_key,
 )
-from odoo.addons.liwan_integrations_sa.models import integration_key_usage
+from odoo.addons.liwan_integrations_sa.models import ir_http
 from odoo.addons.liwan_integrations_sa.models.constants import INTEGRATION_USER
 from odoo.addons.liwan_integrations_sa.providers import turnstile
 
@@ -898,7 +898,7 @@ class TestCrmLeadIntake(LiwanCrmCase):
 
     def overflow(self):
         """Every client of the key counts as an overflow client, as when 50 other clients already filled the minute."""
-        return patch.object(integration_key_usage, 'KEY_CLIENT_ROWS_MAX', 0)
+        return patch.object(ir_http, 'SITE_WRITE_VISITOR_ROWS_MAX', 0)
 
     def test_an_overflow_client_still_passes_the_human_check_while_the_shared_budget_lasts(self):
         self.wait_for_a_fresh_minute()

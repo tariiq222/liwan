@@ -4,6 +4,7 @@ from odoo.tests import tagged
 
 from .test_integration_keys_auth import BOUND_MODEL, ECHO, ORIGIN, IntegrationKeyCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_integrations_sa.models.constants import SITE_MODEL
 
 BASE = '/api/v1/integrations'
 KEY_FIELDS = {
@@ -23,11 +24,8 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
     def create(self, **body):
         return self.api('POST', f'{BASE}/keys', {'name': 'Website', 'kind': 'secret', 'scopes': ['test_keys.echo'], **body})
 
-    def publishable_body(self, **body):
-        return {
-            'kind': 'publishable', 'scopes': ['test_keys.bound'], 'bound_record': {'model': BOUND_MODEL, 'id': self.intake.id},
-            'allowed_origins': [ORIGIN], **body,
-        }
+    def bound_body(self, **body):
+        return {'scopes': ['test_keys.bound'], 'bound_record': {'model': BOUND_MODEL, 'id': self.intake.id}, **body}
 
     def test_create_shows_the_value_once_and_the_list_never(self):
         created = self.create()
@@ -73,16 +71,18 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
     def test_the_kind_and_binding_rules(self):
         customer = self.env['res.partner'].create({'name': 'Customer', 'company_id': self.env.company.id})
         foreign_customer = self.env['res.partner'].create({'name': 'Foreign', 'company_id': self.other.id})
+        site = {'model': SITE_MODEL, 'id': self.make_site()[0].id}
         refused = {
-            'publishable with a server scope': self.publishable_body(scopes=['test_keys.echo']),
-            'publishable without origins': self.publishable_body(allowed_origins=None),
-            'publishable with a bad origin': self.publishable_body(allowed_origins=['https://Forms.example.com/']),
-            'publishable without a binding': self.publishable_body(bound_record=None),
+            'publishable': self.bound_body(kind='publishable', allowed_origins=[ORIGIN]),
+            'publishable on a site': self.bound_body(kind='publishable', allowed_origins=[ORIGIN], bound_record=site),
+            'secret on a site': self.bound_body(bound_record=site),
+            'secret with a browser-only scope': {'scopes': ['test_keys.items'], 'bound_record': site},
+            'secret without a binding': self.bound_body(bound_record=None),
             'secret with origins': {'allowed_origins': [ORIGIN]},
             'ticket without customer': {'scopes': ['test_keys.ticket']},
             'customer on another key': {'customer_id': customer.id},
             'customer of another company': {'scopes': ['test_keys.ticket'], 'customer_id': foreign_customer.id},
-            'bound record of another company': self.publishable_body(
+            'bound record of another company': self.bound_body(
                 bound_record={'model': BOUND_MODEL, 'id': self.foreign_intake.id},
             ),
             'two different bindings': {
@@ -95,27 +95,23 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
         for name, body in refused.items():
             with self.subTest(name):
                 self.assertError(self.create(**body), 422, 'invalid')
-        self.assertEqual(self.create(**self.publishable_body()).status_code, 201)
+        self.assertEqual(self.create(**self.bound_body()).status_code, 201)
         self.assertEqual(self.create(scopes=['test_keys.ticket'], customer_id=customer.id).status_code, 201)
-        self.assertEqual(self.env['liwan.integration.key'].search_count([]), 2)
+        self.assertEqual(self.env['liwan.integration.key'].search_count([('kind', '=', 'secret')]), 2)
 
     def test_a_scope_of_a_closed_feature_is_refused_on_create(self):
         set_probe_feature(self, enabled=False)
-        refused = self.api('POST', f'{BASE}/keys', {'name': 'Site', **self.publishable_body()})
+        refused = self.create(**self.bound_body())
         self.assertError(refused, 422, 'invalid')
         self.assertEqual(refused.json()['field'], 'scopes')
         set_probe_feature(self, enabled=True)
-        self.assertEqual(self.api('POST', f'{BASE}/keys', {'name': 'Site', **self.publishable_body()}).status_code, 201)
+        self.assertEqual(self.create(**self.bound_body()).status_code, 201)
 
     def test_origins_on_a_secret_key_are_refused_on_update(self):
         key_id = self.create().json()['key']['id']
         response = self.api('PATCH', f'{BASE}/keys/{key_id}', {'allowed_origins': [ORIGIN]})
         self.assertError(response, 422, 'invalid')
         self.assertEqual(response.json()['field'], 'allowed_origins')
-        publishable = self.create(**self.publishable_body()).json()['key']['id']
-        other = 'https://shop.example.com'
-        patched = self.api('PATCH', f'{BASE}/keys/{publishable}', {'allowed_origins': [ORIGIN, other]})
-        self.assertEqual(patched.json()['allowed_origins'], [ORIGIN, other], patched.text)
 
     def test_another_company_key_is_not_found(self):
         foreign, _value = self.make_key(company=self.other)

@@ -73,6 +73,7 @@ DEMO_READ_ONLY_KEYS = (
     'payments.enabled',
     'payments.buy_links',
     'integrations.enabled',
+    'integrations.sites',
 )
 
 DEMO_AI_CAPS = {
@@ -154,6 +155,7 @@ DEMO_FEATURES = {
     'payments.enabled': False,
     'payments.buy_links': False,
     'integrations.enabled': False,
+    'integrations.sites': False,
     # Capped platform AI assistant (5+5 messages, 50,000 cost units = $0.50 ceiling, no indexing).
     'ai.enabled': True,
     **DEMO_AI_CAPS,

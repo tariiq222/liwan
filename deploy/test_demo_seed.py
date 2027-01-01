@@ -76,7 +76,7 @@ class TestDemoSeedMetadata(unittest.TestCase):
             'helpdesk.enabled', 'meetings.enabled', 'appointments.enabled', 'chat.enabled', 'ai.enabled',
         ):
             self.assertTrue(resolved[key], key)
-        for key in ('inbox.enabled', 'telephony.enabled', 'payments.enabled', 'payments.buy_links', 'integrations.enabled', 'ai.knowledge'):
+        for key in ('inbox.enabled', 'telephony.enabled', 'payments.enabled', 'payments.buy_links', 'integrations.enabled', 'integrations.sites', 'ai.knowledge'):
             self.assertFalse(resolved[key], key)
 
     def test_every_open_module_has_its_parent_and_requirements_open(self):
@@ -129,7 +129,7 @@ class TestDemoSeedReadOnlyApplications(unittest.TestCase):
             key for key, definition in registry.items()
             if definition['type'] == 'boolean' and key.split('.')[0] in ('inbox', 'telephony', 'payments', 'integrations')
         }
-        self.assertEqual(len(seed_demo.DEMO_READ_ONLY_KEYS), 16)
+        self.assertEqual(len(seed_demo.DEMO_READ_ONLY_KEYS), 17)
         self.assertEqual(set(seed_demo.DEMO_READ_ONLY_KEYS), outward)
         features = seed_demo.resolve_demo_features(registry)
         retained = seed_demo.build_profile_policy_vals(features)['retained_read_features']

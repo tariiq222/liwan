@@ -4,6 +4,8 @@ import re
 from odoo import api, models
 from odoo.exceptions import ValidationError
 
+from .constants import SITE_MODEL
+
 # The scope key format of the zod v1 list (`IntegrationKeyScopeSchema`): two to four dotted lowercase parts.
 SCOPE_KEY = re.compile(r'^[a-z][a-z_]*(\.[a-z][a-z_]*){1,3}$')
 
@@ -27,9 +29,10 @@ class LiwanIntegrationKeyRegistry(models.AbstractModel):
             {'key': 'crm.leads.create', 'owner': 'liwan_crm', 'feature': 'crm.enabled',
              'browser_safe': True, 'binding_model': 'crm.lead.intake', 'needs_customer': False}
 
-        ``feature`` is the owning application's feature key; ``browser_safe`` lets a publishable key hold the scope;
-        ``binding_model`` names the model of the one record a key holding the scope is bound to (None: unbound);
-        ``needs_customer`` makes a key holding the scope name the ``res.partner`` its records belong to.
+        ``feature`` is the owning application's feature key; ``browser_safe`` lets a website component list the scope, which
+        is how a publishable key comes to hold it; ``binding_model`` names the model of the one record a secret key holding
+        the scope is bound to (None: unbound), and the website model there means that no secret key may hold it;
+        ``needs_customer`` makes a secret key holding the scope name the ``res.partner`` its records belong to.
         """
         return ()
 
@@ -77,11 +80,12 @@ class LiwanIntegrationKeyRegistry(models.AbstractModel):
             binding_model = item.get('binding_model')
             if binding_model is not None and binding_model not in self.env:
                 raise ValidationError(self.env._('liwan_integrations: key scope %(key)s names an unknown binding model', key=key))
-            # A publishable key is bound to one record and names no customer, so a browser-safe scope needs a binding
-            # and no customer.
-            if item['browser_safe'] and (binding_model is None or item['needs_customer']):
+            # A publishable key is bound to its website and names no customer.
+            if item['browser_safe'] and item['needs_customer']:
+                raise ValidationError(self.env._('liwan_integrations: browser-safe key scope %(key)s cannot need a customer', key=key))
+            if binding_model == SITE_MODEL and not item['browser_safe']:
                 raise ValidationError(self.env._(
-                    'liwan_integrations: browser-safe key scope %(key)s needs a binding and no customer', key=key,
+                    'liwan_integrations: key scope %(key)s is bound to a website but is not browser-safe', key=key,
                 ))
             scopes[key] = {**item, 'binding_model': binding_model}
         return scopes

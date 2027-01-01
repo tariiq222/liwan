@@ -14,6 +14,18 @@ class LiwanIntegrationsFeatureRegistry(models.AbstractModel):
                 'owner': 'liwan_integrations_sa',
                 'module': 'liwan_integrations_sa',
             },
+            {
+                'key': 'integrations.sites',
+                'type': 'boolean',
+                'owner': 'liwan_integrations_sa',
+                'module': 'liwan_integrations_sa',
+                'parent': 'integrations.enabled',
+                'label_ar': 'ربط المواقع',
+                'label_en': 'Website connection',
+                'off_warning_ar': 'تتوقف المواقع المربوطة فورًا: يُرفض كل طلب يصل بمفتاح موقع حتى يُعاد تشغيل هذه الخاصية.',
+                'off_warning_en': 'Connected websites stop at once: every request made with a site key is refused until this is '
+                                  'switched back on.',
+            },
         )
 
     @api.model
