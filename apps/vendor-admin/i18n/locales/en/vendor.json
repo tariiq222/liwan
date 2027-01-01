@@ -1492,6 +1492,7 @@
         "telephony_enabled": "Telephony",
         "telephony_extensions": "Maximum extensions",
         "telephony_ivr": "Interactive voice response (IVR)",
+        "telephony_monitoring": "Live call monitoring",
         "telephony_queues": "Call queues",
         "telephony_recording": "Call recording",
         "users_limit": "Users"

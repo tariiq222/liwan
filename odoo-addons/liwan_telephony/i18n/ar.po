@@ -493,3 +493,58 @@ msgstr "اختر شركة حالية واحدة."
 #: code:addons/liwan_telephony/controllers/telephony_reports.py:0
 msgid "This report belongs to another company."
 msgstr "يتبع هذا التقرير شركة أخرى."
+
+#. module: liwan_telephony
+#: model:ir.model.fields.selection,name:liwan_telephony.selection__liwan_telephony_settings__report_handle_time_mode__talk
+msgid "Talk time"
+msgstr "وقت المحادثة"
+
+#. module: liwan_telephony
+#: model:ir.model.fields.selection,name:liwan_telephony.selection__liwan_telephony_settings__report_handle_time_mode__talk_plus_wrap_up
+msgid "Talk and wrap-up time"
+msgstr "وقت المحادثة وما بعد المكالمة"
+
+#. module: liwan_telephony
+#: model:ir.model.fields.selection,name:liwan_telephony.selection__liwan_telephony_settings__report_export_policy__manager
+msgid "Telephony managers"
+msgstr "مديرو الاتصالات"
+
+#. module: liwan_telephony
+#: model:ir.model.fields.selection,name:liwan_telephony.selection__liwan_telephony_settings__report_export_policy__supervisor
+msgid "Supervisors and telephony managers"
+msgstr "المشرفون ومديرو الاتصالات"
+
+#. module: liwan_telephony
+#: model:ir.model.fields.selection,name:liwan_telephony.selection__liwan_telephony_settings__monitor_agent_notice__none
+msgid "No notice"
+msgstr "بدون تنبيه"
+
+#. module: liwan_telephony
+#: model:ir.model.fields.selection,name:liwan_telephony.selection__liwan_telephony_settings__monitor_agent_notice__indicator
+msgid "An indicator on the agent screen"
+msgstr "مؤشر على شاشة الموظف"
+
+#. module: liwan_telephony
+#: model:res.groups,name:liwan_telephony.group_cap_telephony_calls_monitor
+msgid "Capability: listen to live calls"
+msgstr "صلاحية: الاستماع إلى المكالمات الحية"
+
+#. module: liwan_telephony
+#: model:ir.model.constraint,message:liwan_telephony.constraint_liwan_telephony_line_remote_range_digits
+msgid "A remote extension has 2 to 6 digits."
+msgstr "تتكون التحويلة البعيدة من رقمين إلى ستة أرقام."
+
+#. module: liwan_telephony
+#: model:ir.model.constraint,message:liwan_telephony.constraint_liwan_telephony_line_remote_range_same_length
+msgid "Both ends of a remote range have the same number of digits."
+msgstr "يجب أن يتساوى عدد الأرقام في بداية نطاق التحويلات ونهايته."
+
+#. module: liwan_telephony
+#: model:ir.model.constraint,message:liwan_telephony.constraint_liwan_telephony_line_remote_range_ordered
+msgid "A remote range starts at its lowest extension."
+msgstr "يبدأ نطاق التحويلات بأصغر تحويلة فيه."
+
+#. module: liwan_telephony
+#: model:ir.model.constraint,message:liwan_telephony.constraint_liwan_telephony_line_remote_range_first_unique
+msgid "A line lists each remote range once."
+msgstr "يُذكر كل نطاق تحويلات مرة واحدة في الخط."

@@ -257,10 +257,10 @@ Unmerged branches and local lanes are not tracked here; check live state with
   and its read gate) and `liwan_notify`, and on no other application. It owns the call record
   `liwan.telephony.call` (one row per Asterisk `linkedid` across the tenant, `unique(linkedid)`, because one pbx serves the tenant; the state and
   the recording state only move one way and a final value is final), extensions, lines and their numbers, the
-  recording-listening audit, the machine event route `POST /api/v1/telephony/events` (`auth='telephony_events'`, HMAC
+  recording-listening audit, the live-monitoring audit, the missed queue offers, the machine event route `POST /api/v1/telephony/events` (`auth='telephony_events'`, HMAC
   signed, idempotent on `event_id`) with its event user and its `tools/route_gate_allowlist.json` entry, and the
   `/api/v1/telephony/{calls,lookup,session,extensions,lines,settings}` routes. It owns `telephony.enabled`,
-  `telephony.recording`, `telephony.queues`, `telephony.ivr` and the `telephony.extensions` limit, the `telephony.*`
+  `telephony.recording`, `telephony.queues`, `telephony.ivr`, `telephony.monitoring` and the `telephony.extensions` limit, the `telephony.*`
   capabilities, their groups and roles, the record rules, and the database's one recording settings row
   `liwan.telephony.settings` (`_liwan_scope = 'tenant'`: any company reads it with `telephony.use`, only a
   `telephony.manage` holder whose session works in the root company writes it) that it pushes to the agent after the

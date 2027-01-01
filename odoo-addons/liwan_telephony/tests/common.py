@@ -7,6 +7,7 @@ import json
 import time
 import wave
 
+from odoo.fields import Command
 from odoo.tests import new_test_user
 
 from odoo.addons.liwan_api.tests.common import OPERATOR_CONTEXT, LiwanApiCase
@@ -199,6 +200,62 @@ class LiwanTelephonyCase(LiwanApiCase):
             {'name': 'Archived', 'phone': numbers['an archived customer'], 'liwan_party': True, 'active': False},
         ])
         return numbers
+
+    def create_call_in(self, company, linkedid, user, **values):
+        """A call of ``company``, owned by ``user``, created outside the session's current company."""
+        return self.env['liwan.telephony.call'].with_company(company).create({
+            'linkedid': linkedid, 'direction': 'out', 'state': 'ended', 'remote_number': '+966511111111',
+            'user_id': user.id, 'company_id': company.id,
+            'started_at': '2026-11-26 10:00:00', 'ended_at': '2026-11-26 10:01:00', **values,
+        })
+
+    def new_company(self, name):
+        return self.env['res.company'].sudo().create({'name': name})
+
+    def new_telephony_user(self, login, home, *memberships):
+        """A person whose home company is ``home`` and who belongs to every company in ``memberships``."""
+        user = new_test_user(
+            self.env, login=login, password=PHONE_USER_PASSWORD, name=login,
+            groups='liwan_core.group_employee', company_id=home.id,
+        )
+        user.company_ids = [Command.set([company.id for company in memberships])]
+        return user
+
+    def assign_roles(self, user, *grants):
+        """Grant the ``(role, company)`` pairs to ``user``; returns the created assignment rows."""
+        return self.env['liwan.access.assignment'].sudo().create([
+            {'user_id': user.id, 'role_id': role.id, 'company_id': company.id}
+            for role, company in grants
+        ])
+
+    def two_company_reader(self, login):
+        """A caller who reads the whole log in the main company and only uses the phone in an independent one.
+
+        ``colleague`` works only in the second company and owns the call it must keep hidden from the caller. The
+        second company is independent (no ``parent_id``), so a grant in the main company never reaches it by
+        inheritance: only the capability group Odoo unions across the caller's companies can widen the rows.
+        """
+        company = self.new_company('Independent company')
+        caller = self.new_telephony_user(login, company, self.company, company)
+        colleague = self.new_telephony_user(f'{login}_colleague', company, company)
+        self.assign_roles(
+            caller,
+            (self.env.ref('liwan_telephony.role_telephony_manager'), self.company),
+            (self.env.ref('liwan_core.role_employee'), company),
+        )
+        self.assign_roles(colleague, (self.env.ref('liwan_core.role_employee'), company))
+        return company, caller, colleague
+
+    def grant_use_and_listen(self, user, company):
+        """Add the listening capability in ``company`` without the whole-log capability."""
+        permissions = self.env['liwan.access.permission'].search([
+            ('key', 'in', ['telephony.use', 'telephony.recordings.listen']),
+        ])
+        role = self.env['liwan.access.role'].with_company(company).create({
+            'key': 'telephony_use_and_listen', 'name_ar': 'مستمع المكالمات', 'name_en': 'Call listener',
+            'type': 'custom', 'permission_ids': [Command.set(permissions.ids)],
+        })
+        return self.assign_roles(user, (role, company))
 
     def set_agent(self, url=AGENT_URL, reverse_key=AGENT_KEY, key_root=None):
         """Name the company's agent the way the deployment does."""

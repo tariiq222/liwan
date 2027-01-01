@@ -1492,6 +1492,7 @@
         "telephony_enabled": "الاتصالات",
         "telephony_extensions": "أقصى عدد للتمثيلات",
         "telephony_ivr": "الرد الصوتي التفاعلي",
+        "telephony_monitoring": "الاستماع للمكالمات الحية",
         "telephony_queues": "طوابير المكالمات",
         "telephony_recording": "تسجيل المكالمات",
         "users_limit": "المستخدمون"
