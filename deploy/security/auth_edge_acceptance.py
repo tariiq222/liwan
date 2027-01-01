@@ -150,9 +150,10 @@ def main():
     result = {'passed': False, 'project': project, 'database': DATABASE, 'host': HOST,
               'policy_id': 'sol61-all-v1', 'checks': {}, 'published_ports': [],
               'limits': ['guarded shared edge only', 'no institution/LAN/load acceptance',
-                         'Odoo behind the guard sees the guard address (proxy_mode=False): it keys no sign-in limit '
-                         'on that address; a failed sign-in is counted per account in the tenant database and the '
-                         'per-address budget is only at the edge'],
+                         'Odoo behind the guard sees the guard address (proxy_mode=False): it delays a failed sign-in per '
+                         'account and origin (the remembered device, else the X-Liwan-Client-Ip the edge writes and the '
+                         'guard relays, else the guard address, shared) and caps failures per account per hour; the '
+                         'per-address request budget is only at the edge'],
               'teardown': 'pending'}
 
     def run(command, *, stdin=None):

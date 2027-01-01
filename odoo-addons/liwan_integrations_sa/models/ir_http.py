@@ -16,7 +16,6 @@ is charged once.
 """
 import hmac
 import logging
-import os
 import re
 from dataclasses import dataclass
 
@@ -28,8 +27,8 @@ from odoo.service.model import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
 from .constants import FEATURE, INTEGRATION_AUTH, INTEGRATION_USER
 from .errors import IntegrationRefused
 from .integration_key import binding_probe, hash_value
-from .integration_key_usage import client_bucket
 from odoo.addons.liwan_api.controllers.common import WORKING_COMPANY_KEY
+from odoo.addons.liwan_api.models.client_address import client_address, through_guard
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 # Every authenticated use and every refusal, with the key id (or ``none``), the path and the outcome class. Never
@@ -48,12 +47,6 @@ BEARER = re.compile(r'^bearer (.+)$', re.IGNORECASE | re.DOTALL)
 USE_SLOT = 'liwan_integration_use'
 CHARGE_SLOT = 'liwan_integration_charge'
 READ_METHODS = frozenset({'GET', 'HEAD'})
-# The visitor's address as the edge set it and the shared stack's guard relays it on the hop to Odoo.
-CLIENT_ADDRESS_HEADER = 'X-Liwan-Client-Ip'
-# The shared stack's Odoo container sets this variable to ``shared`` (``liwan_shared_dbselect`` reads it the same way; this
-# addon does not depend on that one, so it reads the variable itself).
-TENANCY_MODE_ENV = 'LIWAN_TENANCY_MODE'
-SHARED_TENANCY = 'shared'
 NOT_FOUND_MESSAGE = 'Record does not exist'
 # Failures Odoo's request retry replays: never turned into a refusal.
 REPLAYED = (*PG_CONCURRENCY_EXCEPTIONS_TO_RETRY, ConcurrencyError)
@@ -95,33 +88,6 @@ def bearer_token(header):
     """The token of an ``Authorization: Bearer <token>`` header, or the empty string."""
     match = BEARER.match(header or '')
     return match.group(1) if match else ''
-
-
-def through_guard():
-    """Whether this Odoo runs on the shared stack, where every request comes through the platform's guard.
-
-    The deployment decides it, never the request: a direct caller can send any ``Host`` or header it likes, so nothing
-    in the request can say a guard was passed. Where it is not ``shared`` the header is never read.
-    """
-    return os.environ.get(TENANCY_MODE_ENV) == SHARED_TENANCY
-
-
-def client_address():
-    """The client address of this request, or the empty string when it has none.
-
-    On the shared stack it is the ``X-Liwan-Client-Ip`` header: the edge (Caddy) sets it from the socket peer, and the
-    guard relays a valid IP it receives from its trusted peer. Only a plain address counts; a missing or malformed one
-    leaves no client (the caller refuses a publishable key then, as one shared bucket would let anyone use up every
-    other client's limit). On every other deployment (dedicated, development) it is ``REMOTE_ADDR``, with Odoo's
-    ``proxy_mode`` set by the operator so that the proxy's ``X-Forwarded-For`` applies, and the header is ignored
-    whatever the request claims. That address is also the platform's own for the sign-in throttle
-    (``liwan.login.throttle._liwan_origin``).
-    """
-    httprequest = request.httprequest
-    if not through_guard():
-        return httprequest.environ.get('REMOTE_ADDR') or ''
-    address = httprequest.headers.get(CLIENT_ADDRESS_HEADER) or ''
-    return address if client_bucket(address) else ''
 
 
 def once_per_request(slot, key_id, count):
@@ -241,8 +207,9 @@ class LiwanIntegrationsIrHttp(models.AbstractModel):
         holds_scope = scope in (key.scopes or [])
         is_open = cls._liwan_integration_open(definition, write=httprequest.method not in READ_METHODS)
         bound = cls._liwan_integration_bound(key)
-        # Read on every path, as the other inputs are. Through the guard a publishable key's client must be known.
-        client = client_address()
+        # Read on every path, as the other inputs are. Through the guard a publishable key's client must be known: one
+        # shared bucket would let anyone use up every other client's limit.
+        client = client_address(httprequest)
         client_known = bool(client) or not through_guard()
         if not (
             key and key.active and holds_scope and (origin_allowed or not publishable) and is_open and bound

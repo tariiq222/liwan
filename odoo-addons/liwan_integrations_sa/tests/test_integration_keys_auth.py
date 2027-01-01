@@ -36,7 +36,6 @@ from odoo.addons.liwan_integrations_sa.models.constants import (
 from odoo.addons.liwan_integrations_sa.models.errors import IntegrationRefused
 from odoo.addons.liwan_integrations_sa.models.integration_key_usage import (
     CLIENT_OVERFLOW,
-    client_bucket,
     count_client,
     counter_transaction,
 )
@@ -313,14 +312,6 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         secret, _value = self.make_key()
         with self.assertRaises(TypeError):
             charge_publishable_key(secret)
-
-    def test_a_client_is_its_address_or_its_ipv6_64(self):
-        self.assertEqual(client_bucket('10.0.0.1'), '10.0.0.1')
-        self.assertEqual(client_bucket('::ffff:10.0.0.1'), '10.0.0.1')
-        self.assertEqual(client_bucket('2001:db8:0:1:aaaa::1'), client_bucket('2001:db8:0:1:bbbb::2'))
-        self.assertNotEqual(client_bucket('2001:db8:0:1::1'), client_bucket('2001:db8:0:2::1'))
-        for invalid in ('', 'not-an-address', '10.0.0.1, 10.0.0.2', '10.0.0.256', '2001:db8::1%eth0'):
-            self.assertIsNone(client_bucket(invalid), invalid)
 
     def test_the_client_count_stops_at_the_cap_and_the_rows_at_their_maximum(self):
         key, _value = self.make_publishable()

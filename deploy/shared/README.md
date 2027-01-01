@@ -57,7 +57,8 @@ do not merely forward it. Strip forwarding headers, do not trust client proxy IP
 Guard itself rejects DB/session/forwarding selection headers. The edge writes the visitor
 address, `X-Liwan-Client-Ip`, on every request and refuses a client's copy. The guard refuses
 (403) any value that is not one plain IP address and any `X_Liwan_*` spelling, and passes the
-address to Nuxt on every tenant route. Odoo gets it on `/api/v1/integration/*` alone. The common
+address to Nuxt on every tenant route. Odoo gets it on two calls of the trusted hop alone:
+`/api/v1/integration/*` and the exact `POST /web/session/authenticate`. The common
 host keeps it on its lookup, contact, demo and payment-return calls and drops it elsewhere. A
 request without it is served, except on those calls and on the integration namespace. TLS is terminated at
 edge; private HTTP hops are assumed protected. Cookies always Secure in shared.
@@ -624,6 +625,12 @@ The browser holds `__Host-session_id` and `__Host-liwan_device`; the guard renam
 behind it. Any other pair whose name is one of `session_id`, `liwan_device` or their `__Host-` forms once every character
 outside `A-Z a-z 0-9 _ -` is ignored (`session_id =x`, a no-break space, quotes, a tab) is dropped, and never counts
 as a second session. Letter case is not folded: neither werkzeug nor Nuxt's parser reads `Session_ID` as the session.
+
+The device pair passes a hop only as exactly one well-formed pair, and only on the calls that read it: sign-in (the browser's
+`POST /api/auth/login` and the trusted `POST /web/session/authenticate`) and remembering or forgetting a device. Any other call, two
+pairs or a malformed one reach the hop without it, and the call goes on as from an unknown device. A rejected envelope on the login
+call is cleared and the device pair stays. Only the device routes, the code check and demo entry may set the cookie: a sign-in
+reply never does.
 
 The dedicated edge applies the same names and the same header pattern (`x-liwan-*`, also spelled `X_Liwan_*`) but has no
 envelope: the pair holds Odoo's raw id, and Odoo authenticates it. It has no seal rule either: it hands on whatever
