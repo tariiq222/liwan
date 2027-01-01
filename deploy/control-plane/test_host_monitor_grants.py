@@ -69,6 +69,13 @@ class SqlContract(unittest.TestCase):
         # A grant without ON is a role membership.
         self.assertNotRegex(sql, r'GRANT (?:(?! ON ).)* TO ')
 
+    def test_the_sms_budget_probe_is_granted_only_the_columns_it_reads(self):
+        columns = helper().COLUMNS['public.liwan_login_code_alert']
+        sql = alerts.SQL_SMS_BUDGET.format(purpose='signin')
+        self.assertEqual(sorted(columns), sorted(set(re.findall(r'\b(day|purpose|level|attempts)\b', sql))))
+        self.assertIn(f"GRANT SELECT ({','.join(columns)}) ON public.liwan_login_code_alert TO {MONITOR};",
+                      helper().build_sql(['live'], apply=True))
+
     def test_real_registry_resolver_excludes_disabled_and_retired(self):
         with tempfile.TemporaryDirectory(prefix='liwan-monitor-registry-') as tmp:
             path = Path(tmp) / 'registry.json'
@@ -346,6 +353,24 @@ class PrivatePostgres(unittest.TestCase):
         self.sql(f'GRANT pg_read_all_stats TO {MONITOR}')
         self.probe(STUCK_KNOWLEDGE, 'live')
         self.assertEqual(self.planted_runs()[-1], '1')
+
+    def test_the_sms_budget_columns_are_granted_once_a_workspace_has_them(self):
+        self.workspaces('current', 'older')
+        self.sql('CREATE TABLE liwan_login_code_alert(day date, purpose varchar, level varchar, attempts int); '
+                 "INSERT INTO liwan_login_code_alert VALUES (current_date, 'signin', 'near', 0);", 'current', 'odoo')
+        # A workspace the release has not upgraded yet: the table holds neither budget column.
+        self.sql('CREATE TABLE liwan_login_code_alert(day date, attempts int)', 'older', 'odoo')
+        self.sql(helper().build_sql(['current', 'older'], apply=True))
+        probe = alerts.SQL_SMS_BUDGET.format(purpose='signin')
+        self.assertRegex(self.probe(probe, 'current'), r'^\d{4}-\d{2}-\d{2} near$')
+        self.sql('SELECT attempts FROM public.liwan_login_code_alert', 'current', MONITOR, ok=False)
+        self.assertRaises(alerts.CheckError, self.probe, probe, 'older')
+        self.sql('ALTER TABLE liwan_login_code_alert ADD purpose varchar, ADD level varchar', 'older', 'odoo')
+        self.sql(helper().build_sql(['current', 'older'], apply=True))
+        self.assertEqual(self.probe(probe, 'older'), '')
+        # A present but incomplete schema is refused, as a partial module is.
+        self.sql('ALTER TABLE liwan_login_code_alert DROP level', 'older', 'odoo')
+        self.sql(helper().build_sql(['current', 'older'], apply=True), ok=False)
 
     def test_a_dropped_column_does_not_block_a_new_grant(self):
         self.workspaces('live')

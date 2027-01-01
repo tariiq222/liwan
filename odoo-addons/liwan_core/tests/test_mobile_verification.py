@@ -169,6 +169,22 @@ class TestMobileVerification(MobileVerificationCase):
         self.user.invalidate_recordset()
         self.assertTrue(self.user.liwan_mobile_verified_at)
 
+    def test_each_purpose_spends_its_own_tenant_budget(self):
+        self.patch(type(self.env['liwan.login.code.quota']), '_liwan_tenant_budget', lambda model: 1)
+        self.assertEqual(self.send().error, '')
+        self.assertIsNone(self.verify(self.sms_code()))
+        # The verification budget is spent; the sign-in budget is untouched.
+        self.assertEqual(self.codes._liwan_issue(self.user, 'sms').error, '')
+        other = new_test_user(self.env, login='mobile_other', password=PASSWORD, groups='liwan_core.group_employee')
+        self.assertEqual(self.send(OTHER_MOBILE, user=other).error, 'daily_send_cap')
+        other.sudo().write({'liwan_mobile_verified_at': fields.Datetime.now()})
+        self.assertEqual(self.codes._liwan_issue(other, 'sms').error, 'daily_send_cap')
+        self.assertEqual(
+            sorted(self.env['liwan.login.code.alert'].search([]).mapped(lambda row: (row.purpose, row.level))),
+            [('signin', 'reached'), ('verify_mobile', 'reached')],
+        )
+        self.assertEqual(len(self.sent), 2)
+
     def test_the_saved_number_is_audited_without_being_stored(self):
         self.send()
         entry = self.env['liwan.access.audit'].search([

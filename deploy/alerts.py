@@ -1,14 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Owner alerts for the seventeen operational events, by email and Telegram, nothing else.
+"""Owner alerts for the eighteen operational events, by email and Telegram, nothing else.
 
-One fact lives here: which seventeen things are worth telling the owner about, what the
+One fact lives here: which eighteen things are worth telling the owner about, what the
 owner is told about each, and over which two channels the message travels. The
 events are fixed, so no module can send an arbitrary text through this file: it
 names one of :class:`AlertEvent` or it does not send. The channels are fixed for
 the same reason (owner decision: email and Telegram, never WhatsApp).
 
-The certificate, disk (with ``--path``), inode, connection, queue, cron and checkout checks measure their own value
-(standard library, plus ``psql`` for the four database checks, connected through the
+The certificate, disk (with ``--path``), inode, connection, queue, cron, checkout and SMS budget checks measure their own value
+(standard library, plus ``psql`` for the five database checks, connected through the
 usual ``PG*`` variables). A check that cannot measure sends ``check_failed`` and exits
 non-zero: it is never read as a pass.
 
@@ -113,6 +113,15 @@ SQL_UNRESOLVED_CHECKOUTS = (
     " AND tx.create_date < (now() AT TIME ZONE 'utc') - make_interval(secs => {seconds})"
     " AND tx.create_date >= (now() AT TIME ZONE 'utc') - make_interval(secs => {window_seconds})"
 )
+# The daily SMS budgets a tenant database records (liwan.login.code.alert, one row per UTC day and budget): the text of each.
+SMS_BUDGET_TEXT = {'signin': 'رسائل رموز الدخول', 'verify_mobile': 'رسائل توثيق الجوال'}
+SMS_LEVEL_TEXT = {'near': 'قاربت سقفها اليومي', 'reached': 'بلغت سقفها اليومي ورُفض الإرسال'}
+# The newest row of one budget. Yesterday's is read too, so a crossing just before midnight UTC is still told.
+SQL_SMS_BUDGET = (
+    "SELECT day || ' ' || level FROM ONLY public.liwan_login_code_alert WHERE purpose = '{purpose}'"
+    " AND day >= (now() AT TIME ZONE 'utc')::date - 1 ORDER BY day DESC LIMIT 1"
+)
+SMS_BUDGET_ROW = re.compile(r'(\d{4}-\d{2}-\d{2}) ([a-z]+)')
 # Docker's own health states; only UNHEALTHY is an alert, STARTING settles by itself.
 DOCKER_HEALTHY = 'healthy'
 DOCKER_STARTING = 'starting'
@@ -200,7 +209,7 @@ class Severity(Enum):
 
 @dataclass(frozen=True)
 class EventSpec:
-    """One of the seventeen events: its stable machine name and its owner-facing text."""
+    """One of the eighteen events: its stable machine name and its owner-facing text."""
 
     name: str
     title: str
@@ -209,7 +218,7 @@ class EventSpec:
 
 
 class AlertEvent(Enum):
-    """The seventeen events an alert may name. Nothing else can be sent (owner decision)."""
+    """The eighteen events an alert may name. Nothing else can be sent (owner decision)."""
 
     BACKUP_FAILED = EventSpec(
         name='backup_failed',
@@ -313,6 +322,13 @@ class AlertEvent(Enum):
         severity=Severity.WARNING,
         first_action='افتح قسم مطابقة دفعات بوابة الدفع في deploy/OPERATIONS.md، وقارن كل طلب في حساب التاجر '
                      'لدى البوابة (Paymob أو Moyasar) قبل أن تطلب من العميل الدفع مجددًا.',
+    )
+    SMS_BUDGET_HIGH = EventSpec(
+        name='sms_budget_high',
+        title='رسائل SMS اليومية لعميل تقترب من سقفها أو بلغته',
+        severity=Severity.WARNING,
+        first_action='تأكد أن الإرسال استخدام حقيقي كتفعيل موظفين لا محاولات متكررة، وراجع رصيد مزوّد الرسائل. '
+                     'عند بلوغ السقف يبقى رمز الدخول بالبريد متاحًا، وينتظر توثيق الجوال حتى 00:00 UTC.',
     )
     CHECK_FAILED = EventSpec(
         name='check_failed',
@@ -976,12 +992,31 @@ def check_checkouts(probes: Probes, *, psql: str, database: str, timestamp: date
                           max_age_seconds=max_age_seconds, timestamp=timestamp)
 
 
+def check_sms_budget(probes: Probes, *, psql: str, database: str, purpose: str,
+                     timestamp: datetime) -> AlertMessage | None:
+    """Alert when Odoo recorded that today's (or yesterday's) SMS budget of PURPOSE neared or reached its end."""
+    row = probes.query(psql, database, SQL_SMS_BUDGET.format(purpose=purpose))
+    if not row:
+        return None
+    match = SMS_BUDGET_ROW.fullmatch(row)
+    if not match or match[2] not in SMS_LEVEL_TEXT:
+        raise CheckError('psql answered something that is not an SMS budget row')
+    return AlertMessage(event=AlertEvent.SMS_BUDGET_HIGH, target=database,
+                        observed=f'{SMS_BUDGET_TEXT[purpose]} {SMS_LEVEL_TEXT[match[2]]} يوم {match[1]} (UTC)',
+                        timestamp=timestamp)
+
+
 TENANT_CHECKS = {
     AlertEvent.QUEUE_STUCK: check_queues,
     AlertEvent.CRON_STUCK: check_crons,
     AlertEvent.CHECKOUT_UNRESOLVED: check_checkouts,
 }
-TENANT_CHECK_COMMANDS = frozenset(event.value.name for event in TENANT_CHECKS)
+# Every run the host timer makes per tenant database: the command and what it is asked about.
+TENANT_CHECK_RUNS = (
+    *((event.value.name,) for event in TENANT_CHECKS),
+    *((AlertEvent.SMS_BUDGET_HIGH.value.name, '--purpose', purpose) for purpose in SMS_BUDGET_TEXT),
+)
+TENANT_CHECK_COMMANDS = frozenset(run[0] for run in TENANT_CHECK_RUNS)
 MEASURING_COMMANDS = TENANT_CHECK_COMMANDS | {AlertEvent.TLS_EXPIRING.value.name, AlertEvent.INODES_HIGH.value.name,
                                               AlertEvent.DB_CONNECTIONS_HIGH.value.name}
 
@@ -1008,10 +1043,17 @@ def _check_target(args: argparse.Namespace) -> str:
     return args.host
 
 
+def _check_name(args: argparse.Namespace) -> str:
+    """The command, and for the SMS budgets which one, so each budget is remembered and reported apart."""
+    if args.command == AlertEvent.SMS_BUDGET_HIGH.value.name:
+        return f'{args.command}.{args.purpose}'
+    return args.command
+
+
 def _check_key(args: argparse.Namespace) -> tuple[str, str] | None:
     """What a repeated run of this command is about: the check and its target, for the commands a timer repeats."""
     if args.command in MEASURING_COMMANDS or (args.command == AlertEvent.DISK_HIGH.value.name and args.path is not None):
-        return args.command, _check_target(args)
+        return _check_name(args), _check_target(args)
     if args.command in (AlertEvent.BACKUP_FAILED.value.name, AlertEvent.BACKUP_STALE.value.name):
         return args.command, args.database
     if args.command == AlertEvent.DATABASE_UNBOUND.value.name:
@@ -1038,6 +1080,9 @@ def _checked_message(event: AlertEvent, args: argparse.Namespace, probes: Probes
     if event is AlertEvent.DB_CONNECTIONS_HIGH:
         return check_db_connections(probes, host=args.host, psql=args.psql, database=args.database,
                                     threshold_percent=args.threshold_percent, timestamp=timestamp)
+    if event is AlertEvent.SMS_BUDGET_HIGH:
+        return check_sms_budget(probes, psql=args.psql, database=args.database, purpose=args.purpose,
+                                timestamp=timestamp)
     check = TENANT_CHECKS[event]
     window = {'window_seconds': args.window_seconds} if event is AlertEvent.CHECKOUT_UNRESOLVED else {}
     return check(probes, psql=args.psql, database=args.database,
@@ -1074,7 +1119,7 @@ def _message_for(args: argparse.Namespace, probes: Probes, timestamp: datetime) 
         return check_failed_message(check=args.check, target=args.target, reason=args.reason,
                                     timestamp=timestamp)
     if event in (AlertEvent.TLS_EXPIRING, AlertEvent.DISK_HIGH, AlertEvent.INODES_HIGH, AlertEvent.DB_CONNECTIONS_HIGH,
-                 *TENANT_CHECKS):
+                 AlertEvent.SMS_BUDGET_HIGH, *TENANT_CHECKS):
         return _checked_message(event, args, probes, timestamp)
     raise AlertError(f'no message is defined for the event {event.value.name!r}')
 
@@ -1109,7 +1154,7 @@ def _write_json(payload: dict[str, object]) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='alerts.py',
-        description='Send one owner alert for one of the seventeen operational events.',
+        description='Send one owner alert for one of the eighteen operational events.',
     )
     commands = parser.add_subparsers(dest='command', required=True)
     failed = commands.add_parser(AlertEvent.BACKUP_FAILED.value.name,
@@ -1188,7 +1233,10 @@ def build_parser() -> argparse.ArgumentParser:
                                       help='age after which a checkout is no longer counted '
                                            f'(default {DEFAULT_CHECKOUT_WINDOW_SECONDS})')
         tenant_parsers.append(tenant_check)
-    for database_check in (connections, *tenant_parsers):
+    budget = commands.add_parser(AlertEvent.SMS_BUDGET_HIGH.value.name, help=AlertEvent.SMS_BUDGET_HIGH.value.title)
+    budget.add_argument('--database', required=True, help='tenant database to inspect')
+    budget.add_argument('--purpose', required=True, choices=list(SMS_BUDGET_TEXT), help='which daily SMS budget')
+    for database_check in (connections, *tenant_parsers, budget):
         database_check.add_argument('--psql', default=DEFAULT_PSQL, help='psql executable; PG* variables connect it')
     unbound = commands.add_parser(AlertEvent.DATABASE_UNBOUND.value.name,
                                   help=AlertEvent.DATABASE_UNBOUND.value.title)
@@ -1244,7 +1292,7 @@ def dispatch(argv: list[str] | None = None, *, env: Mapping[str, str] | None = N
             message = _message_for(args, probes if probes is not None else Probes(), timestamp)
         except CheckError as error:
             sys.stderr.write(f'alerts: {args.command} could not run: {error}\n')
-            message = check_failed_message(check=args.command, target=_check_target(args),
+            message = check_failed_message(check=_check_name(args), target=_check_target(args),
                                            reason=str(error), timestamp=timestamp)
             code = EXIT_CHECK_FAILED
             timed_out = isinstance(error, CheckTimeout)

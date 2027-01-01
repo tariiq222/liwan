@@ -813,7 +813,7 @@ Storage), and restore is performed by support on request.
 | Encryption | `deploy/backup/artifact.py` (`encrypt_file`/`decrypt_file` through the `openssl` CLI) |
 | Offsite transport | `deploy/s3_client.py` (SigV4; a real S3 store and a filesystem store) |
 | Restore drill | `python3 -B -m deploy.backup drill` (restores the newest artifact into a scratch database) |
-| Alerts | `deploy/alerts.py` (email and Telegram; seventeen events) |
+| Alerts | `deploy/alerts.py` (email and Telegram, eighteen events) |
 
 Keep credentials and private configuration outside the repository. The scheduler environment names the bucket and keyring.
 
@@ -1401,18 +1401,20 @@ Exit 6 (halted between two steps) is kept for the switch and is not used yet.
 ## Alerts (owner decisions 2026-11-06)
 
 Alerts reach the owner by **email and Telegram** (never WhatsApp). `deploy/alerts.py`
-emits exactly seventeen events: failed backup, backup older than the RPO, disk above the
+emits eighteen events covering failed backup, backup older than the RPO, disk above the
 threshold, container unhealthy, restore drill failed, deploy failed (rolled back, deploys
 halted), deploy rollback failed (service left in maintenance), vendor service down and
 recovered, TLS certificate under 14 days, inodes at 80%, PostgreSQL connections at 80%,
-stuck queues, stuck crons, gateway (Paymob or Moyasar) checkouts left unresolved for a day, a database granted to the runtime role that the registry does not bind, and a check that could not run. Nothing else. A channel
+stuck queues, stuck crons, gateway (Paymob or Moyasar) checkouts left unresolved for a day,
+a daily SMS budget nearing or reaching its limit, a database granted to the runtime role
+that the registry does not bind, and a check that could not run. A channel
 that fails to deliver is reported, never silently dropped, and one failing channel
 does not stop the other. The bot token, chat id and SMTP credentials are environment
 values the owner provides. A release or the hourly prune sends one `check_failed` (`kept_copies`) when a copy a release kept can neither be dropped nor
 shown to be gone; [A copy that is not settled](release/README.md#a-copy-that-is-not-settled) says who acts.
 
 The measuring checks (`tls_expiring`, `disk_high`, `inodes_high`, `db_connections_high`, and `queue_stuck`,
-`cron_stuck`, `checkout_unresolved` per tenant, and `database_unbound` once) are run together by
+`cron_stuck`, `checkout_unresolved`, `sms_budget_high` per tenant, and `database_unbound` once) are run together by
 `python3 -B -m deploy.host_checks`, started by `liwan-host-checks.timer`. One failing check does not stop the others. The run exits non-zero
 when an alert was not delivered, a check could not measure, or no alert channel is configured, so the unit
 shows failed. `disk_high` (85% used, reserved blocks counted as used) and `inodes_high` (80%) measure the one filesystem of
@@ -1456,6 +1458,20 @@ Jeddah-wide outage), nobody watches. Neither timer has been installed on a live 
 
 The operator procedure and the per-alert first action are in
 [operations/saas-commercial-runbook.md](../docs/operations/saas-commercial-runbook.md) §5.
+
+### Daily SMS budgets
+
+Each tenant has separate daily SMS limits for sign-in (`signin`) and mobile verification
+(`verify_mobile`). Each limit is three times the seat count, with a minimum of 50.
+Unlimited plans use the number of active users who count toward seats. Failed sends count.
+The per-user limit remains ten sends per purpose per day. The counters reset at midnight UTC.
+
+The host check reports the latest recorded level for each purpose. The warning threshold is
+80%. The first refusal at the limit raises the level to `reached`. A given day, purpose and
+level are announced once per tenant, without the usual 24-hour reminder. Check whether a
+staff rollout or repeated requests caused the increase, then check the SMS provider balance.
+The tenant SMS limit leaves email sign-in available. Mobile verification needs its own SMS
+budget and can resume after the reset.
 
 ## Edge proxy recovery (`liwan-edge-recover.timer`)
 

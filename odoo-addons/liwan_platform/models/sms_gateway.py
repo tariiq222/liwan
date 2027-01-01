@@ -63,3 +63,26 @@ class LiwanPlatformSmsGateway(models.AbstractModel):
     def _liwan_send_twilio(self, mobile, code):
         self._liwan_require_delivery('sms', mobile, code)
         return super()._liwan_send_twilio(mobile, code)
+
+
+class LiwanPlatformLoginCodeQuota(models.Model):
+    """The tenant's daily SMS budgets follow the purchased seats."""
+    _inherit = 'liwan.login.code.quota'
+
+    @api.model
+    def _liwan_seat_count(self):
+        """``users.limit``; a plan without a seat limit is sized by the accounts that can hold a seat."""
+        entitlement = self.env['liwan.entitlement.service']
+        limit = entitlement._liwan_limit_value('users.limit')
+        return len(entitlement._liwan_seat_users()) if limit is None else limit
+
+
+class LiwanPlatformLoginCodeAllowances(models.AbstractModel):
+    _inherit = 'liwan.entitlement.service'
+
+    @api.model
+    def _liwan_read_only_allowances(self):
+        """The budget alert is the system's own bookkeeping: whoever may still ask for a code may write it."""
+        allowances = super()._liwan_read_only_allowances()
+        allowances['plumbing'] |= {'liwan.login.code.alert'}
+        return allowances
