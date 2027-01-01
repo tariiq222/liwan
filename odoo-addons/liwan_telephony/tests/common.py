@@ -34,7 +34,7 @@ CALL_SHAPE = frozenset({
 })
 LINE_SHAPE = frozenset({
     'id', 'name', 'kind', 'mode', 'authMethod', 'providerHost', 'providerPort',
-    'authUsername', 'numbers', 'outboundFormat', 'callerId', 'maxConcurrent',
+    'authUsername', 'numbers', 'remoteExtensionRanges', 'outboundFormat', 'callerId', 'maxConcurrent',
     'state', 'stateDetail', 'lastTestedAt', 'isDefaultOutbound',
 })
 LINE_WRITE_SHAPE = LINE_SHAPE | frozenset({'provisioning'})
