@@ -263,7 +263,14 @@ Existing suites are edited by the mapping only; `test_team_module.py` and `test_
 
 ### Task 8: Bridge `liwan_hr_inbox`, shift ownership and the request route
 
-**Layer:** seam in `liwan_inbox`; bridge addon (rank 5); contracts namespace `inbox`. **Gates:** `inbox.enabled`, `inbox.team`, `hr.enabled`, `hr.shifts` on every bridge route; capability `inbox.settings.manage`. **Settings:** none new (`agent_shifts_enabled` still decides whether shifts count). **Schema:** new addon `19.0.1.0.0`; no column. **Sensitive:** yes. **Difficulty:** hard. **Group:** 3A.
+**Layer:** seam in `liwan_inbox`; bridge addon (rank 5); contracts namespace `inbox`. **Gates:** `inbox.enabled`, `inbox.team`, `hr.enabled`, `hr.shifts` on every bridge route; capability `inbox.settings.manage`. **Settings:** none new (`agent_shifts_enabled` still decides whether shifts count). **Schema:** bridge `19.0.1.0.0`, and `liwan_hr` `19.0.1.35.0` (column `schedule_id`, one pending request per employee, migration directory). **Sensitive:** yes. **Difficulty:** hard. **Group:** 3A.
+
+**Amendment 2027-01-01** (replaces the matching text below, steps 3 to 7 included):
+- `liwan_hr`: `_liwan_submit` requires `hr.enabled` and `hr.shifts` and answers 409 `shift_request_pending` from the unique index `(employee_id) WHERE state = 'pending'`; the applied request keeps `schedule_id` (restrict), shown in its dump and export; `_liwan_decision_bell_kind(requester)` is the outcome bell's seam.
+- Ownership is keyed on the feature being included (`inbox.team` off gives `{}` and the purge deletes nothing), never on whether teams act.
+- The bridge's `_liwan_request_hr_shift_change` is the single caller of `_liwan_submit`. Every route also requires the capability in the working company.
+- A fourth route, `POST /api/v1/inbox/agents/<int:user_id>/shift-requests/<int:request_id>/withdraw` (empty body). The request shape adds state `withdrawn` and `can_withdraw`.
+- A requester without `hr.shifts.read` who holds `inbox.settings.manage` gets the outcome as `inbox.shift_request_decided` (bridge `models/shift_request.py` and the notification models).
 
 **Files:**
 - Modify: `INBOX/models/agent.py` (seam only), `HR/models/ir_rule.py` (the read fence of the shift request), `CONTRACTS/inbox/index.ts` (one export line), `tools/arch_layers.json` (`"liwan_hr_inbox": 5`), `tools/arch_documented_sudo.json`, the seven files of `RELEASE_COPIES` (through `python3 -B tools/catalog_check.py --sync-release-copies`), `docs/agents/repository-layout.md`, `docs/api/*.json` (regenerated), `e2e/scenarios/inbox.md`
@@ -273,16 +280,16 @@ Existing suites are edited by the mapping only; `test_team_module.py` and `test_
 **Interfaces:**
 - Consumes: `hr.employee.calendar._liwan_on_shift` and `_liwan_day_shifts` (Task 2), `liwan.hr.shift.request._liwan_submit` (Task 3), `clock()` of `liwan_inbox/models/working_hours.py`.
 - Seam in `liwan.inbox.agent`: `_liwan_in_shift(users, company, at) -> dict[int, bool]`, the stored-range reading taken out of `_liwan_availability`, which calls it only while `agent_shifts_enabled` and the team module is included.
-- Bridge on `liwan.inbox.agent`: `_liwan_hr_shift_owner(users, company) -> dict[int, int]` (user id to employee id of the active employees of that company; `{}` unless `hr.enabled`, `hr.shifts` and `inbox.team` are all included); `_liwan_in_shift` answers the owned users from HR and the rest from `super()`; `_liwan_write_shifts` raises `LiwanAccessRule('shifts_managed_by_hr', ..., status=409)` for an owned user; `_liwan_purge_hr_owned_shifts() -> int` deletes the stored ranges of owned agents in every company and keeps the agent row and its status. `models/conversation.py` adds the purge to `_liwan_run_maintenance`; `hooks.post_init_hook` runs it once.
+- Bridge on `liwan.inbox.agent`: `_liwan_hr_shift_owner(users, company) -> dict[int, int]` (user id to employee id of the active employees of that company; `{}` unless `_liwan_feature_included` holds for `hr.enabled`, `hr.shifts` and `inbox.team`); `_liwan_in_shift` answers the owned users from HR and the rest from `super()`; `_liwan_write_shifts` raises `LiwanAccessRule('shifts_managed_by_hr', ..., status=409)` for an owned user; `_liwan_purge_hr_owned_shifts() -> int` deletes the stored ranges of owned agents in every company and keeps the agent row and its status. `models/conversation.py` adds the purge to `_liwan_run_maintenance`; `hooks.post_init_hook` runs it once.
 - One elevated handle in `models/agent.py`: `self.env['hr.employee.calendar'].sudo()`, from which the employee search and both roster reads run. Registry entry: `count` 1, `kind` `required`; the reason names that call, the HR capability groups that alone hold the `hr.employee` ACL rows of `liwan_hr/security/ir.model.access.csv`, the callers (availability for inbox agents, the inbound hook identity, the settings manager's week) and that only user ids, employee ids, booleans and times leave it.
 - Routes in `agent_shifts.py`, each `@requires_feature('inbox.enabled', 'inbox.team', 'hr.enabled', 'hr.shifts', operation=...)` and `@requires_capability(MANAGE_SETTINGS)`:
   - `GET /api/v1/inbox/agents/<int:user_id>/shift-source` returns `{managed_by: 'inbox' | 'hr', week: [{date, shifts: [{from, to}]}], request}`. `week` is seven days from the caller's today with breaks left out, `[]` when `managed_by` is `inbox`; `request` is the caller's latest request for that employee or null.
   - `POST /api/v1/inbox/agents/<int:user_id>/shift-requests` body `{date_start, date_end?, note}` (note 1 to 1000 characters) returns 201 with the request; 422 `agent_not_employee` for an agent HR does not own; 422 `invalid` field `date_end` when it precedes the start.
   - `GET /api/v1/inbox/hr/shift-ownership` returns `{agents, managed_by_hr}`: the company's reply agents and how many of them HR owns.
-- Contracts in `bridges.ts`: `InboxShiftRequestSchema` strict `{id, date_start, date_end: string | null, note, state: 'pending' | 'applied' | 'rejected', rejection_reason: string | null, created_at}`; `InboxAgentShiftSourceSchema`; `InboxShiftRequestCreateSchema`; `InboxShiftOwnershipSchema`.
+- Contracts in `bridges.ts`: `InboxShiftRequestSchema` strict `{id, date_start, date_end: string | null, note, state: 'pending' | 'applied' | 'rejected' | 'withdrawn', rejection_reason: string | null, can_withdraw: boolean, created_at}`; `InboxAgentShiftSourceSchema`; `InboxShiftRequestCreateSchema`; `InboxShiftOwnershipSchema`.
 - Security: ACL on `liwan_hr.model_liwan_hr_shift_request` for `liwan_inbox.group_cap_inbox_settings_manage` `1,0,1,0`; rule for that group `[('requested_by_id', '=', user.id)]`.
 - Security, per-company read fence: groups are held in every company at once, so the `(1, '=', 1)` rule of the shifts groups would let someone with `hr.shifts.read` in company A and only `inbox.settings.manage` in company B read every request of B. `HR/models/ir_rule.py` fences reads of `liwan.hr.shift.request` in `_liwan_fresh_company_domain`, as it does for insurance: the company is in `_liwan_operation_capability_company_ids('hr.shifts.read')`, or `requested_by_id` is the caller.
-- `_liwan_submit` checks no capability and no feature; the `POST` route must check both before it calls it.
+- `_liwan_submit` checks the two HR features and no capability; the route gates and parses, and the create ACL goes to the inbox settings group alone.
 
 - [ ] **Step 1: Write the failing tests** on `HrInboxCase(LiwanInboxCase)` in `tests/common.py`: `self.agent` gets an employee and a schedule Sunday 09:00 to 17:00 `Asia/Riyadh` planned open-ended; `agent_shifts_enabled` on; the three features on.
 
@@ -299,7 +306,7 @@ Existing suites are edited by the mapping only; `test_team_module.py` and `test_
 | `test_a_request_reaches_hr_as_pending` | 201; `liwan.hr.shift.request` pending with that employee, the caller and the dates; `shift-source` returns it; the HR managers got the bell |
 | `test_only_a_settings_manager_raises_and_reads_their_own` | an agent role: 403; a second settings manager's `shift-source` has `request: null`; an ORM read of another's request raises `AccessError` |
 | `test_shift_requests_are_read_per_company` | a user with `hr.shifts.read` in company A and only `inbox.settings.manage` in company B, both companies allowed: an ORM search finds A's requests and, in B, only the ones they raised; another person's request in B is not readable, and a bell row pointing at it is not in `GET /api/v1/notifications` while working in B |
-| `test_each_of_the_four_features_closes_the_routes` (subTest per key) | the three routes answer 403 `feature_not_included` |
+| `test_each_of_the_four_features_closes_the_routes` (subTest per key) | the four routes answer 403 `feature_not_included` |
 | `test_an_agent_without_an_employee_cannot_be_requested` | 422 `agent_not_employee`; `shift-source` answers `managed_by: 'inbox'`, `week: []` |
 | `test_ownership_counts_the_agents_hr_owns` | `{'agents': 2, 'managed_by_hr': 1}` |
 
@@ -314,7 +321,9 @@ Existing suites are edited by the mapping only; `test_team_module.py` and `test_
 
 ### Task 9: The inbox card for HR-owned working time
 
-**Layer:** `apps/web`, inbox folders, bridge routes only. **Gates:** shown when `hr.enabled`, `hr.shifts` and `inbox.team` are on and the user holds `inbox.settings.manage`. **Sensitive:** no. **Difficulty:** ordinary (`frontend-theme`). **Group:** 3B.
+**Layer:** `apps/web`, inbox folders, bridge routes only. **Gates:** the card shows at read level of `hr.enabled`, `hr.shifts` and `inbox.team`; send and withdraw need write level of those and `inbox.enabled`; the user holds `inbox.settings.manage`. **Sensitive:** no. **Difficulty:** ordinary (`frontend-theme`). **Group:** 3B.
+
+**Amendment 2027-01-01:** a pending request offers withdraw when `can_withdraw` and writable, and the form returns after apply, reject or withdraw; a 409 `shift_request_pending` shows that a request is already waiting and reads the source again; dates use `SharedDateField`; the inbox manifest declares the outcome bell (`modules/inbox/bell.ts`), which opens `/inbox/rules?member=<user id>`; the HR request page shows the applied schedule apart from the assignment link.
 
 **Files** (names as merged on `origin/main` at `bd1f87a01`):
 - Create: `WEB/composables/useInboxAgentHrShifts.ts` (top level, as `useInboxChannelOpportunityMode.ts`), `WEB/components/inbox/InboxAgentHrShifts.vue`, `WEB/components/inbox/__tests__/InboxAgentHrShifts.test.ts`
