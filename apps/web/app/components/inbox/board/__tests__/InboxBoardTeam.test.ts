@@ -372,14 +372,8 @@ describe('distribution', () => {
     expect(screen.byId('inbox-assignment')!.props.disabled).toBe(false)
   })
 
-  it('offers no team settings from a rule while the switched-off module is kept for reading', async () => {
-    const screen = await at('rule-1.then', { retained: ['inbox.team'], rules: [withTeam] })
-    expect(screen.byId('inbox-rule-team')).toBeDefined()
-    expect(screen.byId('inbox-rule-team-settings')).toBeUndefined()
-  })
-
   it('with inbox.team off no team stop, card or distribution unit is drawn', async () => {
-    const screen = await open({ ...landing, off: ['inbox.team'], rules: [withTeam] })
+    const screen = await open({ ...landing, retained: ['inbox.team'], rules: [withTeam] })
     const nodes = screen.board.props.nodes as { id: string; stops: string[] }[]
     expect(nodes.map(node => node.id)).not.toContain('distribution')
     expect(nodes.flatMap(node => node.stops).filter(stop => stop.startsWith('team-'))).toEqual([])

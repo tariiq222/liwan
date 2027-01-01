@@ -1,6 +1,7 @@
 import type { InboxChannelWork, InboxRule } from '@liwan/contracts'
 import type { FlowBoardEdge, FlowBoardNode } from '@liwan/ui/app/utils/flowBoard'
 import { INBOX_COMPANY_HOURS_FEATURES } from '../../modules/inbox/companyHours'
+import { moduleOpen } from '../../modules/registry'
 import { queryText } from '../../utils/routeQuery'
 import { parsePositiveId } from '../../utils/routeParams'
 import { ruleCondition } from './inboxAutomation'
@@ -22,12 +23,12 @@ export interface InboxBoardContext {
   features: (key: string, write?: boolean) => boolean
   /** Whether the user holds a capability, whatever its feature. */
   can: (capability: string) => boolean
+  /** Whether a record belongs to the company the session works in: a parent also reads those of its branches, whose journey is not the one drawn. */
+  ownCompany: (companyId: number) => boolean
   channel: InboxBoardChannel | null
   teams: readonly { id: number }[]
-  /** In evaluation order, the ones of other channels included. */
+  /** In evaluation order, the ones of other channels and of branches included. */
   rules: readonly InboxRule[]
-  /** The company the session works in: the layout stores its rules only, and a parent also reads those of its branches. */
-  companyId: number | undefined
   /** A demo tenant: what lived on a settings page before stays closed to change, as every settings page does. */
   demo: boolean
   /** The rule a new one is drafted after, null for the first place; undefined while no draft is open. */
@@ -60,11 +61,11 @@ export const NEW_TEAM_STOP = 'team-new'
 /** The parts of a rule group, in the order they are drawn. */
 export const RULE_PARTS = ['when', 'then', 'after'] as const
 
-export type InboxBoardGate = Pick<InboxBoardContext, 'features' | 'can'>
+export type InboxBoardGate = Pick<InboxBoardContext, 'features' | 'can' | 'ownCompany'>
 
-export const inboxModuleOpen = (features: InboxBoardGate['features'], key: string) => features(key) && (features(key, true) || !features('inbox.enabled', true))
+export const inboxModuleOpen = (features: (key: string, write?: boolean) => boolean, key: string) => moduleOpen(features, key, 'inbox.enabled')
 
-function stateOf(ctx: InboxBoardGate, readable: boolean, modules: readonly string[] = ['inbox.enabled']): InboxBoardState {
+function stateOf(ctx: Pick<InboxBoardGate, 'features'>, readable: boolean, modules: readonly string[] = ['inbox.enabled']): InboxBoardState {
   if (!readable) return 'locked'
   return ctx.features('inbox.enabled', true) && modules.some(key => ctx.features(key, true)) ? 'open' : 'readonly'
 }
@@ -104,8 +105,9 @@ export const teamIdOfStop = (stop: string) => parsePositiveId(stop.slice('team-'
 export const ruleUnitId = (ruleId: number) => `rule-${ruleId}`
 export const ruleIdOfUnit = (unitId: string) => (unitId.startsWith('rule-') ? parsePositiveId(unitId.slice('rule-'.length)) : null)
 
-/** The rules the picked channel meets: its own and those of every channel. */
-export const rulesOfChannel = (rules: readonly InboxRule[], channelId: number | null) => rules.filter(rule => !rule.channel || rule.channel.id === channelId)
+/** The rules of the working company that the picked channel meets: its own and those of every channel. */
+export const rulesOfChannel = ({ ownCompany }: Pick<InboxBoardGate, 'ownCompany'>, rules: readonly InboxRule[], channelId: number | null) =>
+  rules.filter(rule => ownCompany(rule.company_id) && (!rule.channel || rule.channel.id === channelId))
 
 type UnitParts = Partial<InboxBoardUnit> & Pick<InboxBoardUnit, 'id' | 'icon' | 'component' | 'state'>
 
@@ -148,11 +150,11 @@ function ruleUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
   // Without the right to read them nobody can say how many there are, only that they run here.
   if (state === 'locked') return [unit(ctx, { id: 'rules', icon: 'i-lucide-git-branch', component: 'Rules', state })]
   const manageable = state === 'open'
-  const units = rulesOfChannel(ctx.rules, ctx.channel?.id ?? null).map(rule => unit(ctx, {
+  const units = rulesOfChannel(ctx, ctx.rules, ctx.channel?.id ?? null).map(rule => unit(ctx, {
     id: ruleUnitId(rule.id), icon: 'i-lucide-git-branch', component: 'Rule', state,
     label: rule.name, condition: ruleCondition(rule, ctx.t), muted: !rule.active,
     stops: RULE_PARTS.map(part => `${ruleUnitId(rule.id)}.${part}`),
-    fixed: !manageable || rule.company_id !== ctx.companyId, port: manageable, target: manageable,
+    port: manageable, target: manageable,
   }))
   if (manageable && ctx.draftAfter !== undefined) {
     const after = ctx.draftAfter

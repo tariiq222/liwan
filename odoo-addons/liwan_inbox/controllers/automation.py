@@ -23,6 +23,7 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
     get_channel,
     no_content,
     reject,
+    require_in_working_company,
 )
 from odoo.addons.liwan_inbox.controllers.reply_parsing import parse_object
 from odoo.addons.liwan_inbox.models.access_service import (
@@ -87,6 +88,7 @@ class AutomationController(http.Controller):
     @requires_feature(AUTOMATION_FEATURE, CAMPAIGNS_FEATURE, TEAM_FEATURE, operation='read', match='any')
     @requires_capability(MANAGE_AUTOMATION, MANAGE_SETTINGS, match='any')
     def get_working_hours(self, **_):
+        require_in_working_company(MANAGE_AUTOMATION, MANAGE_SETTINGS)
         return hours_service()._liwan_dump(request.env['liwan.inbox.settings']._liwan_read_for_company())
 
     @http.route(HOURS, type='json2', auth='user', methods=['PUT'], readonly=False)
@@ -95,6 +97,7 @@ class AutomationController(http.Controller):
     @requires_feature(AUTOMATION_FEATURE, CAMPAIGNS_FEATURE, TEAM_FEATURE, operation='write', match='any')
     @requires_capability(MANAGE_AUTOMATION, MANAGE_SETTINGS, match='any')
     def put_working_hours(self, **payload):
+        require_in_working_company(MANAGE_AUTOMATION, MANAGE_SETTINGS)
         data = parse_working_hours(payload, 'body')
         settings = request.env['liwan.inbox.settings']._get_for_company()
         hours_service()._liwan_write(settings, data)
@@ -143,7 +146,10 @@ class AutomationController(http.Controller):
         Channel = request.env['liwan.inbox.channel']
         return {
             'items': [
-                {**dump_ref(channel), 'kind': channel.kind, 'state': channel.state, **dump_channel_provider(channel)}
+                {
+                    **dump_ref(channel), 'company_id': channel.owner_company_id.id, 'kind': channel.kind, 'state': channel.state,
+                    **dump_channel_provider(channel),
+                }
                 for channel in Channel.search(domain, limit=limit, offset=offset)
             ],
             'total': Channel.search_count(domain),

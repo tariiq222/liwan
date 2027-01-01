@@ -193,17 +193,19 @@ class LiwanInboxAutomation(models.AbstractModel):
 
     @api.model
     def _liwan_apply_rule(self, conversation, message, rule, agent_active):
+        """Reply and act as `rule` says. In one shared box its stored assignee and team are kept and do nothing."""
         note = partial(self.env['liwan.inbox.message']._liwan_post_system_note, conversation)
+        teams_act = self.env['liwan.entitlement.service']._liwan_inbox_teams_act()
         if rule.reply_ids and not agent_active:
             self._liwan_send(conversation, message, rule.reply_ids, NOTE_RULE_REPLY % rule.name)
         values = {}
-        if rule.assignee_id:
+        if teams_act and rule.assignee_id:
             if self._liwan_can_take(rule.assignee_id, conversation):
                 values['assignee_id'] = rule.assignee_id.id
                 note(NOTE_ASSIGNEE % (rule.name, rule.assignee_id.name))
             else:
                 note(NOTE_ASSIGNEE_SKIPPED % (rule.name, rule.assignee_id.name))
-        if rule.team_id:
+        if teams_act and rule.team_id:
             values['team_id'] = rule.team_id.id
             note(NOTE_TEAM % (rule.name, rule.team_id.name))
             if (

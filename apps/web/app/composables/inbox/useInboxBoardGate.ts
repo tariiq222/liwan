@@ -8,5 +8,6 @@ export function useInboxBoardGate(): InboxBoardGate {
   return {
     features: (key, write = false) => hasFeature(me.value, key, write),
     can: capability => hasCapability(me.value, capability),
+    ownCompany: companyId => companyId === me.value?.company.id,
   }
 }

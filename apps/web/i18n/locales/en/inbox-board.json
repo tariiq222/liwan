@@ -76,7 +76,6 @@
         "commerce": "Products reply"
       },
       "actions": {
-        "team": "Team: {name}",
         "assignee": "Assign: {name}",
         "tag": "Tag: {name}",
         "priority": "Priority: {name}"

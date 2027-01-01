@@ -319,6 +319,25 @@ def odoo_effect(request):
     return request
 
 
+_PROVISION_CLEANUP = shape({'action': literal('clean_up'), **FIXED, **ATTEMPT, 'controlTenantId': UUID, 'host': HOST, 'job': _PROVISION_JOB},
+                           {'foundingExecution': FOUNDING_EXECUTION, 'dryRun': boolean})
+
+
+def provision_cleanup_effect(request):
+    """The identity of one failed provision, as its job row holds it; it names nothing to remove but the job's own scratch workspace.
+
+    A founded job carries its execution proof, whose attempt and fence are the request's own, exactly as `close_founding` does."""
+    _PROVISION_CLEANUP(request)
+    binding = request['job']['binding']
+    if SCRATCH_DATABASE(binding['database']) != binding['filestore']:
+        raise SchemaError
+    if 'foundingSha256' in request['job']:
+        require_founding_execution(request)
+    elif 'foundingExecution' in request:
+        raise SchemaError
+    return request
+
+
 _ACTOR = shape({'issuer': free_text(1, 256), 'actorUid': integer(1)})
 _BACKUP_AUTHORITY = shape({'controlTenantId': UUID, 'actor': _ACTOR, 'backupId': UUID}, {'manifestSha256': DIGEST})
 _RESTORE_AUTHORITY = shape(
@@ -486,7 +505,7 @@ SCHEMAS = {
     'tenant_drop_effect': TENANT_DROP_EFFECT, 'tenant_storage_effect': TENANT_STORAGE_EFFECT,
     'tenant_telephony_effect': tenant_telephony_effect, 'tenant_offsite_purge_effect': TENANT_OFFSITE_PURGE_EFFECT,
     'tenant_deletion_arm_effect': tenant_deletion_arm_effect, 'demo_effect': demo_effect,
-    'tenant_backup_effect': TENANT_BACKUP_EFFECT,
+    'tenant_backup_effect': TENANT_BACKUP_EFFECT, 'provision_cleanup_effect': provision_cleanup_effect,
 }
 
 

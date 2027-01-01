@@ -50,14 +50,14 @@ function seed() {
   const tags = [{ id: 1, name: 'شكوى' }, { id: 2, name: 'حجز' }, { id: 3, name: 'استفسار' }]
   const accounts = ACCOUNTS()
   const channels = [{
-    id: 1, name: 'واتساب الاستقبال', kind: 'whatsapp', state: 'connected', team: { id: 1, name: 'الاستقبال' },
+    id: 1, company_id: 1, name: 'واتساب الاستقبال', kind: 'whatsapp', state: 'connected', team: { id: 1, name: 'الاستقبال' },
     phone_number_id: '109876543210987', connection: { ...accounts[1] },
     last_error: null, last_event_at: ago(0.2), health: seedHealth(ago),
     needs_reconnect: false, tiktok_welcome_audit: null, tiktok_questions_enabled: false, tiktok_prompts_enabled: false,
   }, {
     // A TikTok account whose connection is in `error` (the integrations mock holds it the same way): no phone number and
     // no number health, and its page links to the account to reconnect it.
-    id: 2, name: 'تيك توك العيادة', kind: 'tiktok', state: 'error', team: { id: 2, name: 'المبيعات' },
+    id: 2, company_id: 1, name: 'تيك توك العيادة', kind: 'tiktok', state: 'error', team: { id: 2, name: 'المبيعات' },
     phone_number_id: null, connection: { ...accounts[2] },
     last_error: null, last_event_at: ago(1.1), health: seedHealth(ago),
     needs_reconnect: true,
@@ -678,7 +678,7 @@ function createChannel(input, team) {
     app_id: null, state: 'connected', status_message: '',
   }
   const channel = {
-    id: state.ids.channel++, name: input.name.trim(), kind, state: twilio ? 'draft' : 'connected',
+    id: state.ids.channel++, company_id: 1, name: input.name.trim(), kind, state: twilio ? 'draft' : 'connected',
     ...(twilio ? { ...metaLink(input), twilio_webhook_url: 'https://liwan.test/api/v1/inbox/hooks/whatsapp' } : {}), team: team(input.team_id ?? null),
     phone_number_id: kind === 'whatsapp' ? input.phone_number_id : null,
     connection: { ...connection, state: 'connected', status_message: '' },
@@ -1474,7 +1474,7 @@ export function inboxPreviewData(method, path, url, body = {}) {
     }
     return ok(state.hours)
   }
-  if (resource === 'automation' && parts[4] === 'channels' && method === 'GET') return ok(list(state.channels.map(({ id, name, kind, state: channelState, connection }) => ({ id, name, kind, state: channelState, ...(connection.provider === 'twilio' ? { provider: 'twilio', has_meta: false } : {}) }))))
+  if (resource === 'automation' && parts[4] === 'channels' && method === 'GET') return ok(list(state.channels.map(({ id, company_id, name, kind, state: channelState, connection }) => ({ id, company_id, name, kind, state: channelState, ...(connection.provider === 'twilio' ? { provider: 'twilio', has_meta: false } : {}) }))))
   if (resource === 'rules') return ruleRoute(method, parts, body)
   if (resource === 'board' && parts[4] === 'layout') return boardLayoutRoute(method, body)
   if (resource === 'teams' && id !== undefined && parts[5] === 'working-hours' && (method === 'GET' || method === 'PUT')) return teamHoursRoute(method, id, body)
@@ -1522,7 +1522,7 @@ export function inboxPreviewData(method, path, url, body = {}) {
   if (resource === 'reports') return reportsRoute(mockContext(), method, parts, url)
   // The minimal channel reference a templates, forms or automation manager may work on (no admin-only fields).
   if (resource === 'channels' && parts[4] === 'work' && method === 'GET') {
-    return ok(list(state.channels.map(c => ({ id: c.id, name: c.name, kind: c.kind, team: c.team, ...twilioRef(c) }))))
+    return ok(list(state.channels.map(c => ({ id: c.id, company_id: c.company_id, name: c.name, kind: c.kind, team: c.team, ...twilioRef(c) }))))
   }
   if (resource === 'channels') return channelRoute(method, parts, body, url)
   return undefined

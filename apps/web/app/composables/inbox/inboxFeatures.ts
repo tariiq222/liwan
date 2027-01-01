@@ -1,5 +1,5 @@
 import type { InboxChannelKind } from '@liwan/contracts'
-import { hasFeature } from '../../modules/registry'
+import { hasFeature, moduleOpen } from '../../modules/registry'
 import { ApiError } from '../useApi'
 import { CHANNEL_KIND_FEATURE } from './inboxChannelKind'
 
@@ -22,6 +22,18 @@ export const useInboxWhatsAppWritable = () => useInboxFeature('inbox.whatsapp', 
 export const useInboxTikTokWritable = () => useInboxFeature('inbox.tiktok', true)
 export const useInboxTeamWritable = () => useInboxFeature('inbox.team', true)
 export const useInboxFlowsEnabled = () => useInboxFeature('inbox.flows')
+
+/**
+ * Whether a module is on, so that what belongs to it may be chosen for something new. What was stored with it stays
+ * readable (`useInboxFeature`) after it is switched off.
+ */
+export function useInboxModuleOpen(feature: string) {
+  const { me } = useMe()
+  return computed(() => moduleOpen((key, write) => hasFeature(me.value, key, write), feature, 'inbox.enabled'))
+}
+export const useInboxFlowsOpen = () => useInboxModuleOpen('inbox.flows')
+/** While it is off the inbox is one shared box: what still names a team has no effect, so no screen shows it. */
+export const useInboxTeamOpen = () => useInboxModuleOpen('inbox.team')
 
 /** Whether the tenant may still send on a channel of this kind; false while the kind is not known. */
 export function useInboxChannelKindWritable(kind: () => InboxChannelKind | undefined) {

@@ -6,7 +6,6 @@ from odoo import http
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import (
-    ApiError,
     api_handler,
     parse_positive_int,
     requires_capability,
@@ -15,9 +14,9 @@ from odoo.addons.liwan_api.controllers.common import (
 from odoo.addons.liwan_inbox.controllers.automation_parsing import parse_int
 from odoo.addons.liwan_inbox.controllers.helpers import (
     check_fields,
-    holds,
     no_content,
     reject,
+    require_in_working_company,
 )
 from odoo.addons.liwan_inbox.controllers.reply_parsing import parse_list, parse_object
 from odoo.addons.liwan_inbox.models.access_service import (
@@ -31,15 +30,7 @@ from odoo.addons.liwan_inbox.serializers.board import dump_board_node
 LAYOUT = '/api/v1/inbox/board/layout'
 NODE_FIELDS = ('key', 'rule_id', 'x', 'y')
 MAX_PATCH_NODES = 100
-
-
-def require_manager():
-    """403 unless the caller holds a manage capability in the working company, whose layout every route serves.
-
-    The route gate admits a session whose grant is in a branch only.
-    """
-    if not any(holds(capability, request.env.company) for capability in (MANAGE_AUTOMATION, MANAGE_SETTINGS, MANAGE_CHANNELS)):
-        raise ApiError(403, 'forbidden', 'a manage capability of the inbox is required in the current company')
+MANAGERS = (MANAGE_AUTOMATION, MANAGE_SETTINGS, MANAGE_CHANNELS)
 
 
 def parse_node(value):
@@ -76,7 +67,7 @@ class BoardController(http.Controller):
     @requires_feature('inbox.enabled', operation='read')
     @requires_capability(MANAGE_AUTOMATION, MANAGE_SETTINGS, MANAGE_CHANNELS, match='any')
     def get_layout(self, **_):
-        require_manager()
+        require_in_working_company(*MANAGERS)
         return dump_layout()
 
     @http.route(LAYOUT, type='json2', auth='user', methods=['PATCH'], readonly=False)
@@ -85,7 +76,7 @@ class BoardController(http.Controller):
     @requires_capability(MANAGE_AUTOMATION, MANAGE_SETTINGS, MANAGE_CHANNELS, match='any')
     def patch_layout(self, **payload):
         """Move the named nodes only; answers the whole layout."""
-        require_manager()
+        require_in_working_company(*MANAGERS)
         check_fields(payload, {'nodes'}, required=('nodes',))
         points = dict(parse_node(node) for node in parse_list(payload['nodes'], 'nodes', 1, MAX_PATCH_NODES))
         check_rules({rule_id for _key, rule_id in points if rule_id})
@@ -98,6 +89,6 @@ class BoardController(http.Controller):
     @requires_capability(MANAGE_AUTOMATION, MANAGE_SETTINGS, MANAGE_CHANNELS, match='any')
     def delete_layout(self, **_):
         """Back to the automatic arrangement."""
-        require_manager()
+        require_in_working_company(*MANAGERS)
         request.env['liwan.inbox.board.node']._liwan_layout().unlink()
         return no_content()

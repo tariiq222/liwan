@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { Pool } from 'pg'
 import { enqueueSharedJob } from '../../shared/job-store.js'
 import { expireSharedLeases } from '../../shared/job-worker.js'
+import { bindJob, businessKey, payloadDigest } from '../../shared/provisioning.js'
 import { publishRegistryMutation, type RegistryActor } from '../../shared/registry-store.js'
 
 /** A saas tenant with operations enabled and a published registry binding: the one a shared job can be queued for. */
@@ -29,4 +30,21 @@ export async function stuckBackupJob(pool: Pool, tenant: string, actor: Registry
   await pool.query("UPDATE shared_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", [id])
   await expireSharedLeases(pool)
   return id
+}
+
+/** A provision that failed half-way: `vendor` published its disabled binding, and `owner` is the actor its onboarding and its job were queued for. */
+export async function stuckProvisionJob(pool: Pool, vendor: RegistryActor, owner: RegistryActor): Promise<{ id: string; attempt: string }> {
+  const tenant = randomUUID(), id = randomUUID(), attempt = randomUUID(), hex = tenant.replaceAll('-', ''), host = `p${hex.slice(0, 12)}.live-gate.invalid`
+  const binding = { tenantId: `t${hex}`, database: `liwan_scratch_${hex}`, filestore: `liwan_scratch_${hex}`, registryRevision: 1 }
+  await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,catalog_version,catalog_tier,operations_enabled,status) VALUES($1,'Stuck setup','saas','shared_managed',$2,'live-v1','core',true,'provisioning')", [tenant, `shared-${hex}`])
+  const revision = Number((await pool.query('SELECT revision FROM shared_registry_state')).rows[0].revision)
+  await publishRegistryMutation(pool, join(await mkdtemp(join(tmpdir(), 'liwan-stuck-provision-')), 'registry.json'), vendor,
+    { controlTenantId: tenant, expectedSnapshotRevision: revision, target: { host, ...binding, enabled: false }, reason: 'Publish a stuck setup' })
+  const job = bindJob({ schemaVersion: 1, requestId: tenant, operation: 'provision', binding, catalog: { version: 'live-v1', tier: 'core', sourceSha256: 'a'.repeat(64) },
+    policy: { schema_version: 1, channel: 'control_plane', modules: ['liwan_core'], features: { 'users.limit': 1, 'storage.limit_mb': 1 } } })
+  await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state,attempt_id,fence) VALUES($1,$2,$3,$4,$5,$6,$7,'Stuck setup','needs_intervention',$8,1)",
+    [id, tenant, businessKey(job), job, payloadDigest(job), owner.issuer, owner.actorUid, attempt])
+  await pool.query("INSERT INTO shared_onboardings(request_id,control_tenant_id,issuer,actor_uid,request_digest,admin_name,admin_login,host,tenant_slug,database_name,job_id,job_digest,stage) VALUES($1,$1,$2,$3,$4,'Admin','admin@example.test',$5,$6,$7,$8,$9,'queued')",
+    [tenant, owner.issuer, owner.actorUid, 'b'.repeat(64), host, binding.tenantId, binding.database, id, payloadDigest(job)])
+  return { id, attempt }
 }

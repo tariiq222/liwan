@@ -37,6 +37,22 @@ describe('trying a message on the board', () => {
     expect(sent(screen)![2]).not.toHaveProperty('flow_answers')
   })
 
+  it.each([
+    ['while the forms module is off', { retained: ['inbox.flows'] }],
+    ['on a TikTok channel, which carries none', { path: '/inbox/rules?channel=2' }],
+  ])('offers no form %s', async (_name, options) => {
+    const screen = await open(options)
+    expect((screen.byId('inbox-rule-test-mode')!.props.items as { value: string }[]).map(({ value }) => value)).toEqual(['text', 'option'])
+  })
+
+  it('goes back to a text when the channel picked next carries no form', async () => {
+    const screen = await open()
+    await screen.set('inbox-rule-test-mode', 'flow')
+    await screen.set('inbox-board-channel', 2)
+    expect(screen.valueOf('inbox-rule-test-mode')).toBe('text')
+    expect(screen.byId('inbox-rule-test-text')).toBeTruthy()
+  })
+
   it('sends the board\'s channel, and "at" as null by default or the picked moment in UTC', async () => {
     const screen = await open({ path: '/inbox/rules?channel=2' })
     await run(screen)
@@ -83,6 +99,13 @@ describe('trying a message on the board', () => {
     await screen.queries.invalidateQueries({ queryKey: ['inbox', 'rules'] })
     await settle()
     expect(lit()).toBeNull()
+  })
+
+  it('lights the general inbox after a rule whose team is not in force', async () => {
+    const screen = await open({ retained: ['inbox.team'] })
+    screen.server.tried = { inside_hours: true, auto_message: null, rules: [{ id: 2, name: 'rule 2' }] }
+    await run(screen)
+    expect(screen.board.props.highlighted).toEqual(['start', 'hours', 'rule-2', 'distribution', 'general'])
   })
 
   it('tells a refusal', async () => {

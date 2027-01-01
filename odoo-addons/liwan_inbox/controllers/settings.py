@@ -18,6 +18,7 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
     parse_ids,
     parse_text,
     reject,
+    require_in_working_company,
     unique_as_invalid,
 )
 from odoo.addons.liwan_inbox.models.access_service import (
@@ -29,6 +30,7 @@ from odoo.addons.liwan_inbox.models.access_service import (
     READ,
 )
 from odoo.addons.liwan_inbox.models.constants import (
+    AUTOMATION_FEATURE,
     FLOWS_FEATURE,
     TEAM_FEATURE,
 )
@@ -118,6 +120,7 @@ class SettingsController(http.Controller):
     @requires_feature('inbox.enabled', operation='read')
     @requires_capability(MANAGE_SETTINGS)
     def get_settings(self, **_):
+        require_in_working_company(MANAGE_SETTINGS)
         return dump_settings(request.env['liwan.inbox.settings']._liwan_read_for_company())
 
     @http.route('/api/v1/settings/inbox', type='json2', auth='user', methods=['PATCH'], readonly=False)
@@ -125,6 +128,7 @@ class SettingsController(http.Controller):
     @requires_feature('inbox.enabled', operation='write')
     @requires_capability(MANAGE_SETTINGS)
     def patch_settings(self, **payload):
+        require_in_working_company(MANAGE_SETTINGS)
         settings = request.env['liwan.inbox.settings']._get_for_company()
         values = parse_settings(payload)
         for key, (feature, default) in FEATURE_SETTINGS.items():
@@ -140,6 +144,7 @@ class SettingsController(http.Controller):
     def preview_preset(self, key, **_):
         if key not in PRESETS:
             raise ApiError(404, 'not_found', 'preset does not exist')
+        require_in_working_company(MANAGE_SETTINGS)
         return dump_preset_preview(key, request.env['liwan.inbox.settings']._liwan_read_for_company()._liwan_preset_preview(key))
 
     @http.route('/api/v1/settings/inbox/presets/<string:key>', type='json2', auth='user', methods=['POST'], readonly=False)
@@ -149,9 +154,10 @@ class SettingsController(http.Controller):
     def apply_preset(self, key, **_):
         if key not in PRESETS:
             raise ApiError(404, 'not_found', 'preset does not exist')
+        require_in_working_company(MANAGE_SETTINGS)
         settings = request.env['liwan.inbox.settings']._get_for_company()
-        automation = holds(MANAGE_AUTOMATION, request.env.company)
         entitlement = request.env['liwan.entitlement.service']
+        automation = holds(MANAGE_AUTOMATION, request.env.company) and entitlement._liwan_feature_write(AUTOMATION_FEATURE)
         flows = holds(MANAGE_FLOWS, request.env.company) and entitlement._liwan_feature_write(FLOWS_FEATURE)
         team = entitlement._liwan_feature_write(TEAM_FEATURE)
         return dump_settings(settings._liwan_apply_preset(key, automation=automation, flows=flows, team=team))

@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from unittest.mock import patch
+
 from odoo.fields import Command
 from odoo.tests import tagged
 
@@ -9,6 +11,7 @@ from odoo.addons.liwan_api.tests.support_settings import (
     SupportSettingsMixin,
     allow_support_approvals,
 )
+from odoo.addons.liwan_inbox.adapters import tiktok
 from odoo.addons.liwan_inbox.models.presets import PRESETS
 
 CHANNELS = '/api/v1/inbox/channels'
@@ -188,6 +191,14 @@ class TestInboxApprovalSettings(SupportSettingsMixin, LiwanInboxCase):
         self.assertFalse(unnamed.exists())
         self.assertEqual(self.channel.team_id, self.team)
         self.assertFalse(self.support_entries())
+
+    def test_a_deletion_the_fence_refuses_never_reaches_tiktok(self):
+        channel = self.make_tiktok_channel(team_id=self.team.id, tiktok_welcome_id='am-welcome', welcome_enabled=True)
+        self.env.flush_all()
+        with patch.object(tiktok, 'set_auto_message_status') as status:
+            self.assert_approval_refused_in_orm(channel.with_env(self.env(user=self.settings_support.id, su=True)).unlink)
+        status.assert_not_called()
+        self.assertTrue(channel.exists())
 
     def test_support_changes_the_team_of_a_channel_while_the_switch_is_on(self):
         self.channel.team_id = self.team

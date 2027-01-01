@@ -12,6 +12,8 @@ from .campaign_common import CampaignCase
 from .common import BUSINESS_ACCOUNT_ID
 from .health_common import meta
 from .media_samples import PNG
+from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_inbox.models.constants import TEAM_FEATURE
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 
@@ -341,6 +343,16 @@ class TestCampaignDispatch(CampaignCase):
 
     def set_feature(self, enabled):
         self.set_limit('inbox.campaigns', enabled)
+
+    def test_a_campaign_conversation_gets_a_team_only_with_the_team_module(self):
+        self.channel.team_id = self.team
+        for enabled, team in ((True, self.team), (False, self.team.browse())):
+            contact = self.make_contact()
+            set_probe_feature(self, key=TEAM_FEATURE, enabled=enabled, retained=not enabled)
+            campaign = self.launched()
+            self.run_campaigns()
+            with self.subTest(enabled=enabled):
+                self.assertEqual(self.recipient_of(campaign, contact).message_id.conversation_id.team_id, team)
 
     # the outbox
 

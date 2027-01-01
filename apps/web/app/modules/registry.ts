@@ -210,6 +210,14 @@ export function hasFeature(identity: TenantIdentity, key: string | null, write =
 }
 
 /**
+ * Whether a module of an application is on. One switched off stays readable, so it is told apart by the write level; a
+ * tenant that may write nothing of the application keeps its modules as they are.
+ */
+export function moduleOpen(features: (key: string, write?: boolean) => boolean, key: string, application: string | null): boolean {
+  return features(key) && (features(key, true) || (application !== null && !features(application, true)))
+}
+
+/**
  * Whether the tenant has switched an optional section on: a section its settings never listed (or that has not loaded
  * yet) is open, because the server enforces the switch on every route and this only decides what the screen offers.
  */
