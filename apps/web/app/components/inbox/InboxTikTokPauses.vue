@@ -3,7 +3,8 @@ import type { InboxChannel, InboxTikTokPauseState } from '@liwan/contracts'
 import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
 
 // TikTok sends the welcome, the suggested questions and the chat prompts by itself. The server stops them when the TikTok
-// module is switched off and restores them when it is back; this only says where each one stands.
+// module is switched off and restores them when it is back, and a welcome switched on by hand that TikTok did not accept
+// waits here too; this only says where each one stands.
 defineProps<{ channel: Pick<InboxChannel, 'tiktok_pauses'> }>()
 const { t } = useI18n()
 

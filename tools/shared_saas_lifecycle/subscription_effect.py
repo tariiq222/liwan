@@ -729,7 +729,7 @@ class Journal:
 
 class SubscriptionEffect:
     """runner: database_exists()->bool, run_script(script, stage, mutate=False)->str,
-    install_modules(names)."""
+    install_modules(names), assert_no_effect_containers(ignore_observe=False)."""
 
     def __init__(self, runner, journal_dir, clock=utc_now):
         self.runner, self.journal_dir, self.clock = runner, journal_dir, clock
@@ -742,6 +742,9 @@ class SubscriptionEffect:
 
     def observe(self, request):
         database = validate_tenant(request['tenant'])['database']
+        if 'quiet' in request:
+            # The caller settles a stopped delivery on this answer: a live writer could still change what is read here.
+            self.runner.assert_no_effect_containers(ignore_observe=True)
         observed = self._observe(database)
         return {**observed, 'observed_at': self.clock()}
 

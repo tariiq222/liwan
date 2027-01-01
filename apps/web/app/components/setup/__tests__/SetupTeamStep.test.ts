@@ -18,15 +18,22 @@ const badge = Vue.defineComponent({
   setup: props => () => Vue.h('span', props.label),
 })
 
-function renderStep(items: ReturnType<typeof member>[]) {
+const role = (id: number, key: string) => ({ id, key, name: { ar: key, en: key }, active: true, assignable: true })
+
+const roleSelect = Vue.defineComponent({
+  props: { modelValue: { type: Number, default: undefined } },
+  setup: props => () => Vue.h('span', String(props.modelValue ?? 'none')),
+})
+
+function renderStep(items: ReturnType<typeof member>[], roles?: ReturnType<typeof role>[]) {
   return renderShared(teamFile, {}, {}, {
-    stubs: { ...DEFAULT_STUBS, SharedPageState: pageStateStub, SharedPersonAvatar: badge, SharedStatusBadge: badge },
+    stubs: { ...DEFAULT_STUBS, SharedPageState: pageStateStub, SharedPersonAvatar: badge, SharedStatusBadge: badge, USelect: roleSelect },
     globals: {
-      useAccess: () => ({ can: (key: string) => key === 'access.users.read' }),
+      useAccess: () => ({ can: (key: string) => key === 'access.users.read' || (roles !== undefined && ['access.users.grant', 'access.roles.read'].includes(key)) }),
       useMe: () => ({ me: Vue.ref({ company: { id: 1 } }) }),
     },
     modules: {
-      '@/composables/useAdminRoles': { useAdminRoles: () => query({ items: [], total: 0 }) },
+      '@/composables/useAdminRoles': { useAdminRoles: () => query({ items: roles ?? [], total: roles?.length ?? 0 }) },
       '@/composables/useAdminUsers': {
         useAdminUsers: () => query({ items, total: items.length }),
         useAdminUserSeats: () => query(undefined),
@@ -50,5 +57,15 @@ describe('SetupTeamStep', () => {
     const html = await renderStep([member(2, 'liwan-team', true)])
     expect(html).not.toContain('setup-team-member-row')
     expect(html).toContain('setup.team.empty')
+  })
+
+  it('preselects the employee role wherever it stands in the list', async () => {
+    const html = await renderStep([], [role(7, 'inbox_agent'), role(4, 'employee'), role(9, 'system_admin')])
+    expect(html).toContain('data-testid="setup-team-role">4<')
+  })
+
+  it('leaves the role to the inviter when the employee role is missing', async () => {
+    const html = await renderStep([], [role(7, 'inbox_agent'), role(9, 'system_admin')])
+    expect(html).toContain('data-testid="setup-team-role">none<')
   })
 })

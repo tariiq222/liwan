@@ -15,7 +15,8 @@ const { draft, state, save, revert, reload } = useSettingsForm({
   reload: () => props.reloadPolicy(),
 })
 const locked = computed(() => !hydrated.value || state.value.saving || state.value.reloading)
-// The management roles the central preset sends into every branch, named so the tenant sees exactly what moves.
+// The management roles the central preset sends into every branch, named so the tenant sees exactly what moves: those of
+// closed applications too, which the preset writes so that an application opened later is covered.
 // One separator, from the locale's own key: the branch card wrote «، » or «, » by hand, which is the same
 // decision `joinList` already owns for every other list.
 const inheritedRoles = computed(() => joinList(props.policy.roles

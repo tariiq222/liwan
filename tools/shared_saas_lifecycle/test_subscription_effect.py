@@ -679,6 +679,55 @@ class ObserveTests(Base):
         self.assertEqual(receipt['root_company_id'], 3)
 
 
+class QuietObserveTests(unittest.TestCase):
+    PROJECT = 'liwan-shared-acme'
+
+    def observe(self, containers, **over):
+        """Observe through the real Compose runner; returns the outcome and the commands it ran."""
+        commands = []
+
+        def command(args, **_kwargs):
+            commands.append(args)
+            if args[:2] == ['docker', 'ps']:
+                return '\n'.join(containers)
+            return '1' if 'psql' in args else wrap(observation())
+
+        def permit(stage):
+            self.fail('an observation asked for the permit ' + stage)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            request = {'action': 'observe', 'tenant': {'database': DB, 'host': 'a.test'}, 'fence': 1, 'attemptId': OP,
+                       'config': {'schemaVersion': 1, 'projectName': self.PROJECT, 'composeFile': str(root / 'compose.yml'),
+                                  'envFile': str(root / 'env'), 'stateDir': str(root), 'domainSuffix': 'example.test'}, **over}
+            runner = se.ComposeRunner(request, permit=permit)
+            with mock.patch.object(runner, 'command', command), \
+                    mock.patch.object(runner, 'run_script', wraps=runner.run_script) as scripts:
+                try:
+                    outcome = se.SubscriptionEffect(runner, root / 'reconfigure').observe(request)
+                except EffectError as exc:
+                    outcome = str(exc)
+        self.assertTrue(all(not call.kwargs.get('mutate') for call in scripts.call_args_list))
+        return outcome, commands
+
+    def test_quiet_checks_the_containers_once_before_the_read(self):
+        idle = [self.PROJECT + '-odoo-1', self.PROJECT + '-effect-12345678-observe-abcd1234']
+        outcome, commands = self.observe(idle, quiet=True)
+        self.assertEqual(outcome['commercial_revision_id'], PREV)
+        self.assertEqual([args[:2] == ['docker', 'ps'] for args in commands], [True, False, False])
+
+    def test_quiet_refuses_a_live_writer_before_reading_the_tenant(self):
+        for stage in ('apply', 'modules', 'install'):
+            with self.subTest(stage=stage):
+                outcome, commands = self.observe([self.PROJECT + '-effect-12345678-' + stage], quiet=True)
+                self.assertEqual(outcome, 'runtime_writer_present')
+                self.assertEqual(len(commands), 1)
+
+    def test_an_ordinary_observation_does_not_look_at_the_containers(self):
+        outcome, commands = self.observe([self.PROJECT + '-effect-12345678-apply'])
+        self.assertEqual(outcome['commercial_revision_id'], PREV)
+        self.assertFalse(any(args[:2] == ['docker', 'ps'] for args in commands))
+
+
 
 class SigtermTests(unittest.TestCase):
     def test_sigterm_during_run_script_kills_the_current_container(self):

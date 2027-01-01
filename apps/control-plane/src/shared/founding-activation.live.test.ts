@@ -11,7 +11,7 @@ import { createOdooAdapter, reconcileOdooOnboardings } from './odoo-adapter.js'
 import { openEffectChannel } from './effect-channel.js'
 import { businessKey,payloadDigest } from './provisioning.js'
 
-vi.mock('./effect-channel.js',()=>({openEffectChannel:vi.fn()}))
+vi.mock('./effect-channel.js', async original => ({ ...await original<typeof import('./effect-channel.js')>(), openEffectChannel: vi.fn() }))
 
 const suite=url?describe:describe.skip
 suite('source admission is enforced on the genuine original founding worker path',()=>{

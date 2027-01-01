@@ -349,6 +349,9 @@
       "affectedUsers": "This change affects {count} user. | This change affects {count} users.",
       "conflict": "The role changed while you were editing. Reload the latest version.",
       "disabledExistingAssignments": "Disabling a role stops new assignments only; current holders keep it until it is removed.",
+      "closedApplication": "The application of this role is not enabled. You can remove the role; after saving it cannot be assigned again.",
+      "closedPermission": "Permission of an application that is not enabled: {key}",
+      "unlistedRole": "Role not in the list",
       "columns": {
         "name": "Role name",
         "description": "Description",

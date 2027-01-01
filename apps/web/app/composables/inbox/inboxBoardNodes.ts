@@ -5,6 +5,7 @@ import { moduleOpen, type FeatureAccess } from '../../modules/registry'
 import { queryText } from '../../utils/routeQuery'
 import { parsePositiveId } from '../../utils/routeParams'
 import { ruleCondition } from './inboxAutomation'
+import { isSharedBox } from './inboxFeatures'
 
 /*
  * The one list of the steps on the auto-reply board. A step is a unit: what is dragged as one, under an id that is also
@@ -191,10 +192,13 @@ export function boardUnits(ctx: InboxBoardContext): InboxBoardUnit[] {
   }
   if (INBOX_COMPANY_HOURS_FEATURES.some(key => inboxModuleOpen(ctx.features, key))) units.push(hoursUnit(ctx))
   if (automation) units.push(...ruleUnits(ctx))
-  if (teams) units.push(unit(ctx, { id: 'distribution', icon: 'i-lucide-shuffle', component: 'Distribution', ...settingsStep(ctx, stateOf(ctx, settings, ['inbox.team'])) }))
+  // With teams off by the policy the inbox distributes among all staff, so the step stays.
+  const shared = isSharedBox(ctx.features)
+  const distributes = teams || shared
+  if (distributes) units.push(unit(ctx, { id: 'distribution', icon: 'i-lucide-shuffle', component: 'Distribution', ...settingsStep(ctx, stateOf(ctx, settings, [shared ? 'inbox.enabled' : 'inbox.team'])) }))
   units.push(generalUnit(ctx, teams))
   // A rule dropped on the first step after the rules becomes the last one.
-  if (automation) units.find(({ id }) => id === (teams ? 'distribution' : 'general'))!.target = ruleState(ctx) === 'open'
+  if (automation) units.find(({ id }) => id === (distributes ? 'distribution' : 'general'))!.target = ruleState(ctx) === 'open'
   if (automation) units.push(unit(ctx, { id: 'alert', icon: 'i-lucide-bell-ring', component: 'Alert', ...settingsStep(ctx, stateOf(ctx, settings, ['inbox.automation'])) }))
   units.push(unit(ctx, { id: 'autoclose', icon: 'i-lucide-archive', component: 'Autoclose', ...settingsStep(ctx, stateOf(ctx, settings)) }))
   if (automation && ctx.channel) units.push(unit(ctx, { id: 'survey', icon: 'i-lucide-smile', component: 'Survey', ...settingsStep(ctx, ruleState(ctx)) }))

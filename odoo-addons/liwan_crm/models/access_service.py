@@ -32,6 +32,9 @@ PERMISSION_DEPENDENCIES = {
     'crm.settings.manage': {'crm.settings.read', 'crm.leads.assign'},
 }
 
+# The sub-feature of a key whose routes need one that the key itself does not begin with.
+PERMISSION_FEATURES = {'crm.leads.import': 'crm.import', 'crm.leads.export': 'crm.export'}
+
 
 class LiwanCrmAccessService(models.AbstractModel):
     _inherit = 'liwan.access.service'
@@ -59,7 +62,7 @@ class LiwanCrmAccessService(models.AbstractModel):
     @api.model
     def _liwan_capability_definitions(self):
         return super()._liwan_capability_definitions() + tuple(
-            {'key': key, 'owner': 'liwan_crm'} for key in sorted(PERMISSIONS)
+            {'key': key, 'owner': 'liwan_crm', 'feature': PERMISSION_FEATURES.get(key)} for key in sorted(PERMISSIONS)
         )
 
     @api.model

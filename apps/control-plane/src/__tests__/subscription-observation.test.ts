@@ -5,6 +5,10 @@ describe('source subscription observation binding',()=>{
  it('keeps the exact current source binding',()=>{
   expect(subscriptionObservationRequest(binding,{database:'source'})).toMatchObject({tenant:{database:'source',host:'a.invalid'}})
  })
+ it('asks the host for a quiet observation only when the caller does',()=>{
+  expect(subscriptionObservationRequest(binding,{database:'source',quiet:true})).toMatchObject({action:'observe',quiet:true})
+  expect(subscriptionObservationRequest(binding,{database:'source'})).not.toHaveProperty('quiet')
+ })
  it('refuses an isolated target through the source observer before execution',()=>{
   expect(()=>subscriptionObservationRequest(binding,{database:'restore-target'})).toThrow('tenant_binding_mismatch')
   expect(()=>subscriptionObservationRequest({...binding,filestore:'other'},{database:'source'})).toThrow('tenant_binding_mismatch')

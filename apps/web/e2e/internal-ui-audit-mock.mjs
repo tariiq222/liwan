@@ -7,7 +7,7 @@ import { moduleUiCapabilities, moduleUiPreviewData } from './module-ui-preview-d
 import { hrPayrollPreviewWrite } from './hr-payroll-ui-preview-data.mjs'
 import { financeGapsPreview } from './finance-documents-ui-preview-data.mjs'
 import { capabilitiesForRequest, featuresOffForRequest, optInGrantForRequest } from './mock-capabilities.mjs'
-import { hrInsurancePreviewWrite, hrShiftRequestsPreviewWrite, hrWarningsPreviewWrite } from './hr-areas-ui-preview-data.mjs'
+import { hrInsurancePreviewWrite, hrShiftRequestsPreviewWrite, hrShiftRosterPreviewWrite, hrWarningsPreviewWrite } from './hr-areas-ui-preview-data.mjs'
 import { crmPreviewWrite } from './crm-ui-preview-data.mjs'
 import { INBOX_CAPABILITIES, INBOX_FEATURES, inboxPreviewData, resetInboxPreview } from './inbox-ui-preview-data.mjs'
 import { handleCommercial } from './commercial-mock-routes.mjs'
@@ -680,6 +680,13 @@ async function handle(req, res) {
     let body = {}
     try { body = JSON.parse(await readBody(req) || '{}') } catch { body = {} }
     const write = hrShiftRequestsPreviewWrite(method, path, body)
+    if (write) return json(res, write.status, write.body)
+  }
+
+  if (process.env.MODULE_UI_PREVIEW === '1' && method !== 'GET' && path === '/api/v1/hr/shifts/roster/week') {
+    let body = {}
+    try { body = JSON.parse(await readBody(req) || '{}') } catch { body = {} }
+    const write = hrShiftRosterPreviewWrite(method, path, body)
     if (write) return json(res, write.status, write.body)
   }
 

@@ -11,7 +11,7 @@ import type { ProvisionJob } from './job-worker.js'
 import { createOdooAdapter } from './odoo-adapter.js'
 import { bindJob, businessKey, payloadDigest } from './provisioning.js'
 
-vi.mock('./effect-channel.js', () => ({ openEffectChannel: vi.fn() }))
+vi.mock('./effect-channel.js', async original => ({ ...await original<typeof import('./effect-channel.js')>(), openEffectChannel: vi.fn() }))
 
 const repository = fileURLToPath(new URL('../../../..', import.meta.url))
 const id = 'ad03d956-efef-4f80-baf3-9c23ea46e945', attemptId = randomUUID(), host = 'a.local.test'

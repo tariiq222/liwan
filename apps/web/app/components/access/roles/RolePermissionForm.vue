@@ -32,11 +32,18 @@ const locked = computed(() => !hydrated.value || !canEdit.value || state.value.s
 // Built-in roles are read-only seed data with an unlocalized description; the readonly view shows
 // its localized purpose text, while an editable (custom) role always edits the stored value.
 const descriptionView = computed(() => canEdit.value ? draft.value.description : builtinRoleDescription(props.role, t, te))
-const permissionByKey = computed(() => new Map<string, PermissionDefinition>(props.permissions.map((permission) => [permission.key, permission])))
-const permissionLabel = (key: string) => permissionByKey.value.get(key)?.label[locale.value === 'ar' ? 'ar' : 'en'] ?? permissionByKey.value.get(key)?.label.ar ?? t('access.roles.unknownPermission')
+// The loaded catalog, then what the role still holds of closed applications and modules: it stays in sight, and an editor may take it away.
+const definitions = computed(() => props.permissions.length ? [...props.permissions, ...props.role.closed_permissions] : [])
+const permissionByKey = computed(() => new Map<string, PermissionDefinition>(definitions.value.map((permission) => [permission.key, permission])))
+const listedKeys = computed(() => new Set<string>(props.permissions.map((permission) => permission.key)))
+const permissionLabel = (key: string) => {
+  const label = permissionByKey.value.get(key)?.label
+  const name = label?.[locale.value === 'ar' ? 'ar' : 'en'] ?? label?.ar ?? key
+  return listedKeys.value.has(key) ? name : t('access.roles.closedPermission', { key: name })
+}
 const permissionDescription = (permission: PermissionDefinition) => permission.description[locale.value === 'ar' ? 'ar' : 'en'] ?? permission.description.ar
 const domainLabel = (domain: string) => permissionDomainLabel(domain, t, te)
-const groupedPermissions = computed(() => Object.entries(props.permissions.reduce<Record<string, PermissionDefinition[]>>((groups, permission) => {
+const groupedPermissions = computed(() => Object.entries(definitions.value.reduce<Record<string, PermissionDefinition[]>>((groups, permission) => {
   (groups[permission.domain] ??= []).push(permission)
   return groups
 }, {})))
@@ -65,7 +72,7 @@ function togglePermission(permission: PermissionDefinition, checked: boolean) {
   } else {
     const remove = (key: PermissionDefinition['key']) => {
       next.delete(key)
-      for (const candidate of props.permissions) {
+      for (const candidate of definitions.value) {
         if (candidate.dependencies.includes(key as PermissionDefinition['key'])) remove(candidate.key)
       }
     }

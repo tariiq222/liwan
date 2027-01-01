@@ -147,11 +147,6 @@ export const RoleSummarySchema = z.object({
 }).strict()
 export type RoleSummary = z.infer<typeof RoleSummarySchema>
 
-export const RoleDetailSchema = RoleSummarySchema.extend({
-  permissions: z.array(CapabilitySchema),
-  allowed_actions: z.array(AllowedRoleActionsSchema),
-}).strict()
-export type RoleDetail = z.infer<typeof RoleDetailSchema>
 export const RoleListSchema = z.object({ items: z.array(RoleSummarySchema), total: z.number().int().nonnegative() }).strict()
 export type RoleList = z.infer<typeof RoleListSchema>
 
@@ -227,6 +222,13 @@ export const PermissionDefinitionSchema = z.object({
   }
 })
 export type PermissionDefinition = z.infer<typeof PermissionDefinitionSchema>
+/** `closed_permissions`: the definitions of the `permissions` the catalog leaves out, because their application or module is closed. */
+export const RoleDetailSchema = RoleSummarySchema.extend({
+  permissions: z.array(CapabilitySchema),
+  closed_permissions: z.array(PermissionDefinitionSchema),
+  allowed_actions: z.array(AllowedRoleActionsSchema),
+}).strict()
+export type RoleDetail = z.infer<typeof RoleDetailSchema>
 export const PermissionCatalogSchema = z.object({
   items: z.array(PermissionDefinitionSchema),
   total: z.number().int().nonnegative(),

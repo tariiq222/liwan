@@ -372,13 +372,24 @@ describe('distribution', () => {
     expect(screen.byId('inbox-assignment')!.props.disabled).toBe(false)
   })
 
-  it('with inbox.team off no team stop, card or distribution unit is drawn', async () => {
+  it('with inbox.team off no team stop or card is drawn', async () => {
     const screen = await open({ ...landing, retained: ['inbox.team'], rules: [withTeam] })
     const nodes = screen.board.props.nodes as { id: string; stops: string[] }[]
-    expect(nodes.map(node => node.id)).not.toContain('distribution')
     expect(nodes.flatMap(node => node.stops).filter(stop => stop.startsWith('team-'))).toEqual([])
     expect(screen.byId('inbox-board-rule-1-team')).toBeUndefined()
     expect(screen.requests.some(([, path]) => path === '/teams')).toBe(false)
+  })
+
+  it('in the shared box offers the assignment choice alone, and saves nothing else', async () => {
+    const screen = await at('distribution', { retained: ['inbox.team'], prepare: (server) => { server.settings.agent_shifts_enabled = true } })
+    expect(screen.errors).toEqual([])
+    expect([screen.byId('inbox-unavailable-release'), screen.byId('inbox-team-member-hours')]).toEqual([undefined, undefined])
+    expect(text(screen, 'inbox-board-distribution')).not.toContain('inboxBoard.distribution.releaseLabel')
+    await screen.set('inbox-assignment', 'round_robin')
+    await save(screen)
+    expect(screen.writes()).toEqual([['PATCH', '/api/v1/settings/inbox', { assignment_policy: 'round_robin' }]])
+    expect(text(screen, 'inbox-board-distribution')).toContain('inboxBoard.distribution.assignment.round_robin')
+    for (const path of ['/teams', '/agents']) expect(screen.requests.some(request => request[1] === path), path).toBe(false)
   })
 })
 

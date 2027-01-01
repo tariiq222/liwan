@@ -373,6 +373,76 @@ for this limited update. The following are prerequisites to prove, not evidence 
    verify unaffected traffic separately. If notification is ambiguous, inspect the exact run
    before any manual recovery. A published carrier alone does not mean a web version is serving.
 
+#### First internal switch evidence
+
+The owner approved a permanent registration for the internal staging name and a loopback
+selector on 2027-01-01. This is an operator procedure. It records no live deployment.
+
+- Use the existing authorized server-bound project. Keep the original routes byte-identical.
+  Verify the intended host against the canary and company records, including absence of
+  slug conflicts. Keep the existing wildcard certificate, require the exact-host route
+  to terminate TLS on the staging edge and bind it to `127.0.0.1:18180`. Stop if ordinary
+  verification would issue a certificate, change DNS or deploy the project. Never hand-write
+  the generated vhost. The two original routes retain `127.0.0.1:18080`.
+- Verify the [protected entry and recovery procedure](../../deploy/release/README.md#first-internal-web-activation)
+  with an isolated loopback namespace, all three relay legs, long requests, fresh connections,
+  established sessions and a failed forward check. Use the original target for the initial
+  registration. Keep the internal candidate on loopback only and preserve the original
+  proxy's client address checks. Never reuse a shared Docker alias on an external network.
+- The operator owns `/etc/liwan-release/staging-web` (root, 0700). Install the separate
+  encrypted reader and bind `selected.sock` to `/run/liwan-staging-web/original.sock`.
+  On a proven fresh installation only, provision `web-preparation.json` beside
+  `web-staging.json` in the pool state, root-only 0600. Its initial schemaVersion is 1,
+  lastAttemptedRunId is 0 and deliverySha256 is 64 zeroes. A missing ledger after use is
+  a recovery incident. Verify the pinned SHA and unit definitions before enabling the entry.
+- Set `origin-policy.json` in the operator directory to 0600. Bind the exact internal host,
+  dedicated unused private subnet and gateway, incumbent generation and unaffected app
+  digests, and managed route/vhost hashes and identities. Install only the non-secret
+  `Caddyfile` as 0644 inside this protected directory for the proxy's unprivileged user.
+  Its bytes and digest must match the [release 30 transformation](../../deploy/release/web_slot_policy.py).
+  Verify the gateway peer and real client address with the actual proxy before any live use.
+- The authenticated job stores a new root-only evidence bundle under
+  `prepared/<signed-run-id>` in this directory after preparation. Keep that bundle and
+  `/var/lib/liwan-release/staging-web/attempts/<signed-run-id>` while serving or draining.
+  A previous unresolved attempt blocks a new one. Never supply or replace evidence from
+  the hook, and keep operator material out of logs and CI.
+
+  | Evidence | Independent observation |
+  | --- | --- |
+  | `route-proof.json` | Exact host, original and candidate asset and generation hashes, unaffected app check, byte hashes and filesystem identities of all three managed route/vhost pairs. |
+  | `slot-plan.json` | Non-secret, allowlisted projection of the approved isolated slot and its network and gateway constraints. |
+  | `assets-proof.json` | Complete original and candidate immutable inventories, conflict-free measured union on the prepared slot and pinned image identities. |
+  | `activation-proof.json` | Signed run ID, exact host and web image identity, four qualified container IDs, configuration hashes and digests of the three evidence files. |
+
+- Verify the original origin separately and prove access to the prior assets on the
+  candidate before the switch. Allow only the independent GitHub publisher to wake the
+  activation service. Keep its restoration command outside job control. Verify new and
+  previous client behavior and the unchanged app origin before accepting a release.
+  A lost response or stale proof calls for inspection of the existing journal and the
+  served destination. Never start a duplicate job to discover whether the first worked.
+
+#### Retiring an exposed internal web slot
+
+A restored browser may still need a candidate-only chunk. Keep the recovery proxy on
+`127.0.0.1:18182` and its immutable store while that is possible. First verify through
+the active name that the original generation serves both sets of assets. Keep the
+original guard and original upstream intact. An emergency return without the assets
+is a failed recovery and does not authorize cleanup.
+
+Cleanup after exposure requires operator evidence that all affected internal browser
+sessions have closed or refreshed on the original generation, no current downloads,
+upgrades or outstanding requests, and no active trial or pending work. Neither elapsed
+time nor an idle TCP sample proves browser drain. Under the same release locks, match
+the restored run, exact journal outcome, selector, relay identities, container IDs,
+attempt labels and network ownership before returning the selector to the direct
+original. Verify the original generation and unaffected app again before removing any
+object. Keep recovery available if verification fails. After confirming no remaining
+connections on the candidate or recovery listeners, remove only that run's four
+containers and its two private networks. Never remove the original edge or shared
+networks. Retire only its matched run directory and evidence bundle after recording
+the outcome. Keep both monotonic ledgers and the permanent managed entry. Any uncertainty
+requires reconciliation with the retained materials before a later run.
+
 ### A7. Openship job and hook
 
 Publisher admission (owner decision 2026-12-30): `notify-staging` checks the actual GHCR release document for the exact

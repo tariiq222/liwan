@@ -37,7 +37,8 @@ architecture rules R1-R10, authorization and Git workflow are in `AGENTS.md`.
   key's origin allowlist, with the site's human check on writes (reads have none).
 - An application registers its capabilities by extending `liwan.access.service`
   through `super()`: `_liwan_capability_definitions` (with `owner` set to the
-  addon), `_liwan_permission_dependencies`, `_liwan_builtin_role_grants`, and when
+  addon, and `feature` naming the sub-feature its routes need when the key does not begin with it), `_liwan_permission_dependencies`
+  (a permission is listed only while its own features and those of every permission it requires are readable), `_liwan_builtin_role_grants`, and when
   needed `_liwan_legacy_capability_keys`, `_liwan_record_company`,
   `_liwan_customer_actor_keys` and `_liwan_legacy_admin_roles`. An application that
   scopes permissions to its own records (PMO: `project`) registers that context kind in
