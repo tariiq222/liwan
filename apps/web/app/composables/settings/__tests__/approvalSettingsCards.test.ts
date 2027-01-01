@@ -73,6 +73,7 @@ const modules = (locked: boolean, recording = 'never') => ({
     useTelephonySettingsQuery: () => query(telephony), useTelephonyOptionsQuery: () => query({ enums: {}, ranges: {}, defaults: {} }),
     useTelephonyQueuesQuery: () => query({ items: [{ id: 8, name: 'Queue', recording }] }),
   },
+  '@/composables/useAdminRoles': { useAdminRoleDetails: () => query([]) },
   '@/composables/useApi': { ApiError: class extends Error {} },
   '@/utils/crmIntake': crmIntakeUtils,
   '@/utils/helpdeskSettingsPatch': { buildHelpdeskSettingsPatch },

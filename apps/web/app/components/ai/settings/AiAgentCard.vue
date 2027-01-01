@@ -3,6 +3,7 @@ import type { AiAgentSetting, AiAgentSettings, AiToolMode, RoleSummary } from '@
 import { useSaveAiAgent } from '@/composables/ai/useAiSettings'
 import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSettingsLock'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
+import { useAdminRoleDetails } from '@/composables/useAdminRoles'
 
 // One specialist agent as the administrator narrows it (spec 2026-11-04 §6.7): on or off, read only, limited to some
 // roles, and each tool on, waiting for the user's approval, or off. None of it can give an employee more than their own
@@ -49,7 +50,19 @@ const locked = computed(() => !canWrite.value || !hydrated.value || state.value.
 const approvalLocked = computed(() => locked.value || supportLocked.value)
 const text = (value: { ar: string; en: string }) => (locale.value === 'en' ? value.en : value.ar)
 const modes = computed(() => (['on', 'approval', 'off'] as const).map(value => ({ value, label: t(`ai.settings.agents.mode.${value}`) })))
-const roleItems = computed(() => (props.roles ?? []).filter(role => role.assignable && role.active).map(role => ({ value: role.id, label: locale.value === 'en' ? (role.name.en ?? role.name.ar) : role.name.ar })))
+const roleName = (role: { name: { ar: string; en: string | null } }) => (locale.value === 'en' ? (role.name.en ?? role.name.ar) : role.name.ar)
+const offeredRoles = computed(() => (props.roles ?? []).filter(role => role.assignable && role.active))
+// The agent may be limited to roles the catalog no longer offers (disabled, or of a closed application). They stay in the
+// list by name, so a limited agent never reads as open to everyone and each can be taken away.
+const heldRoleIds = computed(() => props.roles?.length ? props.agent.role_ids.filter(id => !offeredRoles.value.some(role => role.id === id)) : [])
+const heldRoles = useAdminRoleDetails(heldRoleIds)
+const roleItems = computed(() => [
+  ...offeredRoles.value.map(role => ({ value: role.id, label: roleName(role) })),
+  ...heldRoleIds.value.map((id) => {
+    const role = heldRoles.data.value?.find(item => item.id === id)
+    return { value: id, label: role ? roleName(role) : t('access.roles.unlistedRole') }
+  }),
+])
 // A read-only agent keeps its read tools only; its write and draft tools are shown as off.
 const toolDisabled = (kind: string) => approvalLocked.value || !draft.value.enabled || (draft.value.read_only && kind !== 'read')
 </script>

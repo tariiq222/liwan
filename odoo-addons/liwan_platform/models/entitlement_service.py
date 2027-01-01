@@ -786,67 +786,90 @@ class LiwanEntitlementService(models.AbstractModel):
         return result
 
     @api.model
-    def _liwan_domain_gates(self):
-        """``{permission domain: granted by the policy now}`` for each domain with a registered ``<domain>.enabled`` boolean.
+    def _liwan_domain_gates(self, permissions):
+        """The registered ``<domain>.enabled`` booleans of PERMISSIONS; a base application or a shared service has none."""
+        return {f'{domain}.enabled' for domain in permissions.mapped('domain')}.intersection(
+            self._liwan_registry()._liwan_boolean_keys(),
+        )
 
-        A domain without one (a base application or a shared service such as documents or operations) is absent. A feature
-        that is only retained for reading counts as closed: its data stays readable, but the plan no longer opens it.
+    @api.model
+    def _liwan_permission_gates(self, permission):
+        """What PERMISSION follows: the gate of its domain, and its module's.
+
+        The module is the longest dotted prefix of the key that is a registered boolean: ``<app>.<module>.read`` follows
+        ``<app>.<module>`` as well as ``<app>.enabled``.
         """
+        booleans = self._liwan_registry()._liwan_boolean_keys()
+        parts = permission.key.split('.')
+        prefixes = ('.'.join(parts[:length]) for length in range(len(parts) - 1, 0, -1))
+        module = next((prefix for prefix in prefixes if prefix in booleans), None)
+        return self._liwan_domain_gates(permission) | ({module} if module else set())
+
+    @api.model
+    def _liwan_gates_granted(self, gates):
+        """The policy grants every one of GATES now; a feature only retained for reading is not granted."""
         payload = self._liwan_features_payload()
-        return {
-            key.removesuffix('.enabled'): payload.get(key) is True
-            for key in self._liwan_registry()._liwan_boolean_keys() if key.endswith('.enabled')
-        }
+        return all(payload.get(gate) is True for gate in gates)
 
     @api.model
     def _liwan_role_always_open(self, role):
-        """ROLE is open under every policy: the employee role, or one holding a liwan_core system permission
-        (a ``SYSTEM_PERMISSIONS`` key), including a mixed role like ``system_admin`` that also holds meetings permissions."""
+        """The employee role, or one holding a liwan_core system permission (a ``SYSTEM_PERMISSIONS`` key), including a
+        mixed role like ``system_admin`` that also holds meetings permissions: no policy closes it."""
         return role.key == EMPLOYEE_ROLE or not SYSTEM_PERMISSIONS.isdisjoint(role.permission_ids.mapped('key'))
 
     @api.model
     def _liwan_entitled_admin_roles(self):
-        """Role keys the first administrator holds under the current policy: ``employee`` and the administrator roles it opens.
+        """Role keys the first administrator is GRANTED: ``employee`` and the administrator roles whose every domain gate is granted.
 
-        Beside the always open roles, a role opens when every gate among its permission domains is granted; a domain
-        without a gate neither opens nor closes a role. Installed modules never decide it: every application of the
-        release is installed in every tenant.
+        What a picker offers is another question, answered by ``_liwan_unlisted_roles``. Installed modules never decide
+        either: every application of the release is installed in every tenant.
         """
-        gates = self._liwan_domain_gates()
         roles = self.env['liwan.access.role']
         keys = []
         for key in (EMPLOYEE_ROLE, *self.env['liwan.access.service']._liwan_legacy_admin_roles()):
             role = roles.search([('key', '=', key)], limit=1)
-            if not role:
-                continue
-            if self._liwan_role_always_open(role) or all(
-                gates.get(domain, True) for domain in role.permission_ids.mapped('domain')
+            if role and (
+                self._liwan_role_always_open(role) or self._liwan_gates_granted(self._liwan_domain_gates(role.permission_ids))
             ):
                 keys.append(key)
         return keys
 
     @api.model
     def _liwan_unlisted_roles(self):
-        """Built-in roles the role lists leave out: every application they serve is closed by the current policy.
+        """Built-in roles no list or picker OFFERS; what the first administrator is granted is ``_liwan_entitled_admin_roles``.
 
-        Unlike the administrator roles, one granted gate is enough to list a role, since a role may serve several
-        applications. A role without any gate and a custom role are always listed.
+        A role follows the application whose addon owns it, whatever permissions a bridge adds. A role of an addon without
+        an application gate (a bridge or a foundation) needs every application its permissions belong to. Either way one of
+        its permissions must work now, its module included. A custom role is always listed.
         """
-        gates = self._liwan_domain_gates()
+        roles = self.env['liwan.access.role'].with_context(active_test=False).search([('type', '=', 'built_in')])
+        owners = {role_id: xmlid.split('.')[0] for role_id, xmlid in roles.get_external_id().items()}
+        application_gates = {
+            item['owner']: key for key, item in self._liwan_registry()._liwan_feature_map().items()
+            if item['type'] == 'boolean' and key.endswith('.enabled')
+        }
 
-        def closed(role):
-            gated = [gates[domain] for domain in role.permission_ids.mapped('domain') if domain in gates]
-            return bool(gated) and not any(gated) and not self._liwan_role_always_open(role)
+        def offered(role):
+            if self._liwan_role_always_open(role):
+                return True
+            own = application_gates.get(owners[role.id])
+            return self._liwan_gates_granted({own} if own else self._liwan_domain_gates(role.permission_ids)) and any(
+                self._liwan_gates_granted(self._liwan_permission_gates(permission)) for permission in role.permission_ids
+            )
 
-        return self.env['liwan.access.role'].with_context(active_test=False).search([
-            ('type', '=', 'built_in'),
-        ]).filtered(closed)
+        return roles.filtered(lambda role: not offered(role))
 
     @api.model
     def _liwan_listed_permissions(self):
-        """The permission catalog without the domains whose gate the current policy closes."""
-        closed = [domain for domain, granted in self._liwan_domain_gates().items() if not granted]
-        return self.env['liwan.access.permission'].search([('domain', 'not in', closed)], order='key')
+        """The permissions that can still grant something: those whose gates are all readable.
+
+        A closed application kept for reading still serves its reads to whoever holds the permission, so an administrator
+        must see it and be able to take it away.
+        """
+        readable = set(self._liwan_readable_features())
+        return self.env['liwan.access.permission'].search([], order='key').filtered(
+            lambda permission: self._liwan_permission_gates(permission) <= readable,
+        )
 
     @api.model
     def _liwan_legacy_features_for(self, selected_modules):

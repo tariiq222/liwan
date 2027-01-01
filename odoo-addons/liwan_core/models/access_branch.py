@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ConcurrencyError, LockError, ValidationError
-from odoo.fields import Command
+from odoo.fields import Command, Domain
 from odoo.tools import SQL, ormcache
 
 from .access_service import LiwanAccessRule
@@ -546,7 +546,8 @@ class LiwanBranchAccessService(models.AbstractModel):
         return selected
 
     @api.model
-    def _liwan_branch_role_catalog(self, branches=None, *, selected=None):
+    def _liwan_branch_role_catalog(self, branches=None, *, selected=None, offered=None):
+        """The roles a branch may hold: of the built-in ones, those OFFERED (a domain, all by default) and the SELECTED."""
         selected = selected or {}
 
         def dump(role):
@@ -555,10 +556,10 @@ class LiwanBranchAccessService(models.AbstractModel):
 
         Role = self.env['liwan.access.role'].with_context(active_test=False)
         retained_ids = sorted({role_id for role_ids in selected.values() for role_id in role_ids})
-        builtins = Role.search([
+        available = Domain('active', '=', True) & (offered or Domain.TRUE)
+        builtins = Role.search(Domain([
             ('assignable', '=', True), ('type', '=', 'built_in'), ('company_id', '=', False),
-            '|', ('active', '=', True), ('id', 'in', retained_ids),
-        ])
+        ]) & (available | Domain('id', 'in', retained_ids)))
         result = [dump(role) for role in builtins]
         for branch in branches or self.env['res.company']:
             with marked(self.env, {BRANCH_METADATA_MARKER: {branch.id}}):
@@ -588,7 +589,7 @@ class LiwanBranchAccessService(models.AbstractModel):
         return {'version': self._liwan_branch_policy_version(), 'mode': mode,
                 'preset': self._liwan_derive_branch_preset(mode, items),
                 'strict_scopes': sorted(self._liwan_branch_strict_enabled()), 'branches': items,
-                'roles': self._liwan_branch_role_catalog(selected=selected)}
+                'roles': self._liwan_branch_role_catalog(selected=selected, offered=self._liwan_offered_role_domain())}
 
     @api.model
     def _liwan_preset_role_ids(self):
@@ -715,7 +716,7 @@ class LiwanBranchAccessService(models.AbstractModel):
         selected = self._liwan_selected_branch_role_ids(branches, user=user)
         items = [{'id': branch.id, 'name': branch.name, 'role_ids': selected[branch.id]} for branch in branches]
         return {'version': self._liwan_user_branch_version(user), 'branches': items,
-                'roles': self._liwan_branch_role_catalog(branches, selected=selected)}
+                'roles': self._liwan_branch_role_catalog(branches, selected=selected, offered=self._liwan_offered_role_domain())}
 
     @api.model
     def _liwan_update_user_branch_access(self, user, expected, changes):

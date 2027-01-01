@@ -3,9 +3,11 @@ import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { mutation, setupSfc } from './sfcSetup'
 import { permissionDiff } from '../permissionDiff'
+import { heldRoleOptions, heldRoles } from '../memberRoles'
 import { DEFAULT_STUBS, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import * as capabilityGroups from '../capabilityGroups'
 
+const fakeT = (key: string, params?: { key?: string }) => (params?.key ? `${key}(${params.key})` : key)
 const roleRef = (id: number, key: string) => ({ id, key, name: { ar: key, en: key }, type: 'built_in', protected: true })
 const summary = (id: number, key: string) => ({ ...roleRef(id, key), description: '', active: true, assignable: true, user_count: 1, version: 'r1' })
 const permission = (key: string) => ({ key, domain: key.split('.')[0], label: { ar: key, en: key } })
@@ -29,9 +31,9 @@ function form(over: Record<string, unknown> = {}) {
   const { state } = setupSfc(resolve(import.meta.dirname, '../users/UserAccessForm.vue'), {
     user, roles: [summary(4, 'inbox_agent'), summary(5, 'employee')], permissions: catalog, reloadUser: vi.fn(), ...over,
   }, {
-    RoleCheckboxes: {}, CapabilityGroups: {}, permissionDiff, joinList: (items: string[]) => items.join(', '),
+    RoleCheckboxes: {}, CapabilityGroups: {}, permissionDiff, heldRoleOptions, heldRoles, joinList: (items: string[]) => items.join(', '),
     builtinRoleDescription: () => '', accessSaveError: (error: unknown) => error,
-    useI18n: () => ({ t: (key: string) => key, te: () => false, locale: Vue.ref('en') }),
+    useI18n: () => ({ t: fakeT, te: () => false, locale: Vue.ref('en') }),
     useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1 } }) }), useAccess: () => ({ can: () => true }),
     useAccessPolicy: () => ({ data: Vue.ref(undefined) }), useUpdateAdminUserAccess: () => mutation(update),
     useAdminRoleDetails: () => ({ data: Vue.ref([
@@ -50,8 +52,8 @@ describe('a held role of a closed application on the access form of its user', (
   it('is offered beside the roles of the plan, marked and clearable', () => {
     const options = form().state.roleOptions.value
     expect(options.map((option: { id: number }) => option.id)).toEqual([4, 5, 7])
-    expect(options[2]).toMatchObject({ name: { en: 'hr_manager' }, warning: 'access.roles.closedApplication' })
-    expect(options[2].disabled).toBeUndefined()
+    expect(options[0].warning).toBeUndefined()
+    expect(options[2]).toMatchObject({ name: { en: 'hr_manager' }, description: ['access.roles.companyScope'], warning: 'access.roles.closedApplication', disabled: false })
   })
 
   it('is removed by the save once unticked, and is not offered to someone who does not hold it', async () => {
@@ -63,26 +65,40 @@ describe('a held role of a closed application on the access form of its user', (
     expect(after.state.roleOptions.value.map((option: { id: number }) => option.id)).toEqual([4, 5])
   })
 
-  it('leaves its permissions out of the changes', () => {
+  it('names its permissions as of a closed application among the changes', () => {
     const { state, draft } = form()
     draft.value = { roleIds: [] }
-    expect(state.changeGroups.value.flatMap((group: { items: { key: string }[] }) => group.items.map((item) => item.key))).toEqual(['inbox.conversations.read'])
+    expect(state.changeGroups.value.map((group: { key: string }) => group.key)).toEqual(['removed'])
+    expect(state.changeGroups.value[0].items.map((item: { label: string }) => item.label)).toEqual([
+      'inbox.conversations.read', 'access.roles.closedPermission(hr.employees.read)',
+    ])
   })
 })
 
 describe('the capability groups of a user', () => {
-  it('leave out what the catalog does not carry', async () => {
-    const html = await renderShared(resolve(import.meta.dirname, '../users/CapabilityGroups.vue'), { capabilities: user.capabilities, permissions: catalog }, {}, {
-      stubs: { ...DEFAULT_STUBS, SharedSubCard: Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) }), SharedStatusBadge: Vue.defineComponent({ props: { label: String }, setup: props => () => Vue.h('i', props.label) }) },
-      modules: {
-        '@/utils/listFormat': { joinList: (items: string[]) => items.join(', ') },
-        '@/components/access/capabilityGroups': capabilityGroups,
-        '@/utils/labelFallback': { permissionDomainLabel: (domain: string) => `domain:${domain}` },
-      },
-    })
+  const groups = (permissions?: typeof catalog) => renderShared(resolve(import.meta.dirname, '../users/CapabilityGroups.vue'), { capabilities: user.capabilities, permissions }, {}, {
+    messages: { 'access.roles.closedPermission': 'closed application: {key}', 'access.roles.unknownPermission': 'unavailable' },
+    stubs: { ...DEFAULT_STUBS, SharedSubCard: Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) }), SharedStatusBadge: Vue.defineComponent({ props: { label: String }, setup: props => () => Vue.h('i', props.label) }) },
+    modules: {
+      '@/utils/listFormat': { joinList: (items: string[]) => items.join(', ') },
+      '@/components/access/capabilityGroups': capabilityGroups,
+      '@/utils/labelFallback': { permissionDomainLabel: (domain: string) => `domain:${domain}` },
+    },
+  })
+
+  it('name what the catalog does not carry as of a closed application', async () => {
+    const html = await groups(catalog)
     expect(html).toContain('domain:inbox')
-    expect(html).toContain('inbox.conversations.read')
-    expect(html).not.toContain('hr')
-    expect(html).not.toContain('unknownPermission')
+    expect(html).toContain('>inbox.conversations.read<')
+    expect(html).toContain('domain:hr')
+    expect(html).toContain('>closed application: hr.employees.read<')
+  })
+
+  it('call nothing closed for a reader without the catalog', async () => {
+    const html = await groups()
+    expect(html).toContain('domain:inbox')
+    expect(html).toContain('domain:hr')
+    expect(html.match(/>unavailable</g)).toHaveLength(2)
+    expect(html).not.toContain('closed application')
   })
 })

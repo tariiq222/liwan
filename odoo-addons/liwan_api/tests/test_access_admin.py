@@ -2,6 +2,7 @@
 from datetime import timedelta
 
 from odoo.exceptions import AccessError, ValidationError
+from odoo.fields import Command
 from odoo.http import root
 from odoo.tests import new_test_user, tagged
 from odoo.tests.common import HOST, Opener
@@ -526,13 +527,22 @@ class TestAccessListsFollowThePlan(LiwanApiCase):
         })
         self.authenticate('plan_lists_admin', 'plan_lists_admin_pass_123')
 
-    def _open(self, *domains):
+    def _write_policy(self, **values):
+        self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True}).write(values)
+
+    def _open(self, *domains, modules=()):
+        """A plan that always opened the applications of DOMAINS and the MODULES keys, and nothing else."""
         service = self.env['liwan.entitlement.service']
         limits = {key: self.tenant_profile.features[key] for key in ('users.limit', 'storage.limit_mb', 'branches.extra_limit')}
-        opened = {f'{domain}.enabled': True for domain in domains if f'{domain}.enabled' in self.registered}
-        self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True}).write({
-            'features': service._liwan_close_unlisted_features({**limits, **opened}),
-        })
+        opened = {key: True for key in (*(f'{domain}.enabled' for domain in domains), *modules) if key in self.registered}
+        self._write_policy(
+            features=service._liwan_close_unlisted_features({**limits, **opened}), retained_read_features=list(opened),
+        )
+
+    def _switch_off(self, domain):
+        """The plan drops the application of DOMAIN with its modules, as a package change does: what was on stays readable."""
+        dropped = {key: False for key in self.registered if key.startswith(f'{domain}.')}
+        self._write_policy(features={**self.tenant_profile.features, **dropped})
 
     def _roles(self):
         response = self.api('GET', self.ROLES)
@@ -541,12 +551,15 @@ class TestAccessListsFollowThePlan(LiwanApiCase):
         self.assertEqual(body['total'], len(body['items']))
         return {item['key'] for item in body['items']}
 
-    def _permission_domains(self):
+    def _permissions(self):
         response = self.api('GET', '/api/v1/admin/permissions')
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         self.assertEqual(body['total'], len(body['items']))
-        return {item['domain'] for item in body['items']}
+        return body['items']
+
+    def _permission_domains(self):
+        return {item['domain'] for item in self._permissions()}
 
     def test_the_lists_hold_what_the_plan_opens(self):
         everything = self._roles()
@@ -570,6 +583,79 @@ class TestAccessListsFollowThePlan(LiwanApiCase):
         self.assertIn('hr_manager', self._roles())
         self.assertIn('hr', self._permission_domains())
 
+    def test_an_application_kept_for_reading_keeps_its_permissions_and_not_its_roles(self):
+        self._open(*self.CORE_AND_INBOX, 'hr', modules=('hr.payroll',))
+        self._switch_off('hr')
+        self.assertIs(self.tenant_profile.features['hr.enabled'], False)
+        self.assertLessEqual({'hr.enabled', 'hr.payroll'}, set(self.tenant_profile.retained_read_features))
+        keys = {item['key'] for item in self._permissions()}
+        self.assertLessEqual({'hr.employees.read', 'hr.payroll.read'}, keys)
+        self.assertNotIn('hr_manager', self._roles())
+        # Once its reads are closed too, nothing of it can be granted or taken away.
+        self._write_policy(retained_read_features=[
+            key for key in self.tenant_profile.retained_read_features if not key.startswith('hr.')
+        ])
+        self.assertNotIn('hr', self._permission_domains())
+
+    def test_a_permission_follows_its_module(self):
+        self._open(*self.CORE_AND_INBOX, 'hr')
+        keys = {item['key'] for item in self._permissions()}
+        self.assertIn('hr.employees.read', keys)
+        self.assertFalse([key for key in keys if key.startswith('hr.payroll.')])
+        self._open(*self.CORE_AND_INBOX, 'hr', modules=('hr.payroll',))
+        self.assertIn('hr.payroll.read', {item['key'] for item in self._permissions()})
+
+    def test_a_role_is_offered_with_the_application_that_owns_it(self):
+        """What each plan offers against the gate of the owning addon; the exceptions are named."""
+        features = self.env['liwan.feature.registry']._liwan_feature_map()
+        gates = {item['owner']: key for key, item in features.items() if key.endswith('.enabled')}
+        self.assertEqual(len(gates), len([key for key in features if key.endswith('.enabled')]), 'one gate for each owning addon')
+        roles = self.env['liwan.access.role'].with_context(active_test=False).search([('type', '=', 'built_in')])
+        owned = {role.key: gates.get(xmlid.split('.')[0]) for role in roles for xmlid in role.get_external_id().values()}
+        core = self.CORE_AND_INBOX[:-1]
+        hr_modules = [key for key in self.registered if key.startswith('hr.') and key != 'hr.enabled']
+        without_payroll = [key for key in hr_modules if key != 'hr.payroll']
+        only_payroll = {'payroll_manager'} & set(owned)
+        for opened, modules, hidden_in_open in (
+            (('inbox',), (), set()),
+            (('finance',), (), set()),
+            (('hr',), hr_modules, set()),
+            (('hr',), without_payroll, only_payroll),
+            (('hr', 'finance'), hr_modules, set()),
+            (('crm', 'sales'), (), set()),
+        ):
+            with self.subTest(opened=opened, payroll='hr.payroll' in modules):
+                self._open(*core, *opened, modules=modules)
+                granted = {f'{domain}.enabled' for domain in (*core, *opened)}
+                listed = self._roles() & set(owned)
+                self.assertEqual({key for key, gate in owned.items() if gate in granted and key not in listed}, hidden_in_open)
+                self.assertFalse({key for key in listed if owned[key] and owned[key] not in granted})
+                # The payroll role of the HR and finance bridge has no application of its own: it needs both.
+                if 'payroll_finance_manager' in owned:
+                    self.assertEqual('payroll_finance_manager' in listed, {'hr', 'finance'} <= set(opened))
+
+    def test_the_branch_pickers_offer_the_same_roles_and_keep_the_held_ones(self):
+        branch = self.env['res.company'].create({'name': 'Plan lists branch', 'parent_id': self.env.company.id})
+        for user in (self.admin, self.employee):
+            user.write({'company_ids': [Command.link(branch.id)]})
+        self._open(*self.CORE_AND_INBOX)
+        paths = ('/api/v1/admin/access/branches', f'/api/v1/admin/users/{self.employee.id}/branches')
+
+        def offered(path):
+            response = self.api('GET', path)
+            self.assertEqual(response.status_code, 200, response.text)
+            return {role['key'] for role in response.json()['roles']}
+
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertIn('inbox_manager', offered(path))
+                self.assertFalse(offered(path) & self.CLOSED_ROLES)
+        self.env['liwan.access.assignment'].create({
+            'user_id': self.employee.id, 'company_id': branch.id,
+            'role_id': self.env['liwan.access.role'].search([('key', '=', 'hr_manager')]).id,
+        })
+        self.assertEqual(offered(paths[1]) & self.CLOSED_ROLES, {'hr_manager'})
+
     def test_a_held_role_of_a_closed_application_stays_on_the_page_of_its_user(self):
         role = self.env['liwan.access.role'].search([('key', '=', 'hr_manager')])
         self.env['liwan.access.assignment'].create({
@@ -583,18 +669,45 @@ class TestAccessListsFollowThePlan(LiwanApiCase):
         detail = self.api('GET', f'/api/v1/admin/roles/{role.id}')
         self.assertEqual((detail.status_code, detail.json()['key']), (200, 'hr_manager'), detail.text)
 
-    def test_an_independent_installation_lists_everything(self):
+    def test_saving_a_user_may_keep_or_remove_a_held_role_of_a_closed_application(self):
+        employee, hr_manager = (
+            self.env['liwan.access.role'].search([('key', '=', key)]) for key in ('employee', 'hr_manager')
+        )
+        self.env['liwan.access.assignment'].create([
+            {'user_id': self.employee.id, 'role_id': role.id, 'company_id': self.env.company.id} for role in employee | hr_manager
+        ])
+        self._open(*self.CORE_AND_INBOX)
+        inbox_agent = self.env['liwan.access.role'].search([('key', '=', 'inbox_agent')])
+        path = f'/api/v1/admin/users/{self.employee.id}'
+        for roles in (employee | hr_manager | inbox_agent, employee | inbox_agent):
+            with self.subTest(roles=roles.mapped('key')):
+                saved = self.api('PATCH', f'{path}/access', {
+                    'expected_version': self.api('GET', path).json()['version'],
+                    'assignments': [{'role_id': role.id, 'scope': {'kind': 'company', 'id': self.env.company.id}} for role in roles],
+                })
+                self.assertEqual(saved.status_code, 200, saved.text)
+                self.assertEqual({item['role']['key'] for item in saved.json()['assignments']}, set(roles.mapped('key')))
+
+    def test_an_independent_installation_follows_its_local_policy(self):
         # Fixture-only conversion; production ORM conversion is deliberately forbidden.
         self.env.cr.execute(
             "UPDATE liwan_tenant_profile SET commercial_mode='non_saas', entitlement_source='local_policy', "
             'valid_until=NULL, commercial_valid_until=NULL WHERE id=%s', [self.tenant_profile.id],
         )
         self.tenant_profile.invalidate_recordset()
+        # An addon may register its feature closed, so the operator opens every one: no gate stays shut in this mode.
+        self._write_policy(features={**self.tenant_profile.features, **dict.fromkeys(self.registered, True)})
         every_role = self.env['liwan.access.role'].with_context(active_test=False).search([
             '|', ('company_id', '=', False), ('company_id', '=', self.env.company.id),
         ])
+        every_domain = set(self.env['liwan.access.permission'].search([]).mapped('domain'))
         self.assertEqual(self._roles(), set(every_role.mapped('key')))
-        self.assertEqual(self._permission_domains(), set(self.env['liwan.access.permission'].search([]).mapped('domain')))
+        self.assertEqual(self._permission_domains(), every_domain)
+        self._switch_off('hr')
+        listed = self._roles()
+        self.assertNotIn('hr_manager', listed)
+        self.assertLessEqual({'employee', 'system_admin', 'inbox_manager', self.custom.key}, listed)
+        self.assertEqual(self._permission_domains(), every_domain)
 
 
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')

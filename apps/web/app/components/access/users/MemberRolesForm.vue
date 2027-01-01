@@ -4,7 +4,7 @@ import { ApiError } from '@/composables/useApi'
 import { useUpdateMembershipRoles } from '@/composables/useMemberships'
 import { accessErrorMessage } from '@/utils/accessErrors'
 import RoleCheckboxes from '@/components/access/users/RoleCheckboxes.vue'
-import { heldRoleOptions, type RoleCandidate } from '@/components/access/memberRoles'
+import { heldRoleOptions, heldRoles, type RoleCandidate } from '@/components/access/memberRoles'
 
 // The roles one member holds in a company, edited on the member's own edit page (Decision 2026-11-27). `companyId` names
 // the branch the root company manages; without it the roles are the working company's.
@@ -24,9 +24,9 @@ const dirty = computed(() => !saved.value && roleIds.value.slice().sort().join('
 const options = computed(() => heldRoleOptions(
   props.roles,
   scopeCompanyId.value,
-  props.member.assignments.flatMap(({ role }) => role.id === null ? [] : [{ id: role.id, name: role.name }]),
+  heldRoles(props.member.assignments),
   roleIds.value,
-  t('access.roles.disabledExistingAssignments'),
+  { disabled: t('access.roles.disabledExistingAssignments'), closed: t('access.roles.closedApplication') },
 ))
 const conflict = ref(false)
 const reloading = ref(false)

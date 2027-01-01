@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.exceptions import ValidationError
-from odoo.fields import Command
+from odoo.fields import Command, Domain
 from odoo.tests import TransactionCase, new_test_user, tagged
 
 PROBE = 'access.roles.read'
@@ -99,6 +99,31 @@ class TestBranchPresets(TransactionCase):
             policy = self.service._liwan_update_branch_policy(policy['version'], mode, [
                 {'id': self.branch.id, 'inherit': True, 'role_ids': []}])
             self.assertEqual(policy['preset'], expected)
+
+    def test_the_role_pickers_leave_out_what_is_not_offered_and_keep_what_a_branch_holds(self):
+        closed = self.env['liwan.access.role'].create({'key': 'preset_closed_app', 'name_ar': 'Closed application', 'type': 'built_in'})
+        service = type(self.env['liwan.access.service'])
+        offered = service._liwan_offered_role_domain
+        self.patch(service, '_liwan_offered_role_domain', lambda model: offered(model) & Domain('id', '!=', closed.id))
+
+        def listed(state):
+            return closed.id in [role['id'] for role in state['roles']]
+
+        policy = self.service._liwan_branch_policy()
+        self.assertFalse(listed(policy))
+        self.assertFalse(listed(self.service._liwan_user_branch_access(self.parent_user)))
+        policy = self.service._liwan_update_branch_policy(policy['version'], 'inherited', [
+            {'id': self.branch.id, 'inherit': True, 'role_ids': [closed.id]},
+        ])
+        self.assertTrue(listed(policy))
+        self.env['liwan.access.assignment'].create({
+            'user_id': self.parent_user.id, 'company_id': self.branch.id, 'role_id': closed.id,
+        })
+        self.assertTrue(listed(self.service._liwan_user_branch_access(self.parent_user)))
+        # The central preset covers every management role, so an application opened later is covered too.
+        central = self.apply('central_branches')
+        self.assertEqual(central['preset'], 'central_branches')
+        self.assertIn(closed.id, central['branches'][0]['role_ids'])
 
     def test_unknown_preset_is_rejected_and_audited_change_is_logged(self):
         with self.assertRaisesRegex(ValidationError, 'invalid'):

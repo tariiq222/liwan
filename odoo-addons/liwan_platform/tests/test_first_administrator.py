@@ -30,6 +30,7 @@ class TestFirstAdministrator(TransactionCase):
         cls.service = cls.env['liwan.access.service']
         cls.support = cls.env.ref('base.user_admin')
         cls.system_role = cls.env.ref('liwan_core.role_system_admin')
+        cls.employee_role = cls.env.ref('liwan_core.role_employee')
         cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
         cls._set_mode('non_saas', 'local_policy')
         cls.env['ir.config_parameter'].set_param('mail.default.from', 'LiwanOS <no-reply@acme.com.sa>')
@@ -105,7 +106,7 @@ class TestFirstAdministrator(TransactionCase):
         self.assertEqual(message, 'invitation sent')
         self.assertEqual((user.name, user.login, user.email), ('Layla Owner', LOGIN, LOGIN))
         self.assertEqual((user.active, user.company_id), (True, self.tenant_profile.root_company_id))
-        self.assertEqual(user.liwan_access_assignment_ids.role_id, self.system_role)
+        self.assertEqual(user.liwan_access_assignment_ids.role_id, self.system_role | self.employee_role)
         self.assertFalse(self.service._liwan_is_vendor_support(user))
         self.env.cr.execute('SELECT password FROM res_users WHERE id = %s', [user.id])
         self.assertFalse(self.env.cr.fetchone()[0])
@@ -181,7 +182,7 @@ class TestFirstAdministrator(TransactionCase):
         self.assertTrue(old.revoked_at)
         self.assertFalse(new.revoked_at)
         self.assertTrue(user.active)
-        self.assertEqual(user.liwan_access_assignment_ids.role_id, self.system_role)
+        self.assertEqual(user.liwan_access_assignment_ids.role_id, self.system_role | self.employee_role)
         actions = self.env['liwan.access.audit'].search([('target_type', '=', 'user'), ('target_id', '=', user.id)]).mapped('action')
         self.assertEqual((actions.count('user.invited'), actions.count('user.invitation_cancelled')), (2, 1))
 

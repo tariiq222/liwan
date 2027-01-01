@@ -8,7 +8,7 @@ from psycopg2 import IntegrityError, errorcodes
 
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, LockError, ValidationError
-from odoo.fields import Command
+from odoo.fields import Command, Domain
 from odoo.modules import module
 from odoo.tools import SQL, email_normalize, escape_psql
 
@@ -262,6 +262,11 @@ class LiwanAccessService(models.AbstractModel):
     def _liwan_legacy_admin_roles(self):
         """Role keys granted to a preserved legacy administrator. Applications extend this through super()."""
         return ['system_admin']
+
+    @api.model
+    def _liwan_offered_role_domain(self):
+        """The roles a list or picker offers, beside those already held: all of them. Other layers narrow it through super()."""
+        return Domain.TRUE
 
     @api.model
     def _liwan_capability_map(self):

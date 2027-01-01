@@ -3,6 +3,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from odoo import http
+from odoo.fields import Domain
 from odoo.http import request
 from odoo.tools import email_normalize
 
@@ -282,12 +283,12 @@ class AccessAdminRolesController(http.Controller):
     @http.route('/api/v1/admin/roles', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     def roles(self):
-        request.env['liwan.access.service']._liwan_require_capability('access.roles.read')
+        service = request.env['liwan.access.service']
+        service._liwan_require_capability('access.roles.read')
         filters, limit, offset = parse_query({'q', 'type', 'status', 'limit', 'offset'})
         domain = [
             '|', ('company_id', '=', False),
             ('company_id', '=', request.env.company.id),
-            ('id', 'not in', request.env['liwan.entitlement.service']._liwan_unlisted_roles().ids),
         ]
         if filters.get('q'):
             domain += ['|', ('name_ar', 'ilike', filters['q']), ('name_en', 'ilike', filters['q'])]
@@ -299,6 +300,7 @@ class AccessAdminRolesController(http.Controller):
             if filters['status'] not in ('active', 'disabled'):
                 raise ApiError(422, 'invalid', 'unknown role status', field='status')
             domain.append(('active', '=', filters['status'] == 'active'))
+        domain = Domain(domain) & service._liwan_offered_role_domain()
         Role = request.env['liwan.access.role'].with_context(active_test=False)
         records = Role.search(domain, limit=limit, offset=offset)
         counts = role_user_counts(records)
