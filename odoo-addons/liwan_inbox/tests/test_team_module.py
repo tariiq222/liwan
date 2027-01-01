@@ -8,10 +8,12 @@ from odoo import fields
 from odoo.exceptions import AccessError
 from odoo.tests import tagged
 
+from . import tiktok_payloads as tt
 from .automation_common import BASE, RULE_BODY, all_day, hours
 from .test_agent_availability import AgentCase
 from .test_visibility import conversation_notices
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_inbox.adapters import tiktok
 from odoo.addons.liwan_inbox.models.automation import (
     NOTE_PRIORITY,
     NOTE_PRIORITY_LABELS,
@@ -295,6 +297,31 @@ class TestInboxTeamModule(AgentCase):
         reopened = self.new_conversation(2)
         self.assertNotEqual(reopened, closed)
         self.assertEqual((reopened.team_id, closed.team_id.id), (self.team, False))
+
+    def test_an_imported_history_or_a_survey_answer_moves_nothing(self):
+        channel = self.make_tiktok_channel()
+        inbound = self.env['liwan.inbox.inbound']
+
+        def receive(message_id, historical=False):
+            items = tiktok.parse_event(tt.receive_text(message_id=message_id), tt.BUSINESS_ID)
+            with patch.object(tiktok, 'image_send_capable', return_value=False):
+                return inbound._liwan_ingest_tiktok(channel, items, historical=historical)
+
+        self.switch(TEAM_FEATURE, enabled=False, retained=True)
+        conversation = receive('msg-1')
+        surveyed = self.new_conversation(1)
+        self.channel.csat_enabled = True
+        surveyed._liwan_send_csat_survey()
+        surveyed.state = 'resolved'
+        channel.team_id = self.channel.team_id = self.team
+        self.switch(TEAM_FEATURE, enabled=True)
+        self.assertEqual(receive('msg-2', historical=True), conversation)
+        self.assertFalse(conversation.team_id)
+        answer, _event = self.deliver('', option=('csat_good', 'Great'), wa_id='966500030001')
+        self.assertEqual((answer.conversation_id, surveyed.csat_score, surveyed.state), (surveyed, 'good', 'resolved'))
+        self.assertFalse(surveyed.team_id)
+        self.assertEqual((receive('msg-3'), self.new_conversation(1)), (conversation, surveyed))
+        self.assertEqual((conversation.team_id, surveyed.team_id, surveyed.state), (self.team, self.team, 'open'))
 
     def test_the_whole_inbox_off_widens_nothing(self):
         """Switching the application off closes the team module with it, while the history stays readable."""
