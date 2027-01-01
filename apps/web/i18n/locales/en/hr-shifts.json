@@ -135,9 +135,13 @@
       "state": {
         "pending": "Waiting",
         "applied": "Applied",
-        "rejected": "Rejected"
+        "rejected": "Rejected",
+        "withdrawn": "Withdrawn"
       },
       "apply": "Apply",
+      "withdraw": "Withdraw request",
+      "withdrawConfirm": "Withdraw this request?",
+      "notRequester": "Only the requester can withdraw it",
       "reject": "Reject",
       "schedule": "Work schedule",
       "reason": "Reason",

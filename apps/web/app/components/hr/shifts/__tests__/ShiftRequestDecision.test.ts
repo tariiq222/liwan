@@ -66,7 +66,7 @@ describe('ShiftRequestDecision', () => {
     const pending = mount()
     expect(pending.byId('hr-shift-request-apply')).toBeTruthy()
     expect(pending.byId('hr-shift-request-reject')).toBeTruthy()
-    for (const options of [{ manage: false }, { state: 'applied' }, { state: 'rejected' }]) {
+    for (const options of [{ manage: false }, { state: 'applied' }, { state: 'rejected' }, { state: 'withdrawn' }]) {
       const form = mount(options)
       expect(form.byId('hr-shift-request-apply')).toBeUndefined()
       expect(form.byId('hr-shift-request-reject')).toBeUndefined()

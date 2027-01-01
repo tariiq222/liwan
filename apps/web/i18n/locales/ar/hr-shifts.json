@@ -135,9 +135,13 @@
       "state": {
         "pending": "بانتظار القرار",
         "applied": "طُبّق",
-        "rejected": "مرفوض"
+        "rejected": "مرفوض",
+        "withdrawn": "مسحوب"
       },
       "apply": "تطبيق",
+      "withdraw": "سحب الطلب",
+      "withdrawConfirm": "سحب هذا الطلب؟",
+      "notRequester": "يسحب الطلب صاحبه فقط",
       "reject": "رفض",
       "schedule": "جدول الدوام",
       "reason": "سبب الرفض",
