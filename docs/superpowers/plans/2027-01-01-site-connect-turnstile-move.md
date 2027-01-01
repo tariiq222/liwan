@@ -142,7 +142,7 @@ Intended commit subject: `refactor(api): move the Turnstile provider and access 
 - Test: create `S/tests/test_integrations_human_check.py`; modify `C/tests/test_crm_lead_intake.py` (logger name in `test_the_human_check_fails_closed`)
 
 **Interfaces:**
-- Consumes: Task 1's `HUMAN_CHECK_USE` and `providers.turnstile.verify`; `once_per_request`, `client_address` of `S/models/ir_http.py`.
+- Consumes: Task 1's `HUMAN_CHECK_USE` and `providers.turnstile.verify`; `once_per_request` of `S/models/ir_http.py` and `client_address(httprequest)` of `odoo-addons/liwan_api/models/client_address.py`.
 - Produces: `verify_human(key, token, connection) -> None` in `odoo.addons.liwan_integrations_sa.controllers.human_check`. It raises `ApiError(422, 'invalid', 'the human check failed', field='human_check')` unless Cloudflare accepts `token` for a host of `key.allowed_origins`. The verdict is asked once per request (`once_per_request('liwan_integration_human_check', key.id, ...)`). It fails closed on: an empty token, an empty `connection`, a `UserError` from `_liwan_access`, a `ProviderError`, and any other exception (logged at WARNING by class name on logger `odoo.addons.liwan_integrations_sa.controllers.human_check`).
 
 - [ ] **Step 1: Write the failing tests**
