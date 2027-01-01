@@ -599,22 +599,102 @@ test('the visitor address the edge sets reaches the web server on every route, u
     assert.deepEqual([without.odoo, 'x-liwan-client-ip' in without.headers], [false, false], path)
   }
 })
-test('no hop to Odoo carries the visitor address, the integration namespace excepted', () => {
+test('no hop to Odoo carries the visitor address, the integration namespace and the sign-in excepted', () => {
   const trusted = { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }
   const sealed = `session_id=${codec.seal('sid_a', targets[0])}`
   const browser = { cookie: `__Host-${sealed}` }
   const hops = [
-    ['/api/v1/me', { ...trusted, cookie: sealed }], ['/api/v1/public/account/x', trusted], ['/api/v1/integrations/x', trusted], ['/web/session/authenticate', trusted],
+    ['/api/v1/me', { ...trusted, cookie: sealed }], ['/api/v1/public/account/x', trusted], ['/api/v1/integrations/x', trusted],
+    ...['code', 'verify', 'device'].map(action => [`/api/v1/auth/${action}`, trusted, 'POST']), ['/web/session/destroy', { ...trusted, cookie: sealed }, 'POST'],
     ['/api/v1/admin/tenant-export/7/download', browser], ['/web/binary/company_logo?company=1&v=0123456789ab', browser],
     ['/web/image/res.company/1/logo/32x32?v=0123456789ab', browser], ['/web/image/hr.employee/1/avatar_128', browser],
     ['/websocket', { ...browser, upgrade: 'websocket', origin: `https://${targets[0].host}` }],
   ]
-  for (const [path, headers] of hops) {
-    const plan = requestPlan(req(0, { ...headers, 'x-liwan-client-ip': '203.0.113.7' }, path), registry, token, codec)
+  for (const [path, headers, method = 'GET'] of hops) {
+    const plan = requestPlan({ ...req(0, { ...headers, 'x-liwan-client-ip': '203.0.113.7' }, path), method }, registry, token, codec)
     assert.deepEqual([plan.odoo, 'x-liwan-client-ip' in plan.headers], [true, false], path)
   }
   const integration = requestPlan(req(0, { ...trusted, 'x-liwan-client-ip': '203.0.113.7' }, '/api/v1/integration/crm/leads'), registry, token, codec)
   assert.deepEqual([integration.odoo, integration.headers['x-liwan-client-ip']], [true, '203.0.113.7'])
+})
+const signInRoute = '/web/session/authenticate'
+const visitorAddress = '203.0.113.7'
+const rememberedDevice = 'liwan_device=synthetic-device-token-0123456789'
+const sealedSession = () => `session_id=${codec.seal('sid_a', targets[0])}`
+/** What one POST of a sign-in hop leaves with: whether it goes to Odoo, its address and its cookies. */
+const forwarded = (url, headers, method = 'POST') => {
+  const plan = requestPlan({ ...req(0, headers, url), method }, registry, token, codec)
+  return [plan.odoo, plan.headers['x-liwan-client-ip'], plan.headers.cookie]
+}
+test('the trusted sign-in gives Odoo the visitor address, the session it replaces and the remembered device', () => {
+  const sealed = sealedSession()
+  for (const address of [visitorAddress, '2001:db8::7']) {
+    const headers = { ...trustedJson, 'x-liwan-client-ip': address }
+    assert.deepEqual(forwarded(signInRoute, { ...headers, cookie: `locale=ar; ${rememberedDevice}; ${sealed}; other=value` }), [true, address, `session_id=sid_a; ${rememberedDevice}`])
+    assert.deepEqual(forwarded(signInRoute, { ...headers, cookie: rememberedDevice }), [true, address, rememberedDevice])
+  }
+})
+test('the browser\'s login call gives the web server the visitor address and the remembered device', () => {
+  const sealed = sealedSession()
+  const headers = { ...browserJson, 'x-liwan-client-ip': visitorAddress }
+  assert.deepEqual(forwarded('/api/auth/login', { ...headers, cookie: `__Host-${sealed}; __Host-${rememberedDevice}; locale=ar` }), [false, visitorAddress, `${sealed}; ${rememberedDevice}; locale=ar`])
+  assert.deepEqual(forwarded('/api/auth/login', { ...headers, cookie: `__Host-${rememberedDevice}` }), [false, visitorAddress, rememberedDevice])
+})
+test('another method or spelling of a sign-in hop gets neither the remembered device nor, toward Odoo, the address', () => {
+  const sealed = sealedSession()
+  const trusted = { ...trustedJson, 'x-liwan-client-ip': visitorAddress, cookie: `${sealed}; ${rememberedDevice}` }
+  for (const [url, method] of [[signInRoute, 'GET'], [signInRoute, 'PUT'], [signInRoute, 'DELETE'], [`${signInRoute}?x=1`, 'POST'], [`${signInRoute}?`, 'POST'], [`${signInRoute}#x`, 'POST'],
+    ['/web/./session/authenticate', 'POST'], ['/web/x/../session/authenticate', 'POST'], ['/web/session/destroy', 'POST'], ['/api/v1/me', 'POST'], ['/api/v1/auth/verify', 'POST'], ['/api/v1/auth/code', 'POST']]) {
+    assert.deepEqual(forwarded(url, trusted, method), [true, undefined, 'session_id=sid_a'], `${method} ${url}`)
+  }
+  const browser = { ...browserJson, cookie: `__Host-${sealed}; __Host-${rememberedDevice}` }
+  for (const [url, method] of [['/api/auth/login', 'GET'], ['/api/auth/login', 'PUT'], ['/api/auth/login/', 'POST'], ['/api/auth/login/extra', 'POST'], ['/api/auth/./login', 'POST'], ['/api/auth/x/../login', 'POST'],
+    ['/api/auth/%6cogin', 'POST'], ['/API/auth/login', 'POST'], ['/api/auth/login#x', 'POST'], ['/login', 'POST'], ['/login', 'GET'], ['/api/auth/code', 'POST'], ['/api/auth/verify', 'POST']]) {
+    assert.deepEqual(forwarded(url, browser, method), [false, undefined, sealed], `${method} ${url}`)
+  }
+  // Each hop has its own route: neither side reaches the other's.
+  assert.throws(() => forwarded(signInRoute, browser), /forbidden_route/)
+  assert.deepEqual(forwarded('/api/auth/login', { ...trustedJson, cookie: rememberedDevice }), [false, undefined, undefined])
+})
+test('two, malformed or planted device pairs give a sign-in hop no device', () => {
+  const sealed = sealedSession()
+  const other = 'liwan_device=another-device-token-0123456789'
+  const malformed = ['liwan_device=', 'liwan_device=short', `liwan_device=${'a'.repeat(257)}`, 'liwan_device="synthetic-device-token-0123456789"']
+  for (const devices of [[rememberedDevice, other], [rememberedDevice, rememberedDevice], [rememberedDevice, 'liwan_device=short'], ...malformed.map(pair => [pair])]) {
+    assert.deepEqual(forwarded(signInRoute, { ...trustedJson, cookie: [sealed, ...devices].join('; ') }), [true, undefined, 'session_id=sid_a'], devices.join('; '))
+    assert.deepEqual(forwarded('/api/auth/login', { ...browserJson, cookie: [sealed, ...devices].map(pair => `__Host-${pair}`).join('; ') }), [false, undefined, sealed], devices.join('; '))
+  }
+  for (const name of lookalikes('liwan_device')) {
+    const planted = `${name}=planted-device-token-0123456789`
+    assert.deepEqual(forwarded('/api/auth/login', { ...browserJson, cookie: planted }), [false, undefined, undefined], JSON.stringify(name))
+    assert.deepEqual(forwarded('/api/auth/login', { ...browserJson, cookie: `${planted}; __Host-${rememberedDevice}` }), [false, undefined, rememberedDevice], JSON.stringify(name))
+  }
+  // The trusted hop speaks Odoo's own name only.
+  assert.deepEqual(forwarded(signInRoute, { ...trustedJson, cookie: `__Host-${rememberedDevice}` }), [true, undefined, ''])
+})
+test('a dead session on the login call is cleared without losing the remembered device', () => {
+  const dead = [codec.seal('sid_b', targets[1]), sessionCodec(keys, 'test', () => 0).seal('sid_a', targets[0]), 'raw', `${codec.seal('sid_a', targets[0])}; __Host-session_id=raw`]
+  for (const envelope of dead) {
+    const cookie = `__Host-session_id=${envelope}; __Host-${rememberedDevice}; locale=ar`
+    const plan = requestPlan({ ...req(0, { ...browserJson, 'x-liwan-client-ip': visitorAddress, cookie }, '/api/auth/login'), method: 'POST' }, registry, token, codec)
+    assert.deepEqual([plan.clearSession, plan.signedIn, plan.headers.cookie, plan.headers['x-liwan-client-ip']], [true, false, `${rememberedDevice}; locale=ar`, visitorAddress])
+  }
+})
+test('on the wire a sign-in hop forwards no client forwarding header, works without address or device, and its reply sets no device cookie', async t => {
+  const received = []
+  const { url } = await serveIssuing(t, [issuedSession, `${rememberedDevice}; Path=/; Max-Age=2592000`], (request, res) => { received.push(request.headers); res.end('ok') })
+  const forged = { 'X-Forwarded-For': '198.51.100.9', 'X-Forwarded-Host': 'evil.test', 'X-Forwarded-Proto': 'http', Forwarded: 'for=198.51.100.9' }
+  for (const [path, base, prefix] of [['/api/auth/login', browserJson, '__Host-'], [signInRoute, trustedJson, '']]) {
+    for (const identity of [{}, { 'X-Liwan-Client-Ip': visitorAddress, cookie: `${prefix}${rememberedDevice}` }]) {
+      const reply = await call(url, path, { ...base, ...forged, ...identity }, '{}')
+      assert.equal(reply.status, 200, path)
+      const headers = received.pop()
+      assert.deepEqual(Object.keys(headers).filter(name => /^(?:forwarded$|x-forwarded-)/.test(name)), [], path)
+      assert.deepEqual([headers['x-liwan-client-ip'], headers.cookie || undefined], identity.cookie ? [visitorAddress, rememberedDevice] : [undefined, undefined], path)
+      assert.ok(!(reply.headers['set-cookie'] ?? []).some(cookie => cookie.includes('liwan_device=')), path)
+    }
+  }
+  assert.deepEqual(openedSessions(await call(url, signInRoute, trustedJson, '{}')), [['session_id', 'issued_sid']])
 })
 test('a visitor address that is not one plain address is refused on the wire, in every spelling of the header, and reaches no hop', async t => {
   const root = mkdtempSync(join(tmpdir(), 'liwan-guard-address-'))
@@ -632,8 +712,10 @@ test('a visitor address that is not one plain address is refused on the wire, in
     { 'X-Liwan-Client-Ip': [address, address] }, { 'X-LIWAN-CLIENT-IP': [address, '127.0.0.1'] },
     ...['X_Liwan_Client_Ip', 'x-liwan_client-ip', 'X_LIWAN-CLIENT-IP', 'X-Liwan-Client-Ip-2', 'X-Liwan-Client'].map(name => ({ 'X-Liwan-Client-Ip': address, [name]: '127.0.0.1' })),
   ]
-  for (const headers of refused) for (const target of ['/api/v1/me', '/dashboard', '/web/image/hr.employee/1/avatar_128']) {
-    const response = await call(url, target, { host: targets[0].host, ...headers })
+  const trusted = { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }
+  const requests = [['/api/v1/me'], ['/dashboard'], ['/web/image/hr.employee/1/avatar_128'], ['/api/auth/login', {}, '{}'], ['/web/session/authenticate', trusted, '{}']]
+  for (const headers of refused) for (const [target, hop, body] of requests) {
+    const response = await call(url, target, { host: targets[0].host, 'content-type': 'application/json', ...hop, ...headers }, body)
     assert.deepEqual([response.status, response.text], [403, 'tenant_boundary_rejected'], `${target} ${JSON.stringify(headers).slice(0, 120)}`)
   }
   assert.equal(seen.length, 0)
