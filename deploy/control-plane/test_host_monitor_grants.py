@@ -362,7 +362,12 @@ class PrivatePostgres(unittest.TestCase):
         self.sql('CREATE TABLE liwan_login_code_alert(day date, attempts int)', 'older', 'odoo')
         self.sql(helper().build_sql(['current', 'older'], apply=True))
         probe = alerts.SQL_SMS_BUDGET.format(purpose='signin')
-        self.assertRegex(self.probe(probe, 'current'), r'^\d{4}-\d{2}-\d{2} near$')
+        today = self.sql("SELECT to_char(current_date, 'YYYY-MM-DD')", 'current').stdout.strip()
+        # A workspace's own DateStyle never reaches the answer the probe parses.
+        for style in ('ISO, MDY', 'SQL, DMY', 'German', 'Postgres, MDY'):
+            with self.subTest(style=style):
+                self.sql(f"ALTER DATABASE current SET DateStyle = '{style}'")
+                self.assertEqual(self.probe(probe, 'current'), f'{today} near')
         self.sql('SELECT attempts FROM public.liwan_login_code_alert', 'current', MONITOR, ok=False)
         self.assertRaises(alerts.CheckError, self.probe, probe, 'older')
         self.sql('ALTER TABLE liwan_login_code_alert ADD purpose varchar, ADD level varchar', 'older', 'odoo')

@@ -75,14 +75,3 @@ class LiwanPlatformLoginCodeQuota(models.Model):
         entitlement = self.env['liwan.entitlement.service']
         limit = entitlement._liwan_limit_value('users.limit')
         return len(entitlement._liwan_seat_users()) if limit is None else limit
-
-
-class LiwanPlatformLoginCodeAllowances(models.AbstractModel):
-    _inherit = 'liwan.entitlement.service'
-
-    @api.model
-    def _liwan_read_only_allowances(self):
-        """The budget alert is the system's own bookkeeping: whoever may still ask for a code may write it."""
-        allowances = super()._liwan_read_only_allowances()
-        allowances['plumbing'] |= {'liwan.login.code.alert'}
-        return allowances

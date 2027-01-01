@@ -118,7 +118,7 @@ SMS_BUDGET_TEXT = {'signin': 'رسائل رموز الدخول', 'verify_mobile'
 SMS_LEVEL_TEXT = {'near': 'قاربت سقفها اليومي', 'reached': 'بلغت سقفها اليومي ورُفض الإرسال'}
 # The newest row of one budget. Yesterday's is read too, so a crossing just before midnight UTC is still told.
 SQL_SMS_BUDGET = (
-    "SELECT day || ' ' || level FROM ONLY public.liwan_login_code_alert WHERE purpose = '{purpose}'"
+    "SELECT to_char(day, 'YYYY-MM-DD') || ' ' || level FROM ONLY public.liwan_login_code_alert WHERE purpose = '{purpose}'"
     " AND day >= (now() AT TIME ZONE 'utc')::date - 1 ORDER BY day DESC LIMIT 1"
 )
 SMS_BUDGET_ROW = re.compile(r'(\d{4}-\d{2}-\d{2}) ([a-z]+)')
