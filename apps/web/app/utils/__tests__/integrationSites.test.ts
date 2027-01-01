@@ -44,9 +44,17 @@ describe('siteCreateBodyFor', () => {
 
 describe('siteUpdateBodyFor', () => {
   it('sends only what changed, with the revision, and null when nothing did', () => {
-    expect(siteUpdateBodyFor(site, siteDraftOf(site))).toEqual({ body: null })
-    expect(siteUpdateBodyFor(site, { ...siteDraftOf(site), visitorLimit: '10', connectionId: 5 })).toEqual({ body: { revision: 3, visitor_limit_per_minute: 10, human_check_connection_id: 5 } })
-    expect(siteUpdateBodyFor(site, { ...siteDraftOf(site), visitorLimit: '' })).toEqual({ errors: { visitor_limit_per_minute: 'visitorLimitRange' } })
+    expect(siteUpdateBodyFor(site, siteDraftOf(site), [definition])).toEqual({ body: null })
+    expect(siteUpdateBodyFor(site, { ...siteDraftOf(site), visitorLimit: '10', connectionId: 5 }, [definition])).toEqual({ body: { revision: 3, visitor_limit_per_minute: 10, human_check_connection_id: 5 } })
+    expect(siteUpdateBodyFor(site, { ...siteDraftOf(site), visitorLimit: '' }, [definition])).toEqual({ errors: { visitor_limit_per_minute: 'visitorLimitRange' } })
+  })
+
+  it('keeps the account of the human check while a component that takes data from visitors is on', () => {
+    const cleared = { ...siteDraftOf(site), connectionId: null }
+    expect(siteUpdateBodyFor(site, cleared, [definition])).toEqual({ errors: { human_check_connection_id: 'connectionInUse' } })
+    expect(siteUpdateBodyFor(site, { ...cleared, visitorLimit: '' }, [definition])).toEqual({ errors: { human_check_connection_id: 'connectionInUse', visitor_limit_per_minute: 'visitorLimitRange' } })
+    expect(siteUpdateBodyFor(site, cleared, [{ ...definition, scopes: ['crm.leads.read'] }])).toEqual({ body: { revision: 3, human_check_connection_id: null } })
+    expect(siteUpdateBodyFor({ ...site, components: [] }, cleared, [definition])).toEqual({ body: { revision: 3, human_check_connection_id: null } })
   })
 })
 
@@ -66,6 +74,13 @@ describe('componentUpdateBodyFor', () => {
     expect(componentUpdateBodyFor(site, definition, { enabled: true, values: { crm_form_ids: [] } })).toEqual({ errors: { crm_form_ids: 'required' } })
     expect(componentUpdateBodyFor(site, definition, { enabled: true, values: { crm_form_ids: [{ name: 'a', intake_id: null }] } })).toEqual({ errors: { crm_form_ids: 'columnRequired' } })
     expect(componentUpdateBodyFor(site, definition, { enabled: false, values: { crm_form_ids: [] } })).toEqual({ body: { revision: 3, enabled: false } })
+  })
+
+  it('refuses two rows of one name, and a name column of another type is no name', () => {
+    const twice = { enabled: true, values: { crm_form_ids: [{ name: 'contact', intake_id: 4 }, { name: 'contact ', intake_id: 5 }] } }
+    expect(componentUpdateBodyFor(site, definition, twice)).toEqual({ errors: { crm_form_ids: 'nameRepeated' } })
+    const counted = { ...definition, fields: definition.fields.map(field => ({ ...field, columns: field.columns!.map(column => ({ ...column, type: column.name === 'name' ? 'integer' as const : column.type })) })) }
+    expect(componentUpdateBodyFor(site, counted, { enabled: true, values: { crm_form_ids: [{ name: '1', intake_id: 4 }, { name: '1', intake_id: 5 }] } })).toHaveProperty('body')
   })
 
   it('needs the human check of the site before a component that takes data from visitors is on', () => {

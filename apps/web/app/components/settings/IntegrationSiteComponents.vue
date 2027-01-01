@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { IntegrationSite, IntegrationSiteComponentDefinition } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
-import { useIntegrationSiteComponents, useSetIntegrationSiteComponent } from '@/composables/useIntegrationSites'
+import { useIntegrationSiteComponents, useIntegrationSiteWriting, useSetIntegrationSiteComponent } from '@/composables/useIntegrationSites'
 import { componentDraftOf, componentErrorText, componentUpdateBodyFor, isStaleSite, SITE_CONNECTION_FIELD, siteLabel, type IntegrationSiteComponentDraft } from '@/utils/integrationSites'
 import IntegrationSiteComponentFields from './IntegrationSiteComponentFields.vue'
 
@@ -18,6 +18,7 @@ const hydrated = useHydrated()
 const toast = useToast()
 const definitions = useIntegrationSiteComponents()
 const save = useSetIntegrationSiteComponent()
+const writing = useIntegrationSiteWriting()
 const items = computed(() => definitions.data.value?.items ?? [])
 
 const errors = ref<Record<string, Record<string, string>>>({})
@@ -26,7 +27,7 @@ const failures = ref<Record<string, string>>({})
 const stored = (key: string) => props.site.components.find(item => item.key === key)
 const savedDraftOf = (definition: IntegrationSiteComponentDefinition) => componentDraftOf(definition, stored(definition.key))
 const draftOf = (definition: IntegrationSiteComponentDefinition) => drafts.value[definition.key] ?? savedDraftOf(definition)
-const locked = (definition: IntegrationSiteComponentDefinition) => !hydrated.value || !props.canManage || !definition.can_manage || save.isPending.value
+const locked = (definition: IntegrationSiteComponentDefinition) => !hydrated.value || !props.canManage || !definition.can_manage || writing.value
 
 function forget(key: string) {
   const { [key]: _gone, ...rest } = drafts.value

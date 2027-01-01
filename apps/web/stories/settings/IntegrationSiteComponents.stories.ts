@@ -10,7 +10,7 @@ const definitions = (body: Record<string, unknown>, status = 200) => http.get('/
 
 const meta = {
   title: 'Settings/IntegrationSiteComponents', component: IntegrationSiteComponents,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/settings/IntegrationSiteDetails.vue:206', 'خدمات الموقع: مفتاح تشغيل وحقول كل خدمة وحفظها.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/settings/IntegrationSiteDetails.vue:214', 'خدمات الموقع: مفتاح تشغيل وحقول كل خدمة وحفظها.') },
   args: { site: companySite, canManage: true },
   render: args => ({ components: { IntegrationSiteComponents }, setup: () => ({ args }), template: '<div class="max-w-2xl"><IntegrationSiteComponents v-bind="args" /></div>' }),
 } satisfies Meta<typeof IntegrationSiteComponents>

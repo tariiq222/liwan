@@ -9,7 +9,7 @@ import { useIntegrationSitesAccess } from '@/composables/useIntegrationSitesAcce
 const BACK_TO = '/settings/integrations'
 const route = useRoute()
 const { t } = useI18n()
-const { canRead, canManage, closedToRead } = useIntegrationSitesAccess()
+const { canRead, canManage, keptForReading, closedToRead } = useIntegrationSitesAccess()
 const id = computed(() => {
   const value = Number(route.params.id)
   return Number.isSafeInteger(value) && value > 0 ? value : null
@@ -37,6 +37,6 @@ const tags = computed<PageHeaderTag[]>(() => (record.value
   >
     <SubscriptionLockedApplication v-if="closedToRead" v-bind="closedToRead" />
     <SharedForbiddenState v-else-if="!canRead" :description="t('integrations.errors.forbidden')" />
-    <IntegrationSiteDetails v-else-if="record" :key="record.id" :site="record" :can-manage="canManage" @deleted="navigateTo(BACK_TO, { replace: true })" />
+    <IntegrationSiteDetails v-else-if="record" :key="record.id" :site="record" :can-manage="canManage" :kept-for-reading="keptForReading" @deleted="navigateTo(BACK_TO, { replace: true })" />
   </SharedRecordPage>
 </template>

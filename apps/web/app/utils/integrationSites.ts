@@ -86,8 +86,11 @@ export function siteCreateBodyFor(draft: IntegrationSiteDraft): { body: Integrat
   return parsed.success ? { body: parsed.data } : { errors: siteFieldErrors(parsed.error) }
 }
 
-/** Only what changed, with the revision it was made from. `null` when nothing did. */
-export function siteUpdateBodyFor(site: IntegrationSite, draft: IntegrationSiteDraft): { body: IntegrationSiteUpdate | null } | { errors: Errors } {
+/**
+ * Only what changed, with the revision it was made from. `null` when nothing did. `components` are the ones on offer: the
+ * account of the human check stays while one that is on needs it.
+ */
+export function siteUpdateBodyFor(site: IntegrationSite, draft: IntegrationSiteDraft, components: readonly IntegrationSiteComponentDefinition[]): { body: IntegrationSiteUpdate | null } | { errors: Errors } {
   const saved = siteDraftOf(site)
   const origins = parseOrigins(draft.originsText)
   const changes = {
@@ -99,7 +102,10 @@ export function siteUpdateBodyFor(site: IntegrationSite, draft: IntegrationSiteD
   }
   if (!Object.keys(changes).length) return { body: null }
   const parsed = IntegrationSiteUpdateSchema.safeParse({ revision: site.revision, ...changes })
-  return parsed.success ? { body: parsed.data } : { errors: siteFieldErrors(parsed.error) }
+  const on = new Set(site.components.filter(component => component.enabled).map(component => component.key))
+  const accountNeeded = changes.human_check_connection_id === null && components.some(component => on.has(component.key) && takesVisitorData(component))
+  const errors = { ...(parsed.success ? {} : siteFieldErrors(parsed.error)), ...(accountNeeded ? { [SITE_CONNECTION_FIELD]: 'connectionInUse' } : {}) }
+  return parsed.success && !accountNeeded ? { body: parsed.data } : { errors }
 }
 
 // ----- A component's switch and fields -----
@@ -144,10 +150,18 @@ const isEmpty = (value: IntegrationSiteFieldDraft | undefined) =>
 const badInteger = (field: Pick<IntegrationSiteField, 'type'>, value: IntegrationSiteFieldDraft | undefined) =>
   field.type === 'integer' && !isEmpty(value) && !Number.isInteger(Number(value))
 
+/** A text column called `name` is what its row goes by, so two rows of a site cannot share it. */
+function repeatsName(field: IntegrationSiteField, rows: readonly IntegrationSiteRow[]): boolean {
+  if (!field.columns?.some(column => column.name === 'name' && column.type === 'text')) return false
+  const names = rows.map(row => String(row.name ?? '').trim()).filter(Boolean)
+  return new Set(names).size < names.length
+}
+
 function fieldError(field: IntegrationSiteField, value: IntegrationSiteFieldDraft | undefined): string | null {
   if (field.required && isEmpty(value)) return 'required'
   if (badInteger(field, value)) return 'integer'
   if (field.type !== 'rows') return null
+  if (repeatsName(field, (value ?? []) as IntegrationSiteRow[])) return 'nameRepeated'
   for (const row of (value ?? []) as IntegrationSiteRow[]) {
     for (const column of field.columns ?? []) {
       if (column.required && isEmpty(row[column.name])) return 'columnRequired'
@@ -197,8 +211,19 @@ export function isStaleSite(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.code === 'conflict'
 }
 
-/** Why a component was not saved. The rules of its fields are its application's, so a 422 shows the API's own words. */
+const isMissing = (error: unknown) => error instanceof ApiError && error.status === 404
+
+/** Why a write to a site was refused. */
+export function siteErrorText(error: unknown, t: Translate): string {
+  return isMissing(error) ? t('integrations.sites.errors.notFound') : integrationErrorText(error, t)
+}
+
+/**
+ * Why a component was not saved. The rules of its fields are its application's, so a 422 shows the API's own words; a 404
+ * is the site or the component, whose application may have closed meanwhile.
+ */
 export function componentErrorText(error: unknown, t: Translate): string {
+  if (isMissing(error)) return t('integrations.sites.errors.componentNotFound')
   return error instanceof ApiError && error.status === 422
     ? saveErrorMessage(error, t('errors.generic'), t('errors.saveUncertain'))
     : integrationErrorText(error, t)
@@ -209,6 +234,11 @@ export function componentErrorText(error: unknown, t: Translate): string {
 /** The locale text of a label an application registers, or the key itself. */
 export function siteLabel(key: string, t: Translate, te: Exists): string {
   return te(key) ? t(key) : key
+}
+
+/** Whether a field or column is set to one of the options its application lists. */
+export function takesOptions(field: Pick<IntegrationSiteField, 'type'>): boolean {
+  return field.type === 'selection' || field.type === 'relation' || field.type === 'relations'
 }
 
 /** The rule of one field of a component in words (`path` is `field` or `field.column`), when the locale has one. */

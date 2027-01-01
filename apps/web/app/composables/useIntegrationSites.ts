@@ -1,5 +1,5 @@
 import type { MaybeRefOrGetter } from 'vue'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   IntegrationSiteComponentDefinitionListSchema,
   IntegrationSiteListSchema,
@@ -17,6 +17,8 @@ import {
 export const integrationSiteKeys = {
   all: ['integrations', 'sites'] as const,
   detail: (id: number) => ['integrations', 'sites', id] as const,
+  /** Every write to an existing site. */
+  write: ['integrations', 'sites', 'write'] as const,
   components: ['integrations', 'site-components'] as const,
   options: (componentKey: string, path: string) => ['integrations', 'site-components', componentKey, path] as const,
 }
@@ -80,6 +82,15 @@ function useStoreSite() {
   }
 }
 
+/**
+ * Whether a write to a site is on its way. Each one raises the site's revision, so a second write sent meanwhile would
+ * meet the first as a change made elsewhere.
+ */
+export function useIntegrationSiteWriting() {
+  const writes = useIsMutating({ mutationKey: integrationSiteKeys.write })
+  return computed(() => writes.value > 0)
+}
+
 /** Create a site. The answer is the only time its key value travels: the caller shows it once and never stores it. */
 export function useCreateIntegrationSite() {
   const { $api } = useApi()
@@ -95,6 +106,7 @@ export function useUpdateIntegrationSite() {
   const { $api } = useApi()
   const store = useStoreSite()
   return useMutation({
+    mutationKey: integrationSiteKeys.write,
     mutationFn: ({ id, body }: { id: number; body: IntegrationSiteUpdate }): Promise<IntegrationSite> =>
       $api(`/api/v1/integrations/sites/${id}`, { method: 'PATCH', body, schema: IntegrationSiteSchema }),
     onSuccess: store,
@@ -106,6 +118,7 @@ export function useRotateIntegrationSite() {
   const { $api } = useApi()
   const store = useStoreSite()
   return useMutation({
+    mutationKey: integrationSiteKeys.write,
     mutationFn: (id: number): Promise<IntegrationSiteWithValue> =>
       $api(`/api/v1/integrations/sites/${id}/rotate`, { method: 'POST', body: {}, schema: IntegrationSiteWithValueSchema }),
     onSuccess: ({ site }) => store(site),
@@ -116,6 +129,7 @@ export function useDeleteIntegrationSite() {
   const { $api } = useApi()
   const qc = useQueryClient()
   return useMutation({
+    mutationKey: integrationSiteKeys.write,
     mutationFn: (id: number) => $api<void>(`/api/v1/integrations/sites/${id}`, { method: 'DELETE' }),
     onSuccess: (_result, id) => {
       qc.setQueryData<IntegrationSiteList | undefined>(integrationSiteKeys.all, list => (list ? { items: list.items.filter(item => item.id !== id), total: Math.max(0, list.total - 1) } : list))
@@ -129,6 +143,7 @@ export function useSetIntegrationSiteComponent() {
   const { $api } = useApi()
   const store = useStoreSite()
   return useMutation({
+    mutationKey: integrationSiteKeys.write,
     mutationFn: ({ id, component, body }: { id: number; component: string; body: IntegrationSiteComponentUpdate }): Promise<IntegrationSite> =>
       $api(`/api/v1/integrations/sites/${id}/components/${component}`, { method: 'PUT', body, schema: IntegrationSiteSchema }),
     onSuccess: store,

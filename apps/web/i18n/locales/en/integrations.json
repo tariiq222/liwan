@@ -565,6 +565,7 @@
     },
     "sites": {
       "title": "Websites",
+      "featureName": "Website connection",
       "hint": "Your websites connected to LiwanOS. Each has one key, its addresses and what it can do.",
       "new": "Add website",
       "empty": "No website is connected yet",
@@ -598,7 +599,12 @@
         "visitorLimitRange": "Enter a whole number from 1 to 60",
         "rateLimitRange": "Enter a whole number from 1 to 600",
         "conflict": "This website was changed somewhere else and your edit was not saved. Load the current values and edit again.",
-        "connectionRequired": "This service takes data from visitors. Choose the visitor check account here and save the settings, then save the service."
+        "connectionRequired": "This service takes data from visitors. Choose the visitor check account here and save the settings, then save the service.",
+        "nameRepeated": "Two rows have the same name. Give each row a different name.",
+        "connectionInUse": "This website has a service that takes data from visitors and needs the check account. Choose an account, or switch the service off and save it first.",
+        "notFound": "We could not find this website. It may have been deleted. Refresh the page.",
+        "componentNotFound": "We could not find this website, or this service is no longer available. Refresh the page.",
+        "reloadFailed": "The current values could not be loaded. What you typed is still here. Try again."
       },
       "reveal": {
         "createdTitle": "The key of {name} is ready",
@@ -624,7 +630,8 @@
         "settings": "Settings",
         "save": "Save",
         "saved": "Website saved.",
-        "reload": "Load current values"
+        "reload": "Load current values",
+        "keptForReading": "Website connection is not active for your company now, so this page is view only."
       },
       "components": {
         "title": "What the website can do",
@@ -638,7 +645,7 @@
         "removeRow": "Remove row",
         "row": "Row {n}",
         "choose": "Choose",
-        "optionsFailed": "The choices could not be loaded."
+        "optionsFailed": "The choices of “{name}” could not be loaded."
       },
       "snippet": {
         "title": "Connection details",
@@ -660,7 +667,7 @@
         "crm": {
           "lead_form": {
             "crm_form_ids": {
-              "name": "Only lowercase English letters, digits, - and _. It starts with a letter and has up to 32 characters. For example contact."
+              "name": "Only lowercase English letters, digits, - and _. It starts with a letter, has up to 32 characters and is not repeated on the same website. For example contact."
             }
           }
         }

@@ -30,6 +30,7 @@ type Story = StoryObj<typeof meta>
 export const Active: Story = { name: 'موقع مفعّل', parameters: handlers() }
 export const SwitchedOff: Story = { name: 'موقوف بلا حساب تحقق', args: { site: pausedSite }, parameters: handlers() }
 export const ReadOnly: Story = { name: 'عرض فقط', args: { canManage: false }, parameters: handlers() }
+export const KeptForReading: Story = { name: 'الميزة متوقفة: عرض فقط بسببه', args: { canManage: false, keptForReading: true }, parameters: handlers() }
 
 /** Changes the name and saves it. */
 async function rename(canvasElement: HTMLElement) {
@@ -47,6 +48,16 @@ export const Conflict: Story = {
   play: async ({ canvasElement }) => {
     const canvas = await rename(canvasElement)
     await expect(await canvas.findByTestId('integration-site-conflict')).toBeVisible()
+    await expect(canvas.getByTestId('integration-site-name')).toHaveValue('موقع الشركة الجديد')
+  },
+}
+export const CurrentValuesNotLoaded: Story = {
+  name: 'تغيّر من مكان آخر وتعذر التحميل',
+  parameters: Conflict.parameters,
+  play: async ({ canvasElement }) => {
+    const canvas = await rename(canvasElement)
+    await userEvent.click(await canvas.findByTestId('integration-site-reload'))
+    await expect(await canvas.findByTestId('integration-site-error')).toBeVisible()
     await expect(canvas.getByTestId('integration-site-name')).toHaveValue('موقع الشركة الجديد')
   },
 }

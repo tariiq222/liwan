@@ -9,7 +9,7 @@ const options = (answer: () => Promise<Response> | Response) => ({ msw: { handle
 
 const meta = {
   title: 'Settings/IntegrationSiteValueField', component: IntegrationSiteValueField,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/settings/IntegrationSiteComponentFields.vue:41', 'حقل واحد من حقول خدمة الموقع حسب نوعه.'), msw: { handlers: { integrations: siteHandlers } } },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/settings/IntegrationSiteComponentFields.vue:53', 'حقل واحد من حقول خدمة الموقع حسب نوعه.'), msw: { handlers: { integrations: siteHandlers } } },
   args: { componentKey: 'crm.lead_form', path: 'crm_form_ids.intake_id', field: { name: 'intake_id', type: 'relation', label: 'نموذج الاستقبال', required: true }, modelValue: 4 },
   render: args => ({ components: { IntegrationSiteValueField }, setup: () => ({ args, value: ref(args.modelValue) }), template: '<div class="max-w-sm"><IntegrationSiteValueField v-bind="args" v-model="value" /></div>' }),
 } satisfies Meta<typeof IntegrationSiteValueField>

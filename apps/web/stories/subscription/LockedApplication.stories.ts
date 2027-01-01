@@ -18,7 +18,7 @@ export const DemoReadOnly: Story = { args: { cause: 'demo', dataPath: '/inbox' }
 export const DemoVendorSupport: Story = { args: { cause: 'demo', dataPath: '/inbox', vendorSupport: true } }
 export const NonSaas: Story = { args: { cause: 'not_enabled', audience: 'non_saas' } }
 export const NoApplicationName: Story = { args: { application: null } }
-export const UnderPageTitle: Story = { name: 'داخل صفحة لها عنوانها', args: { application: null, heading: false } }
+export const UnderPageTitle: Story = { name: 'داخل صفحة لها عنوانها', args: { application: 'ربط المواقع', heading: false } }
 export const NotInPlanTrialRequest: Story = {
   name: 'خارج الباقة: يمكن طلب تجربة',
   parameters: { msw: { handlers: { api: [http.get('/api/v1/me', () => HttpResponse.json(shellMe)), feedbackConfig(true), feedbackAccepted] } } },

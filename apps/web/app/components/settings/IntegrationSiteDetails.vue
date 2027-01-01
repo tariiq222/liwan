@@ -3,10 +3,9 @@ import type { IntegrationSite, IntegrationSiteWithValue } from '@liwan/contracts
 import { useQueryClient } from '@tanstack/vue-query'
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { ApiError } from '@/composables/useApi'
-import { integrationSiteKeys, useDeleteIntegrationSite, useRotateIntegrationSite, useUpdateIntegrationSite } from '@/composables/useIntegrationSites'
-import { integrationErrorText } from '@/utils/integrationLabels'
+import { integrationSiteKeys, useDeleteIntegrationSite, useIntegrationSiteComponents, useIntegrationSiteWriting, useRotateIntegrationSite, useUpdateIntegrationSite } from '@/composables/useIntegrationSites'
 import { serverFieldFor } from '@/utils/integrationKeys'
-import { integrationSiteKeyPrefixLabel, integrationSiteSnippet, isStaleSite, SITE_CONNECTION_FIELD, siteDraftOf, siteUpdateBodyFor, type IntegrationSiteComponentDraft } from '@/utils/integrationSites'
+import { integrationSiteKeyPrefixLabel, integrationSiteSnippet, isStaleSite, SITE_CONNECTION_FIELD, siteDraftOf, siteErrorText, siteUpdateBodyFor, type IntegrationSiteComponentDraft } from '@/utils/integrationSites'
 import IntegrationKeyValueReveal from './IntegrationKeyValueReveal.vue'
 import IntegrationSiteComponents from './IntegrationSiteComponents.vue'
 import IntegrationSiteSettingsFields from './IntegrationSiteSettingsFields.vue'
@@ -15,7 +14,8 @@ import IntegrationSiteSettingsFields from './IntegrationSiteSettingsFields.vue'
 // settings, what it can do and the connection details for whoever builds the site. A replaced key value shows once,
 // from this component's state only.
 const FORM_FIELDS: ReadonlySet<string> = new Set(['name', 'allowed_origins', SITE_CONNECTION_FIELD, 'visitor_limit_per_minute', 'rate_limit_per_minute'])
-const props = defineProps<{ site: IntegrationSite; canManage: boolean }>()
+/** `keptForReading`: the company no longer has websites, and the page says that this is why nothing can be changed. */
+const props = defineProps<{ site: IntegrationSite; canManage: boolean; keptForReading?: boolean }>()
 const emit = defineEmits<{ deleted: [] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
@@ -27,8 +27,9 @@ const remove = useDeleteIntegrationSite()
 const clipboard = useClipboard({ copiedDuring: 2000 })
 const idBase = useId()
 
-const working = computed(() => update.isPending.value || rotate.isPending.value || remove.isPending.value)
-const locked = computed(() => !hydrated.value || !props.canManage || working.value)
+const definitions = useIntegrationSiteComponents()
+const writing = useIntegrationSiteWriting()
+const locked = computed(() => !hydrated.value || !props.canManage || writing.value)
 const failure = ref('')
 const fieldErrors = ref<Record<string, string>>({})
 const confirming = ref<'rotate' | 'delete' | null>(null)
@@ -40,8 +41,9 @@ const base = shallowRef(props.site)
 const draft = ref(siteDraftOf(base.value))
 const componentDrafts = ref<Record<string, IntegrationSiteComponentDraft>>({})
 const stale = ref(false)
+const reloading = ref(false)
 const dirty = computed(() => Object.keys(componentDrafts.value).length > 0 || JSON.stringify(draft.value) !== JSON.stringify(siteDraftOf(base.value)))
-const checked = computed(() => siteUpdateBodyFor(base.value, draft.value))
+const checked = computed(() => siteUpdateBodyFor(base.value, draft.value, definitions.data.value?.items ?? []))
 // A draft with a refusable value stays savable, so the save shows what is wrong with it.
 const changed = computed(() => 'errors' in checked.value || checked.value.body !== null)
 onBeforeUnmount(() => { revealed.value = null })
@@ -57,10 +59,11 @@ async function focusField(field: string) {
 }
 
 function startFrom(site: IntegrationSite) {
+  // The record that was refused can come back once more: only a newer one settles the conflict.
+  if (site.revision > base.value.revision) stale.value = false
   base.value = site
   draft.value = siteDraftOf(site)
   componentDrafts.value = {}
-  stale.value = false
 }
 // A newer record replaces what nobody edited; an edited page stays on the record it was made from. The cache can still
 // hand over the record before this page's own last save, which is never newer.
@@ -79,10 +82,14 @@ async function showStale() {
 }
 async function reload() {
   const queryKey = integrationSiteKeys.detail(props.site.id)
+  failure.value = ''
+  reloading.value = true
+  // A failed read leaves the old record in the cache, so what counts is whether a newer one arrived.
   await qc.invalidateQueries({ queryKey })
+  reloading.value = false
   const current = qc.getQueryData<IntegrationSite>(queryKey) ?? props.site
-  // Nothing newer arrived: the draft and the message stay.
-  if (current.revision !== base.value.revision) startFrom(current)
+  if (current.revision > base.value.revision) startFrom(current)
+  else failure.value = t('integrations.sites.errors.reloadFailed')
 }
 
 async function run(task: () => Promise<void>) {
@@ -92,7 +99,7 @@ async function run(task: () => Promise<void>) {
   try { await task() } catch (error) {
     if (isStaleSite(error)) return showStale()
     const field = error instanceof ApiError ? serverFieldFor(error.field) : null
-    const text = integrationErrorText(error, t)
+    const text = siteErrorText(error, t)
     if (field && FORM_FIELDS.has(field)) {
       fieldErrors.value = { [field]: text }
       await focusField(field)
@@ -152,6 +159,7 @@ async function copySnippet() {
 <template>
   <div class="grid gap-(--liwan-gap-card)" data-testid="integration-site-record">
     <SharedUnsavedChanges :dirty="dirty" />
+    <UAlert v-if="keptForReading" color="info" variant="subtle" icon="i-lucide-lock" :title="t('integrations.sites.record.keptForReading')" data-testid="integration-site-kept-for-reading" />
     <SharedRecordSection id="status" variant="panel" :title="t('integrations.sites.record.status')">
       <div class="grid gap-3 text-start">
         <div class="flex flex-wrap items-center gap-3">
@@ -187,7 +195,7 @@ async function copySnippet() {
         <IntegrationKeyValueReveal v-if="revealed" :value="revealed.value" :title="t('integrations.sites.reveal.rotatedTitle', { name: revealed.site.name })" :warning="t('integrations.sites.reveal.warning')" @done="revealed = null" />
         <UAlert v-if="stale" role="alert" color="warning" variant="subtle" :title="t('integrations.sites.errors.conflict')" data-testid="integration-site-conflict">
           <template #actions>
-            <UButton :id="`${idBase}-reload`" color="neutral" variant="outline" :label="t('integrations.sites.record.reload')" data-testid="integration-site-reload" @click="reload" />
+            <UButton :id="`${idBase}-reload`" color="neutral" variant="outline" :label="t('integrations.sites.record.reload')" :loading="reloading" :disabled="reloading" data-testid="integration-site-reload" @click="reload" />
           </template>
         </UAlert>
         <UAlert v-if="failure" role="alert" color="error" variant="subtle" :title="failure" data-testid="integration-site-error" />

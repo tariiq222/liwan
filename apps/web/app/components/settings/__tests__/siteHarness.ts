@@ -27,7 +27,7 @@ import { companySite, connections, providers, SITE_KEY_VALUE, siteComponents, si
 const APP = resolve(import.meta.dirname, '../../..')
 const SETTINGS = resolve(APP, 'components/settings')
 
-const CHILDREN = ['IntegrationSiteForm', 'IntegrationSiteDetails', 'IntegrationSiteComponents', 'IntegrationSiteComponentFields', 'IntegrationSiteValueField', 'IntegrationSiteSettingsFields', 'IntegrationKeyValueReveal']
+const CHILDREN = ['IntegrationSiteForm', 'IntegrationSiteDetails', 'IntegrationSiteComponents', 'IntegrationSiteComponentFields', 'IntegrationSiteValueField', 'IntegrationSiteOptionsAlert', 'IntegrationSiteSettingsFields', 'IntegrationKeyValueReveal']
 
 /** Every key of the Arabic locale file the site pages load, flat. */
 function flatten(tree: Record<string, unknown>, prefix = ''): Record<string, string> {
@@ -44,6 +44,8 @@ export interface SiteServer {
   /** Answer the next write (or read of a path) with this refusal. */
   refuseWrite: ApiError | null
   refuseRead: Record<string, ApiError>
+  /** Writes wait for this before they are answered. */
+  held: Promise<void> | null
   /** What another admin saves meanwhile. */
   elsewhere: (change: Partial<IntegrationSite>) => void
   $api: <T>(path: string, options?: { method?: string; body?: unknown; schema?: ZodType<T> }) => Promise<T>
@@ -52,7 +54,7 @@ export interface SiteServer {
 export function siteServer(site: IntegrationSite = companySite): SiteServer {
   const accounts: IntegrationConnectionList = { items: [...connections.items, turnstile], total: connections.total + 1 }
   const server: SiteServer = {
-    site, definitions: siteComponents, writes: [], refuseWrite: null, refuseRead: {},
+    site, definitions: siteComponents, writes: [], refuseWrite: null, refuseRead: {}, held: null,
     elsewhere(change) { server.site = IntegrationSiteSchema.parse({ ...server.site, ...change, revision: server.site.revision + 1 }) },
     async $api(path, { method = 'GET', body, schema } = {}) {
       const at = path.replace('/api/v1/integrations', '')
@@ -69,6 +71,7 @@ export function siteServer(site: IntegrationSite = companySite): SiteServer {
       }
       const sent = (body ?? {}) as Record<string, unknown>
       server.writes.push({ method, path: at, body: sent })
+      await server.held
       const refusal = server.refuseWrite
       if (refusal) {
         server.refuseWrite = null
@@ -111,7 +114,7 @@ const stubs: Record<string, Vue.Component> = {
   SharedStatusBadge: box('b', 'label'),
   SharedSettingRow: box('div', 'label', 'disabled-reason'),
   SharedInlineConfirm: Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('button', { 'data-testid': 'inline-confirm-action', onClick: attrs.onConfirm }) }),
-  SubscriptionLockedApplication: box('aside', 'cause', 'audience'),
+  SubscriptionLockedApplication: box('aside', 'application', 'cause', 'audience'),
 }
 const pageHeader = Vue.defineComponent({ props: ['title'], setup: props => () => Vue.h('h1', props.title) })
 
@@ -149,6 +152,7 @@ export async function mountSitePage(page: 'new' | '[id]', options: MountOptions 
   const globals = {
     watch: Vue.watch, toValue: Vue.toValue, computed: Vue.computed, ref: Vue.ref, shallowRef: Vue.shallowRef,
     useApi: () => ({ $api: server.$api }),
+    useI18n: () => ({ t, te: (key: string) => key in messages }),
     useMe: () => ({ me }),
     useAccess: () => ({ can: (capability: string) => accessPolicy.canReach(me.value, capability) }),
     useRoute: () => ({ params: { id: options.id ?? String(server.site.id) }, path: `/settings/integrations/sites/${options.id ?? server.site.id}`, query: {} }),
@@ -201,6 +205,7 @@ export async function mountSitePage(page: 'new' | '[id]', options: MountOptions 
   await settle()
 
   const node = (id: string) => findNode(root, candidate => candidate.props['data-testid'] === id)
+  const nodes = (id: string) => findNodes(root, candidate => candidate.props['data-testid'] === id)
   return {
     server, queryClient, node, visited, unmount,
     text: () => textOf(root),
@@ -210,7 +215,8 @@ export async function mountSitePage(page: 'new' | '[id]', options: MountOptions 
     /** The page asks before it is left. */
     dirty: () => findNodes(root, candidate => candidate.type === 'SharedUnsavedChanges').some(candidate => candidate.props.dirty === true),
     click: async (id: string) => { await (node(id)!.props.onClick as () => unknown)(); await settle() },
-    type: async (id: string, value: unknown) => { (node(id)!.props['onUpdate:modelValue'] as (next: unknown) => void)(value); await settle() },
+    /** `at` picks one of the controls that share an id, the rows of a field. */
+    type: async (id: string, value: unknown, at = 0) => { (nodes(id)[at]!.props['onUpdate:modelValue'] as (next: unknown) => void)(value); await settle() },
     heading: () => findNode(root, candidate => candidate.type === 'h1')?.text,
     submit: async () => { await (node('integration-site-form')!.props.onSubmit as () => unknown)(); await settle() },
     /** What the window does when it gets the focus back. */
