@@ -64,8 +64,11 @@ def dump_role(role, detail=False, actor=None, user_count=None):
             actions.append('disable' if role.active else 'enable')
             if not user_count:
                 actions.append('delete')
+        closed = role.permission_ids - role.env['liwan.entitlement.service']._liwan_listed_permissions()
+        scope_kinds = service._liwan_scope_kind_map()
         result.update({
             'permissions': sorted(role.permission_ids.mapped('key')),
+            'closed_permissions': [dump_permission(item, scope_kinds) for item in closed.sorted('key')],
             'allowed_actions': actions,
         })
     return result

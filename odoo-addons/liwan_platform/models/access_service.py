@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
 from odoo.exceptions import AccessError, UserError
+from odoo.fields import Domain
 
 from .demo_policy import DEMO_VISITOR_XMLID, capability_allowed
 from .entitlement_service import OPERATOR_CONTEXT
@@ -10,6 +11,11 @@ from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 class LiwanPlatformAccessService(models.AbstractModel):
     _inherit = 'liwan.access.service'
+
+    @api.model
+    def _liwan_offered_role_domain(self):
+        unlisted = self.env['liwan.entitlement.service']._liwan_unlisted_roles()
+        return super()._liwan_offered_role_domain() & Domain('id', 'not in', unlisted.ids)
 
     @api.model
     def _liwan_support_access(self):

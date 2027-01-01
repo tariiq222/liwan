@@ -4,7 +4,16 @@ import re
 from odoo import api, models
 from odoo.exceptions import ValidationError
 
-from .constants import AUTH_EXTERNAL, AUTH_KEYS, AUTH_OAUTH, AUTH_TYPES, FEATURE, OWNER
+from .constants import (
+    AUTH_EXTERNAL,
+    AUTH_KEYS,
+    AUTH_OAUTH,
+    AUTH_TYPES,
+    FEATURE,
+    HUMAN_CHECK_USE,
+    OWNER,
+    TURNSTILE_PROVIDER,
+)
 from .sender import CHANNEL_KINDS
 from odoo.addons.liwan_integrations_sa import providers
 
@@ -75,6 +84,13 @@ class LiwanIntegrationRegistry(models.AbstractModel):
                 'capabilities': ('messaging.send',),
                 'sender_kinds': {'sms': ('alphanumeric',)},
             },
+            {
+                # The site key is the account id (it is public and names the widget); the secret key is the only secret.
+                'code': TURNSTILE_PROVIDER, 'owner': OWNER, 'auth': AUTH_KEYS,
+                'secrets': ('secret_key',), 'generated_secrets': (), 'attributes': (), 'webhook_secrets': (),
+                'settings_path': None, 'exclusive': False,
+                'external_id_pattern': r'[0-9A-Za-z_-]{8,64}',
+            },
         )
 
     @api.model
@@ -98,6 +114,10 @@ class LiwanIntegrationRegistry(models.AbstractModel):
             },
             {
                 'key': 'unifonic.messaging', 'provider': 'unifonic', 'owner': OWNER, 'feature_key': FEATURE,
+                'scopes': (), 'webhook_path': None,
+            },
+            {
+                'key': HUMAN_CHECK_USE, 'provider': TURNSTILE_PROVIDER, 'owner': OWNER, 'feature_key': FEATURE,
                 'scopes': (), 'webhook_path': None,
             },
         )

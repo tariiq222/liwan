@@ -140,7 +140,7 @@ class AdministratorScriptTests(unittest.TestCase):
 
         admin = Admin()
         if snapshot:
-            roles.update({'system_admin', 'pmo_manager', 'hr_manager'})
+            roles.update({'employee', 'system_admin', 'pmo_manager', 'hr_manager'})
 
         class Records(list):
             policy_revision = 1
@@ -206,7 +206,7 @@ class AdministratorScriptTests(unittest.TestCase):
                     return SimpleNamespace(
                         _liwan_excluded_user_ids=lambda: ((1, 2) if admin.support_member else (1,)) + ((team.id,) if team.excluded else ()),
                         _liwan_count_users=lambda: count if count is not None else (0 if admin.support_member else 1),
-                        _liwan_entitled_admin_roles=lambda: ['system_admin', 'pmo_manager', 'hr_manager'],
+                        _liwan_entitled_admin_roles=lambda: ['employee', 'system_admin', 'pmo_manager', 'hr_manager'],
                         _liwan_limit_value=lambda key: limit if key == 'users.limit' else None,
                     )
                 if model == 'liwan.access.role':
@@ -261,7 +261,7 @@ class AdministratorScriptTests(unittest.TestCase):
         self.assertEqual(result, {'verified': True, 'uid': 2})
         self.assertEqual(admin.email, 'customer@example.test')
         self.assertFalse(admin.support_member)
-        self.assertEqual(roles, {'existing_customer_role', 'system_admin', 'pmo_manager', 'hr_manager'})
+        self.assertEqual(roles, {'existing_customer_role', 'employee', 'system_admin', 'pmo_manager', 'hr_manager'})
         self.assertIn(('user', {'group_ids': [(3, 99, 0)]}, 'access.users.assign_roles'), writes)
         self.assertTrue(any(entry[0] == 'sync' for entry in writes))
 
@@ -357,7 +357,7 @@ class AdministratorScriptTests(unittest.TestCase):
     def test_without_founding_the_script_calls_neither_method(self):
         _result, writes, _admin, _roles = self.run_script()
         self.assertEqual([entry[0] for entry in writes],
-                         ['user', 'company', 'origin', 'param', 'role', 'role', 'role', 'user', 'sync', 'flush', 'commit', 'signal'])
+                         ['user', 'company', 'origin', 'param', 'role', 'role', 'role', 'role', 'user', 'sync', 'flush', 'commit', 'signal'])
 
     def test_a_failed_commit_signal_or_closing_rollback_is_never_verified(self):
         for founding in (None, founding_payload()):

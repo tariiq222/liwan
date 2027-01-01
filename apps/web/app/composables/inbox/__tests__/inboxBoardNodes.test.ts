@@ -27,7 +27,7 @@ interface Tenant { off?: readonly string[]; writable?: boolean; capabilities?: r
 function context({ off = [], writable = true, capabilities = MANAGE, ...rest }: Tenant & Partial<InboxBoardContext> = {}): InboxBoardContext {
   return {
     t: (key, values) => (values ? `${key} ${JSON.stringify(values)}` : key),
-    // The policy keeps what the tenant holds; only writing follows the lifecycle.
+    // The policy keeps what the tenant holds; only writing follows the lifecycle. A module in `off` is out of the policy.
     features: (key, level = false) => FEATURES.includes(key) && !off.includes(key) && (writable || level !== true),
     can: capability => capabilities.includes(capability),
     channel: WHATSAPP, teams: [{ id: 4 }], rules: [rule(1), rule(2)], ownCompany: companyId => companyId === 1, demo: false, draftAfter: undefined,
@@ -87,7 +87,6 @@ describe('the units of the message journey', () => {
     ['opportunity', ['crm.enabled'], WHATSAPP],
     ['hours', ['inbox.automation', 'inbox.campaigns', 'inbox.team'], WHATSAPP],
     ['rule-1', ['inbox.automation'], WHATSAPP],
-    ['distribution', ['inbox.team'], WHATSAPP],
     ['alert', ['inbox.automation'], WHATSAPP],
     ['survey', ['inbox.automation'], WHATSAPP],
   ] as const)('drops %s with its module off', (id, off, channel) => {
@@ -97,8 +96,17 @@ describe('the units of the message journey', () => {
 
   it('keeps start, the general inbox and auto-close with every module off, and offers no team stop', () => {
     const units = draw({ off: FEATURES.filter(key => key !== 'inbox.enabled') })
-    expect(ids(units)).toEqual(['start', 'general', 'autoclose'])
+    expect(ids(units)).toEqual(['start', 'distribution', 'general', 'autoclose'])
     expect(find(units, 'general').stops).toEqual(['general'])
+  })
+
+  it('keeps the distribution step in the shared box, where it is open to change with the inbox writable', () => {
+    const shared = { off: ['inbox.team'] }
+    expect(find(draw(shared), 'distribution')).toMatchObject({ state: 'open', stops: ['distribution'] })
+    expect(find(draw({ ...shared, writable: false }), 'distribution').state).toBe('readonly')
+    expect(find(draw({ ...shared, demo: true }), 'distribution').state).toBe('readonly')
+    expect(find(draw({ ...shared, capabilities: ['inbox.automation.manage'] }), 'distribution').state).toBe('locked')
+    expect(ids(draw({ off: ['inbox.enabled', 'inbox.team'] }))).not.toContain('distribution')
   })
 
   it('keeps the hours without their messages while another module still uses them', () => {
@@ -206,7 +214,7 @@ describe('the connections', () => {
   it('takes a rule dropped on the first step after the rules, with or without teams', () => {
     const targets = (options?: Parameters<typeof context>[0]) => draw(options).filter(unit => unit.target).map(unit => unit.id)
     expect(targets()).toEqual(['rule-1', 'rule-2', 'distribution'])
-    expect(targets({ off: ['inbox.team'] })).toEqual(['rule-1', 'rule-2', 'general'])
+    expect(targets({ off: ['inbox.team'] })).toEqual(['rule-1', 'rule-2', 'distribution'])
     expect(targets({ writable: false })).toEqual([])
   })
 })
