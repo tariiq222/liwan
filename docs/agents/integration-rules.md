@@ -373,11 +373,13 @@ run succeeds. Never relabel a check, launch the full-stack tag to deliver a web 
 a lab receipt. See [the source check](../../deploy/release/README.md#independent-staging-web-source)
 for the operational boundary.
 
-The owner approved a separate [test copy](../../deploy/release/README.md#independent-staging-web-source)
-on 2027-01-01 to correct the three calendar-dependent tests from release 30. Only the four
-specified test jobs may use it. The protected controller pins the complete reviewed correction
-and the expected test tree. The approved source, image build and signed receipt stay unchanged.
-A missing or different correction blocks the check. All jobs and both complete verdicts remain required.
+The owner approved two separate [test checkouts](../../deploy/release/README.md#independent-staging-web-source)
+for release 30. The four [designated jobs](../testing.md#what-each-event-runs) keep the three
+calendar corrections approved on 2027-01-01. On 2027-01-02 the owner approved the app card
+readiness correction for `static (tests)` alone. Each checkout starts from the canonical candidate
+and applies only its pinned correction. A missing, mixed or different correction blocks the check.
+The approved source, image build and signed receipt stay unchanged. All jobs and both complete
+verdicts remain required.
 
 The independent image publisher is a separate manual action on protected `main`, after
 the two check runs above, in that order, on the same controller SHA. Neither run grants

@@ -174,7 +174,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: *checkout-full-history
-      - *prepare-staging-web-source
+      - name: Prepare the canonical staging web source
+        if: inputs.staging_web && matrix.part != 'tests'
+        run: python3 -B -m deploy.ci.lib.web_checkout
+      - name: Prepare the staging web card test source
+        if: inputs.staging_web && matrix.part == 'tests'
+        run: python3 -B -m deploy.ci.lib.web_checkout --test-cards
       - name: Select the static checks
         id: profile
         if: github.event_name == 'pull_request'
