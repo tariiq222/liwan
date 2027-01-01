@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { Pool } from 'pg'
+import { Pool, type PoolClient } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { operationRetry } from '../admin-cli/operation-retry.js'
 import { foundingRetryFixture } from '../billing-source/__tests__/founding-retry-support.js'
@@ -12,6 +12,7 @@ import { processFoundingClosures } from '../billing-source/founding-closure.js'
 import { readFoundingExecution } from '../billing-source/founding-execution.js'
 import { createRelease } from '../commercial/catalog-releases.js'
 import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
+import { cancelOrder } from '../commercial/orders.js'
 import { processJobRecoveries, requestProvisionCleanUp, requestSharedJobRecovery, retireCleanedRoutes } from '../shared/job-recovery.js'
 import { dispatchSharedOnce } from '../shared/job-dispatcher.js'
 import { expireSharedLeases, runSharedJob, type SharedFencedAdapter } from '../shared/job-worker.js'
@@ -135,6 +136,7 @@ suite('the clean-up of a failed provision (requires CONTROL_TEST_DATABASE_URL)',
   /** What the recovery of paid orders does to one whose setup is stuck. */
   const cancel = (f: { order: string }) => pool.query("UPDATE orders SET cancelled=true,payment_state='refund_pending',fulfillment_state='failed' WHERE id=$1", [f.order])
   type Ordered = Awaited<ReturnType<typeof failedOrder>>
+  const vendor = { actor_id: 'account:7', kind: 'vendor' as const, customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage' as const] }
   /** Finance rejects the transfer of the first order: it is reversed, and a replacement for the same purchase waits for its payment (`rejectActivated`). */
   async function rejectTransfer(f: Ordered) {
     const replacement = randomUUID()
@@ -144,11 +146,11 @@ suite('the clean-up of a failed provision (requires CONTROL_TEST_DATABASE_URL)',
     return replacement
   }
   /** The customer orders again after the first order was cancelled: a new target, not paid yet (`acceptQuoteOn`). */
-  async function orderAgain(f: Ordered, payment = 'awaiting_payment') {
+  async function orderAgain(f: Ordered, payment = 'awaiting_payment', db: Pick<PoolClient, 'query'> = pool) {
     const target = randomUUID(), order = randomUUID()
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) SELECT $2,subscription_id,revision+1,snapshot,$3 FROM subscription_revisions WHERE id=$1', [f.target, target, randomUUID()])
-    await pool.query('UPDATE subscriptions SET target_revision_id=$2,revision=revision+1 WHERE id=$1', [f.subscription, target])
-    await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,$6,$7,$8,'test',100,'SAR',2)",
+    await db.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) SELECT $2,subscription_id,revision+1,snapshot,$3 FROM subscription_revisions WHERE id=$1', [f.target, target, randomUUID()])
+    await db.query('UPDATE subscriptions SET target_revision_id=$2,revision=revision+1 WHERE id=$1', [f.subscription, target])
+    await db.query("INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,$6,$7,$8,'test',100,'SAR',2)",
       [order, f.customer, f.subscription, randomUUID(), target, payment, payment === 'paid' ? 'queued' : 'not_started', randomUUID()])
     return order
   }
@@ -550,8 +552,64 @@ suite('the clean-up of a failed provision (requires CONTROL_TEST_DATABASE_URL)',
   it('queues the job again while a paid order is not linked to the workspace yet', async () => {
     const f = await failedOrder()
     await pool.query('UPDATE subscriptions SET tenant_id=NULL,revision=revision+1 WHERE id=$1', [f.subscription])
+    await pool.query('UPDATE customers SET tenant_id=NULL WHERE id=$1', [f.customer])
     expect(await ask(f)).toMatchObject({ outcome: 'requeued' })
     await restore(f)
+  })
+  it('waits for an order that is being accepted while it decides, and queues the job again for it', async () => {
+    const f = await failedOrder(), observe = f.host.adapter.observe, accepting = await pool.connect()
+    await cancel(f)
+    await ask(f)
+    try {
+      f.host.afterCleanUp = () => {
+        // The last observation: only the deciding transaction is left. The customer is locked first, as `acceptQuoteOn` does.
+        f.host.adapter.observe = async job => {
+          await accepting.query('BEGIN')
+          await accepting.query('SELECT id FROM customers WHERE id=$1 FOR UPDATE', [f.customer])
+          await orderAgain(f, 'awaiting_payment', accepting)
+          return observe(job)
+        }
+      }
+      let decided = false
+      const working = work(f.host).finally(() => { decided = true })
+      // The order is committed only once the decision waits for the customer's lock, or was taken without it.
+      const waits = async () => (await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT id FROM customers WHERE enrollment_request_id%'")).rowCount
+      await vi.waitFor(async () => { if (!decided && !await waits()) throw new Error('not decided and not waiting yet') }, { timeout: 20_000, interval: 20 })
+      await accepting.query('COMMIT')
+      await working
+    } finally { await accepting.query('ROLLBACK'); accepting.release() }
+    expect(await outcome(f.jobId)).toEqual({ state: 'requeued', error: null })
+    expect((await jobRow(f.jobId)).state).toBe('queued')
+    await restore(f)
+  })
+  it('ends cleaned when the unpaid replacement is cancelled before the clean-up', async () => {
+    const f = await failedOrder()
+    await cancelOrder(pool, { order_id: await rejectTransfer(f), principal: vendor, reason: 'The customer will not pay' })
+    expect(await ask(f)).toMatchObject({ outcome: 'cleaned' })
+    await work(f.host); await closures(f.host)
+    expect(await route(f)).toMatchObject({ retired: true })
+  })
+  it('leaves a job waiting when its replacement is cancelled after the requeue, until the same customer record has a paid first order again', async () => {
+    const f = await failedOrder(), replacement = await rejectTransfer(f)
+    await ask(f); await work(f.host)
+    await cancelOrder(pool, { order_id: replacement, principal: vendor, reason: 'The customer will not pay' })
+    await pool.query("UPDATE shared_jobs SET state='verified' WHERE id<>$1 AND state IN ('queued','needs_intervention')", [f.jobId])
+    f.host.fails = false
+    // A new customer record gets a setup of its own and leaves this one where it is.
+    const fresh = await orderedSetup(f.login)
+    fresh.host.fails = false
+    expect(await dispatchSharedOnce(pool, fresh.host.adapter)).toMatchObject({ state: 'verified' })
+    expect(await dispatchSharedOnce(pool, f.host.adapter)).toEqual({ state: 'idle' })
+    await closures(f.host)
+    expect((await jobRow(f.jobId)).state).toBe('queued')
+    expect(await route(f)).toMatchObject({ retired: false })
+    expect(listed(f)).toBe(true)
+    await expect(ask(f)).rejects.toThrow('shared_job_not_recoverable')
+    await expect(requestSharedJobRecovery(pool, f.tenantId, f.jobId, actor, reason)).rejects.toThrow('shared_job_not_recoverable')
+    const again = await orderAgain(f, 'paid')
+    expect(await fulfill(again)).toEqual({ order_id: again, reason: 'enrollment_pending' })
+    expect(await dispatchSharedOnce(pool, f.host.adapter)).toMatchObject({ state: 'verified' })
+    expect((await jobRow(f.jobId)).state).toBe('verified')
   })
   it('keeps the route of a cleaned job for as long as a later order is open, and retires it after', async () => {
     const f = await failedOrder(), log = vi.fn()
@@ -645,9 +703,9 @@ suite('the clean-up of a failed provision (requires CONTROL_TEST_DATABASE_URL)',
     await restore(stuck)
   })
   it('reaches a route behind any number that are refused on every pass', async () => {
-    const vendor = { issuer: vendorActorIssuer('founding-retry-ordinary'), actorUid: 7 }, refused: string[] = []
+    const account = { issuer: vendorActorIssuer('founding-retry-ordinary'), actorUid: 7 }, refused: string[] = []
     for (let n = 0; n < 21; n++) {
-      const { id } = await stuckProvisionJob(pool, vendor, vendor)
+      const { id } = await stuckProvisionJob(pool, account, account)
       await force("UPDATE shared_onboardings SET stage='activating' WHERE job_id=$1", [id])
       await pool.query("INSERT INTO shared_job_recoveries(job_id,issuer,actor_uid,reason,state,completed_at,clean_up_attempt_id) SELECT id,'operator',0,'Refused on every pass','cleaned',now()-interval '1 day',attempt_id FROM shared_jobs WHERE id=$1", [id])
       refused.push(id)
