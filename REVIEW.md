@@ -65,8 +65,8 @@ file the tool does not scan).
      `save_session=False`, run as a dedicated machine identity with its own ACLs and no `sudo()` path, and a
      scoped key may be bound to one record. Every refusal is the same 404, and the browser never calls it with
      a session. A publishable key (decision G) is the only browser caller, from another origin, with the key as
-     a bearer token and no cookie, limited to browser-safe scopes, the intake's origin allowlist and its human
-     check. Each exception is listed with its reason in
+     a bearer token and no cookie, limited to the browser-safe scopes of its website's enabled components and
+     the key's origin allowlist, with the site's human check on writes (reads have none). Each exception is listed with its reason in
      `tools/route_gate_allowlist.json`.
    - A write path with no capability check, or one that ignores current-company or record visibility.
    - A raw `read()` result sent to the client instead of a whitelisting serializer.

@@ -700,6 +700,20 @@
       "handler": "delete_sender",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/integrations/sites/{site_id}": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.sites"
+      ],
+      "handler": "delete_site",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/mail/domain": {
       "addon": "liwan_notify",
       "auth": "user",
@@ -6939,6 +6953,62 @@
       "handler": "available_numbers",
       "no_capability_reason": null
     },
+    "GET /api/v1/integrations/site-components": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.sites"
+      ],
+      "handler": "list_site_components",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/integrations/site-components/{component}/options/{path}": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.sites"
+      ],
+      "handler": "list_site_component_options",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/integrations/sites": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.sites"
+      ],
+      "handler": "list_sites",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/integrations/sites/{site_id}": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.sites"
+      ],
+      "handler": "read_site",
+      "no_capability_reason": null
+    },
     "GET /api/v1/integrations/voice/calls": {
       "addon": "liwan_integrations_sa",
       "auth": "user",
@@ -9590,7 +9660,7 @@
       "capability_source": "none",
       "feature_keys": [],
       "handler": "create_lead",
-      "no_capability_reason": "The tenant's lead intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `crm.leads.create`, the key's company and the feature before the handler runs, the handler requires the key's bound intake, and the machine identity is limited by its own ACL rows and record rules; no user capability applies. A wrong key, scope or intake is the same 404."
+      "no_capability_reason": "The tenant's lead intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `crm.leads.create`, the key's company and the feature before the handler runs, the handler requires the intake the key leads to (the bound one of a secret key, the one behind the named lead form of its website for a publishable key), and the machine identity is limited by its own ACL rows and record rules; no user capability applies. A wrong key, scope or intake is the same 404."
     },
     "PATCH /api/v1/admin/access/branches": {
       "addon": "liwan_api",
@@ -11553,6 +11623,20 @@
         "integrations.enabled"
       ],
       "handler": "patch_sender",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/integrations/sites/{site_id}": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.sites"
+      ],
+      "handler": "update_site",
       "no_capability_reason": null
     },
     "PATCH /api/v1/inventory/locations/{location_id}": {
@@ -17563,7 +17647,7 @@
       "capability_source": "none",
       "feature_keys": [],
       "handler": "create_lead",
-      "no_capability_reason": "The tenant's lead intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `crm.leads.create`, the key's company and the feature before the handler runs, the handler requires the key's bound intake, and the machine identity is limited by its own ACL rows and record rules; no user capability applies. A wrong key, scope or intake is the same 404."
+      "no_capability_reason": "The tenant's lead intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `crm.leads.create`, the key's company and the feature before the handler runs, the handler requires the intake the key leads to (the bound one of a secret key, the one behind the named lead form of its website for a publishable key), and the machine identity is limited by its own ACL rows and record rules; no user capability applies. A wrong key, scope or intake is the same 404."
     },
     "POST /api/v1/integration/helpdesk/tickets": {
       "addon": "liwan_helpdesk",
@@ -17770,6 +17854,34 @@
         "integrations.enabled"
       ],
       "handler": "create_sender",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/integrations/sites": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.sites"
+      ],
+      "handler": "create_site",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/integrations/sites/{site_id}/rotate": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.sites"
+      ],
+      "handler": "rotate_site",
       "no_capability_reason": null
     },
     "POST /api/v1/integrations/voice/test": {
@@ -20624,6 +20736,20 @@
       ],
       "handler": "write_usage",
       "no_capability_reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.usage.write, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It records the usage numbers of one subscription."
+    },
+    "PUT /api/v1/integrations/sites/{site_id}/components/{component}": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.sites"
+      ],
+      "handler": "set_site_component",
+      "no_capability_reason": null
     },
     "PUT /api/v1/projects/{project_id}/stages/order": {
       "addon": "liwan_pmo",

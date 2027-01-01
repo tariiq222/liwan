@@ -76,9 +76,11 @@ application, behind `integrations.enabled`. The site key is the account id of th
 widget), the secret key its one secret (encrypted, write-only); the connection test asks Cloudflare whether the secret is
 accepted (`providers/turnstile.py`). Nothing of Turnstile is in the repository or the environment.
 
-An application route of a publishable key calls `verify_human(key, token, connection)` (`controllers/human_check.py`)
-before it charges the key. It raises 422 `invalid` with field `human_check` unless Cloudflare accepts the token for a
-host the key allows. It fails closed, and the verdict is asked once per request, replays included.
+A website names its connection (`human_check_connection_id`, a provider with the `human_check` capability), and a
+connection that a website names, archived ones included, holds the use and cannot be deleted. The write guard of a
+website route (`site_write_guard`, below) runs `verify_human(key, token, connection)` (`controllers/human_check.py`). It
+raises 422 `invalid` with field `human_check` unless Cloudflare accepts the token for a host the key allows. It fails
+closed, and the verdict is asked once per request, replays included.
 
 The machine identity of the integration keys reads `liwan.integration.connection` and `liwan.integration.secret`, limited
 by a group rule to the connected Turnstile connection of the request's company and its secrets
@@ -88,38 +90,49 @@ by a group rule to the connected Turnstile connection of the request's company a
 
 Machine credentials of the `integration_key` auth method on `/api/v1/integration/*` (owner decision F, spec
 `docs/superpowers/specs/2026-12-21-integration-keys-and-events-contract.md`, sections 8 and 9). The service is
-country-neutral and names no application: it defines no scope.
+country-neutral and names no application: it defines no scope and no website component. Websites and their keys are
+designed in `docs/superpowers/specs/2027-01-01-site-connection-foundation-design.md`.
 
 ### Models
 
 - `liwan.integration.key`: one key of one company (`company_id` fixed at create to the creator's current company).
   `kind` (`secret` or `publishable`), `value_hash` (SHA-256 hex of the full value, unique), `prefix` (the first 12
-  characters after `liwan_sk_` / `liwan_pk_`), `scopes` (a list of registered scope keys), `bound_model` +
-  `bound_res_id`, `customer_id`, `rate_limit_per_minute` (1 to 600, default 60), `allowed_origins` (publishable only),
-  `active`, `rotated_at`. The value is `liwan_sk_` or `liwan_pk_` + 32 random bytes in base64url; only its hash is
-  stored, and it is returned once, by `_liwan_create_key` and `_liwan_rotate`. Rotation stops the old value at once.
-  Company, kind, scopes, binding and customer cannot change after create. The rules of spec section 8 are model
-  constraints (422 at the routes).
+  characters after `liwan_sk_` / `liwan_pk_`), `scopes` (a list of registered scope keys; null on a website's key, and a
+  CHECK keeps it so), `bound_model` + `bound_res_id`, `customer_id`, `rate_limit_per_minute` (1 to 600, default 60),
+  `allowed_origins` (publishable only), `active`, `rotated_at`. The value is `liwan_sk_` or `liwan_pk_` + 32 random
+  bytes in base64url; only its hash is stored, and it is returned once, at create and at rotate. Rotation stops the old
+  value at once. Company, kind, scopes, binding and customer cannot change after create. A publishable key is always the
+  key of one website, holds no scopes of its own and names no customer; a secret key is never bound to a website.
+- `liwan.integration.site`: one customer website of one company: `name`, `active` (the only on/off switch of the site),
+  `human_check_connection_id`, `visitor_limit_per_minute` (1 to 60, default 5), `component_ids`, `revision`. It has
+  exactly one publishable key, named after it; deleting the site deletes the key.
+- `liwan.integration.site.component`: `site_id`, `component`, unique pair. A row means the component is on, and the rows
+  are the only source of what the site's key may do, so switching one never changes the key value. Switching a
+  component off keeps the values of its fields.
 - `liwan.integration.key.usage`: one row per key, `last_used_at`, written at most once a minute. The key's
   `last_used_at` is computed from it.
-- `liwan.integration.key.bucket`: one row per key per minute (`request_count`), and for a publishable key one per
-  key, client bucket and minute. The counters are one `INSERT ... ON CONFLICT DO UPDATE ... RETURNING` each, in one
-  transaction of their own at READ COMMITTED (committed at once, the usage row in the same transaction), so no count is
-  lost between two requests, no replayable serialization failure reaches a request and no bucket row lock is held
-  through a handler. Raw SQL on these two tables of ours only, because the ORM cannot do an atomic in-place counter
-  (the same reason and cure as `liwan.login.throttle`). A client bucket is an IPv4 address, or the /64 of an IPv6
-  address; a client's count stops at 61 a minute, a key has at most 50 client rows a minute and further clients are
-  counted in one `overflow` row, and nothing is written for an invalid address. An hourly cron (as the cron user)
-  deletes buckets older than 24 hours. Refusals are not counted in rows; the audit log line of each one is their trail.
-  The counters never go through the ORM, so a tenant suspended for non-payment or in a read-only branch still
-  answers an integration read.
+- `liwan.integration.key.bucket`: one row per key, budget (`requests` or `reads`) and minute (`request_count`), and for
+  a publishable key one per key, budget, visitor and minute. The counters are one `INSERT ... ON CONFLICT DO UPDATE ...
+  RETURNING` each, in one transaction of their own at READ COMMITTED (committed at once, the usage row in the same
+  transaction), so no count is lost between two requests, no replayable serialization failure reaches a request and no
+  bucket row lock is held through a handler. Raw SQL on these two tables of ours only, because the ORM cannot do an
+  atomic in-place counter (the same reason and cure as `liwan.login.throttle`). A visitor is an IPv4 address, or the /64
+  of an IPv6 address; a visitor's count stops one above its limit, visitors past the budget's row maximum share one
+  `overflow` row that stops one above the key's limit, and nothing is written for an invalid address. The key's own row
+  has no such stop. An hourly cron (as the cron user) deletes buckets older than 24 hours. Refusals are not counted in
+  rows; the audit log line of each one is their trail. The counters never go through the ORM, so a tenant suspended for
+  non-payment or in a read-only branch still answers an integration read.
 - `liwan.integration.key.audit`: the management audit trail. create, update, rotate, disable, enable and delete of the
   settings routes, with the actor and the key's id and name, never a value or a hash; readable (and written) by the
-  `integrations.manage` capability group. Every use and refusal of a key is the audit log line below, not a row.
+  `integrations.manage` capability group. A website's changes are recorded on its key: switching the site off or on is
+  `disable` / `enable`, and a component write is `update` (the row does not name the component). A change of only the
+  human-check connection or the visitor limit leaves no row. Every use and refusal of a key is the audit log line below,
+  not a row.
 
-The settings routes are the only writers of keys. The machine identity `user_integration_key` (inactive, no
-password, group `group_integration_key`) reads keys, usage rows, buckets and the connected Turnstile connection with its
-secrets (see Turnstile), and nothing else of this addon. It is a member of every company (the data file sets it,
+The settings routes are the only writers of keys and websites. The machine identity `user_integration_key` (inactive, no
+password, group `group_integration_key`) reads keys, usage rows, buckets, websites, their switched-on components and the
+connected Turnstile connection with its secrets (see Turnstile), and nothing else of this addon; an application grants
+it the rows its own routes read. It is a member of every company (the data file sets it,
 `res.company.create` links new ones) so a request can run in its key's company alone; membership gives it nothing without an ACL row. It is a protected technical
 account (`_liwan_technical_user_ids`): no administrator can see, scope or reactivate it. While it acts as itself, the
 company fence of `liwan_core` applies its group's ACL rows in `env.companies` (every company for the key lookup, then
@@ -143,12 +156,14 @@ the key's company alone), not in its home company only (`models/access_service.p
         def _liwan_key_binding_options(self, scope_key):
             if scope_key != 'crm.leads.create':
                 return super()._liwan_key_binding_options(scope_key)
-            intakes = self.env['crm.lead.intake'].search([('company_id', '=', self.env.company.id)])
+            intakes = self.env['crm.lead.intake'].search([('company_id', '=', self.env.company.id), ('mode', '=', 'server')])
             return [{'id': intake.id, 'name': intake.name} for intake in intakes]
 
-A browser-safe scope needs a binding model and no customer. A scope no installed addon registers cannot be granted
-(422) and never authenticates. The owning application grants the machine identity what its routes need, with ACL rows
-in its own addon, for example in `liwan_crm/security/ir.model.access.csv`:
+`binding_model` describes the secret key of the scope. `browser_safe` lets a website component list the scope, which is
+the only way a publishable key comes to hold it; such a scope needs no customer. A scope whose `binding_model` is
+`liwan.integration.site` is browser-only. A scope no installed addon registers cannot be granted (422) and never
+authenticates. The owning application grants the machine identity what its routes need, with ACL rows in its own addon,
+for example in `liwan_crm/security/ir.model.access.csv`:
 
 ::
 
@@ -156,67 +171,104 @@ in its own addon, for example in `liwan_crm/security/ir.model.access.csv`:
 
 and, when its record rules are group-specific, a rule for that group as well.
 
+### Registering a website component (owning application)
+
+An application exposes something to websites by describing a component and adding its per-site fields to
+`liwan.integration.site` through `_inherit`. Nothing in this addon changes.
+
+::
+
+    @api.model
+    def _liwan_site_component_definitions(self):
+        return super()._liwan_site_component_definitions() + ({
+            'key': 'desk.ticket_form', 'owner': 'liwan_desk', 'scopes': ('desk.tickets.create',),
+            'manage_capability': 'desk.settings.manage', 'label': 'desk.siteComponents.ticket_form.label',
+            'fields': ({'name': 'desk_team_id', 'type': 'relation', 'label': '...', 'required': True},),
+        },)
+
+Field types are `boolean`, `integer`, `selection`, `text`, `relation`, `relations` and `rows` (with `columns`); each
+field names a real field of the site model. Relation options come from `_liwan_site_component_options(component, path)`,
+composed through `super()`. A scope is listed by at most one component. The service stores, validates, serializes and
+renders these fields generically. `manage_capability` is what changing the component needs besides
+`integrations.manage`. Each component also needs the feature of the scopes it lists.
+
 ### The route guard
 
 ::
 
-    from odoo.addons.liwan_integrations_sa.controllers.integration import (
-        charge_publishable_key, integration_key, integration_route,
-    )
+    from odoo.addons.liwan_integrations_sa.controllers.integration import integration_route
+    from odoo.addons.liwan_integrations_sa.controllers.site_guard import integration_site, site_write_guard
 
-    class LeadIntake(http.Controller):
+    class DeskSite(http.Controller):
 
-        @integration_route('/api/v1/integration/crm/leads', scope='crm.leads.create', methods=['POST'], cors=True)
-        def create_lead(self, **body):
-            key = integration_key()                                       # the authenticated key, in its company
-            intake = key._liwan_require_bound('crm.lead.intake', key.bound_res_id)
-            ...                                                           # the intake's human check (Turnstile)
-            if key.kind == 'publishable':
-                charge_publishable_key(key)                               # the key's limit, only after the check
+        @integration_route('/api/v1/integration/desk/topics', scope='desk.topics.read', methods=['GET'], cors=True)
+        def list_topics(self, **_):
+            site = integration_site()              # the website of the key; the auth method has charged the read
+            ...
+            return {'items': items, 'total': total}
+
+        @integration_route('/api/v1/integration/desk/tickets', scope='desk.tickets.create', methods=['POST'], cors=True)
+        def create_ticket(self, **body):
+            token = ...                            # validate the body first
+            site_write_guard(token)                # visitor limit, human check, key limit
             ...
             return request.make_json_response({'status': 'received'}, status=202)
 
-`integration_route(route, *, scope, methods, cors=False)` is `http.route(type='json2', auth='integration_key',
-save_session=False)` plus the scope the auth method checks before the handler runs, and wraps the handler in
-`api_handler`. Before the handler, `ir.http` hashes the bearer token, does one indexed lookup, checks that the key is
-active and holds the scope, that a publishable key's `Origin` is allowlisted, that its bound record exists and is not
-archived, that the tenant may run the request and that `integrations.enabled` and the scope owner's feature are open.
-Every refusal, there or from the handler (`IntegrationRefused`, which `_liwan_require_bound` raises), is the same 404
-`{code: 'not_found', message: 'Record does not exist'}`. Any failure of that decision but one Odoo replays is the same
-404 too, logged with the key id and the exception class only. Every path runs the same lookups, including one binding
-probe (against the key model itself when no bound record is known). The handler runs as the machine identity in the
-key's company alone (`allowed_company_ids = [key.company_id]`, and the key's company as the working company
-`api_handler` pins, so its payload and lifecycle checks see that company).
+`integration_route(route, *, scope, methods, cors=False, cache=True)` is `http.route(type='json2',
+auth='integration_key', save_session=False)` plus the scope the auth method checks before the handler runs, and wraps
+the handler in `api_handler`. `integration_key()` is the authenticated key, in its company. A route that also takes
+secret keys calls the guard and `integration_site()` only when `integration_key().kind == 'publishable'`: for a secret
+key `integration_site()` is the single refusal and `site_write_guard` a programming error (`TypeError`). Nothing forces
+a website's write route to call the guard, and a route that does not has no visitor limit, human check or key limit.
 
-Rate limits. A secret key is charged by the auth method: over its per-minute limit the route answers 429
-`rate_limited` with `Retry-After` before the handler runs. A publishable key is not charged by the auth method, which
-only counts its client. The client's address comes from `client_address` in `liwan_api/models/client_address.py`, the one
-reader that the sign-in throttle uses too: on the shared stack (`LIWAN_TENANCY_MODE=shared`, which the shared Odoo container
-sets) it is the `X-Liwan-Client-Ip` header, which the edge (Caddy) sets from the socket peer and the guard relays when
-it is a valid IP from its trusted peer; there a publishable key's request with that header missing or not a plain IP address is
-the single 404, because one shared bucket would let anyone use up every other client's limit. On every other deployment
+Before the handler, `ir.http` hashes the bearer token, does one indexed lookup and checks that the key is active and
+holds the scope (a secret key in `scopes`; a website's key through a component row of its site that lists it), that a
+publishable key's `Origin` is allowlisted, that its bound record exists and is not archived, that the tenant may run the
+request, and that `integrations.enabled` and the scope owner's feature are open. A website's key also needs
+`integrations.sites` and the scope owner's feature to be included in the policy now: a switched-off feature that is kept
+readable for the tenant does not keep a website's reads open. Every refusal, there or from the handler
+(`IntegrationRefused`, which `_liwan_require_bound` raises), is the same 404
+`{code: 'not_found', message: 'Record does not exist'}` with `Cache-Control: no-store`. Any failure of that decision but
+one Odoo replays is the same 404 too, logged with the key id and the exception class only. Every path runs the same
+lookups, including one component search and one binding probe (against the key model itself when no bound record is
+known). The handler runs as the machine identity in the key's company alone (`allowed_company_ids = [key.company_id]`,
+and the key's company as the working company `api_handler` pins, so its payload and lifecycle checks see that company).
+
+Rate limits. A secret key is charged by the auth method: over its per-minute limit the route answers 429 `rate_limited`
+with `Retry-After` before the handler runs. A website's key has two budgets, and reads never spend the writes' one:
+
+| | Per visitor a minute | Per key a minute | Visitor rows a minute |
+| --- | --- | --- | --- |
+| Write | the site's `visitor_limit_per_minute` | the key's `rate_limit_per_minute` | 50 |
+| Read | 120 | 600 | 200 |
+
+The auth method charges a website's read itself, the visitor first, so a visitor over 120 does not spend the key's 600.
+For a write it only counts the visitor. `site_write_guard` then stops a visitor over the site's limit (visitors in the
+shared row have the key's limit between them), runs the human check and charges the key, once per request, so a failed
+check spends nothing of the key's.
+
+The visitor's address comes from `client_address` in `liwan_api/models/client_address.py`, the one reader that the
+sign-in throttle uses too: on the shared stack (`LIWAN_TENANCY_MODE=shared`, which the shared Odoo container sets) it is
+the `X-Liwan-Client-Ip` header, which the edge (Caddy) sets from the socket peer and the guard relays when it is a valid
+IP from its trusted peer; there a publishable key's request with that header missing or not a plain IP address is the
+single 404, because one shared bucket would let anyone use up every other visitor's limit. On every other deployment
 (dedicated, development) the client is `REMOTE_ADDR`, with Odoo's `proxy_mode` set by the operator so that the proxy's
 `X-Forwarded-For` applies, and the header is ignored whatever the request says. The deployment decides it, never a
-request's `Host`. A secret key needs no client. A publishable key's route
-charges it with `charge_publishable_key(key)` after the human check passes (spec section 12), which answers the same
-429 when the key is over its limit, so failed human checks never use up a form's limit. Charging a secret key there is
-a programming error (`TypeError`).
+request's `Host`. A secret key needs no client.
 
-Key methods for handlers: `_liwan_require_bound(model, id_or_record)` (the bound record or the single refusal),
-`_liwan_customer()` (the key's `res.partner`). `integration_client_requests()` of the controller module is this
-minute's requests of the publishable key's client bucket, this one included, for the route's own per-client limit: the
-auth method's counter statement returns it (never a stale read) and carries it in its decision. It is `None` for a
-client counted in the shared `overflow` row (more than 50 distinct clients in the minute): that count belongs to no
-client, so the per-client limit does not apply to overflow clients, and the route's human check and the key's own
-limit are what cover them. A bound record must
-still exist, be active and belong to the key's company.
+Key methods for handlers: `_liwan_require_bound(model, id_or_record)` (the bound record or the single refusal) and
+`_liwan_customer()` (the key's `res.partner`). A bound record must still exist, be active and belong to the key's
+company.
 
-`cors=True` (publishable routes only) also routes `OPTIONS`: a preflight is answered (204, the origin echoed,
-`Vary: Origin`, the route's methods, `Authorization, Content-Type`) only for an origin allowlisted on an active
-publishable key holding the scope; every other preflight is the single refusal, and every check runs on every path.
-Every answer but a 404 carries `Access-Control-Allow-Origin` and `Access-Control-Expose-Headers: Retry-After`. Any 404
-that leaves a route is exactly the single refusal (fixed English text), whatever raised it, so a handler's own
-missing-record answer is never worded in the caller's language.
+`cors=True` (website routes) also routes `OPTIONS`. Such a route declares reads (`GET`, `HEAD`) or writes, never both
+(a `ValueError` at declaration), and a preflight is judged as the one the route declares, so a read's preflight passes
+in a tenant that may no longer write. A preflight is answered (204, the origin echoed, `Vary: Origin`, the route's
+methods, `Authorization, Content-Type`) only for an origin allowlisted on an active publishable key of an open website
+with a component of the route's scope switched on; every other preflight is the single refusal. Every answer but a 404
+carries `Access-Control-Allow-Origin` and `Access-Control-Expose-Headers: Retry-After`, 429s included. A 200 of a read
+route carries `Cache-Control: private, max-age=60` and `Vary: Origin, Authorization` (`cache=False` sends `no-store`),
+and 429s carry `no-store`. Any 404 that leaves a route is exactly the single refusal (fixed English text), whatever
+raised it, so a handler's own missing-record answer is never worded in the caller's language.
 
 The logger `odoo.addons.liwan_integrations_sa.integration_audit` records every use and refusal (key id or `none`,
 path, `ok` / `refused` / `rate_limited` / `preflight`); a key value, its hash or the `Authorization` header is never
@@ -233,8 +285,9 @@ the keyset pull (422 naming the field otherwise; `limit` 1 to 200, default 100).
 ### Settings routes
 
 `/api/v1/integrations/` `keys` (`GET` list, `POST` create: 201 with the value), `keys/<id>` (`PATCH`: name, limit,
-origins of a publishable key, active; `DELETE`: 204), `keys/<id>/rotate` (`POST`: the new value), `key-scopes`
-(`GET`: the registered scopes whose owner feature is open) and `key-scopes/<scope>/binding-options` (`GET`).
+active; `DELETE`: 204), `keys/<id>/rotate` (`POST`: the new value), `key-scopes` (`GET`: the registered scopes a secret
+key may hold whose owner feature is open) and `key-scopes/<scope>/binding-options` (`GET`). They serve secret keys only:
+a website key's id answers like an unknown one.
 Reads need `integrations.read`; writes and the binding-options lookup used to create a key need
 `integrations.manage`. All are behind `integrations.enabled`, in the current company only: another company's key
 answers 404. The binding lookup uses the owning application's ordinary record rules and does not grant access to
@@ -248,6 +301,25 @@ registered customers of the company and the shared ones; the create route and ev
 those, and its machine request reads only the one customer of its key. The default for a scope that says nothing else is a contact of the key's company.
 A key answers its customer as `{id, name}`; `name` is given to a holder of `integrations.manage`
 whose own access reads that customer, and is null for anyone else, a holder of `integrations.read` only included.
+
+### Website settings routes
+
+`controllers/sites.py`, the only writers of websites and their keys, behind the sub-feature `integrations.sites` (parent
+`integrations.enabled`), in the current company only (another company's site answers 404). The value of a site's key
+leaves only in the answers of create and rotate.
+
+| Route | Capability | Notes |
+| --- | --- | --- |
+| `GET /sites`, `GET /sites/<id>` | `integrations.read` | archived sites included |
+| `POST /sites` | `integrations.manage` | 201 `{site, value}` |
+| `PATCH /sites/<id>` | `integrations.manage` | needs `revision`, a stale one is 409; the human check cannot be cleared while a component that accepts writes is on |
+| `POST /sites/<id>/rotate` | `integrations.manage` | the old value stops at once, there is no overlap |
+| `DELETE /sites/<id>` | `integrations.manage` | 204 |
+| `PUT /sites/<id>/components/<component>` | `integrations.manage` and the component's `manage_capability` in the current company | `{revision, enabled, values}`; required fields must be set, and a component that accepts writes needs a human-check connection |
+| `GET /site-components` | `integrations.read` | components whose application is open |
+| `GET /site-components/<component>/options/<path>` | `integrations.manage` | what a selection or relation may be set to |
+
+The zod shapes are in `packages/contracts/src/integrations/sites.ts`.
 
 ## Signed outbound events
 
@@ -372,3 +444,8 @@ The service knows no customer model; the bridge `liwan_integrations_customers` o
 from `liwan_crm` before the data files load, so the same rows are updated. Upgrade `liwan_integrations_sa` and
 `liwan_crm` in the same run: upgrading `liwan_crm` alone removes the access rows and rules it no longer declares before
 this addon's pre-migration has taken them over, and the human check then fails closed until this addon is upgraded.
+
+`19.0.1.8.0` adds websites and `integrations.sites`: `pre-bucket-budget.py` empties the rate buckets and drops the old
+unique index, `post-grant-sites-feature.py` adds `integrations.sites` to the stored policy lists that hold
+`integrations.enabled`, and `end-publishable-keys-site-bound.py` stops the upgrade while a publishable key is bound to
+anything but a website. The pre-release checks are in `docs/migrations.md`.
