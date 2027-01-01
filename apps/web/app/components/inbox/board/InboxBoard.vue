@@ -168,7 +168,8 @@ watch(unplaced, async (isUnplaced) => {
   // The list itself: the board's context keeps no members.
   const team = teams.data.value?.items.find(({ members }) => members.some(({ id }) => id === userId))
   const next = team ? teamStop(team.id) : 'distribution'
-  const offered = userId !== null && units.value.some(unit => unit.stops.includes(next))
+  // Without the team module no step lists people, the distribution of the shared box included.
+  const offered = userId !== null && readsTeams.value && units.value.some(unit => unit.stops.includes(next))
   await router.replace({ query: offered ? { ...route.query, node: next } : queryWith({}) })
 }, { immediate: true })
 

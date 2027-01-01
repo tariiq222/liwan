@@ -271,6 +271,9 @@ Existing suites are edited by the mapping only; `test_team_module.py` and `test_
 - The bridge's `_liwan_request_hr_shift_change` is the single caller of `_liwan_submit`. Every route also requires the capability in the working company.
 - A fourth route, `POST /api/v1/inbox/agents/<int:user_id>/shift-requests/<int:request_id>/withdraw` (empty body). The request shape adds state `withdrawn` and `can_withdraw`.
 - A requester without `hr.shifts.read` who holds `inbox.settings.manage` gets the outcome as `inbox.shift_request_decided` (bridge `models/shift_request.py` and the notification models).
+- `_liwan_submit` refuses vendor support (403 `support_cannot_decide`). `shift-source` adds `can_request`: true when HR owns the agent and the caller is not vendor support.
+- `shift-source` and the withdraw route find the caller's own request by company and requester and match the person through `_liwan_hr_agent_user_ids`, so an archived employee or someone who no longer replies keeps `{managed_by: 'inbox', week: [], request, can_request: false}` for the requester; anyone else gets 404 for a person who does not reply.
+- `hr.employee.calendar._liwan_require_plannable` refuses dates outside 1900-01-01 to 2999-12-31 (422 `invalid` on the field) for a request and for a new assignment.
 
 **Files:**
 - Modify: `INBOX/models/agent.py` (seam only), `HR/models/ir_rule.py` (the read fence of the shift request), `CONTRACTS/inbox/index.ts` (one export line), `tools/arch_layers.json` (`"liwan_hr_inbox": 5`), `tools/arch_documented_sudo.json`, the seven files of `RELEASE_COPIES` (through `python3 -B tools/catalog_check.py --sync-release-copies`), `docs/agents/repository-layout.md`, `docs/api/*.json` (regenerated), `e2e/scenarios/inbox.md`

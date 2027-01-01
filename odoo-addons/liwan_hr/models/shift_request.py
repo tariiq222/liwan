@@ -72,10 +72,13 @@ class LiwanHrShiftRequest(models.Model):
     def _liwan_submit(self, employee_id, date_start, date_end, note):
         """Ask the current company's shift managers for a change of the employee's shifts; the caller is the requester.
 
-        The caller's relation to the employee is the producer's to check.
+        The caller's relation to the employee is the producer's to check. Vendor support may not withdraw a request, so it
+        raises none: the employee's one pending request would wait for a decision.
         """
+        self.env['liwan.access.service']._liwan_require_decider()
         for feature in SHIFT_FEATURES:
             self.env['liwan.entitlement.service'].require(feature)
+        self.env['hr.employee.calendar']._liwan_require_plannable(date_start, date_end)
         try:
             with self.env.cr.savepoint():
                 request = self.create({
@@ -116,7 +119,8 @@ class LiwanHrShiftRequest(models.Model):
         """One bell row for the requester once the request is applied or rejected; none for vendor support.
 
         The decider may not read an account homed in another company, so the account is read through ``with_user``: that
-        ``env.user`` record is elevated (superuser mode), and only the vendor support check and ``partner_id`` use it.
+        ``env.user`` record is elevated (superuser mode), and only the vendor support check, the capability checks a bridge
+        makes to choose the kind (``_liwan_decision_bell_kind``) and ``partner_id`` use it.
         The row keeps the employee's name, which the requester may not read.
         """
         self.ensure_one()

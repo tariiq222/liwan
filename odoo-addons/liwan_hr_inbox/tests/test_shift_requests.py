@@ -7,8 +7,8 @@ from odoo.exceptions import AccessError
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
-from .common import BODY, REQUEST, REQUEST_KEYS, HrInboxCase
-from odoo.addons.liwan_hr.tests.common import live_support_user
+from .common import AGENTS, BODY, REQUEST, REQUEST_KEYS, HrInboxCase
+from odoo.addons.liwan_hr.tests.common import live_support_user, make_archivable
 
 NOTIFICATIONS = '/api/v1/notifications'
 HR_ASKED = 'hr.shift_change_requested'
@@ -57,6 +57,7 @@ class TestHrInboxShiftRequests(HrInboxCase):
         for body, field in (
             ({**BODY, 'date_end': '2030-03-02'}, 'date_end'), ({**BODY, 'date_end': None}, 'date_end'),
             ({**BODY, 'date_start': None}, 'date_start'), ({**BODY, 'date_start': '3 March'}, 'date_start'),
+            ({**BODY, 'date_start': '0001-01-01'}, 'date_start'), ({**BODY, 'date_end': '9999-12-31'}, 'date_end'),
             ({**BODY, 'note': '   '}, 'note'), ({**BODY, 'note': 'x' * 1001}, 'note'), ({**BODY, 'note': 5}, 'note'),
             ({**BODY, 'schedule_id': self.schedule.id}, 'schedule_id'),
             ({'date_start': BODY['date_start']}, 'note'), ({'note': BODY['note']}, 'date_start'),
@@ -129,11 +130,44 @@ class TestHrInboxShiftRequests(HrInboxCase):
         self.assertError(self.withdraw(request), 404, 'not_found')
         self.assertPending(request)
         self.login(reader)
-        self.assertError(self.withdraw(request), 403, 'shift_request_not_requester')
+        self.assertError(self.withdraw(request), 404, 'not_found')
         self.assertPending(request)
         self.login(self.requester)
+        self.assertIsNone(self.source(self.agent2)['request'])
         self.assertError(self.withdraw(request, user=self.agent2), 404, 'not_found')
+        self.assertError(self.api('POST', f'{AGENTS}/{self.agent.id}/shift-requests/0/withdraw', {}), 404, 'not_found')
         self.assertPending(request)
+
+    def test_the_requester_reaches_their_request_after_the_employee_is_archived(self):
+        request = self.asked()
+        make_archivable(self.env, self.worker).active = False
+        self.assertTrue(self.assertUnowned(request)['can_withdraw'])
+        self.assertError(self.ask(), 422, 'agent_not_employee')
+        self.login(self.manager)
+        self.assertEqual(self.source(), {'managed_by': 'inbox', 'week': [], 'request': None, 'can_request': False})
+        self.assertError(self.withdraw(request), 404, 'not_found')
+        self.assertPending(request)
+        self.login(self.requester)
+        response = self.withdraw(request)
+        self.assertEqual((response.status_code, response.json()['state']), (200, 'withdrawn'), response.text)
+        self.assertEqual(self.assertUnowned(request), response.json())
+
+    def test_the_requester_reaches_their_request_after_the_person_stops_replying(self):
+        request = self.asked()
+        self.env['liwan.access.service']._liwan_replace_assignments(self.agent, [{
+            'role_id': self.keys_role('inbox_reads_only', 'inbox.conversations.read').id, 'company_id': self.company.id,
+        }])
+        self.assertTrue(self.assertUnowned(request)['can_withdraw'])
+        self.assertError(self.ask(), 404, 'not_found')
+        self.login(self.manager)
+        self.assertError(self.get(f'{AGENTS}/{self.agent.id}/shift-source'), 404, 'not_found')
+        self.assertError(self.withdraw(request), 404, 'not_found')
+        self.assertPending(request)
+        make_archivable(self.env, self.worker).active = False
+        self.login(self.requester)
+        self.assertUnowned(request)
+        response = self.withdraw(request)
+        self.assertEqual((response.status_code, response.json()['state']), (200, 'withdrawn'), response.text)
 
     def test_the_outcome_of_a_requester_without_hr_rights_is_an_inbox_row(self):
         applied = self.asked()
@@ -179,13 +213,16 @@ class TestHrInboxShiftRequests(HrInboxCase):
         self.login(self.manager)
         self.assertEqual(self.rows(INBOX_DECIDED), [])
 
-    def test_a_vendor_support_requester_gets_no_outcome(self):
+    def test_vendor_support_reads_the_week_and_raises_nothing(self):
         support = live_support_user(self.env, 'inbox_shift_support')
-        request = self.env['liwan.inbox.agent'].with_user(support)._liwan_request_hr_shift_change(
-            self.agent, self.company, date(2030, 3, 3), None, 'Evenings only, please',
+        self.authenticate(support.login, f'{support.login}_pass_123')
+        source = self.source()
+        self.assertEqual(
+            (source['managed_by'], len(source['week']), source['request'], source['can_request']), ('hr', 7, None, False),
         )
-        self.reject(request.with_env(self.env))
-        self.assertFalse(self.messages(INBOX_DECIDED, request) | self.messages(HR_DECIDED, request))
+        self.assertError(self.ask(), 403, 'support_cannot_decide')
+        self.assertFalse(self.env[REQUEST].search([('employee_id', '=', self.worker.id)]))
+        self.assertPending(self.asked())
 
     def test_shift_requests_are_read_per_company(self):
         other = self.env['res.company'].create({'name': 'Second employer'})

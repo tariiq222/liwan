@@ -21,11 +21,15 @@ export const InboxShiftRequestSchema = z.strictObject({
   created_at: UtcDateTime,
 })
 
-/** `GET /inbox/agents/<id>/shift-source`: `week` is empty when the inbox owns the hours; `request` is the caller's latest. */
+/**
+ * `GET /inbox/agents/<id>/shift-source`: `week` is empty unless HR owns the hours. `request` is the caller's latest, and it
+ * stays once HR no longer owns the person. `can_request` is false then, and always for vendor support.
+ */
 export const InboxAgentShiftSourceSchema = z.strictObject({
   managed_by: z.enum(['inbox', 'hr']),
   week: z.array(z.strictObject({ date: IsoDate, shifts: z.array(z.strictObject({ from: Clock, to: Clock })) })),
   request: InboxShiftRequestSchema.nullable(),
+  can_request: z.boolean(),
 })
 
 /** `POST /inbox/agents/<id>/shift-requests`. */

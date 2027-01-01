@@ -89801,6 +89801,9 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "can_request": {
+            "type": "boolean"
+          },
           "managed_by": {
             "enum": [
               "inbox",
@@ -89921,7 +89924,8 @@
         "required": [
           "managed_by",
           "week",
-          "request"
+          "request",
+          "can_request"
         ],
         "type": "object"
       },
@@ -223472,7 +223476,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Who owns the agent's working time; for HR, the week from its roster and the caller's latest request.",
+        "summary": "Who owns the agent's working time, HR's week when HR does, and the caller's latest request.",
         "tags": [
           "liwan_hr_inbox"
         ],

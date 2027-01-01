@@ -1,10 +1,25 @@
-import { computed, toValue, type MaybeRefOrGetter } from 'vue'
+import { computed, ref, toValue, type MaybeRefOrGetter } from 'vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { InboxAgentShiftSourceSchema, InboxShiftOwnershipSchema, InboxShiftRequestSchema, type InboxAgentShiftSource, type InboxShiftRequest, type InboxShiftRequestCreate } from '@liwan/contracts'
 import { inboxKeys } from './inbox/useInbox'
 import { useInboxFeature } from './inbox/inboxFeatures'
 
 // An agent whose working time HR owns (the inbox bridge to HR): the inbox shows HR's week and asks HR for a change.
+
+/** A request as it is being typed, before it is sent. */
+export interface ShiftRequestDraft { from: string | null; to: string | null; note: string }
+export const emptyShiftRequest = (): ShiftRequestDraft => ({ from: null, to: null, note: '' })
+export const shiftRequestTyped = ({ from, to, note }: ShiftRequestDraft) => !!(from || to || note.trim())
+
+/** The requests typed on a panel, by person: its Save sends none of them, and leaving it would lose each one. */
+export function shiftRequestDrafts() {
+  const requests = ref<Record<number, ShiftRequestDraft>>({})
+  return {
+    requests,
+    dirty: computed(() => Object.values(requests.value).some(shiftRequestTyped)),
+    reset: () => { requests.value = {} },
+  }
+}
 
 export const shiftSourceKey = (userId: number) => [...inboxKeys.agents, 'shift-source', userId] as const
 

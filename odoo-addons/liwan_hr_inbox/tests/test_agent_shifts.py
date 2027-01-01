@@ -138,8 +138,8 @@ class TestHrInboxAgentShifts(HrInboxCase):
         self.env['hr.employee.calendar'].search([('employee_id', '=', self.worker.id)]).calendar_id = split
         self.login(self.requester)
         source = self.source()
-        self.assertEqual(set(source), {'managed_by', 'week', 'request'})
-        self.assertEqual((source['managed_by'], source['request']), ('hr', None))
+        self.assertEqual(set(source), {'managed_by', 'week', 'request', 'can_request'})
+        self.assertEqual((source['managed_by'], source['request'], source['can_request']), ('hr', None, True))
         today = fields.Date.context_today(self.env['res.users'].with_user(self.requester))
         days = {today + timedelta(days=offset): [] for offset in range(7)}
         for day in days:
@@ -151,7 +151,7 @@ class TestHrInboxAgentShifts(HrInboxCase):
 
     def test_an_agent_without_an_employee_cannot_be_requested(self):
         self.login(self.requester)
-        self.assertEqual(self.source(self.agent2), {'managed_by': 'inbox', 'week': [], 'request': None})
+        self.assertEqual(self.source(self.agent2), {'managed_by': 'inbox', 'week': [], 'request': None, 'can_request': False})
         self.assertError(self.ask(user=self.agent2), 422, 'agent_not_employee')
         self.assertFalse(self.env['liwan.hr.shift.request'].search([('requested_by_id', '=', self.requester.id)]))
 

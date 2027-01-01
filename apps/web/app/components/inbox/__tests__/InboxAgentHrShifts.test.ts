@@ -94,4 +94,88 @@ describe('InboxAgentHrShifts', () => {
       expect(screen.byId('inbox-shift-request-send'), feature).toBeUndefined()
     }
   })
+
+  it('vendor support is shown the week and no form', async () => {
+    const screen = await openCard({ prepare: (server) => { owned()!(server); server.hr[8]!.can_request = false } })
+    expect(findNodes(screen.byId('inbox-agent-hr-shifts')!, node => node.type === 'li')).toHaveLength(7)
+    expect(screen.byId('inbox-shift-request-send')).toBeUndefined()
+  })
+
+  it('the caller\'s request shows with its withdraw once HR no longer owns the person', async () => {
+    const screen = await openCard({ prepare: (server) => {
+      server.hr[8] = { managed_by: 'inbox', week: [], request: shiftRequest(), can_request: false }
+      server.settings.agent_shifts_enabled = true
+    } })
+    expect(card(screen)).toContain('inboxBoard.team.hrHours.state.pending')
+    expect(card(screen)).not.toContain('inboxBoard.team.hrHours.managed')
+    expect(screen.byId('inbox-shift-request-send')).toBeUndefined()
+    expect(screen.byId('inbox-hours-editor')).toBeDefined()
+    await screen.click('inbox-shift-request-withdraw')
+    expect(card(screen)).toContain('inboxBoard.team.hrHours.state.withdrawn')
+  })
+})
+
+// A typed request is sent on its own, and is still lost with the panel: leaving asks, Save does not send it.
+describe.each([
+  ['a team', 'team-4', 8],
+  ['distribution', 'distribution', 12],
+])('a typed request on %s', (_, node, userId) => {
+  const other = node === 'team-4' ? 9 : 13
+  async function typed() {
+    const screen = await mountBoard({ path: `/inbox/rules?node=${node}`, rules: [], capabilities: MANAGE, extra: HR, prepare: (server) => {
+      server.agents = [...server.agents, { id: 12, name: 'Huda', available: true, in_shift: true }, { id: 13, name: 'Noor', available: true, in_shift: true }]
+      server.hr[userId] = hrSource()
+      server.settings.agent_shifts_enabled = true
+    } })
+    await screen.click(`inbox-team-member-${userId}`)
+    await screen.set('inbox-shift-request-note', 'Mornings')
+    return screen
+  }
+
+  it('is kept while the person is closed or another is opened, and is not part of Save', async () => {
+    const screen = await typed()
+    expect(disabled(screen, 'inbox-board-panel-save')).toBe(true)
+    await screen.click(`inbox-team-member-${userId}`)
+    await screen.click(`inbox-team-member-${other}`)
+    await screen.click(`inbox-team-member-${userId}`)
+    expect(screen.valueOf('inbox-shift-request-note')).toBe('Mornings')
+    expect(screen.writes()).toEqual([])
+  })
+
+  it('asks before the panel is left, and Cancel drops it', async () => {
+    const screen = await typed()
+    await screen.click(`inbox-team-member-${userId}`)
+    await screen.click('inbox-board-panel-close')
+    expect(screen.byId('question')).toBeDefined()
+    await screen.answer(false)
+    expect(screen.query()).toEqual({ node })
+    await screen.click('inbox-board-panel-cancel')
+    expect(screen.query()).toEqual({})
+    expect(screen.byId('question')).toBeUndefined()
+  })
+
+  it('is nothing to lose once sent', async () => {
+    const screen = await typed()
+    await screen.set('inbox-shift-request-from', '2026-11-08')
+    await screen.click('inbox-shift-request-send')
+    await screen.click('inbox-board-panel-close')
+    expect(screen.byId('question')).toBeUndefined()
+    expect(screen.query()).toEqual({})
+  })
+})
+
+// The outcome bell names a person; their request is there whatever the company's member-hours switch says.
+describe.each([
+  ['a team', 8],
+  ['distribution', 12],
+])('a named member with member hours off, in %s', (_, userId) => {
+  it('shows their request with its refusal, and nobody\'s inbox shift', async () => {
+    const screen = await mountBoard({ path: `/inbox/rules?member=${userId}`, rules: [], capabilities: MANAGE, extra: HR, prepare: (server) => {
+      server.agents = [...server.agents, { id: 12, name: 'Huda', available: true, in_shift: true }]
+      server.hr[userId] = hrSource(shiftRequest({ state: 'rejected', rejection_reason: 'no cover', can_withdraw: false }))
+    } })
+    expect(card(screen)).toContain('inboxBoard.team.hrHours.state.rejected no cover')
+    expect(screen.byId('inbox-team-member-9')).toBeUndefined()
+    expect(screen.requests.some(([, path]) => path.endsWith('/shifts'))).toBe(false)
+  })
 })

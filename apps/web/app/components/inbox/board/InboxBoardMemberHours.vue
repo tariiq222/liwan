@@ -3,15 +3,18 @@ import type { InboxRef } from '@liwan/contracts'
 import InboxAgentHrShifts from '@/components/inbox/InboxAgentHrShifts.vue'
 import InboxWorkingHoursEditor from '@/components/inbox/InboxWorkingHoursEditor.vue'
 import { agentShiftDraft, agentShiftEdited, useInboxAgentShifts, type AgentShiftDraft } from '@/composables/inbox/useInboxAgentShifts'
-import { useHrOwnsAgentShifts, useInboxAgentShiftSource, useInboxShiftOwnership } from '@/composables/useInboxAgentHrShifts'
+import { emptyShiftRequest, useHrOwnsAgentShifts, useInboxAgentShiftSource, useInboxShiftOwnership, type ShiftRequestDraft } from '@/composables/useInboxAgentHrShifts'
 import { parsePositiveId } from '@/utils/routeParams'
 
 // The hours of each person listed: one switch for the whole company, then the weekly shift of the one that is opened. A
 // shift belongs to the person and not to a team; it only decides when automatic distribution may pick them. While HR
-// owns a person's working time, HR's week stands in the place of the shift, which is neither read nor saved.
+// owns a person's working time, HR's week stands in the place of the shift, which is neither read nor saved. The person
+// the address names is listed with their request even while the switch is off.
 const enabled = defineModel<boolean>('enabled', { required: true })
 /** The shifts opened so far, by user, so that an edit survives opening another member. */
 const shifts = defineModel<Record<number, AgentShiftDraft>>('shifts', { required: true })
+/** What is typed of a request to HR, by user. */
+const requests = defineModel<Record<number, ShiftRequestDraft>>('requests', { required: true })
 const props = defineProps<{
   /** Undefined until they are known. */
   members: InboxRef[] | undefined
@@ -32,16 +35,24 @@ const opened = ref<number | null>(null)
 const route = useRoute()
 const named = computed(() => {
   const id = parsePositiveId(route.query.member)
-  return enabled.value && props.members?.some(member => member.id === id) ? id : null
+  return props.members?.some(member => member.id === id) ? id : null
 })
 watch(named, (userId) => { if (userId !== null) opened.value = userId }, { immediate: true })
 
 const hrOwns = useHrOwnsAgentShifts()
 const ownership = useInboxShiftOwnership(hrOwns)
+/** With the switch off only the named person is listed, for what HR has of them. */
+const listsPeople = computed(() => enabled.value || (hrOwns.value && named.value !== null))
+const listed = computed(() => (enabled.value ? props.members : props.members?.filter(member => member.id === named.value)))
 const source = useInboxAgentShiftSource(opened, hrOwns)
 const managed = computed(() => (hrOwns.value && source.data.value?.managed_by === 'hr' ? source.data.value : null))
-/** The person whose inbox shift is read: the opened one, once it is known that HR does not own it. */
-const shiftOwner = computed(() => (!hrOwns.value || source.data.value?.managed_by === 'inbox' ? opened.value : null))
+/** HR's side of the opened person: their week while HR owns them, and the caller's request whoever owns them now. */
+const fromHr = computed(() => {
+  const data = hrOwns.value ? source.data.value : undefined
+  return data && (data.managed_by === 'hr' || data.request) ? data : null
+})
+/** The person whose inbox shift is read: the opened one, with shifts on, once it is known that HR does not own it. */
+const shiftOwner = computed(() => (enabled.value && (!hrOwns.value || source.data.value?.managed_by === 'inbox') ? opened.value : null))
 const query = useInboxAgentShifts(shiftOwner)
 const shown = computed(() => (shiftOwner.value === null ? undefined : shifts.value[shiftOwner.value]))
 watch([shiftOwner, query.data], ([userId, stored]) => {
@@ -68,15 +79,15 @@ const cannotReply = computed(() => (failed.value.error.value as { status?: numbe
       <p>{{ t('inboxBoard.team.hrHours.followers', { count: ownership.data.value.managed_by_hr, total: ownership.data.value.agents }) }}</p>
       <p>{{ t('inboxBoard.team.hrHours.followersHint') }}</p>
     </div>
-    <template v-if="enabled">
+    <template v-if="listsPeople">
       <div v-if="props.title">
         <p class="text-sm font-medium text-highlighted">{{ props.title }}</p>
         <p class="text-xs text-muted">{{ props.hint }}</p>
       </div>
-      <SharedPageState v-if="!props.members" :loading="!props.error" :error="props.error" @retry="emit('retry')" />
-      <p v-else-if="!props.members.length" class="text-sm text-muted">{{ props.empty }}</p>
+      <SharedPageState v-if="!listed" :loading="!props.error" :error="props.error" @retry="emit('retry')" />
+      <p v-else-if="!listed.length" class="text-sm text-muted">{{ props.empty }}</p>
       <ul v-else class="flex flex-col divide-y divide-default">
-        <li v-for="member in props.members" :key="member.id" class="flex flex-col gap-3 py-2">
+        <li v-for="member in listed" :key="member.id" class="flex flex-col gap-3 py-2">
           <div class="flex items-center justify-between gap-3">
             <span class="min-w-0 text-sm wrap-anywhere text-highlighted">{{ member.name }}</span>
             <UButton
@@ -94,10 +105,20 @@ const cannotReply = computed(() => (failed.value.error.value as { status?: numbe
             />
           </div>
           <div v-if="opened === member.id" :data-testid="`inbox-team-member-hours-${member.id}`">
-            <InboxAgentHrShifts v-if="managed" :user-id="member.id" :source="managed" :disabled="props.disabled" />
-            <InboxWorkingHoursEditor v-else-if="shown" v-model="shown.hours" ranges-only :disabled="props.disabled" />
-            <p v-else-if="cannotReply" class="text-sm text-muted">{{ t('inboxBoard.team.memberCannotReply') }}</p>
-            <SharedPageState v-else :loading="!failed.error.value" :error="failed.error.value" @retry="failed.refetch()" />
+            <InboxAgentHrShifts
+              v-if="fromHr"
+              :user-id="member.id"
+              :source="fromHr"
+              :draft="requests[member.id] ?? emptyShiftRequest()"
+              :disabled="props.disabled"
+              @update:draft="requests = { ...requests, [member.id]: $event }"
+            />
+            <template v-if="!managed">
+              <InboxWorkingHoursEditor v-if="shown" v-model="shown.hours" ranges-only :disabled="props.disabled" />
+              <p v-else-if="cannotReply" class="text-sm text-muted">{{ t('inboxBoard.team.memberCannotReply') }}</p>
+              <!-- With the switch off there is no shift to wait for once HR has answered. -->
+              <SharedPageState v-else-if="enabled || !source.data.value" :loading="!failed.error.value" :error="failed.error.value" @retry="failed.refetch()" />
+            </template>
           </div>
         </li>
       </ul>

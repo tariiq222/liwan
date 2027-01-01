@@ -104,7 +104,7 @@ export const HR_WEEK: InboxAgentShiftSource['week'] = Array.from({ length: 7 }, 
 export const shiftRequest = (extra: Partial<InboxShiftRequest> = {}): InboxShiftRequest => ({
   id: 31, date_start: '2026-11-08', date_end: null, note: 'Mornings', state: 'pending', rejection_reason: null, can_withdraw: true, created_at: '2026-11-01T08:00:00Z', ...extra,
 })
-export const hrSource = (request: InboxShiftRequest | null = null): InboxAgentShiftSource => ({ managed_by: 'hr', week: HR_WEEK, request })
+export const hrSource = (request: InboxShiftRequest | null = null): InboxAgentShiftSource => ({ managed_by: 'hr', week: HR_WEEK, request, can_request: true })
 
 export interface Request { method?: string; body?: Record<string, any>; query?: { limit?: number; offset?: number } }
 export type Refusal = Error | boolean | undefined
@@ -165,7 +165,7 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
       return { working_hours: server.teamHours[id] ?? null }
     }
     // The four routes of the bridge to HR.
-    if (/^\/agents\/\d+\/shift-source$/.test(path)) return structuredClone(server.hr[id] ?? { managed_by: 'inbox', week: [], request: null })
+    if (/^\/agents\/\d+\/shift-source$/.test(path)) return structuredClone(server.hr[id] ?? { managed_by: 'inbox', week: [], request: null, can_request: false })
     if (/^\/agents\/\d+\/shift-requests$/.test(path)) return (server.hr[id]!.request = shiftRequest({ date_end: null, ...body }))
     if (/^\/agents\/\d+\/shift-requests\/\d+\/withdraw$/.test(path)) return (server.hr[id]!.request = { ...server.hr[id]!.request!, state: 'withdrawn', can_withdraw: false })
     if (path === '/hr/shift-ownership') return { ...server.ownership }

@@ -95,16 +95,22 @@ class TestHrShiftRequests(LiwanHrCase):
         """Another employee of the company: one employee has one pending request."""
         return self.env['hr.employee'].create({'name': name, 'company_id': self.company.id})
 
-    def _submit(self, employee=None, user=None, company=None, date_end=END):
+    def _submit(self, employee=None, user=None, company=None, date_start=START, date_end=END):
         """A pending request. No group creates one yet, so the requester's environment is elevated."""
         requests = self.env[REQUEST].with_user(user or self.requester).sudo().with_company(company or self.company)
-        request = requests._liwan_submit((employee or self.worker).id, START, date_end, 'Mornings only, please')
+        request = requests._liwan_submit((employee or self.worker).id, date_start, date_end, 'Mornings only, please')
         return request.with_env(self.env)
 
-    def _refused_submit(self, error, employee=None):
+    def _raised_by_support(self, support, employee=None):
+        """A pending request in the name of vendor support, which no submit takes: what guards its later steps is tested on it."""
+        return self.env[REQUEST].create({
+            'employee_id': (employee or self.worker).id, 'requested_by_id': support.id, 'date_start': START, 'note': 'Please',
+        })
+
+    def _refused_submit(self, error, employee=None, **values):
         """The refusal of a submit, caught without ``assertRaises``, whose savepoint would undo what the submit left behind."""
         try:
-            self._submit(employee)
+            self._submit(employee, **values)
         except error as refusal:
             return refusal
         return self.fail('the submit was accepted')
@@ -190,6 +196,22 @@ class TestHrShiftRequests(LiwanHrCase):
                 self.assertFalse(self.env['mail.message'].search([
                     ('liwan_notification_kind', '=', KIND), ('model', '=', REQUEST),
                 ]))
+
+    def test_vendor_support_submits_nothing(self):
+        refusal = self._refused_submit(LiwanAccessRule, user=live_support_user(self.env, 'hr_request_asking_support'))
+        self.assertEqual((refusal.code, refusal.status), ('support_cannot_decide', 403))
+        self.assertFalse(self.env[REQUEST].search([('employee_id', '=', self.worker.id)]))
+
+    def test_submit_refuses_a_date_no_shift_is_planned_on(self):
+        for values, field in (
+            ({'date_start': date.min}, 'date_start'), ({'date_start': date(1899, 12, 31)}, 'date_start'),
+            ({'date_start': date.max, 'date_end': None}, 'date_start'), ({'date_end': date.max}, 'date_end'),
+            ({'date_end': date(3000, 1, 1)}, 'date_end'),
+        ):
+            with self.subTest(values=values):
+                refusal = self._refused_submit(LiwanHrRule, **values)
+                self.assertEqual((refusal.code, refusal.status, refusal.field), ('invalid', 422, field))
+        self.assertFalse(self.env[REQUEST].search([('employee_id', '=', self.worker.id)]))
 
     def test_mine_lists_only_the_callers_own_requests(self):
         colleague = self._submit()
@@ -455,7 +477,7 @@ class TestHrShiftRequests(LiwanHrCase):
         for user, request, code in (
             (self.manager, self._submit(), 'shift_request_not_requester'),
             (self.second_manager, self._submit(concerned), 'shift_request_not_requester'),
-            (support, self._submit(self._employee(), user=support), 'support_cannot_decide'),
+            (support, self._raised_by_support(support, self._employee()), 'support_cannot_decide'),
         ):
             with self.subTest(user=user.login):
                 self._login(user)
@@ -504,7 +526,7 @@ class TestHrShiftRequests(LiwanHrCase):
 
     def test_the_outcome_never_rings_support(self):
         support = live_support_user(self.env, 'hr_request_outcome_support')
-        applied, rejected = self._submit(user=support), self._submit(self._employee(), user=support)
+        applied, rejected = self._raised_by_support(support), self._raised_by_support(support, self._employee())
         self._login(self.manager)
         self.assertEqual(self._apply(applied).status_code, 200)
         self.assertEqual(self._reject(rejected).status_code, 200)

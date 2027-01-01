@@ -45,14 +45,17 @@ describe('inbox shift request', () => {
 
 describe('inbox agent shift source', () => {
   it('a source managed by inbox has an empty week and a null request', () => {
-    const inbox = { managed_by: 'inbox', week: [], request: null }
+    const inbox = { managed_by: 'inbox', week: [], request: null, can_request: false }
     expect(InboxAgentShiftSourceSchema.parse(inbox)).toEqual(inbox)
+    // The caller's own request stays once HR no longer owns the person.
+    expect(InboxAgentShiftSourceSchema.parse({ ...inbox, request: REQUEST }).request).toEqual(REQUEST)
   })
 
   it('a source managed by hr carries days, times and the request', () => {
-    const hr = { managed_by: 'hr', week: [{ date: '2027-01-03', shifts: [{ from: '09:00', to: '17:00' }] }], request: REQUEST }
+    const hr = { managed_by: 'hr', week: [{ date: '2027-01-03', shifts: [{ from: '09:00', to: '17:00' }] }], request: REQUEST, can_request: true }
     expect(InboxAgentShiftSourceSchema.parse(hr)).toEqual(hr)
     expect(InboxAgentShiftSourceSchema.safeParse({ ...hr, week: [{ ...hr.week[0], schedule: null }] }).success).toBe(false)
+    expect(InboxAgentShiftSourceSchema.safeParse({ ...hr, can_request: undefined }).success).toBe(false)
   })
 
   it('counts the agents HR owns', () => {

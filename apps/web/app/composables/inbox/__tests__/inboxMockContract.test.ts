@@ -332,7 +332,7 @@ describe('inbox audit mock', () => {
 
     it('serves the four routes of the bridge to HR in the contract shape', () => {
       const source = (id: number) => InboxAgentShiftSourceSchema.parse(call('GET', `/api/v1/inbox/agents/${id}/shift-source`).body)
-      expect(source(5)).toEqual({ managed_by: 'inbox', week: [], request: null })
+      expect(source(5)).toEqual({ managed_by: 'inbox', week: [], request: null, can_request: false })
       expect(source(6).week).toHaveLength(7)
       expect(InboxShiftOwnershipSchema.parse(call('GET', '/api/v1/inbox/hr/shift-ownership').body).managed_by_hr).toBe(1)
       expect(call('POST', '/api/v1/inbox/agents/5/shift-requests', { date_start: '2026-11-08', note: 'x' })).toMatchObject({ status: 422, body: { code: 'agent_not_employee' } })

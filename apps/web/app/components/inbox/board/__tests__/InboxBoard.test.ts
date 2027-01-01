@@ -378,8 +378,11 @@ describe('a link to a person\'s hours', () => {
   it('a person in no team opens distribution', async () => {
     const screen = await mount({ path: '/inbox/rules?member=12' })
     expect(screen.query()).toEqual({ node: 'distribution', member: '12' })
-    const without = await mount({ path: '/inbox/rules?member=12', off: ['inbox.team'] })
-    expect(without.query()).toEqual({})
+    // With the team module off or only readable nobody's hours are listed, whether or not the step stays.
+    for (const closed of [{ off: ['inbox.team'] }, { retained: ['inbox.team'] }]) {
+      const without = await mount({ path: '/inbox/rules?member=12', ...closed })
+      expect(without.query()).toEqual({})
+    }
   })
 
   it('choosing another step drops member from the address', async () => {

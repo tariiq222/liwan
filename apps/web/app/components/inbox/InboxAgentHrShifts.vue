@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import type { InboxAgentShiftSource } from '@liwan/contracts'
 import { formatLiwanDate } from '@liwan/ui/app/composables/calendarDate'
-import { useHrAgentShiftsWritable, useRaiseInboxShiftRequest, useWithdrawInboxShiftRequest } from '@/composables/useInboxAgentHrShifts'
+import { emptyShiftRequest, shiftRequestTyped, useHrAgentShiftsWritable, useRaiseInboxShiftRequest, useWithdrawInboxShiftRequest, type ShiftRequestDraft } from '@/composables/useInboxAgentHrShifts'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
 // An agent whose working time HR owns: HR's week, read-only, and the change asked of HR. A request is sent on its own,
-// outside the Save of the panel that shows it.
+// outside the Save of the panel that shows it; the panel keeps what is typed and guards it. A caller's request stays
+// here, to read and withdraw, once HR no longer owns the person.
 const props = defineProps<{ userId: number; source: InboxAgentShiftSource; disabled?: boolean }>()
+/** What is typed, kept by the panel so that closing the person loses nothing. */
+const draft = defineModel<ShiftRequestDraft>('draft', { required: true })
 const { t } = useI18n()
 const hydrated = useHydrated()
 const writable = useHrAgentShiftsWritable()
@@ -19,10 +22,16 @@ const request = computed(() => props.source.request)
 const pending = computed(() => request.value?.state === 'pending')
 const off = computed(() => !hydrated.value || props.disabled || raise.isPending.value || withdraw.isPending.value)
 
-const from = ref<string | null>(null)
-const to = ref<string | null>(null)
-const note = ref('')
+const field = <Key extends keyof ShiftRequestDraft>(key: Key) => computed({
+  get: () => draft.value[key],
+  set: (value: ShiftRequestDraft[Key]) => { draft.value = { ...draft.value, [key]: value } },
+})
+const from = field('from')
+const to = field('to')
+const note = field('note')
 const sendable = computed(() => !!from.value && !!note.value.trim() && (!to.value || to.value >= from.value))
+/** A request that waits for HR leaves nothing to type: what was typed has been sent. */
+watch(pending, (waiting) => { if (waiting && shiftRequestTyped(draft.value)) draft.value = emptyShiftRequest() }, { immediate: true })
 
 const failure = computed(() => {
   const error = raise.error.value ?? withdraw.error.value
@@ -34,9 +43,7 @@ const failure = computed(() => {
 function send() {
   if (off.value || !sendable.value) return
   withdraw.reset()
-  raise.mutate({ date_start: from.value!, ...(to.value ? { date_end: to.value } : {}), note: note.value.trim() }, {
-    onSuccess: () => { from.value = null; to.value = null; note.value = '' },
-  })
+  raise.mutate({ date_start: from.value!, ...(to.value ? { date_end: to.value } : {}), note: note.value.trim() })
 }
 function takeBack() {
   if (off.value) return
@@ -47,8 +54,8 @@ function takeBack() {
 
 <template>
   <div class="flex flex-col gap-3" data-testid="inbox-agent-hr-shifts">
-    <p class="text-sm text-muted">{{ t('inboxBoard.team.hrHours.managed') }}</p>
-    <ul class="flex flex-col divide-y divide-default">
+    <p v-if="props.source.managed_by === 'hr'" class="text-sm text-muted">{{ t('inboxBoard.team.hrHours.managed') }}</p>
+    <ul v-if="props.source.week.length" class="flex flex-col divide-y divide-default">
       <li v-for="day in props.source.week" :key="day.date" class="flex flex-wrap items-center justify-between gap-2 py-1.5 text-sm">
         <span class="text-highlighted">{{ t(`inbox.automation.hours.weekdays.${weekdayOf(day.date)}`) }} <span class="text-muted" dir="ltr">{{ formatLiwanDate(day.date) }}</span></span>
         <span v-if="day.shifts.length" class="flex flex-wrap gap-2 tabular-nums">
@@ -62,7 +69,7 @@ function takeBack() {
       <UButton v-if="pending && request.can_withdraw && writable" type="button" color="neutral" variant="outline" size="sm" :disabled="off" :label="t('inboxBoard.team.hrHours.withdraw')" data-testid="inbox-shift-request-withdraw" @click="takeBack" />
     </div>
     <UAlert v-if="failure" role="alert" color="error" variant="subtle" :title="failure" data-testid="inbox-shift-request-error" />
-    <div v-if="writable && !pending" class="flex flex-col gap-3">
+    <div v-if="props.source.can_request && writable && !pending" class="flex flex-col gap-3">
       <p class="text-sm font-medium text-highlighted">{{ t('inboxBoard.team.hrHours.request') }}</p>
       <div class="grid gap-3 sm:grid-cols-2">
         <UFormField :label="t('inboxBoard.team.hrHours.from')" required>

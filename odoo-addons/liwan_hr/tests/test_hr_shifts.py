@@ -361,6 +361,26 @@ class TestHrShifts(LiwanHrCase):
         self.assertFalse(bystander_default.date_end)
         self.assertEqual(self.env['hr.employee.calendar'].search_count([('employee_id', '=', bystander.id)]), 1)
 
+    def test_an_assignment_stays_within_the_days_a_shift_is_planned_on(self):
+        employee, default = self._default_row('Shift Distant Dates')
+        self._as_manager()
+        body = {'employee_id': employee.id, 'schedule_id': self.schedule.id}
+        for dates, field in (
+            ({'date_start': '0001-01-01'}, 'date_start'), ({'date_start': '1899-12-31'}, 'date_start'),
+            ({'date_start': '9999-12-31'}, 'date_start'),
+            ({'date_start': '2026-11-01', 'date_end': '9999-12-31'}, 'date_end'),
+            ({'date_start': '2026-11-01', 'date_end': '3000-01-01'}, 'date_end'),
+        ):
+            with self.subTest(dates=dates):
+                refused = self.api('POST', '/api/v1/hr/shifts/assignments', {**body, **dates})
+                self.assertEqual(
+                    (refused.status_code, refused.json()['code'], refused.json().get('field')), (422, 'invalid', field), refused.text,
+                )
+        default.invalidate_recordset()
+        self.assertFalse(default.date_end)
+        widest = self.api('POST', '/api/v1/hr/shifts/assignments', {**body, 'date_start': '1900-01-01', 'date_end': '2999-12-31'})
+        self.assertEqual(widest.status_code, 200, widest.text)
+
     def test_assignment_payload_is_validated(self):
         self._as_manager()
         unknown = self.api('POST', '/api/v1/hr/shifts/assignments', {

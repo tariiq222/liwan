@@ -1,8 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """/api/v1/inbox routes of the agents whose working time HR owns: their week, the change asked of HR, and how many they are.
 
-An agent of another company, or a person who does not reply, is a 404, as on the other agent routes. The roster is read
-elevated, so every handler first requires the capability in the working company itself.
+An agent of another company, or a person who does not reply, is a 404, as on the other agent routes; a person's own
+request is the exception, which its requester still reads and withdraws. The roster is read elevated, so every handler first
+requires the capability in the working company itself.
 """
 from odoo import fields, http
 from odoo.http import request
@@ -61,18 +62,6 @@ def parse_shift_request(payload):
     return start, end, parse_text(payload, 'note', MAX_NOTE_LENGTH)
 
 
-def find_shift_request(user, request_id):
-    """A request the caller reads for that agent in the current company; 404 otherwise."""
-    company = request.env.company
-    employee_id = agent_service()._liwan_hr_shift_owner(user, company).get(user.id)
-    row = request.env['liwan.hr.shift.request'].search([
-        ('id', '=', request_id), ('company_id', '=', company.id), ('employee_id', '=', employee_id),
-    ], limit=1) if employee_id else None
-    if not row:
-        raise not_found()
-    return row
-
-
 class AgentShiftsController(http.Controller):
 
     @http.route(f'{AGENT}/shift-source', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -80,15 +69,22 @@ class AgentShiftsController(http.Controller):
     @requires_feature(INBOX_FEATURE, TEAM_FEATURE, 'hr.enabled', 'hr.shifts', operation='read')
     @requires_capability(MANAGE_SETTINGS)
     def get_shift_source(self, user_id, **_):
-        """Who owns the agent's working time; for HR, the week from its roster and the caller's latest request."""
+        """Who owns the agent's working time, HR's week when HR does, and the caller's latest request.
+
+        A person who no longer replies is no agent, so nobody's: only the caller who raised a request for them reads it.
+        """
         require_in_working_company(MANAGE_SETTINGS)
-        user, company = find_inbox_agent(user_id), request.env.company
-        week = agent_service()._liwan_hr_week(user, company)
-        row = agent_service()._liwan_hr_shift_request(user, company)
+        company = request.env.company
+        row = agent_service()._liwan_hr_shift_request(user_id, company)
+        agent = reply_agents().filtered(lambda user: user.id == user_id)
+        if not (agent or row):
+            raise not_found()
+        week = agent_service()._liwan_hr_week(agent, company)
         return {
             'managed_by': 'hr' if week else 'inbox',
             'week': week,
             'request': dump_inbox_shift_request(row) if row else None,
+            'can_request': bool(week) and request.env['liwan.access.service']._liwan_may_decide(),
         }
 
     @http.route(f'{AGENT}/shift-requests', type='json2', auth='user', methods=['POST'], readonly=False)
@@ -109,7 +105,9 @@ class AgentShiftsController(http.Controller):
     @requires_capability(MANAGE_SETTINGS)
     def withdraw_shift_request(self, user_id, request_id, **payload):
         require_in_working_company(MANAGE_SETTINGS)
-        row = find_shift_request(find_inbox_agent(user_id), request_id)
+        row = agent_service()._liwan_hr_shift_request(user_id, request.env.company, request_id)
+        if not row:
+            raise not_found()
         parse_withdraw(payload)
         row._liwan_withdraw()
         return dump_inbox_shift_request(row)

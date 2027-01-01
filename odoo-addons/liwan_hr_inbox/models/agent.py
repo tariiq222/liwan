@@ -105,15 +105,18 @@ class LiwanInboxAgent(models.Model):
     # the change asked of HR
 
     @api.model
-    def _liwan_hr_shift_request(self, user, company):
-        """The caller's latest request for the agent, read with the caller's own rights; an empty recordset when none."""
-        requests = self.env['liwan.hr.shift.request']
-        employee_id = self._liwan_hr_shift_owner(user, company).get(user.id)
-        if not employee_id:
-            return requests
-        return requests.search([
-            ('company_id', '=', company.id), ('employee_id', '=', employee_id), ('requested_by_id', '=', self.env.uid),
-        ], limit=1)
+    def _liwan_hr_shift_request(self, user_id, company, request_id=None):
+        """The caller's own request for the person, the latest unless ``request_id`` names one; an empty recordset when none.
+
+        It is read with the caller's own rights, and it stays theirs once HR no longer owns the person: an archived
+        employee and someone who no longer replies still match.
+        """
+        domain = [('company_id', '=', company.id), ('requested_by_id', '=', self.env.uid)]
+        if request_id is not None:
+            domain.append(('id', '=', request_id))
+        requests = self.env['liwan.hr.shift.request'].search(domain)
+        users = self._liwan_hr_agent_user_ids(requests.employee_id.ids, company)
+        return requests.filtered(lambda request: users.get(request.employee_id.id) == user_id)[:1]
 
     @api.model
     def _liwan_request_hr_shift_change(self, user, company, date_start, date_end, note):

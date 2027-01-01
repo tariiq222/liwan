@@ -105,6 +105,15 @@ class HrInboxCase(LiwanInboxCase):
         self.assertEqual(response.status_code, 201, response.text)
         return self.env[REQUEST].browse(response.json()['id'])
 
+    def assertUnowned(self, request):
+        """What the requester reads of the agent once HR no longer owns their time: the request, and no week."""
+        source = self.source()
+        self.assertEqual(
+            (source['managed_by'], source['week'], source['request']['id'], source['can_request']),
+            ('inbox', [], request.id, False),
+        )
+        return source['request']
+
     def withdraw(self, request, user=None, body=None):
         return self.api('POST', f'{AGENTS}/{(user or self.agent).id}/shift-requests/{request.id}/withdraw', body or {})
 

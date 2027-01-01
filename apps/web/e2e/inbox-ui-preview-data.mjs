@@ -1316,7 +1316,7 @@ function hrWeek() {
 function hrShiftRoute(method, id, [tail, requestId, action], body) {
   const request = state.hrShifts.get(id) ?? null
   if (tail === 'shift-source' && method === 'GET') {
-    return ok(state.hrShifts.has(id) ? { managed_by: 'hr', week: hrWeek(), request } : { managed_by: 'inbox', week: [], request: null })
+    return ok(state.hrShifts.has(id) ? { managed_by: 'hr', week: hrWeek(), request, can_request: true } : { managed_by: 'inbox', week: [], request: null, can_request: false })
   }
   if (method !== 'POST') return fail(404, 'not_found', 'not found')
   if (action === 'withdraw') {
