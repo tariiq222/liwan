@@ -17,8 +17,9 @@ WARNINGS = {
          'is switched back on. Earlier conversations stay readable.'),
     ),
     'inbox.team': (
-        'مع سياسة «المسندة لي فقط» لا تصل المحادثة الجديدة إلى الموظف إلا بعد أن يسندها أحد إليه.',
-        'With the "assigned to me only" policy, a new conversation reaches an agent only after someone assigns it to them.',
+        'مع سياسة «المسند إليه فقط» لا تصل المحادثة الجديدة إلى الموظف إلا بعد أن يسندها أحد إليه، ويمكنك تفعيل التوزيع التلقائي.',
+        ('With the "Assignee only" policy, a new conversation reaches an agent only after someone assigns it to them; '
+         'you can turn on automatic distribution.'),
     ),
 }
 LIMIT_LABELS = {

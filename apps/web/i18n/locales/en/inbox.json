@@ -455,7 +455,7 @@
       "policy": {
         "title": "General policy",
         "hint": "Who sees conversations and when they are deleted.",
-        "unassignedNotice": "The teams module is off: a new conversation reaches an agent only after someone assigns it to them.",
+        "unassignedNotice": "The teams module is off: a new conversation reaches an agent only after someone assigns it to them. You can turn on automatic distribution in the \"Conversation distribution\" step.",
         "visibilityLabel": "Who sees conversations",
         "visibilityDescription": "Anyone with the assign permission always sees every conversation.",
         "visibility": {
