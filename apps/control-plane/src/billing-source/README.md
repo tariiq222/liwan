@@ -121,7 +121,8 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 | `runner.ts` | `createBillingSourceRunner`: background single-flight jobs for the shared worker |
 | `credits.ts` | pack ledger: `recordPaidInvoice` (called by `applyPaidInvoice` only), `resolveHeldCredits`, `storageCreditMb`, `packCreditTotal` |
 | `release-sink.ts` | `billingSourceReleaseSink` (`ReleaseSink` for source `billing_source`) |
-| `delivery-recovery.ts` | `recoverDeliveries`: the retry schedule of this source's failed delivery jobs |
+| `delivery-recovery.ts` | `recoverDeliveries`: the retry schedule of this source's failed delivery jobs; `closeForFreshRelease` |
+| `delivery-settlement.ts` | `lockStoppedDelivery`, `settlementOf`, `settleDelivery`: an operator's settlement of a stopped delivery by what the tenant runs; the request and its outcome belong to `shared/job-recovery.ts` |
 | `handover.ts` | `handOver` (to `billing_source`), `bindSubscription` (also for `founding.ts`); `parkBillingSubscription` and the settled check live in `commercial/billing-handover.ts` |
 | `founding.ts` | `runFoundingPass`: fetch the logo, reserve one workspace in one transaction, publish and queue every reservation (section 16) |
 | `founding-state.ts` | what the database says about founding: the switch, `decideFounding` (the held codes), `foundingUnderWay`, `foundingDrift`; `eraseSnapshot` and its mask |
@@ -455,7 +456,7 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
      fails its queued jobs; clear the hold, stop. A release whose job may have reached the tenant (it runs, it stopped in
      `needs_intervention`, or it is queued again after an attempt that may have written) is not revoked: hold and issue as in
      step 7, stop. What the subscription says now is delivered by the evaluation after that job landed or
-     `recoverDeliveries` closed it. A job that may have written and fails its three retries does neither: the hold stays for the operator;
+     `recoverDeliveries` closed it. A job that may have written and fails its three retries does neither: the hold stays until the operator settles it;
    - an authorized unapplied release has it and its job is `queued` or `running`: `hold='delivery_in_flight'`, stop;
      its job is in `needs_intervention`: `hold='delivery_failed'`, stop (`recoverDeliveries` owns it);
    - anything else needs a fresh revision: a first release, a changed digest, a revoked release, or a job that ended
@@ -516,9 +517,36 @@ that may have written cannot run again: it is reported at once, as after the thi
   the compiled entitlement changes (a catalog release, a credited storage pack), which restarts the count (as does an applied
   release). The cap is never permanent: once the newest release of this source is `CAPPED_RETRY_INTERVAL_MS` (24 hours) old,
   one more is authored, and the next waits another 24 hours (no column: the age of the newest release is the clock).
-- After the third retry the job stays in `needs_intervention` for the operator (it may have written, so the tenant's
-  revision is unknown): issue `delivery_failed` with the sanitized code. Only then, and only when the tenant has no
+- After the third retry the job stays in `needs_intervention` until the operator settles it (below; it may have written, so the
+  tenant's revision is unknown): issue `delivery_failed` with the sanitized code. Only then, and only when the tenant has no
   applied release at all (`entitlement_state.applied_release_id IS NULL`), `reportDelivery('failed')` (A5).
+
+Settlement, `settleDelivery` (`operation-retry`, or the recovery request of either API; the operator's steps are in
+[OPERATIONS.md](../../../../deploy/control-plane/OPERATIONS.md#settle-a-stopped-delivery)). It decides an ordinary delivery of this source that
+stands in `needs_intervention`, whether its release is authorized or revoked. The shared worker reads the tenant (`observeSubscription`,
+which grants no permit, so nothing can be written) and what it runs decides:
+
+| Release | The tenant runs | Outcome |
+| --- | --- | --- |
+| unapplied or applied | the whole target | `verified`: `recordApplied`, and the job is `verified` with a receipt of the observation. A revoked release is recorded, never authorized again |
+| unapplied | the revision before (none, before the first delivery) | `not_applied`: `closeForFreshRelease`. The next evaluation authors a fresh release under the waits and the cap above |
+| any | anything else | `still_needs_intervention`: nothing changes |
+
+- The whole target is what the effect's own `verify` asks of a delivery of this source: the revision, its digest, no trial left over, every module,
+  every feature of the stored job, and its `commercial_valid_until` with the revision of it. A tenant that cannot store an expiry
+  (`commercial_expiry_supported` false) is not asked for one. Three AI keys are left out, because they follow the ledger (`pushAiIfStale` sends newer
+  ones as the last step of a `verified` settlement), and so are the two retired base keys the tenant does not store. The
+  features the engine adds at run time (`completeRequiredFeatures`) are not compared either: the stored job does not name them.
+- This source sends no trial, no settled excess and no branches. A job that carried one would stay `still_needs_intervention`: after a trial's end
+  the host reports the state that follows it, and proving that needs the excess checks of the effect, which are not repeated here.
+- It is refused, when it is asked for and again when it is carried out: while the attempt did not record its own end (`journal.stage='started'` is
+  resumed by the scheduler), for `DELIVERY_EFFECT_OVER_SECONDS` after the newest end of an attempt (the quarantine or the expired lease; refused too when
+  neither is recorded), and while another job of the tenant runs, an on-demand backup excepted (`shared_effect_may_still_run`); for an ended
+  workspace (`tenant_ended`); while the route is disabled (`tenant_binding_mismatch`); and when the recorded base is no longer the job's
+  (`stale_target`). The host refuses the read while any effect container of the project runs (`runtime_writer_present`).
+- The wait and the container check are strict for one reason: if something still landed after `not_applied`, the tenant would run a
+  revision nobody recorded, and it would refuse every later release with `stale_target`.
+- Issue `delivery_failed` is left to the next evaluation, and the hold to `recordApplied` or to the fresh release.
 
 Flow back. A write-back row is written by `applied`, by the holds of steps 1, 4 and 5 while the tenant has no applied
 release (`pending` with the reason), and by the exhausted retry; `sendDueWritebacks` sends it. The state is `delivered`
@@ -558,6 +586,9 @@ rows; `customers` row; billing's `subscriptions` and `orders` rows (`handOver` o
   takes releases before the state, and never waits on a `shared_jobs` row: every statement that changes existing job
   rows (`closeRefusedJobs`, the queued jobs of a revoked release, `recoverDeliveries`) selects them
   `FOR UPDATE SKIP LOCKED`, and a skipped job is refused by the engine and closed on the next pass.
+- A settlement (`lockStoppedDelivery`) takes the engine's order: its job row, the subscription row, the release, the state, the
+  binding `FOR SHARE`. It asks for the tenant-jobs lock only at its very end (`pushAiIfStale`), as an evaluation does, because an
+  evaluation waits for that lock while it holds the subscription row. A deadlock leaves the request pending for the next pass.
 - The invoice lock makes the comparison with the ledger and the write one step: an event and a pull of the same invoice
   apply one after the other, and the second finds the rows of the first.
 - `recordPaidInvoice` reads the candidate subscriptions of the `customer_ref` unlocked, locks them `FOR UPDATE` in id
@@ -736,6 +767,8 @@ must subscribe to every event type of the company, or other types look like gaps
 | `shared/commercial-recovery.ts` | the stale sweep skips a job whose release exists with a source other than `billing` |
 | `shared/subscription-reconfigure.ts` | the claim's superseded check of an AI push reads `appliedRevision(client, tenant)` from the seam |
 | `shared/subscription-reconcile.ts` | reconciles all three sources from their applied seam release; non-billing lifecycle policy belongs to that release, while current coverage remains an independent observation/publication fence. Restored suspension requires a known matching subtype |
+| `shared/job-recovery.ts`, `admin-cli/operation-retry.ts` | a stopped delivery of this source is accepted (`lockStoppedDelivery`) and settled (`settleDelivery`) by the existing recovery request |
+| `shared/subscription-reconcile.ts`, `shared/odoo-adapter.ts` | `ObserveRunner` takes `quiet`, and names the modules and the expiry values that the host already sends |
 | `commercial/ai-ledger.ts` | `grantedUnits` adds `packCreditTotal(db, customerId, 'ai')` |
 | `commercial/vendor-alerts.ts` | one `EVENTS` entry `billing_source_issue` and one loop in `factCandidates` over issues opened since the lookback |
 | `commercial/catalog-releases.ts` | `createRelease` takes the mapping and calls `assertReleaseCompatible` before it inserts; `commercial/http.ts`, `http.ts` and `admin.ts` pass the mapping down |
@@ -768,6 +801,7 @@ Live tests use `CONTROL_TEST_DATABASE_URL` like `events/__tests__/receiver.live.
 | Skips other sources | after a switch to `manual`: events are stored with `hold='other_source'`, no seam write, no write-back sent, no retry of its jobs |
 | Delivery retry | after five refused releases the source authors no more until the revision, the mapping or the compiled entitlement changes, except one release a day (24 hours after the newest); a failing delivery is queued again at 5, 15, 60 minutes; `failed` is written back only after the third and only without an applied release; a pre-write refusal ends `failed` and a fresh revision follows, a revoked release's job included; a job that ended `failed` is never replayed |
 | Change during a delivery | a limit cleared, an application switched off then on, or a suspension while the job runs: the release is not revoked, it lands, and the next evaluation delivers what the subscription says; the same for a job that stopped after it may have written and for its queued retry; a job nobody started is withdrawn at once (`delivery-overlap.live.test.ts`) |
+| Stopped delivery settled | every row of the table of section 6 with an authorized and a revoked release, the refusals, a requeue during the read, two workers, a fault before the commit; after `not_applied` a fresh release is delivered from the revision the tenant runs (`delivery-settlement.live.test.ts`, `delivery-settlement-request.live.test.ts`) |
 | Restore source authority | matching applied state becomes ready; older backups are repaired from the applied release, including while a real writer queues/cancels a replacement. Wrong-source, missing authority, ended state or mismatched/unknown suspension subtype stays isolated; concurrent manual grants do not invert publication locks |
 | Write-back | `applied` queues `delivered` with the workspace URL; `{ applied: false }` re-stamps a delivery row; a failing instance leaves the row due with a class; the reconfigure job verifies with the instance down |
 | Manual activation | overrides `suspended`; the row has actor and reason; it lapses at `valid_until` through the gate |

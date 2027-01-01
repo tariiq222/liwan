@@ -75,9 +75,9 @@ These host-side commands of `apps/control-plane/src/admin.ts` talk only to the c
 
 | Command | Arguments | What it does |
 | --- | --- | --- |
-| `suspend` | `<tenant-id> --reason ...` | Suspends the tenant as the vendor: the full lockout, which a payment or a source's own status never lifts. The tenant id is the control tenant id. A tenant billing feeds has its subscription suspended; a tenant the Liwan instance (`billing_source`) or the team (`manual`) feeds has no subscription, so its entitlement status goes to `suspended` with reason `vendor` instead. A tenant billing feeds without a subscription, an `ended` tenant and a tenant suspended for non-payment are refused. So is a tenant not hosted on the shared runtime (`tenant_hosted_elsewhere`), on a dry run too. |
+| `suspend` | `<tenant-id> --reason ...` | Suspends the tenant as the vendor: the full lockout, which a payment or a source's own status never lifts. The tenant id is the control tenant id. A tenant billing feeds has its subscription suspended; a tenant the Liwan instance (`billing_source`) or the team (`manual`) feeds has no subscription, so its entitlement status goes to `suspended` with reason `vendor` instead. A tenant billing feeds without a subscription, an `ended` tenant and a tenant suspended for non-payment are refused. So is a tenant not hosted on the shared runtime (`tenant_hosted_elsewhere`), on a dry run too. The workspace itself is locked by the shared worker, which runs one job at a time, so a suspension, a vendor lockout included, can wait up to 30 minutes behind a running delivery of any workspace. |
 | `resume` | `<tenant-id> --reason ...` | Lifts a vendor suspension. For a billing tenant by the vendor route's own rule (an overdue invoice puts the subscription back to past due with a fresh grace period); for a `billing_source` or `manual` tenant the entitlement status returns to `active`. A non-payment suspension is not the vendor's to lift (`not suspended by the vendor`); an `ended` tenant and one not hosted on the shared runtime (`tenant_hosted_elsewhere`) are refused. |
-| `operation-retry` | `<operation-id> --reason ...` | Asks for a stuck shared job in `needs_intervention` to be reconciled by observation; the worker never re-executes it. A legacy `operations` id is refused (`legacy operations cannot be retried from the host; retry shared jobs only`). |
+| `operation-retry` | `<operation-id> --reason ...` | Asks for a stuck shared job in `needs_intervention` to be reconciled by observation; the worker never re-executes it. This covers `provision`, `backup` and `restore` jobs, and a stopped delivery (`reconfigure`) of a workspace the Liwan instance feeds: see [Settle a stopped delivery](#settle-a-stopped-delivery). Any other `reconfigure` job is refused. A legacy `operations` id is refused (`legacy operations cannot be retried from the host; retry shared jobs only`). |
 | `operation-retry --clean-up` | `<operation-id> --clean-up --confirm <operation-id> --reason ...` | For a `provision` job that failed half-way. The worker removes what the job's last attempt left on its host and then queues the same job again. A job that a Liwan subscription founded, or whose order was cancelled or refunded, is cleaned and never queued again. The id is repeated in `--confirm` on purpose. See [Clean up a failed provision](#clean-up-a-failed-provision). |
 | `operation-cancel` | `<operation-id> --confirm <operation-id> --reason ...` | Asks for a stuck shared job to be closed as failed; the worker closes it only when the effect is observed absent. The id is repeated in `--confirm` on purpose. |
 | `actor-grant` | `<liwan-user-id> --issuer <trusted-issuer> --subject <account-uuid> --capability <capability> --reason ...` | Gives a Liwan user a capability on the platform API (`workspaces.read`, `workspaces.suspend`, `workspaces.deletion.withdraw`, `workspaces.admin_contact.manage`, `workspaces.support.enter`, `operations.manage`, `releases.read`, `backups.read`, `backups.start`, `health.read`, `ai_provider.manage`, `audit.read`). An unknown capability is refused before anything is written. |
@@ -109,6 +109,44 @@ Founding stops by itself in two cases, and resumes when the shared worker has ru
 
 - The two newest foundings failed one after the other: the issue `founding_failed` with the subject `founding:paused` is open, and new subscriptions wait. Find the cause first (the effect gate, usually), because a started, partial or unknown founding cannot be executed again through this operation. Recovering one of the two with `operation-retry` also ends the pause.
 - The control-plane database was restored: follow steps 5 to 7 of [Reconcile after a restore](../../docs/operations/control-plane-backup-restore.md#reconcile-after-a-restore-up-to-one-hour-old).
+
+### Settle a stopped delivery
+
+A `reconfigure` job of a `billing_source` workspace stops in `needs_intervention` when its delivery failed and nobody knows whether the workspace
+got the change. It is retried by itself after 5, 15 and 60 minutes; then, or at once when its release was withdrawn, the issue `delivery_failed`
+waits for you and no later change reaches the workspace. Run `operation-retry <operation-id> --operator <name> --reason ...`, with `--dry-run`
+first. A user with `operations.manage` can ask for the same through the platform API. The shared worker then reads the workspace, writes nothing to
+it, and records one outcome on `shared_job_recoveries` and in the audit event `shared_job.recovery_completed`:
+
+- `verified`: the workspace runs the whole change. The release is recorded as applied, the job is closed, and a waiting change goes out.
+- `not_applied`: the workspace never received the change. The job is closed as `failed` and the next evaluation authors a fresh release. A
+  suspended workspace gets it once it is active again.
+- `still_needs_intervention`: the workspace runs something else, or only a part of the change. Nothing changes. Compare
+  `observed_revision_id` and `observed_digest` of the audit event `shared_job.recovery_observed` with the releases of the workspace.
+- `failed`, with the code in `error`: nothing changes. Fix the cause and ask again.
+
+The command prints a code of this table when the request is refused at once; the same checks run again in the worker. Both APIs answer
+409 `shared_job_not_recoverable` for all of them.
+
+| Code | Meaning |
+| --- | --- |
+| `shared_job_not_recoverable` | The job is not in `needs_intervention`, or it is not a delivery of `billing_source`: a job of another source, an AI balance push and the repair of a restored workspace are refused. |
+| `shared_effect_may_still_run` | The attempt is not surely over: it ended less than 115 seconds ago, the scheduler still resumes it, no record says that it ended, or another job of the workspace runs. Wait and ask again. |
+| `runtime_writer_present` | An effect container still runs on the host, of any workspace. Wait for it, or find the orphan, and ask again. |
+| `tenant_ended` | The workspace has ended; the recovery closes the job by itself. |
+| `tenant_binding_mismatch` | The workspace's route is disabled, for maintenance for example. |
+| `stale_target` | The release recorded as applied is no longer the one this job started from. |
+| `shared_job_identity_corrupt` | The stored job does not match its digest or its release. Do not ask again. |
+| `shared_lease_lost` | The job was taken up again while the workspace was read. Look at its new state. |
+| `shared_job_forbidden` | The user who asked no longer holds the grant. |
+| `request_invalid` | The host's effect gate is older than this control plane. Update the host. |
+
+Two things to know before you ask:
+
+- A release of the same content that failed five times in a row is authored again only once in 24 hours, so a fresh one after `not_applied` can
+  wait that long.
+- `verified` on the first delivery of a workspace does what a normal one does: Liwan hears `delivered`, and the invitation of the
+  administrator of a founded workspace is queued.
 
 ### Clean up a failed provision
 

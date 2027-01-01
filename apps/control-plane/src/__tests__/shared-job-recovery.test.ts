@@ -163,19 +163,20 @@ else describe('shared job recovery', () => {
       await pool.query("UPDATE shared_job_recoveries SET state='failed',error='fixture',completed_at=now() WHERE job_id=$1", [id])
     }
   })
-  it.each(['reconfigure', 'teleport', null])('refuses a stuck %s job at the endpoint before recording anything', async operation => {
+  it.each([['reconfigure', "Recovery cannot settle this 'reconfigure' operation now: shared_job_not_recoverable"], ['teleport', "Recovery does not support the 'teleport' operation"],
+    [null, "Recovery does not support the 'unknown' operation"]])('refuses a stuck %s job at the endpoint before recording anything', async (operation, detail) => {
     const id = await stuckJob(operation)
     const refusal = await requestSharedJobRecovery(pool, tenant, id, operator, reason).catch(error => error)
     expect(refusal).toBeInstanceOf(UnsupportedRecoveryOperation)
-    expect(refusal).toMatchObject({ message: 'shared_job_not_recoverable', detail: `Recovery does not support the '${operation ?? 'unknown'}' operation` })
+    expect(refusal).toMatchObject({ message: 'shared_job_not_recoverable', detail })
     expect((await pool.query('SELECT count(*)::int AS n FROM shared_job_recoveries WHERE job_id=$1', [id])).rows[0].n).toBe(0)
     expect((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action='shared_job.recovery_requested' AND subject=$1", [id])).rows[0].n).toBe(0)
   })
   it('does not hand an unsupported operation to the adapter if a request for one is ever found pending', async () => {
-    const id = await stuckJob('reconfigure')
+    const id = await stuckJob('teleport')
     await pool.query("INSERT INTO shared_job_recoveries(job_id,issuer,actor_uid,reason) VALUES($1,$2,7,$3)", [id, issuer, reason])
     const observe: SharedFencedAdapter = { observe: async () => { throw new Error('must not observe') }, applyFenced: async () => { throw new Error('must not apply') } }
     expect(await processJobRecoveries(pool, observe)).toBe(1)
-    expect(await recovery(id)).toMatchObject({ state: 'failed', error: 'operation_unsupported:reconfigure' })
+    expect(await recovery(id)).toMatchObject({ state: 'failed', error: 'operation_unsupported:teleport' })
   })
 })
