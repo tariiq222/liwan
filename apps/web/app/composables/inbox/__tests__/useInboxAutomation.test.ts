@@ -67,6 +67,11 @@ describe('channel automation hooks', () => {
     hooks.useSaveInboxChannelAutomation(5)
     await last().mutationFn!({ csat: {} } as never)
     expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/channels/5/automation', expect.objectContaining({ method: 'PATCH' }))
+    const saved = { channel_id: 5 }
+    await last().onSuccess!(saved, {})
+    expect(queryClient.setQueryData).toHaveBeenCalledWith(['inbox', 'automation', 5], saved)
+    // TikTok may have refused what was switched on: the channel is what says so.
+    expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['inbox', 'channel', 5] })
   })
 })
 
