@@ -18,10 +18,6 @@ MODEL = 'crm.lead.intake'
 STALE = 'The intake changed; reload before saving'
 
 
-def _dump(intake):
-    return dump_intake(intake, request.env[MODEL]._liwan_turnstile_connection())
-
-
 def _require_existing(model, ids, field):
     """422 unless every id names a record the caller can see (the model's own company rules apply)."""
     found = request.env[model].search([('id', 'in', ids)])
@@ -49,22 +45,11 @@ def _check_references(values):
 
 
 def _check_policies(values, intake=None):
-    """The fixed mode determines its human check and whether it can receive sales requests.
-
-    ``intake`` is the stored intake of a patch; a create has none and starts from ``off``. The mode never changes and
-    the stored check follows it, so only a create can turn the check on.
-    """
+    """Only a server intake can receive sales requests. ``intake`` is the stored intake of a patch; a create has none."""
     mode = values.get('mode') or intake.mode
     allow_sales_requests = values.get('allow_sales_requests', intake.allow_sales_requests if intake else False)
     if allow_sales_requests and mode != 'server':
         raise ApiError(422, 'invalid', 'sales requests require a server intake', field='allow_sales_requests')
-    human_check = values.get('human_check') or (intake.human_check if intake else 'off')
-    if mode == 'web_form' and human_check != 'turnstile':
-        raise ApiError(422, 'invalid', 'a web form intake needs the Turnstile human check', field='human_check')
-    if mode == 'server' and human_check != 'off':
-        raise ApiError(422, 'invalid', 'a server intake has no human check', field='human_check')
-    if intake is None and human_check == 'turnstile' and not request.env[MODEL]._liwan_turnstile_connection():
-        raise ApiError(422, 'invalid', 'connect a Turnstile account in the integrations first', field='human_check')
 
 
 def _stored_values(values):
@@ -88,7 +73,7 @@ class CrmIntakeController(http.Controller):
         limit, offset = parse_page(request.httprequest.args)
         intakes = request.env[MODEL].with_context(active_test=False)
         return {
-            'items': [_dump(intake) for intake in intakes.search(domain, limit=limit, offset=offset)],
+            'items': [dump_intake(intake) for intake in intakes.search(domain, limit=limit, offset=offset)],
             'total': intakes.search_count(domain),
         }
 
@@ -101,14 +86,14 @@ class CrmIntakeController(http.Controller):
         _check_references(values)
         _check_policies(values)
         created = request.env[MODEL].create({**_stored_values(values), 'company_id': request.env.company.id})
-        return request.make_json_response(_dump(created), status=201)
+        return request.make_json_response(dump_intake(created), status=201)
 
     @http.route(f'{BASE}/<int:intake_id>', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('crm.enabled', operation='read')
     @requires_capability('crm.settings.read')
     def get_intake(self, intake_id, **_):
-        return _dump(_find(intake_id))
+        return dump_intake(_find(intake_id))
 
     @http.route(f'{BASE}/<int:intake_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
@@ -124,7 +109,7 @@ class CrmIntakeController(http.Controller):
         _check_references(values)
         _check_policies(values, intake)
         intake.write({**_stored_values(values), 'revision': revision + 1})
-        return _dump(intake)
+        return dump_intake(intake)
 
 
 def _find(intake_id):

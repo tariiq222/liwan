@@ -11,6 +11,7 @@ from . import (
     crm_lead_intake,
     crm_lead_intake_bucket,
     crm_settings,
+    crm_site_form,
     crm_stage,
     customers_service,
     dashboard,

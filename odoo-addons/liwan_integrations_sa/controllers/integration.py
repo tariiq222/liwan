@@ -39,7 +39,6 @@ from odoo.addons.liwan_integrations_sa.models.constants import INTEGRATION_AUTH
 from odoo.addons.liwan_integrations_sa.models.errors import IntegrationRateLimited
 from odoo.addons.liwan_integrations_sa.models.ir_http import (
     AUTH_CONTEXT,
-    CHARGE_SLOT,
     CORS_ROUTING,
     NO_STORE,
     PREFLIGHT,
@@ -49,7 +48,6 @@ from odoo.addons.liwan_integrations_sa.models.ir_http import (
     REFUSED,
     SCOPE_ROUTING,
     log_outcome,
-    once_per_request,
     refusal_response,
 )
 
@@ -69,36 +67,6 @@ def integration_key():
     """The authenticated key of this request, in the environment of its company."""
     auth = _auth()
     return request.env['liwan.integration.key'].with_context(allowed_company_ids=[auth.company_id]).browse(auth.key_id)
-
-
-def integration_client_requests():
-    """This minute's requests of the publishable key's client bucket, this request included, as counted by the auth
-    method (a replay-safe single statement, never a stale read).
-
-    None when the client was counted in the shared overflow row (more than ``SITE_WRITE_VISITOR_ROWS_MAX`` distinct clients
-    in the minute): that count belongs to no client, so the route's per-client limit does not apply to it and the
-    human check and the key's own limit cover that client.
-    """
-    visitor = _auth().visitor
-    if visitor is None:
-        return 0
-    return None if visitor.shared else visitor.requests
-
-
-def charge_publishable_key(key):
-    """Charge a publishable key's per-minute limit; call it once the route's human check has passed (spec section 12).
-
-    The auth method charges a secret key itself and only counts a publishable key's client, so failed human checks
-    cannot use up a form's limit. Over the limit, the route answers 429 ``rate_limited`` with ``Retry-After``.
-    A secret key is charged by the auth method, so charging one here is a programming error.
-    """
-    if key.kind != 'publishable':
-        msg = 'only a publishable key is charged by its route'
-        raise TypeError(msg)
-    wait = once_per_request(CHARGE_SLOT, key.id, key._liwan_charge_request)
-    if wait:
-        log_outcome(key.id, RATE_LIMITED)
-        raise IntegrationRateLimited(wait)
 
 
 def _with_cors(response, origin, *, preflight_methods=None):

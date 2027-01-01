@@ -22,6 +22,7 @@ from odoo.addons.liwan_core.models import secret_box
 class TestCrmSalesRequest(LiwanCrmCase):
     make_intake = intake_tests.TestCrmLeadIntake.make_intake
     make_key = intake_tests.TestCrmLeadIntake.make_key
+    make_site = intake_tests.TestCrmLeadIntake.make_site
     call = intake_tests.TestCrmLeadIntake.call
 
     @classmethod
@@ -58,7 +59,7 @@ class TestCrmSalesRequest(LiwanCrmCase):
 
     def test_only_server_intakes_can_enable_sales_requests(self):
         with self.assertRaises(CheckViolation), self.env.cr.savepoint():
-            self.make_intake(mode='web_form', human_check='turnstile', allow_sales_requests=True)
+            self.make_intake(mode='web_form', allow_sales_requests=True)
 
     def test_registration_remains_normal_and_quote_marks_same_open_lead_hot(self):
         self.enable()
@@ -268,8 +269,7 @@ class TestCrmSalesRequest(LiwanCrmCase):
         self.enable()
         self.server.active = False
         self.assertEqual(self.submit().status_code, 404)
-        form = self.make_intake(mode='web_form', human_check='turnstile')
-        _key, value = self.make_key(form)
+        _site, value = self.make_site(forms={'default': self.make_intake(mode='web_form')})
         response = self.call(value, {**self.identity, 'sales_request': self.quote}, origin='https://forms.example.com')
         self.assertEqual(response.status_code, 404, response.text)
         self.assertFalse(self.requests())

@@ -276,8 +276,8 @@ class LiwanIntegrationKey(models.Model):
         """Count one request against the key's own ``limit`` of a budget (``rate_limit_per_minute`` when none is given);
         return the whole seconds to wait, or 0 when it may run.
 
-        A publishable key is charged by its route, only after the route's human check has passed (spec section 12),
-        through ``charge_publishable_key`` of ``controllers/integration.py``.
+        A website's write is charged by the guard of its route, only after the human check has passed
+        (``site_write_guard`` of ``controllers/site_guard.py``).
         """
         self.ensure_one()
         now = now or fields.Datetime.now()

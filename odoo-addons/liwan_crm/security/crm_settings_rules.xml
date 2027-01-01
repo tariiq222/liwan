@@ -17,6 +17,12 @@
              it pins the request to the key's company. The routes of the settings page name the current company. -->
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
+    <record id="rule_liwan_crm_site_form_company" model="ir.rule">
+        <field name="name">liwan CRM lead forms of websites: allowed companies</field>
+        <field name="model_id" ref="model_liwan_crm_site_form"/>
+        <!-- The allowed companies, as the rules of the intake and of the website. -->
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
     <record id="rule_liwan_crm_lead_intake_bucket_company" model="ir.rule">
         <field name="name">liwan CRM lead intake buckets: current company</field>
         <field name="model_id" ref="model_liwan_crm_lead_intake_bucket"/>
