@@ -90,6 +90,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
                     'destination': None,
                 },
             ],
+            'remoteExtensionRanges': [],
             'outboundFormat': None,
             'callerId': None,
             'maxConcurrent': 1,
@@ -103,6 +104,16 @@ class TestTelephonyLines(LiwanTelephonyCase):
         detail = self.api('GET', f'{LINES}/{self.line.id}')
         self.assertEqual((detail.status_code, detail.json()), (200, expected))
         assert_refused(self, self.api('GET', f'{LINES}/999999999'), 404, 'not_found')
+
+    def test_a_line_lists_its_remote_ranges_in_order(self):
+        self.env['liwan.telephony.line.remote.range'].create([
+            {'line_id': self.line.id, 'first': '222', 'last': '222'},
+            {'line_id': self.line.id, 'first': '101', 'last': '154'},
+        ])
+        detail = self.api('GET', f'{LINES}/{self.line.id}').json()
+        self.assertEqual(detail['remoteExtensionRanges'], [
+            {'first': '101', 'last': '154'}, {'first': '222', 'last': '222'},
+        ])
 
     def test_a_line_is_created_with_routed_numbers_and_patched(self):
         created = self.api('POST', LINES, json={

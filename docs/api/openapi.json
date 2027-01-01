@@ -176333,6 +176333,38 @@
         ],
         "type": "string"
       },
+      "TelephonyEventOfferSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "A queue call offered to an agent who did not answer it",
+        "properties": {
+          "extension": {
+            "pattern": "^\\d{2,10}$",
+            "type": "string"
+          },
+          "offered_at": {
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "outcome": {
+            "const": "missed",
+            "type": "string"
+          },
+          "queue_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "extension",
+          "queue_id",
+          "outcome",
+          "offered_at"
+        ],
+        "type": "object"
+      },
       "TelephonyEventSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "anyOf": [
@@ -176633,9 +176665,79 @@
               "agent"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "database": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "event_id": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "occurred_at": {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "offer": {
+                "additionalProperties": false,
+                "description": "A queue call offered to an agent who did not answer it",
+                "properties": {
+                  "extension": {
+                    "pattern": "^\\d{2,10}$",
+                    "type": "string"
+                  },
+                  "offered_at": {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "const": "missed",
+                    "type": "string"
+                  },
+                  "queue_id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "extension",
+                  "queue_id",
+                  "outcome",
+                  "offered_at"
+                ],
+                "type": "object"
+              },
+              "reconciled": {
+                "type": "boolean"
+              },
+              "source": {
+                "enum": [
+                  "esl",
+                  "cdr"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "event_id",
+              "database",
+              "occurred_at",
+              "source",
+              "reconciled",
+              "offer"
+            ],
+            "type": "object"
           }
         ],
-        "description": "One event of the machine route: exactly one of `call` or `agent`"
+        "description": "One event of the machine route: exactly one of `call`, `agent` or `offer`"
       },
       "TelephonyEventSourceSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -178342,7 +178444,8 @@
         "enum": [
           "sip_trunk",
           "analog_gateway",
-          "mobile_gateway"
+          "mobile_gateway",
+          "pbx_link"
         ],
         "type": "string"
       },
@@ -178396,7 +178499,8 @@
                   "enum": [
                     "sip_trunk",
                     "analog_gateway",
-                    "mobile_gateway"
+                    "mobile_gateway",
+                    "pbx_link"
                   ],
                   "type": "string"
                 },
@@ -178597,6 +178701,28 @@
                   "minimum": 1,
                   "type": "integer"
                 },
+                "remoteExtensionRanges": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "first": {
+                        "pattern": "^\\d{2,6}$",
+                        "type": "string"
+                      },
+                      "last": {
+                        "pattern": "^\\d{2,6}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "first",
+                      "last"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 50,
+                  "type": "array"
+                },
                 "state": {
                   "enum": [
                     "untested",
@@ -178623,6 +178749,7 @@
                 "providerPort",
                 "authUsername",
                 "numbers",
+                "remoteExtensionRanges",
                 "outboundFormat",
                 "callerId",
                 "maxConcurrent",
@@ -178940,7 +179067,8 @@
             "enum": [
               "sip_trunk",
               "analog_gateway",
-              "mobile_gateway"
+              "mobile_gateway",
+              "pbx_link"
             ],
             "type": "string"
           },
@@ -179141,6 +179269,28 @@
             "minimum": 1,
             "type": "integer"
           },
+          "remoteExtensionRanges": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "first": {
+                  "pattern": "^\\d{2,6}$",
+                  "type": "string"
+                },
+                "last": {
+                  "pattern": "^\\d{2,6}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "first",
+                "last"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
           "state": {
             "enum": [
               "untested",
@@ -179167,6 +179317,7 @@
           "providerPort",
           "authUsername",
           "numbers",
+          "remoteExtensionRanges",
           "outboundFormat",
           "callerId",
           "maxConcurrent",
@@ -179233,7 +179384,8 @@
             "enum": [
               "sip_trunk",
               "analog_gateway",
-              "mobile_gateway"
+              "mobile_gateway",
+              "pbx_link"
             ],
             "type": "string"
           },
@@ -179473,6 +179625,28 @@
               }
             ]
           },
+          "remoteExtensionRanges": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "first": {
+                  "pattern": "^\\d{2,6}$",
+                  "type": "string"
+                },
+                "last": {
+                  "pattern": "^\\d{2,6}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "first",
+                "last"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
           "state": {
             "enum": [
               "untested",
@@ -179499,6 +179673,7 @@
           "providerPort",
           "authUsername",
           "numbers",
+          "remoteExtensionRanges",
           "outboundFormat",
           "callerId",
           "maxConcurrent",
@@ -179895,6 +180070,73 @@
           "number",
           "partner",
           "calls"
+        ],
+        "type": "object"
+      },
+      "TelephonyMonitorAgentNoticeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "none",
+          "indicator"
+        ],
+        "type": "string"
+      },
+      "TelephonyMonitorNoticeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "monitored": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "monitored"
+        ],
+        "type": "object"
+      },
+      "TelephonyMonitorRequestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "extension": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "number": {
+                "pattern": "^\\d{2,10}$",
+                "type": "string"
+              },
+              "userName": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "number",
+              "userName"
+            ],
+            "type": "object"
+          },
+          "requested": {
+            "const": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "requested",
+          "extension"
         ],
         "type": "object"
       },
@@ -180720,6 +180962,17 @@
             "minimum": 0,
             "type": "integer"
           },
+          "averageHandleSeconds": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "averageTalkSeconds": {
             "anyOf": [
               {
@@ -180741,6 +180994,10 @@
                 "type": "null"
               }
             ]
+          },
+          "handleSeconds": {
+            "minimum": 0,
+            "type": "number"
           },
           "other": {
             "maximum": 9007199254740991,
@@ -180794,6 +181051,8 @@
           "talkSeconds",
           "talkCount",
           "averageTalkSeconds",
+          "handleSeconds",
+          "averageHandleSeconds",
           "recordingsAvailable"
         ],
         "type": "object"
@@ -180849,6 +181108,17 @@
                   "minimum": 0,
                   "type": "integer"
                 },
+                "averageHandleSeconds": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "averageTalkSeconds": {
                   "anyOf": [
                     {
@@ -180870,6 +181140,20 @@
                       "type": "null"
                     }
                   ]
+                },
+                "handleSeconds": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "missed": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "offered": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
                 },
                 "other": {
                   "maximum": 9007199254740991,
@@ -180923,8 +181207,12 @@
                 "talkSeconds",
                 "talkCount",
                 "averageTalkSeconds",
+                "handleSeconds",
+                "averageHandleSeconds",
                 "recordingsAvailable",
-                "agent"
+                "agent",
+                "offered",
+                "missed"
               ],
               "type": "object"
             },
@@ -180943,6 +181231,17 @@
                   "maximum": 9007199254740991,
                   "minimum": 0,
                   "type": "integer"
+                },
+                "averageHandleSeconds": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "averageTalkSeconds": {
                   "anyOf": [
@@ -180971,6 +181270,10 @@
                   "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
                   "type": "string"
                 },
+                "handleSeconds": {
+                  "minimum": 0,
+                  "type": "number"
+                },
                 "other": {
                   "maximum": 9007199254740991,
                   "minimum": 0,
@@ -181023,6 +181326,8 @@
                 "talkSeconds",
                 "talkCount",
                 "averageTalkSeconds",
+                "handleSeconds",
+                "averageHandleSeconds",
                 "recordingsAvailable",
                 "date"
               ],
@@ -181043,6 +181348,17 @@
                   "maximum": 9007199254740991,
                   "minimum": 0,
                   "type": "integer"
+                },
+                "averageHandleSeconds": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "averageTalkSeconds": {
                   "anyOf": [
@@ -181065,6 +181381,10 @@
                       "type": "null"
                     }
                   ]
+                },
+                "handleSeconds": {
+                  "minimum": 0,
+                  "type": "number"
                 },
                 "other": {
                   "maximum": 9007199254740991,
@@ -181136,6 +181456,8 @@
                 "talkSeconds",
                 "talkCount",
                 "averageTalkSeconds",
+                "handleSeconds",
+                "averageHandleSeconds",
                 "recordingsAvailable",
                 "queue"
               ],
@@ -181161,6 +181483,17 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "averageHandleSeconds": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "averageTalkSeconds": {
                 "anyOf": [
                   {
@@ -181182,6 +181515,10 @@
                     "type": "null"
                   }
                 ]
+              },
+              "handleSeconds": {
+                "minimum": 0,
+                "type": "number"
               },
               "other": {
                 "maximum": 9007199254740991,
@@ -181235,6 +181572,8 @@
               "talkSeconds",
               "talkCount",
               "averageTalkSeconds",
+              "handleSeconds",
+              "averageHandleSeconds",
               "recordingsAvailable"
             ],
             "type": "object"
@@ -181894,6 +182233,41 @@
         ],
         "type": "object"
       },
+      "TelephonyRemoteExtensionRangeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "first": {
+            "pattern": "^\\d{2,6}$",
+            "type": "string"
+          },
+          "last": {
+            "pattern": "^\\d{2,6}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "first",
+          "last"
+        ],
+        "type": "object"
+      },
+      "TelephonyReportExportPolicySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "manager",
+          "supervisor"
+        ],
+        "type": "string"
+      },
+      "TelephonyReportHandleTimeModeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "talk",
+          "talk_plus_wrap_up"
+        ],
+        "type": "string"
+      },
       "TelephonyReportRecipientListSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -182446,11 +182820,41 @@
                 },
                 "type": "array"
               },
+              "monitorAgentNotice": {
+                "items": {
+                  "enum": [
+                    "none",
+                    "indicator"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "recording": {
                 "items": {
                   "enum": [
                     "policy",
                     "never"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "reportExportPolicy": {
+                "items": {
+                  "enum": [
+                    "manager",
+                    "supervisor"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "reportHandleTimeMode": {
+                "items": {
+                  "enum": [
+                    "talk",
+                    "talk_plus_wrap_up"
                   ],
                   "type": "string"
                 },
@@ -182477,7 +182881,10 @@
               "agentStatusPolicy",
               "recording",
               "destinationType",
-              "announcement"
+              "announcement",
+              "reportHandleTimeMode",
+              "reportExportPolicy",
+              "monitorAgentNotice"
             ],
             "type": "object"
           },
@@ -182535,6 +182942,13 @@
             ],
             "type": "string"
           },
+          "monitorAgentNotice": {
+            "enum": [
+              "none",
+              "indicator"
+            ],
+            "type": "string"
+          },
           "queueDefaultHoldMusic": {
             "enum": [
               "default",
@@ -182583,6 +182997,20 @@
             "maximum": 3650,
             "minimum": 1,
             "type": "integer"
+          },
+          "reportExportPolicy": {
+            "enum": [
+              "manager",
+              "supervisor"
+            ],
+            "type": "string"
+          },
+          "reportHandleTimeMode": {
+            "enum": [
+              "talk",
+              "talk_plus_wrap_up"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -182596,7 +183024,10 @@
           "queueDefaultHoldMusic",
           "abandonedThresholdSeconds",
           "agentStatusPolicy",
-          "agentAutoUnavailableMissedCalls"
+          "agentAutoUnavailableMissedCalls",
+          "reportHandleTimeMode",
+          "reportExportPolicy",
+          "monitorAgentNotice"
         ],
         "type": "object"
       },

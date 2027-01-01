@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Telephony datasets of the tenant export: lines (metadata only), line numbers, extensions, queues and their members,
-break reasons, call logs, settings, IVR voice prompts (metadata) and IVR menus.
+"""Telephony datasets of the tenant export: lines (metadata only), line numbers, remote extension ranges,
+extensions, queues and their members, missed queue offers, break reasons, call logs, settings, IVR voice prompts
+(metadata) and IVR menus.
 
 SIP credentials, trunk usernames, passwords, webhook secrets and auth tokens are strictly excluded from this export.
 The audio of a voice prompt is a binary field, which the export framework never copies (it is listed under
@@ -45,6 +46,15 @@ LINE_NUMBER_FIELDS = (
     'destination_type',
     'extension_id',
     'queue_id',
+    'company_id',
+    'create_date',
+    'write_date',
+)
+LINE_REMOTE_RANGE_FIELDS = (
+    'id',
+    'line_id',
+    'first',
+    'last',
     'company_id',
     'create_date',
     'write_date',
@@ -103,6 +113,17 @@ QUEUE_MEMBER_FIELDS = (
     'create_date',
     'write_date',
 )
+# The report's missed and offered counts come from these rows alone.
+QUEUE_OFFER_FIELDS = (
+    'id',
+    'queue_id',
+    'extension_id',
+    'user_id',
+    'occurred_at',
+    'company_id',
+    'create_date',
+    'write_date',
+)
 BREAK_REASON_FIELDS = (
     'id',
     'name',
@@ -147,6 +168,9 @@ SETTINGS_FIELDS = (
     'abandoned_threshold_seconds',
     'agent_status_policy',
     'agent_auto_unavailable_missed_calls',
+    'report_handle_time_mode',
+    'report_export_policy',
+    'monitor_agent_notice',
     'create_date',
     'write_date',
 )
@@ -227,6 +251,10 @@ class LiwanTelephonyTenantExport(models.AbstractModel):
                 fields=LINE_NUMBER_FIELDS,
             ),
             model_dataset(
+                self.env, APP, 'telephony_line_remote_ranges', 'Line remote ranges',
+                'liwan.telephony.line.remote.range', fields=LINE_REMOTE_RANGE_FIELDS,
+            ),
+            model_dataset(
                 self.env, APP, 'telephony_extensions', 'Extensions', 'liwan.telephony.extension',
                 fields=EXTENSION_FIELDS,
             ),
@@ -236,6 +264,10 @@ class LiwanTelephonyTenantExport(models.AbstractModel):
             model_dataset(
                 self.env, APP, 'telephony_queue_members', 'Queue members', 'liwan.telephony.queue.member',
                 fields=QUEUE_MEMBER_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'telephony_queue_offers', 'Missed queue offers', 'liwan.telephony.queue.offer',
+                fields=QUEUE_OFFER_FIELDS,
             ),
             model_dataset(
                 self.env, APP, 'telephony_break_reasons', 'Break reasons', 'liwan.telephony.break.reason',
@@ -286,4 +318,5 @@ class LiwanTelephonyTenantExport(models.AbstractModel):
             'liwan.telephony.event': REASON_RUNTIME,
             'liwan.telephony.report.attempt': REASON_LOG,
             'liwan.telephony.recording.access': REASON_LOG,
+            'liwan.telephony.call.monitor': REASON_LOG,
         }

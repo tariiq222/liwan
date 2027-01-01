@@ -40,6 +40,58 @@ class TestQueueReport(LiwanTelephonyCase):
             'wait_seconds': 15, **values,
         })
 
+    def answered_call(self, talk, agent):
+        return self.make_call(
+            f'report-talk-{agent.id}-{talk}', user_id=agent.id, answered_at='2026-11-25 09:00:00',
+            ended_at=f'2026-11-25 09:{talk // 60:02d}:{talk % 60:02d}',
+        )
+
+    def offer(self, agent, **values):
+        return self.env['liwan.telephony.queue.offer'].create({
+            'queue_id': self.queue.id, 'user_id': agent.id, 'occurred_at': '2026-11-25 09:00:00', **values,
+        })
+
+    def report(self, query=''):
+        response = self.api('GET', REPORT + PERIOD + query)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def offers_by_agent(self, report):
+        return {row['agent']['id'] if row['agent'] else None: (row['total'], row['missed'], row['offered'])
+                for row in report['byAgent']}
+
+    def test_handling_time_adds_the_wrap_up_per_answered_call(self):
+        settings = self.env['liwan.telephony.settings']._liwan_current()
+        settings.queue_wrap_up_seconds = 10
+        self.answered_call(60, self.manager)
+        self.answered_call(30, self.manager)
+        self.make_call('report-unanswered')
+        report = self.report()
+        for metrics in [report['summary'], *report['byQueue'], *report['byDate']]:
+            self.assertEqual((metrics['handleSeconds'], metrics['averageHandleSeconds']), (110, 55))
+        settings.report_handle_time_mode = 'talk'
+        summary = self.report()['summary']
+        self.assertEqual((summary['handleSeconds'], summary['averageHandleSeconds']), (90, 45))
+
+    def test_agent_rows_count_missed_offers(self):
+        self.answered_call(60, self.manager)
+        self.make_call('report-unassigned')
+        for _ in range(2):
+            self.offer(self.manager)
+        self.offer(self.phone_user)
+        # Outside the local day of the report.
+        self.offer(self.phone_user, occurred_at='2026-11-24 20:59:59')
+        self.offer(self.phone_user, occurred_at='2026-11-25 21:00:00')
+        self.assertEqual(self.offers_by_agent(self.report()), {
+            None: (1, 0, 0), self.manager.id: (1, 2, 3), self.phone_user.id: (0, 1, 1),
+        })
+        self.assertEqual(
+            self.offers_by_agent(self.report(f'&user_id={self.phone_user.id}')), {self.phone_user.id: (0, 1, 1)},
+        )
+        other = self.env['liwan.telephony.queue'].create({'name': 'Sales', 'number': '7003'})
+        self.offer(self.phone_user, queue_id=other.id)
+        self.assertEqual(self.offers_by_agent(self.report(f'&queueId={other.id}')), {self.phone_user.id: (0, 1, 1)})
+
     def test_recording_ready_never_opens_a_live_or_unfinished_call(self):
         self.call.recording_state = 'available'
         for state, ended in (('answered', '2026-11-25 09:02:00'), ('ringing', False), ('ended', False)):
@@ -58,6 +110,7 @@ class TestQueueReport(LiwanTelephonyCase):
         self.assertEqual(self.api('GET', f'{CALLS}/{own.id}').json()['recordingState'], 'none')
 
     def test_totals_have_explicit_denominators_and_no_caller_identity(self):
+        self.env['liwan.telephony.settings']._liwan_current().queue_wrap_up_seconds = 10
         self.make_call('report-answer', user_id=self.manager.id, answered_at='2026-11-25 09:00:15', recording_state='available')
         self.make_call('report-abandoned', state='missed', abandoned=True)
         self.make_call('report-other', state='failed', anonymised_at='2026-11-25 09:03:00', recording_state='available')
@@ -69,7 +122,8 @@ class TestQueueReport(LiwanTelephonyCase):
         self.assertEqual(body['summary'], {
             'total': 3, 'answered': 1, 'abandoned': 1, 'other': 1,
             'waitSeconds': 45, 'waitCount': 3, 'averageWaitSeconds': 15,
-            'talkSeconds': 105, 'talkCount': 1, 'averageTalkSeconds': 105, 'recordingsAvailable': 1,
+            'talkSeconds': 105, 'talkCount': 1, 'averageTalkSeconds': 105,
+            'handleSeconds': 115, 'averageHandleSeconds': 115, 'recordingsAvailable': 1,
         })
         self.assertEqual(body['byQueue'][0]['queue'], {'id': self.queue.id, 'name': 'Support'})
         self.assertEqual([item['agent'] for item in body['byAgent']], [None, {'id': self.manager.id, 'name': self.manager.name}])
@@ -166,11 +220,14 @@ class TestQueueReport(LiwanTelephonyCase):
         }])
         self.make_call('report-visible', user_id=self.phone_user.id, recording_state='available')
         self.make_call('report-invisible', user_id=self.manager.id, recording_state='available')
+        self.offer(self.phone_user)
+        self.offer(self.manager)
         self.sign_in(self.phone_user, PHONE_USER_PASSWORD)
         report = self.api('GET', REPORT + PERIOD).json()
         self.assertEqual(report['summary']['total'], 1)
         self.assertIsNone(report['summary']['recordingsAvailable'])
-        self.assertEqual([row['agent']['id'] for row in report['byAgent']], [self.phone_user.id])
+        # Missed offers follow the same own-rows scope as the calls.
+        self.assertEqual(self.offers_by_agent(report), {self.phone_user.id: (1, 1, 1)})
 
     def test_empty_and_agent_filter_do_not_reidentify_anonymised_calls(self):
         self.make_call('report-anonymous', user_id=self.manager.id, anonymised_at='2026-11-25 09:03:00')
@@ -178,6 +235,7 @@ class TestQueueReport(LiwanTelephonyCase):
         self.assertEqual(filtered['summary']['total'], 0)
         self.assertIsNone(filtered['summary']['averageWaitSeconds'])
         self.assertIsNone(filtered['summary']['averageTalkSeconds'])
+        self.assertIsNone(filtered['summary']['averageHandleSeconds'])
         self.assertEqual(filtered['byAgent'], [])
 
     def test_dst_day_uses_next_local_midnight_not_a_fixed_24_hour_span(self):

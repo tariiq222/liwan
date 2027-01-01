@@ -8,6 +8,7 @@ import {
   TelephonyIceServerSchema,
   TelephonyLineDeleteSchema,
   TelephonyLineHostInfoSchema,
+  TelephonyLineKindSchema,
   TelephonyExtensionRefSchema,
   TelephonyLineListSchema,
   TelephonyLineNumberSchema,
@@ -18,6 +19,7 @@ import {
   TelephonyLineWriteSchema,
   TelephonyLookupSchema,
   TelephonyRecordingLinkSchema,
+  TelephonyRemoteExtensionRangeSchema,
   TelephonySessionRevokeSchema,
   TelephonySessionSchema,
 } from '../index'
@@ -67,6 +69,7 @@ const LINE = {
       },
     },
   ],
+  remoteExtensionRanges: [],
   outboundFormat: '0',
   callerId: '+966112223334',
   maxConcurrent: 10,
@@ -256,6 +259,23 @@ describe('the extension and line shapes', () => {
     expect(() => TelephonyLineSchema.parse({ ...LINE, lastTestedAt: '2026-11-25' })).toThrow()
   })
 
+  it('takes a PBX link with the remote extension ranges it reaches, at most fifty', () => {
+    expect(TelephonyLineKindSchema.parse('pbx_link')).toBe('pbx_link')
+    const range = { first: '101', last: '154' }
+    const link = { ...LINE, kind: 'pbx_link', remoteExtensionRanges: [range] }
+    expect(TelephonyLineSchema.parse(link)).toEqual(link)
+    expect(() => TelephonyLineSchema.parse({ ...link, remoteExtensionRanges: Array(51).fill(range) })).toThrow()
+    const { remoteExtensionRanges: _dropped, ...without } = LINE
+    expect(() => TelephonyLineSchema.parse(without)).toThrow()
+  })
+
+  it('accepts the customer ranges and refuses malformed ones', () => {
+    for (const [first, last] of [['101', '154'], ['222', '222'], ['333', '333'], ['444', '444']])
+      expect(TelephonyRemoteExtensionRangeSchema.safeParse({ first, last }).success).toBe(true)
+    for (const [first, last] of [['99', '101'], ['154', '101'], ['1000000', '1000001'], ['1', '9']])
+      expect(TelephonyRemoteExtensionRangeSchema.safeParse({ first, last }).success).toBe(false)
+  })
+
   it('routes a number only to an extension, a queue or nowhere', () => {
     const number = '+966112223334'
     const empty = { extension: null, queue: null, announcement: null, number: null }
@@ -322,6 +342,16 @@ describe('TelephonyEventSchema', () => {
     expect(() => TelephonyEventSchema.parse({ ...AGENT_EVENT, call: EVENT.call })).toThrow()
     for (const change of [{ status: 'available' }, { auto_reason: null }, { extension: '1' }, { changed_at: 'now' }, { extra: 1 }]) {
       expect(() => TelephonyEventSchema.parse({ ...ENVELOPE, agent: { ...AGENT_EVENT.agent, ...change } })).toThrow()
+    }
+  })
+
+  it('an event carries exactly one of call, agent or offer', () => {
+    const offer = { extension: '1003', queue_id: 6, outcome: 'missed', offered_at: '2026-12-31T09:00:00Z' }
+    expect(TelephonyEventSchema.safeParse({ ...ENVELOPE, offer }).success).toBe(true)
+    expect(TelephonyEventSchema.safeParse({ ...ENVELOPE, offer, agent: AGENT_EVENT.agent }).success).toBe(false)
+    expect(TelephonyEventSchema.safeParse({ ...ENVELOPE, offer, call: EVENT.call }).success).toBe(false)
+    for (const change of [{ outcome: 'answered' }, { extension: '1' }, { queue_id: null }, { offered_at: 'now' }, { extra: 1 }]) {
+      expect(TelephonyEventSchema.safeParse({ ...ENVELOPE, offer: { ...offer, ...change } }).success).toBe(false)
     }
   })
 

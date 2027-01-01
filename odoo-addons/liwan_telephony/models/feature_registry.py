@@ -5,6 +5,7 @@ EVENTS_FEATURE = 'telephony.enabled'
 RECORDING_FEATURE = 'telephony.recording'
 QUEUES_FEATURE = 'telephony.queues'
 IVR_FEATURE = 'telephony.ivr'
+MONITORING_FEATURE = 'telephony.monitoring'
 EXTENSIONS_LIMIT = 'telephony.extensions'
 
 
@@ -46,6 +47,15 @@ class LiwanTelephonyFeatureRegistry(models.AbstractModel):
                 'parent': 'telephony.enabled',
                 'label_ar': 'مخطط الرد الآلي',
                 'label_en': 'Visual call routing',
+            },
+            {
+                'key': 'telephony.monitoring',
+                'type': 'boolean',
+                'owner': 'liwan_telephony',
+                'module': 'liwan_telephony',
+                'parent': 'telephony.enabled',
+                'label_ar': 'الاستماع للمكالمات الحية',
+                'label_en': 'Live call monitoring',
             },
             {
                 'key': 'telephony.extensions',

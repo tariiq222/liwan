@@ -4,19 +4,21 @@ from odoo import Command, api, models
 from .ir_http import EVENTS_USER
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
-# The capabilities a person holds. Listening to recordings is not implied by any other capability.
+# The capabilities a person holds. Listening to recordings or to a live call is not implied by any other capability.
 PERMISSIONS = frozenset({
     'telephony.use',
     'telephony.calls.read_all',
+    'telephony.calls.monitor',
     'telephony.recordings.listen',
     'telephony.supervise',
     'telephony.manage',
 })
 EMPLOYEE_PERMISSIONS = frozenset({'telephony.use'})
 # Vendor support administers telephony and never listens to the customer's callers.
-SUPPORT_PERMISSIONS = PERMISSIONS - {'telephony.recordings.listen'}
+SUPPORT_PERMISSIONS = PERMISSIONS - {'telephony.recordings.listen', 'telephony.calls.monitor'}
 PERMISSION_DEPENDENCIES = {
     'telephony.calls.read_all': {'telephony.use'},
+    'telephony.calls.monitor': {'telephony.supervise'},
     'telephony.recordings.listen': {'telephony.use'},
     'telephony.supervise': {'telephony.use'},
     'telephony.manage': {'telephony.use'},

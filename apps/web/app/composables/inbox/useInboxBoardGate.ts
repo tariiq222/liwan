@@ -6,7 +6,7 @@ import type { InboxBoardGate } from './inboxBoardNodes'
 export function useInboxBoardGate(): InboxBoardGate {
   const { me } = useMe()
   return {
-    features: (key, write = false) => hasFeature(me.value, key, write),
+    features: (key, level) => hasFeature(me.value, key, level),
     can: capability => hasCapability(me.value, capability),
     ownCompany: companyId => companyId === me.value?.company.id,
   }

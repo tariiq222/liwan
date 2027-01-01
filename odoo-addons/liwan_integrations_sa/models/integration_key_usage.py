@@ -9,7 +9,6 @@ serialization error that the request retry replays (the documented failure, and 
 once, so the request holds no counter row lock through its handler.
 """
 import contextlib
-import ipaddress
 
 from psycopg2.extensions import TRANSACTION_STATUS_IDLE
 
@@ -24,27 +23,6 @@ from .constants import (
 
 # The per-client row that counts every client past ``KEY_CLIENT_ROWS_MAX`` distinct rows in a minute. Not an address.
 CLIENT_OVERFLOW = 'overflow'
-IPV6_BUCKET_PREFIX = 64
-
-
-def client_bucket(value):
-    """The per-client bucket of the address ``value``, or None for anything that is not an address.
-
-    An IPv4 address is its own bucket; an IPv6 address is bucketed by its /64 (one subscriber holds a whole /64, so
-    its addresses must not each take a row); an IPv4-mapped IPv6 address is the IPv4 address it carries.
-    """
-    try:
-        address = ipaddress.ip_address(value)
-    except ValueError:
-        return None
-    if '%' in value:
-        # A scoped address names an interface of the proxy, never a client.
-        return None
-    if address.version == 6 and address.ipv4_mapped:
-        address = address.ipv4_mapped
-    if address.version == 4:
-        return str(address)
-    return str(ipaddress.ip_network((address, IPV6_BUCKET_PREFIX), strict=False).network_address)
 
 
 def minute_of(now):
