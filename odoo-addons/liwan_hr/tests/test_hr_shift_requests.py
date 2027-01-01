@@ -1,9 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import date
+from unittest.mock import patch
 
 from psycopg2.errors import CheckViolation
 
-from odoo.exceptions import ValidationError
+from odoo.exceptions import ConcurrencyError, LockError, ValidationError
 from odoo.fields import Command
 from odoo.tests import new_test_user, tagged
 from odoo.tools import mute_logger
@@ -13,13 +14,14 @@ from odoo.addons.liwan_api.tests.common import SWITCH
 
 REQUEST = 'liwan.hr.shift.request'
 KIND = 'hr.shift_change_requested'
+DECIDED_KIND = 'hr.shift_request_decided'
 ROUTE = '/api/v1/hr/shifts/requests'
 START = date(2026, 11, 2)
 END = date(2026, 11, 30)
 MONDAY_ONLY = {'dayofweek': '0', 'day_period': 'morning', 'hour_from': 8, 'hour_to': 12, 'week_type': False}
 REQUEST_KEYS = {
     'id', 'employee', 'requested_by', 'date_start', 'date_end', 'note', 'state', 'rejection_reason', 'decided_by',
-    'decided_at', 'assignment_id', 'created_at',
+    'decided_at', 'assignment_id', 'can_withdraw', 'created_at',
 }
 
 
@@ -58,6 +60,24 @@ class TestHrShiftRequests(LiwanHrCase):
         }])
         return user
 
+    def _reader(self):
+        """A user who reads the shifts and manages none."""
+        user = new_test_user(
+            self.env, login='hr_request_reader', password='hr_request_reader_pass_123', name='Request Reader',
+            groups='liwan_core.group_employee',
+        )
+        role = self.env['liwan.access.role'].create({
+            'key': 'hr_request_reader', 'name_ar': 'hr_request_reader', 'name_en': 'hr_request_reader',
+            'type': 'custom', 'assignable': True,
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', 'in', ('hr.shifts.read', 'hr.employees.read')),
+            ]).ids)],
+        })
+        self.env['liwan.access.service']._liwan_replace_assignments(user, [{
+            'role_id': role.id, 'company_id': self.company.id,
+        }])
+        return user
+
     def _homed_elsewhere(self, user):
         """``user`` with another home company, still a member of this one: the manager's own rules hide the account."""
         user.write({
@@ -80,6 +100,19 @@ class TestHrShiftRequests(LiwanHrCase):
 
     def _reject(self, request, body=None):
         return self.api('POST', f'{ROUTE}/{request.id}/reject', {'reason': 'Not enough cover'} if body is None else body)
+
+    def _withdraw(self, request, body=None):
+        return self.api('POST', f'{ROUTE}/{request.id}/withdraw', body or {})
+
+    def _outcome_messages(self, request):
+        return self.env['mail.message'].search([
+            ('liwan_notification_kind', '=', DECIDED_KIND), ('model', '=', REQUEST), ('res_id', 'in', request.ids),
+        ])
+
+    def _outcome_rows(self):
+        response = self.api('GET', '/api/v1/notifications')
+        self.assertEqual(response.status_code, 200, response.text)
+        return [row for row in response.json()['items'] if row['kind'] == DECIDED_KIND]
 
     def _planning(self, employee=None):
         rows = self.env['hr.employee.calendar'].search([('employee_id', '=', (employee or self.worker).id)], order='id')
@@ -107,6 +140,7 @@ class TestHrShiftRequests(LiwanHrCase):
         )
         for key in ('rejection_reason', 'decided_by', 'decided_at', 'assignment_id'):
             self.assertIsNone(pending[key], key)
+        self.assertIs(pending['can_withdraw'], False)
         response = self._apply(request)
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
@@ -203,6 +237,8 @@ class TestHrShiftRequests(LiwanHrCase):
         ):
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()['requested_by'], {'id': requester.id, 'name': 'Request Asker'})
+        for request in (applied, rejected):
+            self.assertEqual(self._outcome_messages(request).notified_partner_ids, requester.partner_id)
         listed = self.api('GET', ROUTE)
         self.assertEqual(listed.status_code, 200, listed.text)
         self.assertEqual(
@@ -244,12 +280,139 @@ class TestHrShiftRequests(LiwanHrCase):
                     self.assert_refused(decide(request), 403, code)
                     self.assert_pending(request)
 
+    def test_a_requester_with_read_rights_only_withdraws_a_waiting_request(self):
+        reader = self._reader()
+        request = self._submit(user=reader)
+        self.assertFalse(request.with_user(reader).has_access('write'))
+        before = self._planning()
+        self._login(reader)
+        self.assertIs(self.api('GET', f'{ROUTE}/{request.id}').json()['can_withdraw'], True)
+        self.assertEqual([item['can_withdraw'] for item in self.api('GET', ROUTE).json()['items']], [True])
+        self.assert_refused(self._withdraw(request, {'reason': 'No'}), 422, 'invalid', 'reason')
+        self.assert_pending(request)
+        response = self._withdraw(request)
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(set(body), REQUEST_KEYS)
+        self.assertEqual((body['state'], body['can_withdraw']), ('withdrawn', False))
+        for key in ('rejection_reason', 'decided_by', 'decided_at', 'assignment_id'):
+            self.assertIsNone(body[key], key)
+        self.env.invalidate_all()
+        self.assertEqual(request.state, 'withdrawn')
+        self.assertFalse(request.decided_by_id or request.decided_at or request.assignment_id)
+        self.assertEqual(self._planning(), before)
+        self.assertFalse(self._outcome_messages(request))
+
+    def test_a_withdrawn_request_is_neither_decided_nor_withdrawn_again(self):
+        reader = self._reader()
+        request = self._submit(user=reader)
+        self._login(reader)
+        self.assertEqual(self._withdraw(request).status_code, 200)
+        self.assert_refused(self._withdraw(request), 409, 'shift_request_decided')
+        self._login(self.manager)
+        for decide in (self._apply, self._reject):
+            self.assert_refused(decide(request), 409, 'shift_request_decided')
+        self.env.invalidate_all()
+        self.assertEqual(request.state, 'withdrawn')
+        self.assertFalse(request.decided_by_id or request.decided_at or request.assignment_id)
+
+    def test_a_decided_request_is_not_withdrawn(self):
+        reader = self._reader()
+        for state, decide in (('applied', self._apply), ('rejected', self._reject)):
+            employee = self.env['hr.employee'].create({'name': state, 'company_id': self.company.id})
+            request = self._submit(employee, user=reader)
+            self._login(self.manager)
+            self.assertEqual(decide(request).status_code, 200)
+            self._login(reader)
+            self.assertIs(self.api('GET', f'{ROUTE}/{request.id}').json()['can_withdraw'], False)
+            self.assert_refused(self._withdraw(request), 409, 'shift_request_decided')
+            self.env.invalidate_all()
+            self.assertEqual(request.state, state)
+
+    def test_only_the_requester_withdraws_and_support_never(self):
+        concerned = self.env['hr.employee'].create({
+            'name': 'Second Manager', 'user_id': self.second_manager.id, 'company_id': self.company.id,
+        })
+        support = live_support_user(self.env, 'hr_request_withdraw_support')
+        for user, request, code in (
+            (self.manager, self._submit(), 'shift_request_not_requester'),
+            (self.second_manager, self._submit(concerned), 'shift_request_not_requester'),
+            (support, self._submit(user=support), 'support_cannot_decide'),
+        ):
+            with self.subTest(user=user.login):
+                self._login(user)
+                self.assertIs(self.api('GET', f'{ROUTE}/{request.id}').json()['can_withdraw'], False)
+                self.assert_refused(self._withdraw(request), 403, code)
+                self.assert_pending(request)
+
+    def test_a_withdrawal_waits_for_a_decision_that_holds_the_request(self):
+        reader = self._reader()
+        request = self._submit(user=reader).with_user(reader)
+        with (
+            patch.object(type(request), 'lock_for_update', side_effect=LockError('held')),
+            self.assertRaises(ConcurrencyError),
+        ):
+            request._liwan_withdraw()
+        self.assert_pending(request)
+
+    def test_the_outcome_rings_the_requester(self):
+        reader = self._reader()
+        applied, rejected = self._submit(user=reader), self._submit(user=reader)
+        self._login(self.manager)
+        self.assertEqual(self._apply(applied).status_code, 200)
+        self.assertEqual(self._reject(rejected).status_code, 200)
+        self.assertEqual(self._outcome_rows(), [])
+        for request in (applied, rejected):
+            message = self._outcome_messages(request)
+            self.assertEqual(message.notified_partner_ids, reader.partner_id)
+            self.assertEqual(
+                message.mapped('liwan_notification_key'), [f'{DECIDED_KIND}:{request.id}:{reader.partner_id.id}'],
+            )
+        self._login(reader)
+        rows = self._outcome_rows()
+        self.assertEqual(
+            [(row['request_id'], row['title'], row['outcome'], row['reason']) for row in rows],
+            [
+                (rejected.id, 'Request Worker', 'rejected', 'Not enough cover'),
+                (applied.id, 'Request Worker', 'applied', None),
+            ],
+        )
+        for row in rows:
+            self.assertEqual(
+                set(row), {'id', 'kind', 'request_id', 'title', 'outcome', 'reason', 'created_at', 'is_read'},
+            )
+        set_hr_feature(self, 'hr.shifts', False)
+        self.assertEqual(self._outcome_rows(), [])
+
+    def test_the_outcome_never_rings_support(self):
+        support = live_support_user(self.env, 'hr_request_outcome_support')
+        applied, rejected = self._submit(user=support), self._submit(user=support)
+        self._login(self.manager)
+        self.assertEqual(self._apply(applied).status_code, 200)
+        self.assertEqual(self._reject(rejected).status_code, 200)
+        self.assertFalse(self._outcome_messages(applied | rejected))
+
+    def test_a_requester_who_reads_no_employee_reads_the_outcome(self):
+        # The row a bridge brings for the people who may ask: no HR right comes with it.
+        self.env['ir.model.access'].create({
+            'name': 'shift request requester', 'model_id': self.env['ir.model']._get_id(REQUEST),
+            'group_id': self.env.ref('liwan_core.group_employee').id, 'perm_read': True,
+        })
+        request = self._submit()
+        self._login(self.manager)
+        self.assertEqual(self._reject(request).status_code, 200)
+        self._login(self.requester)
+        self.assertEqual(
+            [(row['title'], row['reason']) for row in self._outcome_rows()], [('Request Worker', 'Not enough cover')],
+        )
+
     def test_reading_needs_the_capability_and_the_feature(self):
         request = self._submit()
         reads = (('GET', ROUTE, None), ('GET', f'{ROUTE}/{request.id}', None))
         writes = (
             ('POST', f'{ROUTE}/{request.id}/apply', {'schedule_id': self.schedule.id}),
             ('POST', f'{ROUTE}/{request.id}/reject', {'reason': 'No'}),
+            ('POST', f'{ROUTE}/{request.id}/withdraw', {}),
         )
         self._login(self.requester)
         for method, path, body in (*reads, *writes):
@@ -262,6 +425,15 @@ class TestHrShiftRequests(LiwanHrCase):
             self.assert_refused(self.api(method, path, body), 403, 'feature_not_included')
         self.assert_pending(request)
 
+    def test_a_feature_kept_for_reading_takes_no_withdrawal(self):
+        reader = self._reader()
+        request = self._submit(user=reader)
+        set_hr_feature(self, 'hr.shifts', False, retained=True)
+        self._login(reader)
+        self.assertEqual(self.api('GET', f'{ROUTE}/{request.id}').status_code, 200)
+        self.assertEqual(self._withdraw(request).status_code, 403)
+        self.assert_pending(request)
+
     def test_another_company_is_not_found(self):
         own = self._submit()
         foreign = self._submit(self.other_employee, company=self.other_company)
@@ -269,6 +441,7 @@ class TestHrShiftRequests(LiwanHrCase):
         self.assert_refused(self.api('GET', f'{ROUTE}/{foreign.id}'), 404, 'not_found')
         self.assert_refused(self._apply(foreign), 404, 'not_found')
         self.assert_refused(self._reject(foreign), 404, 'not_found')
+        self.assert_refused(self._withdraw(foreign), 404, 'not_found')
         self.assert_pending(foreign)
         body = self.api('GET', ROUTE).json()
         self.assertEqual(([item['id'] for item in body['items']], body['total']), ([own.id], 1))
@@ -286,6 +459,9 @@ class TestHrShiftRequests(LiwanHrCase):
         self.assertEqual(listed('?state=pending'), ([third.id, first.id], 2))
         self.assertEqual(listed('?state=rejected'), ([second.id], 1))
         self.assertEqual(listed('?limit=1&offset=1'), ([second.id], 3))
+        third.with_user(self.requester).sudo()._liwan_withdraw()
+        self.assertEqual(listed('?state=withdrawn'), ([third.id], 1))
+        self.assertEqual(listed('?state=pending'), ([first.id], 1))
         self.assert_refused(self.api('GET', f'{ROUTE}?state=open'), 422, 'invalid', 'state')
 
     def test_submit_rings_the_shift_managers_only(self):
@@ -350,6 +526,7 @@ class TestHrShiftRequests(LiwanHrCase):
             {'decided_at': '2026-11-01 08:00:00'},
             {'state': 'rejected', 'decided_at': '2026-11-01 08:00:00', 'rejection_reason': ' '},
             {'state': 'rejected', 'decided_at': '2026-11-01 08:00:00'},
+            {'state': 'withdrawn', 'decided_at': '2026-11-01 08:00:00'},
         ):
             with (
                 self.subTest(refused=refused), mute_logger('odoo.sql_db'), self.assertRaises(CheckViolation),

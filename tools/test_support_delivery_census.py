@@ -169,6 +169,7 @@ DECLARED = {
     'liwan_hr/models/hr_warning.py::LiwanHrWarning._liwan_notify_employee': Declared(
         NOT_SUPPORT, 'tells the warned employee, whose account cannot be a support one; same known exception as the leave decision'),
     'liwan_hr/models/shift_request.py::LiwanHrShiftRequest._liwan_notify_managers': Declared(AT_CALL),
+    'liwan_hr/models/shift_request.py::LiwanHrShiftRequest._liwan_notify_requester': Declared(AT_CALL),
     'liwan_hr/models/hr_payslip.py::HrPayslip._liwan_queue_payslip_mail': Declared(
         NOT_SUPPORT, 'mails the private address on file of an employee who left'),
     # money and customers

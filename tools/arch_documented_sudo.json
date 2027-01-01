@@ -235,6 +235,11 @@
       "kind": "required",
       "reason": "liwan_hr final payslip mail to a leaver's personal email, in `_liwan_mail_final_payslips`: `employee.sudo().private_email`, blocked by the field's `groups=\"hr.group_hr_user\"`, which a payroll approver does not hold. It runs once, inside `_liwan_approve` after the approval checks, for a payslip of the approved run whose employee's departure date falls on or before the run's month; the address goes only to the tenant mail contract (`liwan.mail.send`, sensitive), which makes the outgoing row."
     },
+    "odoo-addons/liwan_hr/models/shift_request.py": {
+      "count": 1,
+      "kind": "required",
+      "reason": "liwan_hr withdrawal of a shift change request: `self.sudo()` in `_liwan_withdraw`, for the row lock, the re-read and the single `write({'state': 'withdrawn'})`. Blocked by `access_liwan_hr_shift_request_reader`, which gives `group_cap_hr_shifts_read` read only, and a write ACL for that group would open every column of every request of the company to all shift readers. It runs only after the vendor support refusal and after the caller is known to be `requested_by_id`; the one value written is a constant, and nothing read while elevated is returned."
+    },
     "odoo-addons/liwan_pmo/models/notification_types.py": {
       "count": 1,
       "kind": "temporary",
