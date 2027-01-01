@@ -35,7 +35,7 @@ const registry = computed(() => registryReady.value ? registryRead.data.value?.i
 const supported = computed(() => props.subscription.lines.length > 0 && moduleContractSupported(SubscriptionLineSchema, SubscriptionSetLinesSchema, { ...props.subscription.lines[0]! }, subscriptionLinesReview(props.subscription)))
 const baseReadOnly = computed(() => moduleReadOnlyReason(props.subscription, props.state, can('subscriptions.manage'), supported.value))
 const matchingState = computed(() => props.state?.subscription_id === props.subscription.id && props.state.revision === props.subscription.revision ? props.state : null)
-const hold = computed(() => matchingState.value?.hold?.reason ?? null)
+const hold = computed(() => matchingState.value?.hold ?? null)
 const awaitingState = computed(() => props.pending && !matchingState.value)
 const entries = computed(() => props.subscription.lines.map(line => ({ line, application: moduleApplication(line, matchingState.value) })))
 const productsRead = useQuery({
@@ -168,7 +168,7 @@ async function save() {
         <UButton v-if="!editing" type="button" color="neutral" variant="outline" :disabled="!hydrated || !!readOnly || !pricingAvailable || pricingInvalid" :label="t('platformCenterModules.edit')" @click="start" />
       </div>
       <UAlert v-if="readOnly && !awaitingState" color="neutral" variant="subtle" :title="t('platformCenterModules.readOnly')" :description="t(`platformCenterModules.blocked.${readOnly}`)" />
-      <UAlert v-if="hold" :color="MOVING_HOLDS.includes(hold) ? 'info' : 'warning'" variant="subtle" :title="t('platformCenterModules.hold.title')" :description="t(`platformCenterModules.hold.reasons.${hold}`)" />
+      <UAlert v-if="hold" :color="MOVING_HOLDS.includes(hold.reason) ? 'info' : 'warning'" variant="subtle" :title="t('platformCenterModules.hold.title')" :description="t(hold.refusal ? `platformCenterModules.hold.refusals.${hold.refusal}` : `platformCenterModules.hold.reasons.${hold.reason}`)" />
       <UAlert v-if="stale" color="warning" variant="subtle" :title="t('platformCenterModules.stale')" />
       <UAlert v-if="productsRead.isError.value || pricingInvalid" color="warning" variant="subtle" :title="t('platformCenterModules.pricingUnavailable')"><template #actions><UButton :label="t('platformCenterModules.retryPricing')" :disabled="!hydrated || busy" @click="productsRead.refetch()" /></template></UAlert>
       <p v-if="productsRead.isFetching.value" role="status" class="text-sm text-muted">{{ t('platformCenterModules.pricingLoading') }}</p>
