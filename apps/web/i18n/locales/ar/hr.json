@@ -474,7 +474,9 @@
       "onboardingStep": "تم إسناد خطوة تهيئة إليك: {step}",
       "warningIssued": "صدر بحقك إنذار إداري: {type}",
       "insurancePlanExpiring": "خطة التأمين «{plan}» توشك على الانتهاء",
-      "shiftChangeRequested": "طلب تغيير دوام {employee}"
+      "shiftChangeRequested": "طلب تغيير دوام {employee}",
+      "shiftRequestApplied": "طُبّق طلب تغيير دوام {employee}",
+      "shiftRequestRejected": "رُفض طلب تغيير دوام {employee}: {reason}"
     },
     "lifecycleErrors": {
       "manager_missing": "عيّن مدير الموظف أولًا من صفحة الموظف ثم أعد المحاولة.",

@@ -22,6 +22,17 @@
             <field name="groups" eval="[Command.set([ref('group_cap_telephony_calls_read_all')])]"/>
             <field name="domain_force">[(1, '=', 1)]</field>
         </record>
+        <!-- A bare grant: without it the own-calls rule above caps what a monitor reads. Which calls it opens, in which
+             company and while which features are on is decided once, in models/ir_rule.py. -->
+        <record id="liwan_telephony_call_monitor_live_rule" model="ir.rule">
+            <field name="name">liwan.telephony.call: live monitoring</field>
+            <field name="model_id" ref="model_liwan_telephony_call"/>
+            <field name="groups" eval="[Command.set([ref('group_cap_telephony_calls_monitor')])]"/>
+            <field name="domain_force">[(1, '=', 1)]</field>
+            <field name="perm_write" eval="False"/>
+            <field name="perm_create" eval="False"/>
+            <field name="perm_unlink" eval="False"/>
+        </record>
         <record id="liwan_telephony_line_company_rule" model="ir.rule">
             <field name="name">liwan.telephony.line: multi-company</field>
             <field name="model_id" ref="model_liwan_telephony_line"/>
@@ -129,6 +140,22 @@
         <record id="liwan_telephony_ivr_binding_company_rule" model="ir.rule">
             <field name="name">liwan.telephony.ivr.binding: current company</field>
             <field name="model_id" ref="model_liwan_telephony_ivr_binding"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_line_remote_range_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.line.remote.range: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_line_remote_range"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <!-- Whose offers and whose monitoring entries a person reads is decided in models/ir_rule.py. -->
+        <record id="liwan_telephony_queue_offer_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.queue.offer: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_queue_offer"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_call_monitor_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.call.monitor: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_call_monitor"/>
             <field name="domain_force">[('company_id', '=', company_id)]</field>
         </record>
         <record id="routing_fence_company_rule" model="ir.rule">

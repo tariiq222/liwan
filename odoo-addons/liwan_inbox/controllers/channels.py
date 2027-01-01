@@ -5,6 +5,7 @@ from odoo.http import request
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
+    error_response,
     parse_page,
     requires_capability,
     requires_feature,
@@ -30,6 +31,7 @@ from odoo.addons.liwan_inbox.models.access_service import (
     MANAGE_TEMPLATES,
     READ,
 )
+from odoo.addons.liwan_inbox.models.channel_tiktok import TikTokStopRefused
 from odoo.addons.liwan_inbox.models.constants import (
     AUTOMATION_FEATURE,
     CATALOG_FEATURE,
@@ -276,7 +278,14 @@ class ChannelController(http.Controller):
     @requires_feature('inbox.enabled', operation='write')
     @requires_capability(MANAGE_CHANNELS)
     def delete_channel(self, channel_id, **_):
-        get_channel(channel_id, MANAGE_CHANNELS).unlink()
+        channel = get_channel(channel_id, MANAGE_CHANNELS)
+        try:
+            with request.env.cr.savepoint():
+                channel.unlink()
+        except TikTokStopRefused as refusal:
+            # Returned, not raised: what TikTok switched off before it refused is stored, and the cron restores it.
+            request.env['liwan.inbox.tiktok.pause']._liwan_replace(refusal.pauses)
+            return error_response(refusal.status, refusal.code, refusal.message, refusal.field, refusal.details)
         return no_content()
 
     @http.route('/api/v1/inbox/channels/<int:channel_id>/test', type='json2', auth='user', methods=['POST'], readonly=False)

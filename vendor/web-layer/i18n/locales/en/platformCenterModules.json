@@ -38,6 +38,9 @@
         "founding": "The workspace is being created or is waiting its turn.",
         "founding_held": "The workspace cannot be created with the current details. Check the company name, the administrator account and the workspace address, and that the customer has no other workspace.",
         "founding_failed": "The workspace could not be created and needs the technical team."
+      },
+      "refusals": {
+        "downgrade_below_usage": "The workspace uses more users, storage or branches than the new limit allows, so the latest change was not applied. Raise the limit, or ask the customer to use less and the system will retry automatically."
       }
     },
     "choice": {

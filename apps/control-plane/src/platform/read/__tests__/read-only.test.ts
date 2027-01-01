@@ -20,6 +20,8 @@ const WRITER_NAMES = ['enqueue', 'enqueueSharedJob', 'withdrawDeletion', 'record
 const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
   '../../audit-feed.js': ['contains', 'listAudit'],
   '../../billing-source/mapping.js': ['loadMapping'],
+  // One SELECT over the tenant's jobs; `subscriptions.live.test.ts` runs it on the guarded read-only pool.
+  '../../billing-source/releases.js': ['lastDeliveryError'],
   '../../commercial/attention.js': ['attention'],
   '../../commercial/catalog-releases.js': ['latestPublishedRelease'],
   '../../commercial/lifecycle.js': ['CommercialHttpError'],

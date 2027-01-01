@@ -1048,6 +1048,14 @@ class TestCrmLeadIntake(LiwanCrmCase):
         self.assertEqual(response.status_code, 202, response.text)
         verify.assert_called_once_with(SECRET_KEY, 'the-token', '127.0.0.1')
 
+    def test_on_the_shared_stack_the_human_check_gets_the_address_the_guard_relays(self):
+        _key, value = self.make_key(self.form)
+        with patch.dict(os.environ, {'LIWAN_TENANCY_MODE': 'shared'}), patch(VERIFY, return_value=PASSED) as verify:
+            response = self.call(value, lead_body(human_check_token='the-token'), origin=ORIGIN,
+                                 headers={'X-Liwan-Client-Ip': '203.0.113.9'})
+        self.assertEqual(response.status_code, 202, response.text)
+        verify.assert_called_once_with(SECRET_KEY, 'the-token', '203.0.113.9')
+
     def test_a_check_that_passes_charges_the_key_and_the_intake(self):
         _key, value = self.make_key(self.form)
         with patch(CHARGE_KEY, wraps=charge_publishable_key) as charge:

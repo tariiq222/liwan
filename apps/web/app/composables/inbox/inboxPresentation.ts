@@ -24,6 +24,13 @@ export const CSAT_TONE: Record<CsatScore, StatusTone> = { good: 'success', neutr
 export const CHANNEL_STATE_TONE: Record<InboxChannelState, StatusTone> = {
   draft: 'neutral', connected: 'success', error: 'destructive', disabled: 'neutral',
 }
+
+/** The badge of a channel: a connected one whose kind's module is off sends and receives nothing, so it is not called connected. */
+export function channelStatus(state: InboxChannelState, moduleOff: boolean): { tone: StatusTone; labelKey: string } {
+  return moduleOff && state === 'connected'
+    ? { tone: 'neutral', labelKey: 'inbox.channelStates.moduleOff' }
+    : { tone: CHANNEL_STATE_TONE[state], labelKey: `inbox.channelStates.${state}` }
+}
 export const DELIVERY_ICON: Record<InboxDeliveryState, string> = {
   received: 'i-lucide-check', queued: 'i-lucide-clock', sent: 'i-lucide-check', delivered: 'i-lucide-check-check', read: 'i-lucide-check-check', failed: 'i-lucide-circle-alert',
 }

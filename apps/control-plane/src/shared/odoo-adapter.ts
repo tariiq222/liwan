@@ -187,8 +187,8 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
       },15000)
     })
   }
-  /** One effect whose permits are answered with a plain `proceed`, for its own stages only and each time `assertOwned` has passed again. */
-  const permitExecute=async({effect,permits}:{effect:EffectName;permits:readonly string[]},request:Record<string,unknown>,assertOwned?:()=>Promise<void>,cancel?:AbortSignal)=>{
+  /** One effect whose permits are answered with a plain `proceed`, for its own stages only and each time `assertOwned` has passed again. It is called with the stage of a permit, and without one by the heartbeat. */
+  const permitExecute=async({effect,permits}:{effect:EffectName;permits:readonly string[]},request:Record<string,unknown>,assertOwned?:(permit?:string)=>Promise<void>,cancel?:AbortSignal)=>{
     if(signal.aborted)throw Error('shared_worker_stopping')
     if(cancel?.aborted)throw Error('observe_aborted')
     return new Promise<unknown>((resolve,reject)=>{
@@ -202,7 +202,7 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
             const message=JSON.parse(line)
             if(message.permit){
               if(!assertOwned || !permits.includes(message.permit))throw Error('shared_protocol_invalid')
-              await assertOwned()
+              await assertOwned(message.permit)
               if(error || signal.aborted)throw Error('shared_lease_lost')
               channel.send({proceed:true})
             }else if(message.error_code)throw Error(message.error_code)
@@ -239,7 +239,7 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
     // Older tenants without it get no login, and the effect then grants no roles.
     const admin=input.action==='reconfigure'?await pool.query("SELECT admin_login FROM shared_onboardings WHERE control_tenant_id=$1 AND database_name=$2 AND ($3::text IS NULL OR host=$3) AND stage='active'",[job.controlTenantId,target?.binding.database??job.binding.database,target?null:job.host]):undefined
     const request=subscriptionRequest(input,admin?.rowCount===1?admin.rows[0].admin_login:undefined)
-    return permitExecute(SUBSCRIPTION_EFFECT,target?{...request,tenant:{...request.tenant,host:target.host},restore:target.restore}:request,async()=>{await assertCurrent()})
+    return permitExecute(SUBSCRIPTION_EFFECT,target?{...request,tenant:{...request.tenant,host:target.host},restore:target.restore}:request,async permit=>{await assertCurrent();if(permit)input.onMutationPermit()})
   }
   const observeSubscription:ObserveRunner=async input=>{
     const row=await pool.query('SELECT host,tenant_id AS "tenantId",database_name AS database,filestore,registry_revision::float8 AS "registryRevision" FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled=true',[input.tenant_id])

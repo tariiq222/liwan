@@ -23,6 +23,16 @@
             <field name="group_xmlid">liwan_telephony.group_cap_telephony_calls_read_all</field>
             <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="False"/>
         </record>
+        <record id="permission_telephony_calls_monitor" model="liwan.access.permission">
+            <field name="key">telephony.calls.monitor</field>
+            <field name="domain">telephony</field>
+            <field name="resource">calls</field><field name="action">monitor</field>
+            <field name="name_ar">الاستماع إلى المكالمات الحية</field><field name="name_en">Listen to live calls</field>
+            <field name="description_ar">الاستماع إلى مكالمات موظفي الطوابير أثناء جريانها، ولا تُستنتج من أي صلاحية أخرى</field>
+            <field name="description_en">Listen to queue agents' calls while they are live; implied by no other capability</field>
+            <field name="group_xmlid">liwan_telephony.group_cap_telephony_calls_monitor</field>
+            <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+        </record>
         <record id="permission_telephony_recordings_listen" model="liwan.access.permission">
             <field name="key">telephony.recordings.listen</field>
             <field name="domain">telephony</field>

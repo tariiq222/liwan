@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The human check a route of a publishable key runs (``controllers/human_check.py``), through a route of this file."""
+import os
 from unittest.mock import patch
 
 from odoo import http
@@ -70,8 +71,10 @@ class TestIntegrationsHumanCheck(IntegrationKeyCase):
         self.connection._liwan_store_secrets({'secret_key': SECRET_KEY})
         _key, self.value = self.make_publishable()
 
-    def check(self, token='tok'):
-        return self.call(f'{HUMAN}/{self.intake.id}', self.value, headers={'Origin': ORIGIN}, body={'token': token})
+    def check(self, token='tok', **headers):
+        return self.call(
+            f'{HUMAN}/{self.intake.id}', self.value, headers={'Origin': ORIGIN, **headers}, body={'token': token},
+        )
 
     def assertCheckFailed(self, response):
         self.assertError(response, 422, 'invalid')
@@ -129,3 +132,8 @@ class TestIntegrationsHumanCheck(IntegrationKeyCase):
         with patch(VERIFY, return_value=verdict()) as verify:
             self.assertEqual(self.check().status_code, 200)
         verify.assert_called_once_with(SECRET_KEY, 'tok', '127.0.0.1')
+
+    def test_on_the_shared_stack_the_check_passes_the_address_the_guard_relays(self):
+        with patch.dict(os.environ, {'LIWAN_TENANCY_MODE': 'shared'}), patch(VERIFY, return_value=verdict()) as verify:
+            self.assertEqual(self.check(**{'X-Liwan-Client-Ip': '203.0.113.9'}).status_code, 200)
+        verify.assert_called_once_with(SECRET_KEY, 'tok', '203.0.113.9')

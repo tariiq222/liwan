@@ -74,6 +74,9 @@ const SETTINGS = {
   abandonedThresholdSeconds: 5,
   agentStatusPolicy: 'both',
   agentAutoUnavailableMissedCalls: 3,
+  reportHandleTimeMode: 'talk_plus_wrap_up',
+  reportExportPolicy: 'manager',
+  monitorAgentNotice: 'none',
 }
 
 const OPTIONS = {
@@ -84,6 +87,9 @@ const OPTIONS = {
     recording: ['policy', 'never'],
     destinationType: ['extension', 'queue', 'announcement', 'external', 'hangup'],
     announcement: ['unavailable', 'try_later', 'closed'],
+    reportHandleTimeMode: ['talk', 'talk_plus_wrap_up'],
+    reportExportPolicy: ['manager', 'supervisor'],
+    monitorAgentNotice: ['none', 'indicator'],
   },
   defaults: { queueDefaultStrategy: 'longest_idle', queueRingSeconds: 20 },
   ranges: { queueRingSeconds: [5, 120] },
@@ -237,6 +243,7 @@ describe('TelephonySettingsSchema', () => {
     expect(TelephonySettingsSchema.parse(SETTINGS)).toEqual(SETTINGS)
     for (const change of [
       { recordingPolicy: 'off', recordingAnnouncement: false },
+      { reportHandleTimeMode: 'talk', reportExportPolicy: 'supervisor', monitorAgentNotice: 'indicator' },
       { recordingRetentionDays: 1, queueRingSeconds: 5, queueWrapUpSeconds: 0, abandonedThresholdSeconds: 0, agentAutoUnavailableMissedCalls: 0 },
       { recordingRetentionDays: 3650, queueRingSeconds: 120, queueWrapUpSeconds: 600, queueDefaultMaxWaitingCallers: 500, abandonedThresholdSeconds: 120, agentAutoUnavailableMissedCalls: 20 },
     ]) {
@@ -260,6 +267,9 @@ describe('TelephonySettingsSchema', () => {
       { abandonedThresholdSeconds: 121 },
       { agentStatusPolicy: 'nobody' },
       { agentAutoUnavailableMissedCalls: 21 },
+      { reportHandleTimeMode: 'wrap_up' },
+      { reportExportPolicy: 'agent' },
+      { monitorAgentNotice: 'beep' },
     ]) {
       expect(() => TelephonySettingsSchema.parse({ ...SETTINGS, ...change })).toThrow()
     }

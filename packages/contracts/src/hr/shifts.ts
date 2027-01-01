@@ -104,7 +104,7 @@ export type HrShiftRoster = z.infer<typeof HrShiftRosterSchema>
 export type HrShiftMyWeek = z.infer<typeof HrShiftMyWeekSchema>
 export type HrShiftWeekSet = z.infer<typeof HrShiftWeekSetSchema>
 
-/** A change someone asks the shift managers for: they apply it with a schedule of their choice, or reject it with a reason. */
+/** A change someone asks the shift managers for: they apply it with a schedule of their choice, or reject it with a reason. Until then the requester, and nobody else, may withdraw it (`can_withdraw`). */
 export const HrShiftRequestSchema = z.object({
   id: z.number().int().positive(),
   employee: HrRefSchema,
@@ -112,11 +112,12 @@ export const HrShiftRequestSchema = z.object({
   date_start: isoDate,
   date_end: isoDate.nullable(),
   note: z.string(),
-  state: z.enum(['pending', 'applied', 'rejected']),
+  state: z.enum(['pending', 'applied', 'rejected', 'withdrawn']),
   rejection_reason: z.string().nullable(),
   decided_by: HrRefSchema.nullable(),
   decided_at: z.string().nullable(),
   assignment_id: z.number().int().positive().nullable(),
+  can_withdraw: z.boolean(),
   created_at: z.string(),
 }).strict()
 

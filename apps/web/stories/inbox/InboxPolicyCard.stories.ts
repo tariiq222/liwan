@@ -28,4 +28,10 @@ type Story = StoryObj<typeof meta>
 export const Editable: Story = {}
 export const ReadOnly: Story = { args: { canEdit: false } }
 export const Refused: Story = refuse(422, { code: 'invalid', message: 'تعذّر حفظ السياسة.' })
+export const TeamsOffAssignedOnly: Story = {
+  args: { settings: { ...settings, visibility_policy: 'assigned_only' } },
+  parameters: { msw: { handlers: { api: [http.get('/api/v1/me', () => HttpResponse.json({
+    ...me, capabilities: ['inbox.settings.manage'], entitlements: { ...me.entitlements, 'inbox.enabled': true, 'inbox.team': false },
+  })), save] } } },
+}
 export const Conflict: Story = refuse(409, { code: 'conflict', message: 'Settings changed; reload before saving' })

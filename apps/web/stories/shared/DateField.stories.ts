@@ -28,7 +28,7 @@ const inForm = (error?: string): Story['render'] => args => ({
 const formContext = storyContext('apps/web/app/pages/meetings/new.vue:174')
 
 export const InFormField: Story = { name: 'داخل حقل نموذج', parameters: formContext, render: inForm() }
-export const WithValue: Story = { name: 'بقيمة', parameters: formContext, args: { modelValue: '2026-09-13' }, render: inForm() }
+export const WithValue: Story = { name: 'بقيمة', parameters: storyContext('apps/web/app/pages/meetings/new.vue:174', 'النقر على اليوم المختار في التقويم يبقيه؛ زر المسح وحده يفرّغ التاريخ.'), args: { modelValue: '2026-09-13' }, render: inForm() }
 export const Invalid: Story = { name: 'خطأ تحقق', parameters: formContext, render: inForm('meetingsUx.errors.required') }
 export const Disabled: Story = { name: 'معطّل', parameters: formContext, args: { disabled: true }, render: inForm() }
 

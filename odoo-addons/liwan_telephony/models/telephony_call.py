@@ -24,6 +24,8 @@ RECORDING_STATES = (
 STATE_PROGRESS = {'ringing': 0, 'answered': 1, 'ended': 2, 'missed': 2, 'rejected': 2, 'failed': 2}
 # The states at the end of the ladder: a call that reached one has no more events to come.
 TERMINAL_STATES = tuple(state for state, progress in STATE_PROGRESS.items() if progress == max(STATE_PROGRESS.values()))
+# A queue call an agent is on right now: the only calls a live monitor reads beyond their own.
+LIVE_QUEUE_CALL = [('queue_id', '!=', False), ('state', '=', 'answered')]
 # How far a recording has moved. The file exists once the call's legs ended, and a recording the retention run
 # deleted never comes back: a retried or reconciled ``ready`` event finds no file on disk.
 RECORDING_PROGRESS = {'none': 0, 'available': 1, 'expired': 2}
