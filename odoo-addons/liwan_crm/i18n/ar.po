@@ -115,5 +115,21 @@ msgstr ""
 #. module: liwan_crm
 #. odoo-python
 #: code:addons/liwan_crm/models/crm_site_form.py:0
+msgid ""
+"Two forms of this website have the same name. Give each form a different "
+"name."
+msgstr "في هذا الموقع نموذجان بالاسم نفسه. اختر لكل نموذج اسمًا مختلفًا."
+
+#. module: liwan_crm
+#. odoo-python
+#: code:addons/liwan_crm/models/crm_site_form.py:0
+msgid ""
+"Two forms of this website are named %(name)s. Give each form a different "
+"name."
+msgstr "في هذا الموقع نموذجان بالاسم %(name)s. اختر لكل نموذج اسمًا مختلفًا."
+
+#. module: liwan_crm
+#. odoo-python
+#: code:addons/liwan_crm/models/crm_site_form.py:0
 msgid "A form of a website leads to a web form intake of the website's company."
 msgstr "يرتبط نموذج الموقع بقناة استقبال من نوع نموذج ويب تابعة لشركة الموقع."

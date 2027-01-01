@@ -19,6 +19,14 @@ SITE_FORM_NAME = re.compile(r'[a-z][a-z0-9_-]{0,31}')
 DEFAULT_FORM = 'default'
 
 
+def _repeated_name_message(env, diagnostics):
+    # The database refuses the row before any `constrains` runs; only its detail, `... =(site_id, name) ...`, names the form.
+    found = re.search(r'=\(\d+, (.*)\)', getattr(diagnostics, 'message_detail', None) or '')
+    if not found:
+        return env._('Two forms of this website have the same name. Give each form a different name.')
+    return env._('Two forms of this website are named %(name)s. Give each form a different name.', name=found[1])
+
+
 class LiwanCrmSiteForm(models.Model):
     _name = SITE_FORM_MODEL
     _description = 'CRM lead form of a website'
@@ -30,7 +38,7 @@ class LiwanCrmSiteForm(models.Model):
     intake_id = fields.Many2one('crm.lead.intake', required=True, index=True, ondelete='restrict')
     company_id = fields.Many2one(related='site_id.company_id', store=True, index=True)
 
-    _site_name_unique = models.Constraint('UNIQUE(site_id, name)', 'A website has one form of a name.')
+    _site_name_unique = models.Constraint('UNIQUE(site_id, name)', _repeated_name_message)
 
     @api.constrains('site_id', 'name', 'intake_id')
     def _check_form(self):

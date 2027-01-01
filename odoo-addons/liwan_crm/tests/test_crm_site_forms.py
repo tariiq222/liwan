@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The lead forms of a website: the component CRM registers, its forms, and the lead route on the key of a website."""
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from psycopg2.errors import ForeignKeyViolation, UniqueViolation
@@ -20,6 +21,7 @@ from .test_crm_lead_intake import (
     lead_body,
 )
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_crm.models.crm_site_form import _repeated_name_message
 from odoo.addons.liwan_crm.models.integration_registry import LEAD_FORM_COMPONENT
 from odoo.addons.liwan_integrations_sa.models import integration_key, ir_http
 from odoo.addons.liwan_integrations_sa.models.constants import SITES_FEATURE
@@ -312,6 +314,34 @@ class TestCrmSiteForms(CrmIntakeCase):
             [(row['name'], row['intake_id']) for row in component['values']['crm_form_ids']],
             [('default', {'id': self.pricing.id, 'name': 'Pricing form'}), ('support', {'id': self.form.id, 'name': 'Web form'})],
         )
+
+    def test_two_forms_of_one_name_are_refused_by_name_in_the_users_language(self):
+        site, _value = self.make_site(forms={'default': self.form})
+        manager = self.integrations_manager(crm_settings=True)
+        path = f'{SITES}/{site.id}/components/{LEAD_FORM_COMPONENT}'
+        body = self.component_body(site)
+        body['values']['crm_form_ids'] = [{'name': 'contact', 'intake_id': intake.id} for intake in (self.form, self.pricing)]
+        self.env['res.lang']._activate_lang('ar_001')
+        for lang, message in (
+            ('en_US', 'Two forms of this website are named contact. Give each form a different name.'),
+            ('ar_001', 'في هذا الموقع نموذجان بالاسم contact. اختر لكل نموذج اسمًا مختلفًا.'),
+        ):
+            with self.subTest(lang=lang):
+                manager.lang = lang
+                # The session keeps the language the user had when he signed in.
+                self.as_user(manager)
+                with mute_logger('odoo.sql_db'):
+                    response = self.api('PUT', path, json=body)
+                self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'), response.text)
+                self.assertIn(message, response.json()['message'])
+        self.assertEqual(site.crm_form_ids.mapped('name'), ['default'])
+
+    def test_a_repeated_name_that_cannot_be_read_is_refused_without_it(self):
+        for diagnostics in (SimpleNamespace(message_detail='Key is duplicated.'), SimpleNamespace(message_detail=None), None):
+            with self.subTest(diagnostics=diagnostics):
+                self.assertEqual(
+                    _repeated_name_message(self.env, diagnostics),
+                    'Two forms of this website have the same name. Give each form a different name.')
 
     def test_the_machine_identity_reads_forms_of_its_company_only(self):
         foreign = self.make_intake(self.other_company, name='Foreign form', mode='web_form')
