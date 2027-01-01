@@ -5,6 +5,10 @@ import { expect, test, type Page } from '@playwright/test'
 import { login, open, fitsWidth } from './support/tasmim6'
 test.skip(process.env.E2E_PROJECT_POPUPS !== '1', 'Isolated synthetic API only')
 const monthParams = (url: string) => { const params = new URL(url).searchParams; return { year: params.get('year'), month: params.get('month') } }
+const currentMonth = (page: Page) => page.evaluate(() => {
+  const now = new Date()
+  return { year: String(now.getFullYear()), month: String(now.getMonth() + 1) }
+})
 
 test.describe('Plan 6c: the meetings calendar', () => {
   test.beforeEach(async ({ page }) => { await login(page) })
@@ -33,8 +37,7 @@ test.describe('Plan 6c: the meetings calendar', () => {
       await page.getByTestId('timeline-prev').click()
       await expect.poll(() => monthParams(page.url())).toEqual({ year: '2026', month: '8' })
       await page.getByTestId('timeline-today').click()
-      const now = new Date()
-      await expect.poll(() => monthParams(page.url())).toEqual({ year: String(now.getFullYear()), month: String(now.getMonth() + 1) })
+      await expect.poll(() => monthParams(page.url())).toEqual(await currentMonth(page))
     })
 
     test('Previous from January goes to December of the previous year', async ({ page }) => {
@@ -43,13 +46,27 @@ test.describe('Plan 6c: the meetings calendar', () => {
       await expect.poll(() => monthParams(page.url())).toEqual({ year: '2025', month: '12' })
     })
 
-    test('a bad month or year falls back to the current month and the URL is corrected', async ({ page }) => {
+    test('an invalid year and month fall back to the current month and correct the URL', async ({ page }) => {
       await open(page, '/meetings/calendar?year=abc&month=13')
-      const now = new Date()
-      await expect.poll(() => monthParams(page.url())).toEqual({ year: String(now.getFullYear()), month: String(now.getMonth() + 1) })
-      // A month outside 1-12 falls back to the current month; a valid year is kept.
-      await open(page, '/meetings/calendar?year=2026&month=0')
-      await expect.poll(() => monthParams(page.url())).toEqual({ year: '2026', month: String(now.getMonth() + 1) })
+      await expect.poll(() => monthParams(page.url())).toEqual(await currentMonth(page))
+    })
+
+    test('an invalid month resets both fields even with a valid noncurrent year', async ({ page }) => {
+      const now = await currentMonth(page)
+      const year = now.year === '2026' ? '2025' : '2026'
+      await open(page, `/meetings/calendar?year=${year}&month=${now.month}`)
+      await expect.poll(() => monthParams(page.url())).toEqual({ year, month: now.month })
+      await open(page, `/meetings/calendar?year=${year}&month=0`)
+      await expect.poll(() => monthParams(page.url())).toEqual(await currentMonth(page))
+    })
+
+    test('an invalid year resets both fields even with a valid noncurrent month', async ({ page }) => {
+      const now = await currentMonth(page)
+      const month = now.month === '1' ? '2' : '1'
+      await open(page, `/meetings/calendar?year=${now.year}&month=${month}`)
+      await expect.poll(() => monthParams(page.url())).toEqual({ year: now.year, month })
+      await open(page, `/meetings/calendar?year=abc&month=${month}`)
+      await expect.poll(() => monthParams(page.url())).toEqual(await currentMonth(page))
     })
 
     test('a day in the URL opens its day card', async ({ page }) => {
