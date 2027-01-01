@@ -11,6 +11,7 @@ from . import (
     oauth,
     pull,
     senders,
+    site_guard,
     sites,
     voice,
 )

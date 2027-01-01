@@ -16,7 +16,6 @@ from odoo.http import request
 from odoo.tests import tagged
 
 from .common import LiwanIntegrationsCase
-from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.tests.common import (
     PROBE_FEATURE,
     MembershipCase,
@@ -24,16 +23,17 @@ from odoo.addons.liwan_api.tests.common import (
 )
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_integrations_sa.controllers.integration import (
-    charge_publishable_key,
-    integration_client_requests,
     integration_key,
     integration_route,
 )
-from odoo.addons.liwan_integrations_sa.models import ir_http
+from odoo.addons.liwan_integrations_sa.controllers.site_guard import site_write_guard
 from odoo.addons.liwan_integrations_sa.models.constants import (
     BUDGET_REQUESTS,
     INTEGRATION_USER,
     SITE_MODEL,
+    SITE_VISITOR_LIMIT_DEFAULT,
+    SITE_VISITOR_LIMIT_MAX,
+    SITES_FEATURE,
 )
 from odoo.addons.liwan_integrations_sa.models.errors import IntegrationRefused
 from odoo.addons.liwan_integrations_sa.models.integration_key_usage import (
@@ -41,6 +41,7 @@ from odoo.addons.liwan_integrations_sa.models.integration_key_usage import (
     client_bucket,
     counter_transaction,
 )
+from odoo.addons.liwan_integrations_sa.models.ir_http import AUTH_CONTEXT
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 OWNER = 'liwan_integrations_sa'
@@ -56,11 +57,25 @@ ORIGIN = 'https://forms.example.com'
 FORM_COMPONENT = 'test_keys.form'
 ITEMS_COMPONENT = 'test_keys.items'
 WRONG_VALUE = 'liwan_sk_' + 'A' * 43
+VERIFY = 'odoo.addons.liwan_integrations_sa.providers.turnstile.verify'
+TURNSTILE_SITE_KEY = '0x4AAAAAAA-site-key-0123'
+TURNSTILE_SECRET = 'turnstile-secret-key-0123456789'
 
 
 # Each entry is one attempt of ``replayed`` that fails with a failure Odoo replays; the tests fill it.
 REPLAY_FAILURES = []
 REPLAY_ATTEMPTS = []
+
+
+def human_verdict(hostname='forms.example.com', *, success=True):
+    """What Cloudflare answers about a token."""
+    return {'success': success, 'hostname': hostname, 'error_codes': ()}
+
+
+def visitor_requests():
+    """This minute's requests of the visitor as the auth method counted them, or None for a key without visitors."""
+    visitor = request.env.context[AUTH_CONTEXT].visitor
+    return visitor.requests if visitor else None
 
 
 def scope(key, *, browser_safe=False, binding_model=None, needs_customer=False):
@@ -119,15 +134,13 @@ class IntegrationKeyTestController(http.Controller):
         return {'id': integration_key()._liwan_require_bound(SITE_MODEL, record_id).id}
 
     @integration_route(f'{CHARGED}/<int:record_id>', scope='test_keys.bound', methods=['POST'], cors=True)
-    def charged(self, record_id, human_check=True, **_):
-        """A route with a human check: a publishable key is charged after it, as the lead intake does."""
+    def charged(self, record_id, token='tok', **_):
+        """A write of both kinds of key: the guard runs for a website's, the auth method charged a secret one."""
         key = integration_key()
         key._liwan_require_bound(key.bound_model, record_id)
-        if not human_check:
-            raise ApiError(422, 'invalid', 'the human check failed', field='human_check')
         if key.kind == 'publishable':
-            charge_publishable_key(key)
-        return {'id': record_id, 'client_requests': integration_client_requests()}
+            site_write_guard(token)
+        return {'id': record_id, 'visitor_requests': visitor_requests()}
 
     @integration_route(f'{REPLAYED}/<int:record_id>', scope='test_keys.bound', methods=['POST'], cors=True)
     def replayed(self, record_id, **_):
@@ -135,13 +148,13 @@ class IntegrationKeyTestController(http.Controller):
         key = integration_key()
         key._liwan_require_bound(key.bound_model, record_id)
         if key.kind == 'publishable':
-            charge_publishable_key(key)
+            site_write_guard('tok')
         REPLAY_ATTEMPTS.append(1)
         if REPLAY_FAILURES:
             REPLAY_FAILURES.pop()
             msg = 'forced replay'
             raise ConcurrencyError(msg)
-        return {'client_requests': integration_client_requests()}
+        return {'visitor_requests': visitor_requests()}
 
     @integration_route(MISSING, scope='test_keys.echo', methods=['POST'])
     def missing(self, **_):
@@ -185,11 +198,13 @@ class IntegrationKeyCase(LiwanIntegrationsCase):
         Key = self.env['liwan.integration.key'].with_company(company or self.env.company)
         return Key._liwan_create_key(values)
 
-    def make_site(self, company=None, *, components=(FORM_COMPONENT,), origins=(ORIGIN,), rate_limit_per_minute=60):
+    def make_site(self, company=None, *, components=(FORM_COMPONENT,), origins=(ORIGIN,), rate_limit_per_minute=60,
+                  visitor_limit_per_minute=SITE_VISITOR_LIMIT_DEFAULT):
         """A test website with ``components`` switched on; ``(site, value)``."""
         Site = self.env[SITE_MODEL].with_company(company or self.env.company)
         site, value = Site._liwan_create_site(
-            {'name': 'Test site'}, allowed_origins=list(origins), rate_limit_per_minute=rate_limit_per_minute,
+            {'name': 'Test site', 'visitor_limit_per_minute': visitor_limit_per_minute},
+            allowed_origins=list(origins), rate_limit_per_minute=rate_limit_per_minute,
         )
         for key in components:
             site._liwan_set_component(key, True, {})
@@ -199,6 +214,21 @@ class IntegrationKeyCase(LiwanIntegrationsCase):
         """``(key, value)`` of a new test website, kept as ``self.site``."""
         self.site, value = self.make_site(**values)
         return self.site._liwan_key(), value
+
+    def make_turnstile(self):
+        """A connected Turnstile connection of the current company."""
+        connection = self.env['liwan.integration.connection'].create({
+            'company_id': self.env.company.id, 'provider': 'turnstile', 'external_id': TURNSTILE_SITE_KEY, 'state': 'connected',
+        })
+        connection._liwan_store_secrets({'secret_key': TURNSTILE_SECRET})
+        return connection
+
+    def make_guarded(self, **values):
+        """``make_publishable`` of a website with a human check that passes; ``self.verify`` is the call to Cloudflare."""
+        key, value = self.make_publishable(**values)
+        self.site.human_check_connection_id = self.make_turnstile()
+        self.verify = self.startPatcher(patch(VERIFY, return_value=human_verdict()))
+        return key, value
 
     def call(self, path, value=None, *, method='POST', scheme='Bearer', headers=None, body=None):
         sent = {'Content-Type': 'application/json', **(headers or {})}
@@ -372,17 +402,17 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
 
     def test_a_publishable_key_is_charged_by_its_route_after_the_human_check(self):
         self.wait_for_a_fresh_minute()
-        key, value = self.make_publishable(rate_limit_per_minute=2)
+        key, value = self.make_guarded(rate_limit_per_minute=2, visitor_limit_per_minute=SITE_VISITOR_LIMIT_MAX)
         url, origin = f'{CHARGED}/{self.site.id}', {'Origin': ORIGIN}
         for _ in range(3):
-            failed = self.call(url, value, headers=origin, body={'human_check': False})
+            failed = self.call(url, value, headers=origin, body={'token': ''})
             self.assertEqual((failed.status_code, failed.json()['field']), (422, 'human_check'), failed.text)
         Bucket = self.env['liwan.integration.key.bucket']
         self.assertFalse(Bucket.search([('key_id', '=', key.id), ('client_ip', '=', False)]), 'failed checks charge nothing')
         answers = [self.call(url, value, headers=origin) for _ in range(2)]
         self.assertEqual([answer.status_code for answer in answers], [200, 200])
         # The route reads the count the counter statement itself returned: this request included.
-        self.assertEqual([answer.json()['client_requests'] for answer in answers], [4, 5])
+        self.assertEqual([answer.json()['visitor_requests'] for answer in answers], [4, 5])
         self.assertEqual(Bucket.search([('key_id', '=', key.id), ('client_ip', '=', False)]).request_count, 2)
         limited = self.call(url, value, headers=origin)
         self.assertEqual((limited.status_code, limited.json()['code']), (429, 'rate_limited'), limited.text)
@@ -399,16 +429,11 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         url = f'{CHARGED}/{self.intake.id}'
         answers = [self.call(url, value) for _ in range(2)]
         self.assertEqual([answer.status_code for answer in answers], [200, 200])
-        self.assertEqual([answer.json()['client_requests'] for answer in answers], [0, 0], 'a secret key has no client')
+        self.assertEqual([answer.json()['visitor_requests'] for answer in answers], [None, None], 'a secret key has no visitor')
         limited = self.call(url, value)
         self.assertEqual((limited.status_code, limited.json()['code']), (429, 'rate_limited'), limited.text)
         buckets = self.env['liwan.integration.key.bucket'].search([('key_id', '=', key.id)])
         self.assertEqual([(bucket.client_ip, bucket.request_count) for bucket in buckets], [(False, 3)])
-
-    def test_a_route_charges_a_publishable_key_only(self):
-        secret, _value = self.make_key()
-        with self.assertRaises(TypeError):
-            charge_publishable_key(secret)
 
     def test_a_client_is_its_address_or_its_ipv6_64(self):
         self.assertEqual(client_bucket('10.0.0.1'), '10.0.0.1')
@@ -418,34 +443,26 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         for invalid in ('', 'not-an-address', '10.0.0.1, 10.0.0.2', '10.0.0.256', '2001:db8::1%eth0'):
             self.assertIsNone(client_bucket(invalid), invalid)
 
-    def test_the_route_reads_none_for_an_overflow_client(self):
-        self.wait_for_a_fresh_minute()
-        _key, value = self.make_publishable()
-        with patch.object(ir_http, 'SITE_WRITE_VISITOR_ROWS_MAX', 0):
-            answer = self.call(f'{CHARGED}/{self.site.id}', value, headers={'Origin': ORIGIN})
-        self.assertEqual(answer.status_code, 200, answer.text)
-        self.assertIsNone(answer.json()['client_requests'])
-
     def shared_stack(self, mode='shared'):
         """Run the request as the shared stack's Odoo container does: the deployment's environment, not the request, says so."""
         return patch.dict(os.environ, {'LIWAN_TENANCY_MODE': mode})
 
     def test_on_the_shared_stack_the_client_is_the_header_the_guard_relays(self):
         self.wait_for_a_fresh_minute()
-        key, value = self.make_publishable()
+        key, value = self.make_guarded()
         url, Bucket = f'{CHARGED}/{self.site.id}', self.env['liwan.integration.key.bucket']
         sent = {'Origin': ORIGIN}
         with self.shared_stack():
             first = self.call(url, value, headers={**sent, 'X-Liwan-Client-Ip': '203.0.113.9'})
-            self.assertEqual((first.status_code, first.json()['client_requests']), (200, 1), first.text)
+            self.assertEqual((first.status_code, first.json()['visitor_requests']), (200, 1), first.text)
             other = self.call(url, value, headers={**sent, 'X-Liwan-Client-Ip': '2001:db8:0:1::7'})
-            self.assertEqual((other.status_code, other.json()['client_requests']), (200, 1), other.text)
-            self.assertEqual(self.call(url, value, headers={**sent, 'X-Liwan-Client-Ip': '203.0.113.9'}).json()['client_requests'], 2)
+            self.assertEqual((other.status_code, other.json()['visitor_requests']), (200, 1), other.text)
+            self.assertEqual(self.call(url, value, headers={**sent, 'X-Liwan-Client-Ip': '203.0.113.9'}).json()['visitor_requests'], 2)
         buckets = Bucket.search([('key_id', '=', key.id), ('client_ip', '!=', False)])
         self.assertEqual({bucket.client_ip: bucket.request_count for bucket in buckets}, {'203.0.113.9': 2, '2001:db8:0:1::': 1})
 
     def test_on_the_shared_stack_a_publishable_key_without_a_valid_client_is_the_single_404(self):
-        _key, value = self.make_publishable()
+        _key, value = self.make_guarded()
         url, sent = f'{CHARGED}/{self.site.id}', {'Origin': ORIGIN}
         refusal = self.call(url, value, headers={'Origin': 'https://evil.example.com'})
         self.assertEqual(refusal.status_code, 404)
@@ -474,7 +491,7 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
     def test_off_the_shared_stack_a_forged_client_header_is_ignored(self):
         """Whatever ``Host`` a direct caller sends, only the deployment's tenancy mode makes the header count."""
         self.wait_for_a_fresh_minute()
-        key, value = self.make_publishable()
+        key, value = self.make_guarded(visitor_limit_per_minute=SITE_VISITOR_LIMIT_MAX)
         url = f'{CHARGED}/{self.site.id}'
         for mode in ('', 'dedicated'):
             for forged in ('198.51.100.1', '198.51.100.2', 'not-an-ip'):
@@ -489,7 +506,7 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         """Odoo's retry runs the whole request again, authentication included, after the counters committed."""
         self.wait_for_a_fresh_minute()
         Key = type(self.env['liwan.integration.key'])
-        publishable, publishable_value = self.make_publishable()
+        publishable, publishable_value = self.make_guarded()
         secret, secret_value = self.make_key(
             scopes=['test_keys.bound'], bound_model=BOUND_MODEL, bound_res_id=self.intake.id,
         )
@@ -590,6 +607,9 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
             'archived site': queries(archived_value),
             'site of another company': queries(moved_value),
         }
+        set_probe_feature(self, SITES_FEATURE, enabled=False)
+        queries(value)  # the first request after a feature change refills the entitlement caches
+        counts['websites switched off'] = queries(value)
         self.assertEqual(len(set(counts.values())), 1, counts)
 
     def test_a_disabled_key_is_refused_with_its_id_in_the_log(self):
@@ -630,8 +650,11 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         self.site.active = True
         self.move_to_the_other_company(self.site)
         self.assertEqual(queries(ORIGIN), refused, 'an allowed origin whose site left the key company')
-        set_probe_feature(self, enabled=False)
+        set_probe_feature(self, SITES_FEATURE, enabled=False)
         queries(ORIGIN)  # the first request after a feature change refills the entitlement caches
+        self.assertEqual(queries(ORIGIN), refused, 'the websites switched off')
+        set_probe_feature(self, enabled=False)
+        queries(ORIGIN)
         self.assertEqual(queries(ORIGIN), refused, 'a closed feature')
         key.unlink()
         self.assertEqual(queries(ORIGIN), refused, 'no publishable key at all')

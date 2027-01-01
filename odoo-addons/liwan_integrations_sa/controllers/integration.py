@@ -4,21 +4,21 @@
 An application declares a machine route with ``integration_route`` instead of ``http.route``; the auth method
 (``models/ir_http.py``) has already checked the key, its scope, its origin and the features before the handler runs::
 
-    from odoo.addons.liwan_integrations_sa.controllers.integration import (
-        charge_publishable_key, integration_client_requests, integration_key, integration_route,
-    )
+    from odoo.addons.liwan_integrations_sa.controllers.integration import integration_route
+    from odoo.addons.liwan_integrations_sa.controllers.site_guard import integration_site, site_write_guard
 
-    class LeadIntake(http.Controller):
+    class DeskSite(http.Controller):
 
-        @integration_route('/api/v1/integration/crm/leads', scope='crm.leads.create', methods=['POST'], cors=True)
-        def create_lead(self, **body):
-            key = integration_key()
-            intake = key._liwan_require_bound('crm.lead.intake', key.bound_res_id)
-            ...  # the intake's human check and, for a publishable key, its per-client limit
-            #      against ``integration_client_requests()`` (this minute's requests of the client, this one included;
-            #      None for a client counted in the shared overflow row, which the per-client limit leaves out)
-            if key.kind == 'publishable':
-                charge_publishable_key(key)
+        @integration_route('/api/v1/integration/desk/topics', scope='desk.topics.read', methods=['GET'], cors=True)
+        def list_topics(self, **_):
+            site = integration_site()  # the auth method has charged the read
+            ...
+            return {'items': items, 'total': total}
+
+        @integration_route('/api/v1/integration/desk/tickets', scope='desk.tickets.create', methods=['POST'], cors=True)
+        def create_ticket(self, **body):
+            token = ...  # validate the body first
+            site_write_guard(token)  # the visitor, the human check, then the key
             ...
             return request.make_json_response({'status': 'received'}, status=202)
 
@@ -41,8 +41,11 @@ from odoo.addons.liwan_integrations_sa.models.ir_http import (
     AUTH_CONTEXT,
     CHARGE_SLOT,
     CORS_ROUTING,
+    NO_STORE,
     PREFLIGHT,
     RATE_LIMITED,
+    READ_METHODS,
+    READS_ROUTING,
     REFUSED,
     SCOPE_ROUTING,
     log_outcome,
@@ -52,6 +55,10 @@ from odoo.addons.liwan_integrations_sa.models.ir_http import (
 
 ALLOWED_HEADERS = 'Authorization, Content-Type'
 EXPOSED_HEADERS = 'Retry-After'
+# What a website reads may stay in its visitor's own browser for a minute, never in a shared cache: that would outlive
+# unpublishing it.
+READ_CACHE_CONTROL = 'private, max-age=60'
+READ_VARY = 'Origin, Authorization'
 
 
 def _auth():
@@ -109,16 +116,24 @@ def _with_cors(response, origin, *, preflight_methods=None):
 def _rate_limited(retry_after):
     response = error_response(429, 'rate_limited', 'too many requests for this key; retry later')
     response.headers['Retry-After'] = str(retry_after)
+    response.headers['Cache-Control'] = NO_STORE
     return response
 
 
-def integration_route(route, *, scope, methods, cors=False):
+def integration_route(route, *, scope, methods, cors=False, cache=True):
     """``http.route`` for a machine route of scope ``scope`` under /api/v1/integration/.
 
     ``type='json2'``, ``auth='integration_key'``, ``save_session=False``. ``cors=True`` (routes that accept
     publishable keys only) also routes ``OPTIONS`` here, answers the preflight of an allowlisted origin, and adds the
-    CORS headers to every answer but the refusal.
+    CORS headers to every answer but the refusal. Such a route declares reads (``GET``, ``HEAD``) or writes, never both: a
+    preflight names the URL only, and a read is answered in a tenant that may no longer write. A 200 of its reads may be
+    kept by the visitor's browser for a minute; ``cache=False`` forbids that, for answers that go stale at once.
     """
+    reads = READ_METHODS.issuperset(methods)
+    if cors and not reads and not READ_METHODS.isdisjoint(methods):
+        msg = f'{route}: a route of websites declares reads or writes, never both'
+        raise ValueError(msg)
+
     def decorator(func):
         handler = api_handler(func)
 
@@ -147,11 +162,14 @@ def integration_route(route, *, scope, methods, cors=False):
                 return refusal_response()
             if cors and auth.origin:
                 _with_cors(response, auth.origin)
+            if cors and reads and response.status_code == 200:
+                response.headers['Cache-Control'] = READ_CACHE_CONTROL if cache else NO_STORE
+                response.headers['Vary'] = READ_VARY
             return response
 
         route_methods = [*methods, 'OPTIONS'] if cors else list(methods)
         return http.route(
             route, type='json2', auth=INTEGRATION_AUTH, methods=route_methods, save_session=False, readonly=False,
-            **{SCOPE_ROUTING: scope, CORS_ROUTING: cors},
+            **{SCOPE_ROUTING: scope, CORS_ROUTING: cors, READS_ROUTING: reads},
         )(endpoint)
     return decorator
