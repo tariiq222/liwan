@@ -74,6 +74,7 @@
           "week_type": null
         }
       ],
+      "color": "none",
       "hours_per_week": 40.0,
       "id": 1,
       "is_default": true,
@@ -92,6 +93,7 @@
           "week_type": null
         }
       ],
+      "color": "none",
       "hours_per_week": 4.0,
       "id": 2,
       "is_default": false,
@@ -110,6 +112,7 @@
           "week_type": null
         }
       ],
+      "color": "none",
       "hours_per_week": 4.0,
       "id": 3,
       "is_default": false,
@@ -226,6 +229,7 @@
           "week_type": null
         }
       ],
+      "color": "none",
       "hours_per_week": 40.0,
       "id": 4,
       "is_default": false,
