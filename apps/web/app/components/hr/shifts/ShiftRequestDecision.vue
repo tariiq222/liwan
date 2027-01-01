@@ -8,7 +8,7 @@ import { useAllHrShiftSchedules } from '@/composables/useHrShifts'
 const props = defineProps<{ request: HrShiftRequest }>()
 const emit = defineEmits<{ stale: [] }>()
 const { t } = useI18n()
-const { can } = useAccess()
+const { can, mayDecide } = useAccess()
 const hydrated = useHydrated()
 const { mutateAsync: apply, isPending: applying } = useApplyHrShiftRequest()
 const { mutateAsync: reject, isPending: rejecting } = useRejectHrShiftRequest()
@@ -18,7 +18,7 @@ const scheduleOptions = computed(() => (schedules.data.value?.items ?? []).map(s
 const scheduleId = ref<string>()
 const reason = ref('')
 const error = ref('')
-const open = computed(() => can('hr.shifts.manage') && props.request.state === 'pending')
+const open = computed(() => can('hr.shifts.manage') && mayDecide.value && props.request.state === 'pending')
 const locked = computed(() => !hydrated.value || applying.value || rejecting.value)
 const dirty = computed(() => open.value && Boolean(scheduleId.value || reason.value.trim()))
 

@@ -17,7 +17,7 @@ const passthrough = (tag: string) => Vue.defineComponent({
 
 const settle = () => new Promise(resolve => setTimeout(resolve))
 
-function mount({ state = 'pending', manage = true, hydrated = true, loading = false, failure = null as Error | null, schedules = [{ id: 5, name: 'evenings' }] } = {}) {
+function mount({ state = 'pending', manage = true, mayDecide = true, hydrated = true, loading = false, failure = null as Error | null, schedules = [{ id: 5, name: 'evenings' }] } = {}) {
   const refetch = vi.fn()
   const apply = vi.fn(async () => undefined)
   const reject = vi.fn(async () => undefined)
@@ -32,7 +32,7 @@ function mount({ state = 'pending', manage = true, hydrated = true, loading = fa
         useAllHrShiftSchedules: () => ({ data: Vue.ref({ items: schedules, total: schedules.length }), isLoading: Vue.ref(loading), error: Vue.ref(failure), refetch }),
       },
     },
-    globals: { useAccess: () => ({ can: (capability: string) => manage && capability === 'hr.shifts.manage' }) },
+    globals: { useAccess: () => ({ can: (capability: string) => manage && capability === 'hr.shifts.manage', mayDecide: Vue.ref(mayDecide) }) },
   })
   const app = hostRenderer.createApp({ render: () => Vue.h(Component, { request: { id: 12, state }, onStale: stale }) })
   const stubs = {
@@ -62,11 +62,11 @@ function mount({ state = 'pending', manage = true, hydrated = true, loading = fa
 }
 
 describe('ShiftRequestDecision', () => {
-  it('apply and reject render only with hr.shifts.manage and only for a pending request', () => {
+  it('apply and reject render only with hr.shifts.manage, for an identity that may decide and for a pending request', () => {
     const pending = mount()
     expect(pending.byId('hr-shift-request-apply')).toBeTruthy()
     expect(pending.byId('hr-shift-request-reject')).toBeTruthy()
-    for (const options of [{ manage: false }, { state: 'applied' }, { state: 'rejected' }, { state: 'withdrawn' }]) {
+    for (const options of [{ manage: false }, { mayDecide: false }, { state: 'applied' }, { state: 'rejected' }, { state: 'withdrawn' }]) {
       const form = mount(options)
       expect(form.byId('hr-shift-request-apply')).toBeUndefined()
       expect(form.byId('hr-shift-request-reject')).toBeUndefined()
