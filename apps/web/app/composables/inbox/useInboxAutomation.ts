@@ -16,6 +16,7 @@ import {
   type InboxWorkingHours,
 } from '@liwan/contracts'
 import { insertAfter } from './inboxBoardOrder'
+import { inboxSettingsKeys } from './useInboxSettings'
 
 // Same 'inbox' root as the staff keys, so the bus invalidation of ['inbox'] refreshes the automation screens too.
 
@@ -93,7 +94,11 @@ export function useSaveInboxChannelAutomation(channelId: MaybeRefOrGetter<number
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (body: Partial<InboxChannelAutomationWrite>) => $api(`/api/v1/inbox/channels/${toValue(channelId)}/automation`, { method: 'PATCH', body, schema: InboxChannelAutomationSchema }),
-    onSuccess: automation => qc.setQueryData(inboxAutomationKeys.automation(toValue(channelId)), automation),
+    onSuccess: (automation) => {
+      qc.setQueryData(inboxAutomationKeys.automation(toValue(channelId)), automation)
+      // The channel says what TikTok refused to switch on (`tiktok_pauses`).
+      void qc.invalidateQueries({ queryKey: inboxSettingsKeys.channel(toValue(channelId)) })
+    },
   })
 }
 
