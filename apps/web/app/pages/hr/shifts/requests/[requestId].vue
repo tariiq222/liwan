@@ -3,10 +3,10 @@ import { owningListBack } from '@/utils/recordListOrigin'
 import { hrShiftRequestTone } from '@/utils/hrShiftRequestTone'
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { ApiError } from '@/composables/useApi'
-import { useHrShiftRequest } from '@/composables/useHrShiftRequests'
+import { useHrShiftRequest, useWithdrawHrShiftRequest } from '@/composables/useHrShiftRequests'
 import ShiftRequestDecision from '@/components/hr/shifts/ShiftRequestDecision.vue'
 
-// One shift change request: what is asked, and the shift manager's decision while it waits.
+// One shift change request: what is asked, the shift manager's decision while it waits, and the requester's withdrawal.
 const route = useRoute()
 const { t } = useI18n()
 
@@ -18,6 +18,33 @@ const pageError = computed(() => query.error.value ?? (validId.value ? null : ne
 const sourcePaths = useRecordListPaths(['/hr/shifts/requests'])
 const backTo = computed(() => owningListBack(route.query, sourcePaths.value, route.hash))
 const period = useHrShiftPeriod()
+
+const hydrated = useHydrated()
+const { mutateAsync: withdraw, isPending: withdrawing } = useWithdrawHrShiftRequest()
+const confirming = ref(false)
+const withdrawError = ref('')
+const REFUSALS: Record<string, string> = {
+  shift_request_not_requester: 'hrShifts.requests.notRequester',
+  shift_request_decided: 'hrShifts.requests.decided',
+}
+// The page is reused between requests, so a confirmation or refusal never carries over.
+watch(id, () => {
+  confirming.value = false
+  withdrawError.value = ''
+})
+
+async function confirmWithdraw() {
+  if (!hydrated.value || withdrawing.value || !request.value) return
+  withdrawError.value = ''
+  try {
+    await withdraw(request.value.id)
+  } catch (cause) {
+    const key = cause instanceof ApiError ? REFUSALS[cause.code] : undefined
+    withdrawError.value = key ? t(key) : cause instanceof ApiError ? cause.message : t('errors.generic')
+    if (cause instanceof ApiError && cause.code === 'shift_request_decided') void query.refetch()
+  }
+  confirming.value = false
+}
 </script>
 
 <template>
@@ -30,7 +57,29 @@ const period = useHrShiftPeriod()
     :keep-content="!!request"
     @retry="query.refetch"
   >
+    <template v-if="request?.can_withdraw" #actions>
+      <UButton
+        color="neutral"
+        variant="outline"
+        :disabled="!hydrated || confirming"
+        :label="t('hrShifts.requests.withdraw')"
+        data-testid="hr-shift-request-withdraw"
+        @click="confirming = true"
+      />
+    </template>
     <template v-if="request">
+      <UAlert v-if="withdrawError" role="alert" color="error" variant="subtle" :title="withdrawError" data-testid="hr-shift-request-withdraw-error" />
+      <SharedInlineConfirm
+        v-if="confirming && request.can_withdraw"
+        color="error"
+        :title="t('hrShifts.requests.withdrawConfirm')"
+        :confirm-label="t('hrShifts.requests.withdraw')"
+        :cancel-label="t('app.cancel')"
+        :pending="withdrawing"
+        :disabled="!hydrated"
+        @confirm="confirmWithdraw"
+        @cancel="confirming = false"
+      />
       <SharedIdentityCard :id="request.employee.id" :name="request.employee.name" :subtitle="period(request)">
         <template #badge>
           <SharedStatusBadge size="sm" :tone="hrShiftRequestTone(request.state)" :label="t(`hrShifts.requests.state.${request.state}`)" />

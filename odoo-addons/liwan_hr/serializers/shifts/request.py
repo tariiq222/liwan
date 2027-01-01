@@ -1,12 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The shape of a shift change request and the bodies that decide it."""
+"""The shape of a shift change request and the bodies that decide or withdraw it."""
 from odoo import fields
 
 from odoo.addons.liwan_api.controllers.common import ApiError, parse_positive_int
 from odoo.addons.liwan_api.serializers.common import iso, ref
 from odoo.addons.liwan_hr.serializers.assets.common import reject_unknown
 
-STATES = ('pending', 'applied', 'rejected')
+STATES = ('pending', 'applied', 'rejected', 'withdrawn')
 MAX_REASON_LENGTH = 1000
 
 
@@ -23,6 +23,7 @@ def dump_shift_request(request):
         'decided_by': ref(request.decided_by_id),
         'decided_at': iso(request.decided_at),
         'assignment_id': request.assignment_id.id or None,
+        'can_withdraw': request._liwan_can_withdraw(),
         'created_at': iso(request.create_date),
     }
 
@@ -48,3 +49,8 @@ def parse_reject(payload):
     if not isinstance(reason, str) or not 0 < len(reason.strip()) <= MAX_REASON_LENGTH:
         raise ApiError(422, 'invalid', f'reason must be 1 to {MAX_REASON_LENGTH} characters', field='reason')
     return reason.strip()
+
+
+def parse_withdraw(payload):
+    """A withdrawal carries nothing."""
+    reject_unknown(payload, ())

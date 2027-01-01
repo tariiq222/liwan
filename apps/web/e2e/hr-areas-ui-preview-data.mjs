@@ -42,13 +42,14 @@ const shiftAssignments = [
 ]
 const shiftRequest = (id, employee, state, decision = {}) => ({
   id, employee, requested_by: AHMAD, date_start: '2027-01-03', date_end: null, note: 'دوام مسائي من الأحد إلى الخميس', state,
-  rejection_reason: null, decided_by: null, decided_at: null, assignment_id: null, created_at: '2026-12-20T09:00:00Z', ...decision,
+  rejection_reason: null, decided_by: null, decided_at: null, assignment_id: null, can_withdraw: false, created_at: '2026-12-20T09:00:00Z', ...decision,
 })
 const decided = { decided_by: PEOPLE_MANAGER, decided_at: '2026-12-21T09:00:00Z' }
 const shiftRequests = [
-  shiftRequest(1, SARA, 'pending'),
+  shiftRequest(1, SARA, 'pending', { can_withdraw: true }),
   shiftRequest(2, KHALID, 'applied', { ...decided, assignment_id: 2 }),
   shiftRequest(3, MONA, 'rejected', { ...decided, rejection_reason: 'لا يوجد بديل في هذه الفترة' }),
+  shiftRequest(4, LAILA, 'withdrawn'),
 ]
 const onDate = (row, day) => (!row.date_start || row.date_start <= day) && (!row.date_end || row.date_end >= day)
 function shiftsData(route, url) {
@@ -77,17 +78,21 @@ function shiftsData(route, url) {
   return undefined
 }
 
-/** The decision on a waiting request; the mock keeps no state, so the list shows the seeded rows again. */
+/** The decision on or withdrawal of a waiting request; the mock keeps no state, so the list shows the seeded rows again. */
 export function hrShiftRequestsPreviewWrite(method, route, body) {
-  const decision = route.match(/^\/api\/v1\/hr\/shifts\/requests\/(\d+)\/(apply|reject)$/)
+  const decision = route.match(/^\/api\/v1\/hr\/shifts\/requests\/(\d+)\/(apply|reject|withdraw)$/)
   if (method !== 'POST' || !decision) return undefined
   const row = shiftRequests.find(item => item.id === Number(decision[1]))
   if (!row) return { status: 404, body: { code: 'not_found', message: 'الطلب غير موجود.' } }
   if (row.state !== 'pending') return { status: 409, body: { code: 'shift_request_decided', message: 'سبق البت في هذا الطلب.' } }
+  if (decision[2] === 'withdraw') {
+    if (!row.can_withdraw) return { status: 403, body: { code: 'shift_request_not_requester', message: 'يسحب الطلب صاحبه فقط.' } }
+    return { status: 200, body: { ...row, state: 'withdrawn', can_withdraw: false } }
+  }
   const change = decision[2] === 'apply'
     ? { state: 'applied', assignment_id: 1 }
     : { state: 'rejected', rejection_reason: String(body.reason ?? '') }
-  return { status: 200, body: { ...row, ...decided, ...change } }
+  return { status: 200, body: { ...row, ...decided, ...change, can_withdraw: false } }
 }
 
 // ---- Assets ----

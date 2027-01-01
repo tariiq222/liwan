@@ -42,19 +42,21 @@ function mount(query: Record<string, string> = {}) {
 }
 
 describe('/hr/shifts/requests state filter', () => {
-  it('offers all and the three states and lists every request by default', () => {
+  it('offers all and the four states and lists every request by default', () => {
     const page = mount()
     expect((page.control.props.items as { value: string; label: string }[]).map(({ value, label }) => [value, label])).toEqual([
       ['all', 'hrShifts.filters.allStates'],
       ['pending', 'hrShifts.requests.state.pending'],
       ['applied', 'hrShifts.requests.state.applied'],
       ['rejected', 'hrShifts.requests.state.rejected'],
+      ['withdrawn', 'hrShifts.requests.state.withdrawn'],
     ])
     expect(page.params().state).toBeUndefined()
   })
 
   it('asks the API for the state in the URL and ignores an unknown one', () => {
     expect(mount({ state: 'pending' }).params().state).toBe('pending')
+    expect(mount({ state: 'withdrawn' }).params().state).toBe('withdrawn')
     expect(mount({ state: 'nonsense' }).params().state).toBeUndefined()
   })
 
