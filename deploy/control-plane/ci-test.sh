@@ -41,7 +41,9 @@ REPORTS="$(mktemp -d)"
 drop_all() {
   for db in "${DBS[@]}"; do dropdb -h "$HOST" -p "$PORT" -U "$USER_NAME" --if-exists "$db" 2>/dev/null || true; done
 }
-trap 'drop_all; rm -rf "$REPORTS"' EXIT
+# The daily QA run reads per-test outcomes from the vitest reports. Copy the JSON files only; the folder holds more.
+keep_reports() { [ -z "${LIWAN_TEST_REPORT_DIR:-}" ] || cp "$REPORTS"/*.json "$LIWAN_TEST_REPORT_DIR"/ 2>/dev/null || true; }
+trap 'drop_all; keep_reports; rm -rf "$REPORTS"' EXIT
 drop_all
 for db in "${DBS[@]}"; do createdb -h "$HOST" -p "$PORT" -U "$USER_NAME" "$db"; done
 # The control database roles are cluster objects that the runtime grants migration names. ensure-roles.sh creates them the

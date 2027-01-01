@@ -9,7 +9,7 @@ export const ACCEPTANCE_ORIGIN = 'http://localhost:44300'
 export type SeededAccount =
   | 'admin' | 'reader' | 'staff1' | 'staff2' | 'hr_manager' | 'no_roles'
   | 'it_admin' | 'access_member' | 'access_reader' | 'access_actor'
-  | 'finance_reader' | 'leave_config' | 'leave_staff' | 'pmo_manager' | 'payroll_officer'
+  | 'finance_reader' | 'leave_config' | 'leave_staff' | 'pmo_manager' | 'payroll_officer' | 'crm_manager' | 'inbox_manager'
 
 export interface SeededUser { login: string, password: string }
 

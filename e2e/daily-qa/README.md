@@ -1,0 +1,72 @@
+# Daily QA
+
+`.github/workflows/daily-qa.yml` checks `main` every day at 05:00 Riyadh (02:00 UTC) on GitHub's runners, so it needs no
+developer machine. It also starts by hand: Actions → `daily-qa` → Run workflow, on `main`. Both work only once the
+workflow is on `main`.
+
+## What it checks
+
+[areas.json](areas.json) owns the scope. Every area runs every day:
+
+- new company onboarding up to first sign-in, access and isolation, and the shared shell;
+- every application included free by `deploy/catalog/solutions/platform_v5.json` (tasks, internal chat, meetings,
+  documents, operations, the assistant, the Saudi integrations status page, the tenant's payment gateway connection);
+- customer messages (Inbox), CRM and Inbox to CRM, which are separately enabled applications, not free ones.
+
+Deterministic suites, with no model: the Odoo tests of the in-scope modules, their bridges and shared services
+(`python3 -B tools/daily_qa.py modules`), the mock browser specs, the real-Odoo journeys, web unit tests, story tests,
+control plane, vendor console and assistant service tests. The suites run whole; results outside the areas are listed
+apart.
+
+Exploration, in a browser against scratch Odoo:
+
+- checked-in cases open every listed page, one on a phone and one with the area's least privileged account;
+- Claude proposes up to two cases per area from the register rows asked about least recently and a dimension that rotates
+  each run (success, rejection, invalid, boundary, roles, isolation, concurrency, retry, persistence, lifecycle, limits,
+  journey). It also proposes new scenarios; they appear in the report and never edit the register.
+
+The model returns data only. A case is kept when its steps are in the finite set of `tools/daily_qa.py` and its pages,
+accounts, element names and values come from closed lists. Names are literal strings of the Arabic locale files, values
+are chosen by kind, and the browser reaches localhost only.
+
+## Claude subscription
+
+- Only the `discover` job holds a token: the secret `CLAUDE_CODE_OAUTH_TOKEN` of the GitHub environment `agent`, which is
+  restricted to `main`. It is a subscription token from `claude setup-token`; renew it there when it expires.
+- The CLI process gets a fresh environment: no API key, cloud provider or endpoint variable, no tools, no fallback model,
+  one call of at most ten minutes. A token that is not an OAuth token is refused before any call.
+- The run prints and reports only: token source, auth method, provider, API key source, CLI version, requested and used
+  models, rate-limit window when the CLI sends one, success and a reason code. Never the token, account or raw output.
+- If discovery fails, the deterministic suites and checked-in cases still run, and the run is red with the reason.
+
+## Reading the result
+
+The job summary is in Arabic; the `daily-qa-report` artifact adds `coverage.md` with every in-scope register row.
+
+- Register coverage and today's executions are separate tables. «له دليل آلي اليوم» means a test the row names ran and
+  passed; it may not cover the whole row. Rows with no evidence are listed as not run, blocked, awaiting a decision, a
+  product gap or explored only. Exploration is never counted as a passing scenario.
+- A source that produced no result makes its areas incomplete, never passed.
+- A confirmed failure is a failed deterministic test (browser tests after one retry), a suite that failed without naming
+  a test, or an exploratory case that hit a server or page error twice (a checked-in case: any failure twice). A model's
+  unmet expectation is only listed for review.
+- Each new confirmed failure opens one issue labelled `qa-daily` (at most ten per run), matched by fingerprint against
+  the open ones. Close an issue when fixed; a later recurrence opens a new one.
+
+## Public repository
+
+Issue bodies are a fixed template with test identifiers, no messages or model text. A failure that looks like access,
+sign-in or isolation (a keyword match, so not a guarantee) opens no issue and is only counted: check the run and open a
+private security advisory. Job logs and the one-day result artifacts are public, as for ordinary CI. Screenshots are
+kept only for confirmed exploratory failures outside sign-in, access and limited-account cases, on synthetic data.
+
+## Limits
+
+- The workflow cannot prove the plan behind a token, nor stop paid overage the account allows. Keep extra usage disabled
+  in the Claude account; a response that reports overage is discarded and fails the run.
+- Not exercised: provisioning a real new company end to end, the invitation and workspace-finder pages on real Odoo,
+  external providers (WhatsApp, TikTok, payment gateways, SMS), a real model inside the product, branch accounts in the
+  browser, the agentic `e2e/tests` (they need a model API), upgrade, restore and image stages.
+- GitHub may start a schedule late, and disables schedules of a repository with no activity for 60 days.
+- Duplicate control remembers past cases and proposals in the Actions cache; if GitHub evicts it, they can repeat.
+- Proposals are compared with earlier proposals, not by meaning with the register rows.

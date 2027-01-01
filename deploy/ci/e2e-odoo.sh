@@ -123,4 +123,11 @@ EXCLUDED_REAL_ODOO_SPECS=(
 if [ "${#REAL_ODOO_SPECS[@]}" -eq 0 ]; then
   echo "e2e-odoo: REAL_ODOO_SPECS is empty; a green stage must run at least one journey" >&2; exit 2
 fi
-npx playwright test "${REAL_ODOO_SPECS[@]}"
+journeys=0
+npx playwright test "${REAL_ODOO_SPECS[@]}" || journeys=$?
+# The daily QA run (.github/workflows/daily-qa.yml) explores this same stack, also after a failed journey.
+if [ -n "${E2E_QA_PLAN:-}" ]; then
+  npx playwright test -c playwright.qa.config.ts || journeys=1
+fi
+[ "$journeys" -eq 0 ] || dump_log
+exit "$journeys"

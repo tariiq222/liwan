@@ -1,0 +1,331 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+"""The daily QA run: its scope, what of the model's answer may run, the subscription-only call and what gets published."""
+import json
+import os
+import re
+import stat
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import daily_qa
+import daily_qa_report
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = (ROOT / '.github/workflows/daily-qa.yml').read_text(encoding='utf-8')
+AREAS = daily_qa.load_manifest()['areas']
+TOKEN = 'sk-ant-oat01-unit-test-token'
+MODEL = daily_qa.MODEL
+
+
+def area(area_id):
+    return next(item for item in AREAS if item['id'] == area_id)
+
+
+def crm_case(**changes):
+    name = daily_qa.allowed_names(area('crm'))[0]
+    return {'area': 'crm', 'requirement': 'crm.md#CRM-01', 'account': 'crm_manager',
+            'steps': [{'do': 'goto', 'path': '/crm'}, {'do': 'see', 'name': name}], **changes}
+
+
+def proposal(**changes):
+    return {'area': 'crm', 'requirement': 'crm.md#CRM-01', 'dimension': 'boundary',
+            'title_ar': 'اسم فرصة طويل جدًا عند الحفظ', 'why_ar': 'لم يذكر السجل حد طول الاسم', **changes}
+
+
+class ScopeTest(unittest.TestCase):
+    def test_every_free_application_of_the_catalog_has_a_free_area(self):
+        catalog = json.loads((ROOT / daily_qa.load_manifest()['catalog']).read_text(encoding='utf-8'))
+        core = next(tier for tier in catalog['tiers'] if tier['id'] == 'core')
+        base = set(catalog['base_modules']) - {'liwan_core', 'liwan_platform', 'liwan_api'}
+        free = {module for item in AREAS if item['kind'] == 'free' for module in item['modules']}
+        self.assertEqual(free, set(core['modules']) | base)
+
+    def test_the_catalog_is_the_only_platform_composition(self):
+        solutions = sorted(path.name for path in (ROOT / 'deploy/catalog/solutions').glob('*.json'))
+        self.assertEqual(solutions, [Path(daily_qa.load_manifest()['catalog']).name])
+
+    def test_inbox_and_crm_are_separately_enabled_priorities(self):
+        catalog = json.loads((ROOT / daily_qa.load_manifest()['catalog']).read_text(encoding='utf-8'))
+        sold = {module for tier in catalog['tiers'] if tier.get('sellable') for module in tier['modules']}
+        self.assertLessEqual({'liwan_inbox', 'liwan_crm'}, sold)
+        for area_id in ('inbox', 'crm', 'inbox_crm'):
+            self.assertEqual(area(area_id)['kind'], 'separate')
+        self.assertTrue({'onboarding', 'inbox', 'crm', 'inbox_crm'} <= {item['id'] for item in AREAS})
+
+    def test_modules_include_bridges_and_services_but_no_other_application(self):
+        modules = daily_qa.module_areas()
+        self.assertEqual(modules['liwan_crm_inbox'], 'inbox_crm')
+        self.assertEqual(modules['liwan_customers'], 'platform')
+        for module in ('liwan_hr', 'liwan_finance', 'liwan_pmo', 'liwan_appointments'):
+            self.assertNotIn(module, modules)
+
+    def test_every_explored_page_exists_and_every_locale_has_names(self):
+        pages = ROOT / 'apps/web/app/pages'
+        for item in AREAS:
+            for page in item['pages']:
+                relative = page.strip('/')
+                self.assertTrue((pages / f'{relative}.vue').is_file() or (pages / relative / 'index.vue').is_file(), page)
+            self.assertTrue(daily_qa.allowed_names(item), item['id'])
+
+    def test_every_register_row_of_an_in_scope_file_is_inventoried_once(self):
+        rows, outside = daily_qa.register_rows()
+        files = {row['file'] for row in rows}
+        total = sum(1 for name in files
+                    for _row in daily_qa.parse_register((ROOT / 'e2e/scenarios' / name).read_text(encoding='utf-8')))
+        self.assertEqual(len(rows) + outside, total)
+        self.assertEqual(len({row['key'] for row in rows}), len(rows), 'duplicate IDs must stay distinct rows')
+        for name in ('saas.md', 'inbox.md', 'crm.md', 'chat.md', 'tasks.md', 'meetings.md'):
+            self.assertIn(name, files)
+
+    def test_the_focus_moves_to_rows_not_asked_about_yet(self):
+        rows, _outside = daily_qa.register_rows()
+        history = daily_qa.load_history(None)
+        first = [row['key'] for row in daily_qa.focus_rows(rows, history, 'crm')]
+        history['asked'] = dict.fromkeys(first, 1)
+        second = [row['key'] for row in daily_qa.focus_rows(rows, history, 'crm')]
+        self.assertTrue(second)
+        self.assertFalse(set(first) & set(second))
+        self.assertNotEqual(daily_qa.dimension_of(1, 0), daily_qa.dimension_of(2, 0))
+
+
+class ValidationTest(unittest.TestCase):
+    offered = ['crm.md#CRM-01']
+
+    def keep(self, cases=(), proposals=(), history=None):
+        return daily_qa.validate({'cases': list(cases), 'proposals': list(proposals)}, self.offered,
+                                 history or daily_qa.load_history(None))
+
+    def test_a_well_formed_case_and_proposal_are_kept(self):
+        kept = self.keep([crm_case()], [proposal()])
+        self.assertEqual((len(kept['cases']), len(kept['proposals'])), (1, 1))
+
+    def test_anything_outside_the_closed_sets_is_rejected(self):
+        goto = {'do': 'goto', 'path': '/crm'}
+        seen = crm_case()['steps'][1]
+        bad = [
+            crm_case(steps=[goto, {'do': 'evaluate', 'name': 'x'}]),
+            crm_case(steps=[goto, {**seen, 'selector': 'body'}]),
+            crm_case(steps=[goto, {'do': 'see', 'name': 'نص من اختراع النموذج'}]),
+            crm_case(steps=[{'do': 'goto', 'path': 'https://example.com'}, seen]),
+            crm_case(steps=[goto, {'do': 'fill', 'name': seen['name'], 'value': '<script>'}, seen]),
+            crm_case(steps=[goto, {'do': 'reload'}]),
+            crm_case(steps=[seen, goto]),
+            crm_case(account='admin'),
+            crm_case(requirement='crm.md#CRM-99'),
+        ]
+        for case in bad:
+            self.assertEqual(self.keep([case])['cases'], [], case)
+
+    def test_model_prose_with_links_mentions_or_tokens_is_dropped(self):
+        for text in ('انظر https://example.com الآن', 'نبّه @someone على الخلل', f'الرمز {TOKEN}', 'english only'):
+            self.assertEqual(self.keep(proposals=[proposal(title_ar=text)])['proposals'], [], text)
+
+    def test_a_case_and_a_proposal_seen_before_are_not_repeated(self):
+        first = self.keep([crm_case()], [proposal()])
+        history = {'cases': [first['cases'][0]['fingerprint']], 'proposals': first['proposals'][0]['fingerprints'], 'asked': {}}
+        again = self.keep([crm_case()], [proposal(title_ar='صياغة مختلفة لنفس الفكرة')], history)
+        self.assertEqual((again['cases'], again['proposals']), ([], []))
+
+    def test_the_checked_in_cases_cover_every_page(self):
+        cases = daily_qa.smoke_cases()
+        for item in AREAS:
+            visited = {step['path'] for case in cases if case['area'] == item['id'] for step in case['steps'] if 'path' in step}
+            self.assertEqual(visited, set(item['pages']))
+
+
+class SubscriptionTest(unittest.TestCase):
+    def fake_claude(self, init=None, result=None, extra=()):
+        """A stand-in `claude` that records the environment it received."""
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: [path.unlink() for path in folder.iterdir()] and folder.rmdir())
+        events = [{'type': 'system', 'subtype': 'init', 'apiKeySource': 'none', 'tools': ['StructuredOutput'],
+                   'mcp_servers': [], 'claude_code_version': '2.1.358', **(init or {})}, *extra,
+                  {'type': 'result', 'is_error': False, 'modelUsage': {MODEL: {}},
+                   'structured_output': {'cases': [], 'proposals': []}, **(result or {})}]
+        (folder / 'events').write_text('\n'.join(map(json.dumps, events)), encoding='utf-8')
+        script = folder / 'claude'
+        script.write_text(textwrap.dedent(f"""\
+            #!{sys.executable}
+            import json, os, pathlib, sys
+            folder = pathlib.Path({str(folder)!r})
+            if sys.argv[1] == 'auth':
+                print(json.dumps({{'loggedIn': True, 'authMethod': 'oauth_token', 'apiProvider': 'firstParty',
+                                   'email': 'owner@example.test'}}))
+            else:
+                (folder / 'seen').write_text(json.dumps({{'env': dict(os.environ), 'argv': sys.argv}}))
+                print((folder / 'events').read_text())
+            """), encoding='utf-8')
+        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        return script
+
+    def ask(self, script, token=TOKEN):
+        return daily_qa.ask_claude(str(script), 'prompt', {}, token)
+
+    def test_only_the_subscription_token_reaches_the_model_process(self):
+        script = self.fake_claude()
+        paid = {'ANTHROPIC_API_KEY': 'sk-ant-api03-paid', 'ANTHROPIC_AUTH_TOKEN': 'x', 'ANTHROPIC_BASE_URL': 'x',
+                'CLAUDE_CODE_USE_BEDROCK': '1', 'AWS_SECRET_ACCESS_KEY': 'x', 'GH_TOKEN': 'x'}
+        with mock.patch.dict(os.environ, paid):
+            output, evidence = self.ask(script)
+        seen = json.loads((script.parent / 'seen').read_text(encoding='utf-8'))
+        self.assertFalse(set(paid) & set(seen['env']))
+        self.assertEqual(seen['env']['CLAUDE_CODE_OAUTH_TOKEN'], TOKEN)
+        self.assertEqual(seen['argv'][seen['argv'].index('--tools') + 1], '')
+        self.assertNotIn('--fallback-model', seen['argv'])
+        self.assertEqual(output, {'cases': [], 'proposals': []})
+        self.assertEqual((evidence['success'], evidence['auth_method'], evidence['api_key_source'], evidence['models_used']),
+                         (True, 'oauth_token', 'none', [MODEL]))
+        printed = json.dumps(evidence)
+        self.assertNotIn(TOKEN, printed)
+        self.assertNotIn('example.test', printed)
+
+    def test_a_missing_token_or_an_api_key_never_starts_the_model(self):
+        script = self.fake_claude()
+        self.assertEqual(self.ask(script, '')[1]['reason'], 'missing_token')
+        self.assertEqual(self.ask(script, 'sk-ant-api03-paid')[1]['reason'], 'not_oauth_token')
+        self.assertFalse((script.parent / 'seen').exists())
+
+    def test_anything_but_a_clean_subscription_answer_is_discarded(self):
+        rate = {'type': 'rate_limit_event', 'rate_limit_info': {'status': 'allowed', 'isUsingOverage': True}}
+        expected = [
+            ({'init': {'apiKeySource': 'ANTHROPIC_API_KEY'}}, 'unexpected_auth_source'),
+            ({'init': {'tools': ['Bash']}}, 'unexpected_tools'),
+            ({'extra': [rate]}, 'overage'),
+            ({'result': {'is_error': True, 'api_error_status': 401}}, 'auth_failed'),
+            ({'result': {'is_error': True, 'api_error_status': 429}}, 'usage_limit'),
+            ({'result': {'modelUsage': {'other-model': {}}}}, 'model_mismatch'),
+            ({'result': {'structured_output': None}}, 'invalid_output'),
+        ]
+        for changes, reason in expected:
+            output, evidence = self.ask(self.fake_claude(**changes))
+            self.assertEqual((output, evidence['reason'], evidence['success']), (None, reason, False))
+
+
+ODOO_LOG = """\
+2027-01-01 02:00:00,000 7 INFO db odoo.addons.liwan_crm.tests.test_leads: Starting TestLeads.test_create ...
+2027-01-01 02:00:01,000 7 INFO db odoo.addons.liwan_crm.tests.test_leads: Starting TestLeads.test_limit ...
+2027-01-01 02:00:02,000 7 ERROR db odoo.addons.liwan_crm.tests.test_leads: FAIL: TestLeads.test_limit
+2027-01-01 02:00:03,000 7 INFO db odoo.addons.liwan_inbox.tests.test_access: Starting TestAccess.test_other_user ...
+2027-01-01 02:00:04,000 7 ERROR db odoo.addons.liwan_inbox.tests.test_access: ERROR: TestAccess.test_other_user
+"""
+
+
+class ReportTest(unittest.TestCase):
+    def result(self, source, kind, tests=(), outcome='success'):
+        return {'source': source, 'kind': kind, 'outcome': outcome, 'tests': list(tests)}
+
+    def build(self, results, expected, discovery=None):
+        discovery = discovery or {'evidence': {'success': True, 'reason': 'ok'}}
+        return daily_qa_report.build_report(results, expected, discovery, daily_qa.load_history(None), 1)
+
+    def test_outcomes_are_read_from_each_runner(self):
+        odoo = {test['name']: test['status'] for test in daily_qa_report.odoo_tests([ODOO_LOG])}
+        self.assertEqual(odoo, {'TestLeads.test_create': 'pass', 'TestLeads.test_limit': 'fail', 'TestAccess.test_other_user': 'fail'})
+        suite = {'suites': [{'suites': [{'specs': [
+            {'file': 'crm.spec.ts', 'title': 'a', 'tests': [{'status': 'unexpected'}]},
+            {'file': 'crm.spec.ts', 'title': 'b', 'tests': [{'status': 'flaky'}]}]}]}]}
+        self.assertEqual([t['status'] for t in daily_qa_report.playwright_tests(suite, '')], ['fail', 'flaky'])
+        vitest = {'testResults': [{'name': f'{ROOT}/apps/web/x.test.ts', 'status': 'passed',
+                                   'assertionResults': [{'fullName': 'x', 'status': 'passed'}]}]}
+        self.assertEqual(daily_qa_report.vitest_tests(vitest)[0]['file'], 'apps/web/x.test.ts')
+
+    def test_a_security_looking_failure_is_counted_but_never_published_as_an_issue(self):
+        built = self.build([self.result('odoo-1', 'odoo', daily_qa_report.odoo_tests([ODOO_LOG]), 'failure')], ['odoo-1'])
+        by_ident = {finding['ident']: finding for finding in built['findings']}
+        secret = next(f for ident, f in by_ident.items() if 'test_other_user' in ident)
+        self.assertTrue(secret['sensitive'])
+        self.assertNotIn('test_other_user', built['summary'])
+        self.assertIn('test_limit', built['summary'])
+        self.assertTrue(built['failed'])
+
+    def test_a_source_that_did_not_report_is_never_a_pass(self):
+        built = self.build([], ['odoo-1', 'journeys', 'explore'])
+        self.assertTrue(built['failed'])
+        self.assertIn('غير مكتمل', built['summary'])
+        self.assertNotIn('🟢', built['summary'])
+        self.assertIn('لم تُنتج نتائج', built['summary'])
+
+    def test_a_failed_discovery_is_reported_and_the_summary_stays_arabic(self):
+        built = self.build([], [], {'evidence': {'success': False, 'reason': 'auth_failed'}})
+        self.assertEqual([(f['kind'], f['sensitive']) for f in built['findings']], [('discovery', False)])
+        self.assertTrue(built['summary'].startswith('# فحص ليوان اليومي'))
+
+    def test_row_evidence_comes_only_from_what_ran(self):
+        rows, _outside = daily_qa.register_rows()
+        row = next(row for row in rows if row['status'] == 'planned')
+        self.assertIn(daily_qa_report.row_state(row, {}, set()), ('not_run', 'blocked'))
+        self.assertEqual(daily_qa_report.row_state(row, {row['id']: {'pass'}}, set()), 'evidence')
+        self.assertEqual(daily_qa_report.row_state(row, {}, {row['key']}), 'explored')
+
+    def test_only_a_confirmed_exploratory_failure_becomes_a_finding(self):
+        case = {'area': 'crm', 'account': 'crm_manager', 'reason': 'http_500', 'path': '/crm', 'requirement': None, 'fingerprint': 'f'}
+        tests = [{**case, 'id': status, 'status': status} for status in ('fail', 'review', 'blocked', 'flaky', 'pass')]
+        built = self.build([self.result('explore', 'explore', tests)], ['explore'])
+        self.assertEqual([f['kind'] for f in built['findings']], ['explore'])
+
+    def test_the_next_run_asks_about_the_following_rows(self):
+        built = self.build([], [], {'evidence': {'success': True}, 'offered': ['crm.md#CRM-01']})
+        self.assertEqual(built['history']['asked'], {'crm.md#CRM-01': 1})
+        failed = self.build([], [], {'evidence': {'success': False, 'reason': 'timeout'}, 'offered': ['crm.md#CRM-01']})
+        self.assertEqual(failed['history']['asked'], {})
+
+    def test_a_suite_that_failed_without_naming_a_test_is_still_reported(self):
+        built = self.build([self.result('control-plane', 'vitest', outcome='failure')], ['control-plane'])
+        self.assertEqual([(f['kind'], f['area'], f['sensitive']) for f in built['findings']], [('stage', 'onboarding', False)])
+
+    def test_one_issue_per_new_fingerprint(self):
+        findings = [{'fingerprint': mark * 16, 'area': 'crm', 'kind': 'odoo', 'ident': 'liwan_crm test_x', 'sensitive': False}
+                    for mark in ('a', 'b')]
+        findings.append({**findings[0], 'fingerprint': 'c' * 16, 'sensitive': True})
+        calls = []
+
+        def gh(*args):
+            calls.append(args)
+            return json.dumps([{'body': f'<!-- qa-daily:{"a" * 16} -->'}]) if args[:2] == ('issue', 'list') else ''
+
+        self.assertEqual(daily_qa_report.file_issues(findings, 'https://example.test/run', {'crm': 'CRM'}, gh), ['b' * 16])
+        self.assertEqual(sum(call[:2] == ('issue', 'create') for call in calls), 1)
+
+
+class WorkflowTest(unittest.TestCase):
+    def jobs(self):
+        parts = re.split(r'^  ([a-z][a-z0-9-]*):\n', WORKFLOW.split('\njobs:\n', 1)[1], flags=re.M)
+        return dict(zip(parts[1::2], parts[2::2]))
+
+    def test_it_runs_at_five_in_riyadh_or_by_hand_on_main_only(self):
+        self.assertIn("cron: '0 2 * * *'", WORKFLOW)
+        self.assertIn('workflow_dispatch:', WORKFLOW)
+        self.assertNotIn('pull_request', WORKFLOW)
+        for name in ('scope', 'report'):
+            self.assertIn("github.ref == 'refs/heads/main'", self.jobs()[name])
+        for name, body in self.jobs().items():
+            if name not in ('scope', 'report'):
+                self.assertRegex(body, r'needs: (scope|\[scope, discover\])', name)
+
+    def test_the_token_the_environment_and_the_write_permission_each_live_in_one_job(self):
+        jobs = self.jobs()
+        self.assertEqual([n for n, body in jobs.items() if 'secrets.' in body], ['discover'])
+        self.assertEqual([n for n, body in jobs.items() if 'environment: agent' in body], ['discover'])
+        self.assertEqual([n for n, body in jobs.items() if ': write' in body], ['report'])
+        self.assertEqual(WORKFLOW.count('secrets.'), 1)
+        self.assertNotIn('ANTHROPIC_API_KEY', WORKFLOW)
+
+    def test_the_report_expects_every_source_a_job_produces(self):
+        expected = set(re.search(r'--expect "\$odoo,([^"]+)"', WORKFLOW).group(1).split(','))
+        collected = set()
+        for source in re.findall(r'daily_qa_report\.py collect (\S+)', WORKFLOW):
+            if 'odoo' in source:
+                continue
+            shards = {'web': 3, 'rtl': 2}
+            name = source.split('-${{')[0]
+            collected |= {f'{name}-{n}' for n in range(1, shards[name] + 1)} if '${{' in source else {source}
+        self.assertEqual(collected, expected)
+
+
+if __name__ == '__main__':
+    unittest.main()
