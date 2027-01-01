@@ -125,6 +125,14 @@ describe('useTableColumns', () => {
     expect(table.choices.value[0]!.visible).toBe(false)
   })
 
+  it('keeps what another tab stored for another table since this one loaded', () => {
+    const table = useTableColumns('hr-directory', COLUMNS)
+    // Nuxt's useCookie syncs another tab's write into the cookie ref, not into this tab's shared state.
+    cookie.value = { tasks: { owner: false } }
+    table.setVisible('email', true)
+    expect(cookie.value).toStrictEqual({ tasks: { owner: false }, 'hr-directory': { email: true } })
+  })
+
   it('shares the choice between callers of one table id', () => {
     const picker = useTableColumns('hr-directory', COLUMNS)
     const table = useTableColumns('hr-directory', COLUMNS)

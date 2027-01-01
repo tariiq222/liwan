@@ -39,7 +39,8 @@ export function useTableColumns(tableId: string, columns: MaybeRefOrGetter<Colum
     sameSite: 'lax',
     maxAge: 60 * 60 * 24 * 365,
   })
-  // One map for every table, so a write never loses another table's entry.
+  // One map for every table, shared so that callers in this tab stay in step. Another tab's write reaches the cookie
+  // but not this map, so a write takes the other tables from the cookie; for this table, the last tab to write wins.
   const state = useState<Overrides>('table-columns', () => parseOverrides(cookie.value))
 
   const choices = computed<ColumnState[]>(() => toValue(columns).map(column => ({
@@ -54,7 +55,7 @@ export function useTableColumns(tableId: string, columns: MaybeRefOrGetter<Colum
   function setVisible(id: string, visible: boolean) {
     const column = toValue(columns).find(candidate => candidate.id === id)
     if (!column || column.locked) return
-    const { [tableId]: _table, ...next } = state.value
+    const { [tableId]: _table, ...next } = parseOverrides(cookie.value)
     const { [id]: _previous, ...overrides } = own(state.value, tableId) ?? {}
     if (visible === !!column.defaultHidden) overrides[id] = visible
     if (Object.keys(overrides).length) next[tableId] = overrides
