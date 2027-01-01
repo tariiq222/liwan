@@ -273,6 +273,28 @@ class TestInboxTeamModule(AgentCase):
         self.switch(TEAM_FEATURE, enabled=True)
         self.assertSeen(self.agent2, stored, False)
         self.assertEqual(self.new_conversation(2).team_id, self.team)
+        # The one received meanwhile stays shared until its customer writes again; then it joins the team of its channel.
+        self.assertSeen(self.agent2, received, True)
+        self.assertEqual(self.new_conversation(1), received[0])
+        self.assertEqual(received[0].team_id, self.team)
+        self.assertSeen(self.agent2, received, False)
+        self.assertSeen(self.agent, received, True)
+
+    def test_a_returning_module_moves_only_what_nobody_holds(self):
+        self.switch(TEAM_FEATURE, enabled=False, retained=True)
+        assigned, closed, moved, teamless = (self.new_conversation(number) for number in range(1, 5))
+        assigned.assignee_id = self.agent2
+        closed.state = 'closed'
+        moved.team_id = self.other_team
+        self.switch(TEAM_FEATURE, enabled=True)
+        self.assertEqual(self.new_conversation(4), teamless)
+        self.assertFalse(teamless.team_id, 'the channel has no team')
+        self.channel.team_id = self.team
+        self.assertEqual((self.new_conversation(1), self.new_conversation(3)), (assigned, moved))
+        self.assertEqual((assigned.team_id.id, assigned.assignee_id, moved.team_id), (False, self.agent2, self.other_team))
+        reopened = self.new_conversation(2)
+        self.assertNotEqual(reopened, closed)
+        self.assertEqual((reopened.team_id, closed.team_id.id), (self.team, False))
 
     def test_the_whole_inbox_off_widens_nothing(self):
         """Switching the application off closes the team module with it, while the history stays readable."""

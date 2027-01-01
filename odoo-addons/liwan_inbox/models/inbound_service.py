@@ -125,14 +125,24 @@ class LiwanInboxInbound(models.AbstractModel):
 
     @api.model
     def _liwan_conversation(self, channel, identity):
+        """The customer's conversation on the channel that is not closed, or a new one in the channel's receiving team.
+
+        One received while the team module was off has no team: once teams act again and nobody holds it, it joins the team
+        here, as a new conversation would.
+        """
         Conversation = self.env['liwan.inbox.conversation']
         conversation = Conversation.search([
             ('channel_id', '=', channel.id), ('identity_id', '=', identity.id), ('state', '!=', 'closed'),
         ], limit=1)
-        return conversation or Conversation.create({
-            'company_id': channel.owner_company_id.id, 'channel_id': channel.id, 'contact_id': identity.contact_id.id,
-            'identity_id': identity.id, 'team_id': channel._liwan_receiving_team().id,
-        })
+        team = channel._liwan_receiving_team()
+        if not conversation:
+            return Conversation.create({
+                'company_id': channel.owner_company_id.id, 'channel_id': channel.id, 'contact_id': identity.contact_id.id,
+                'identity_id': identity.id, 'team_id': team.id,
+            })
+        if team and not conversation.assignee_id and not conversation.team_id:
+            conversation.team_id = team
+        return conversation
 
     @api.model
     def _liwan_attach_media(self, channel, message, item):
