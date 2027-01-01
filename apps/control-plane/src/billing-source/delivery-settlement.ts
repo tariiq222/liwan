@@ -22,7 +22,7 @@ export const DELIVERY_EFFECT_OVER_SECONDS = Math.ceil((QUERY_LIMIT_MS + EFFECT_K
 /** The audit rows that end an attempt: the engine quarantined the job itself, or its lease ran out. */
 const ATTEMPT_ENDED = ['operation.tenant.entitle.needs_intervention', 'shared_job.lease_expired']
 /** Base features the tenant no longer stores: its effect drops them from the map it is sent (`RETIRED_BASE_FEATURES`, tools/shared_saas_lifecycle/subscription_effect.py). */
-const RETIRED_BASE_FEATURES = ['documents.enabled', 'operations.enabled']
+export const RETIRED_BASE_FEATURES = ['documents.enabled', 'operations.enabled']
 /** What an observation is not compared on: the live AI values belong to the ledger and not to the revision. */
 const NOT_COMPARED: ReadonlySet<string> = new Set([...AI_ENTITLEMENT_KEYS, ...RETIRED_BASE_FEATURES])
 

@@ -119,14 +119,14 @@ first. A user with `operations.manage` can ask for the same through the platform
 it, and records one outcome on `shared_job_recoveries` and in the audit event `shared_job.recovery_completed`:
 
 - `verified`: the workspace runs the whole change. The release is recorded as applied, the job is closed, and a waiting change goes out.
-- `not_applied`: the workspace never received the change. The job is closed as `failed` and the next evaluation authors a fresh release. A
-  suspended workspace gets it once it is active again.
+- `not_applied`: the workspace does not run this change. The job is closed as `failed`; whatever the subscription still needs is delivered
+  next. A suspended workspace gets it once it is active again.
 - `still_needs_intervention`: the workspace runs something else, or only a part of the change. Nothing changes. Compare
   `observed_revision_id` and `observed_digest` of the audit event `shared_job.recovery_observed` with the releases of the workspace.
 - `failed`, with the code in `error`: nothing changes. Fix the cause and ask again.
 
-The command prints a code of this table when the request is refused at once; the same checks run again in the worker. Both APIs answer
-409 `shared_job_not_recoverable` for all of them.
+The command prints a code of this table when the request is refused at once; the same checks run again in the worker. Both APIs answer a
+settlement refusal with 409 `shared_job_not_recoverable`, `shared_job_forbidden` with 403, and `tenant_operations_unavailable` with 409.
 
 | Code | Meaning |
 | --- | --- |
@@ -138,7 +138,8 @@ The command prints a code of this table when the request is refused at once; the
 | `stale_target` | The release recorded as applied is no longer the one this job started from. |
 | `shared_job_identity_corrupt` | The stored job does not match its digest or its release. Do not ask again. |
 | `shared_lease_lost` | The job was taken up again while the workspace was read. Look at its new state. |
-| `shared_job_forbidden` | The user who asked no longer holds the grant. |
+| `shared_job_forbidden` | The user who asked no longer holds the grant, or another user's request for this job is still pending. |
+| `tenant_operations_unavailable` | The workspace is not a SaaS workspace with its operations on. |
 | `request_invalid` | The host's effect gate is older than this control plane. Update the host. |
 
 Two things to know before you ask:

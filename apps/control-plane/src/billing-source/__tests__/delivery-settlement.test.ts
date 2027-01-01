@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { sharedReconfigureJobSchema, type SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
-import { settlementOf } from '../delivery-settlement.js'
+import { RETIRED_BASE_FEATURES, settlementOf } from '../delivery-settlement.js'
 
 const previous = randomUUID(), target = randomUUID(), digest = 'd'.repeat(64), postTrialDigest = 'c'.repeat(64)
 const features = { 'users.limit': 3, 'inbox.enabled': true, 'inbox.channels': null, 'crm.enabled': false }
@@ -15,6 +17,14 @@ const jobFrom = (previousRevision: string | null, over: Partial<SharedReconfigur
 /** The tenant after the whole target landed: it grew an AI balance and a closed feature since, and stores no retired base feature. */
 const landed = { commercial_revision_id: target, commercial_digest: digest, status: 'active' as const, commercial_valid_until: null, commercial_valid_until_revision: 4, commercial_expiry_supported: true,
   trial_ends_at: null, branches: [], modules: ['liwan_core', 'liwan_crm', 'liwan_inbox'], features: { ...features, 'ai.balance.granted': 900, 'hr.enabled': false } }
+
+describe('retired base features', () => {
+  it('are the ones the subscription effect drops', () => {
+    const effect = readFileSync(join(import.meta.dirname, '../../../../../tools/shared_saas_lifecycle/subscription_effect.py'), 'utf8')
+    const dropped = [.../^RETIRED_BASE_FEATURES = \(([^)]+)\)$/m.exec(effect)![1]!.matchAll(/'([a-z_.]+)'/g)].map(match => match[1]!)
+    expect(dropped).toEqual(RETIRED_BASE_FEATURES)
+  })
+})
 
 describe('settlementOf', () => {
   it.each([false, true])('is verified when the tenant runs the whole target, its release applied=%s', applied => {

@@ -529,7 +529,7 @@ which grants no permit, so nothing can be written) and what it runs decides:
 | Release | The tenant runs | Outcome |
 | --- | --- | --- |
 | unapplied or applied | the whole target | `verified`: `recordApplied`, and the job is `verified` with a receipt of the observation. A revoked release is recorded, never authorized again |
-| unapplied | the revision before (none, before the first delivery) | `not_applied`: `closeForFreshRelease`. The next evaluation authors a fresh release under the waits and the cap above |
+| unapplied | the revision before (none, before the first delivery) | `not_applied`: `closeForFreshRelease`. The operation is closed; whatever the subscription still needs is delivered next, under the waits and the cap above |
 | any | anything else | `still_needs_intervention`: nothing changes |
 
 - The whole target is what the effect's own `verify` asks of a delivery of this source: the revision, its digest, no trial left over, every module,

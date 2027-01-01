@@ -115,7 +115,7 @@
         "failed": "The recovery request could not run.",
         "requeued": "What the failed setup left was removed and the operation is queued again.",
         "cleaned": "What the failed setup left was removed. The operation is not queued again: it came from a Liwan subscription, or its order is no longer live.",
-        "not_applied": "The workspace never received this change. The operation was closed and a fresh delivery follows."
+        "not_applied": "The workspace does not run this change. The operation was closed; whatever the subscription still needs is delivered next."
       }
     },
     "abandonment": {
