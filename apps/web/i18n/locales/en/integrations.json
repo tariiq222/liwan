@@ -563,12 +563,93 @@
         "emptyFiltered": "No messages match the filters"
       }
     },
+    "sites": {
+      "title": "Websites",
+      "hint": "Your websites connected to LiwanOS. Each has one key, its addresses and what it can do.",
+      "new": "Add website",
+      "empty": "No website is connected yet",
+      "emptyHint": "Add your website so it can send visitor requests to LiwanOS.",
+      "active": "Active",
+      "inactive": "Switched off",
+      "noComponents": "Does nothing yet",
+      "form": {
+        "details": "Website details",
+        "name": "Website name",
+        "nameHint": "For example the company website or a campaign page.",
+        "origins": "Website addresses",
+        "originsHint": "One address per line, like https://www.example.com. No path and no wildcard. Up to 20.",
+        "connection": "Visitor check account",
+        "connectionHint": "Checks that a person sends the form. Needed for anything that takes data from visitors.",
+        "noConnection": "None",
+        "connect": "Connect a check account",
+        "visitorLimit": "Requests per visitor per minute",
+        "visitorLimitHint": "From 1 to 60.",
+        "rateLimit": "Requests for the whole website per minute",
+        "rateLimitHint": "From 1 to 600.",
+        "submit": "Add website"
+      },
+      "errors": {
+        "required": "This field is required",
+        "columnRequired": "Fill in every required box of the rows",
+        "integer": "Enter a whole number",
+        "originsRequired": "Add at least one address",
+        "originsMax": "Up to 20 addresses",
+        "originInvalid": "Each address must look like https://host, with no path, no slash at the end and no wildcard",
+        "visitorLimitRange": "Enter a whole number from 1 to 60",
+        "rateLimitRange": "Enter a whole number from 1 to 600",
+        "conflict": "This website was changed somewhere else. The page was refreshed, check it and save again."
+      },
+      "reveal": {
+        "createdTitle": "The key of {name} is ready",
+        "rotatedTitle": "New key for {name}",
+        "warning": "Copy it now and put it in your website. It will not be shown again."
+      },
+      "record": {
+        "back": "Integrations",
+        "notFound": "There is no website with this number.",
+        "status": "Status",
+        "disable": "Switch off",
+        "enable": "Switch on",
+        "disabled": "Website switched off.",
+        "enabled": "Website switched on.",
+        "rotate": "Replace key",
+        "confirmRotateTitle": "Replace the key of this website?",
+        "confirmRotateDescription": "Your published website stops working at once until you put the new key in it.",
+        "confirmRotate": "Yes, replace the key",
+        "delete": "Delete",
+        "confirmDeleteTitle": "Delete this website?",
+        "confirmDeleteDescription": "Its key stops working at once and cannot be brought back.",
+        "confirmDelete": "Yes, delete",
+        "settings": "Settings",
+        "save": "Save",
+        "saved": "Website saved."
+      },
+      "components": {
+        "title": "What the website can do",
+        "hint": "Switch on what this website needs. The key stays the same.",
+        "empty": "No service is offered to websites yet",
+        "enable": "Switch on",
+        "locked": "You need the settings permission of this application to change it.",
+        "save": "Save",
+        "saved": "Saved.",
+        "addRow": "Add row",
+        "removeRow": "Remove row",
+        "row": "Row {n}",
+        "choose": "Choose"
+      },
+      "snippet": {
+        "title": "Connection details",
+        "hint": "Give this to whoever builds your website. Put the key you copied in place of YOUR_WEBSITE_KEY.",
+        "copy": "Copy",
+        "copied": "Copied."
+      }
+    },
     "keys": {
       "title": "Integration keys",
-      "hint": "Keys that other systems and your own website use to call LiwanOS. A value is shown once, when you make or rotate a key.",
+      "hint": "Secret keys your systems and servers use to call LiwanOS. A value is shown once, when you make or rotate a key.",
       "new": "New key",
       "empty": "No integration key yet",
-      "emptyHint": "Make a key to let a website or another system send data to LiwanOS.",
+      "emptyHint": "Make a key to let another system send data to LiwanOS.",
       "active": "Active",
       "inactive": "Switched off",
       "neverUsed": "Never used",
@@ -577,14 +658,6 @@
       "rotatedAt": "Rotated {at}",
       "rateLimit": "{count} requests a minute",
       "boundTo": "Bound to record {id} ({model})",
-      "kind": {
-        "secret": "Secret",
-        "publishable": "Publishable"
-      },
-      "kindHint": {
-        "secret": "For your own servers. Never put it in a web page.",
-        "publishable": "For a web page in the browser. It can only do what is safe in public."
-      },
       "scope": {
         "crm": {
           "leads": {
@@ -620,8 +693,7 @@
       "form": {
         "details": "Key details",
         "name": "Name",
-        "nameHint": "Say where the key is used, for example the company website.",
-        "kind": "Kind",
+        "nameHint": "Say where the key is used, for example the accounting system.",
         "access": "Access",
         "accessHint": "A key can do only what its scopes allow. You cannot change them after making the key.",
         "scopes": "Scopes",
@@ -636,22 +708,15 @@
         "limits": "Limits",
         "rateLimit": "Requests per minute",
         "rateLimitHint": "From 1 to 600.",
-        "origins": "Allowed origins",
-        "originsHint": "One address per line, like https://www.example.com. No path and no wildcard. Up to 20.",
         "submit": "Make key"
       },
       "errors": {
         "required": "This field is required",
         "scopesRequired": "Choose at least one scope",
-        "scopeNotBrowserSafe": "A publishable key can only hold scopes that are safe in a browser",
-        "bindingRequired": "Choose the record this key is bound to",
         "bindingConflict": "These scopes need different bound records. Make a key for each.",
         "customerRequired": "Choose the customer of these tickets",
         "customerNotAllowed": "Only a ticket key has a customer",
-        "rateLimitRange": "Enter a whole number from 1 to 600",
-        "originsRequired": "Add at least one origin",
-        "originsMax": "Up to 20 origins",
-        "originInvalid": "Each origin must look like https://host, with no path, no slash at the end and no wildcard"
+        "rateLimitRange": "Enter a whole number from 1 to 600"
       },
       "reveal": {
         "createdTitle": "Key {name} is ready",
@@ -683,7 +748,7 @@
         "lastUsed": "Last used",
         "rotated": "Rotated",
         "settings": "Settings",
-        "settingsHint": "Change the name, the rate limit or the origins.",
+        "settingsHint": "Change the name or the rate limit.",
         "save": "Save",
         "saved": "Key saved."
       }

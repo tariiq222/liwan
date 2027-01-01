@@ -72,7 +72,7 @@ export function assertDemoRequestAllowed(event: H3Event, tenant: DemoBinding | n
   )) refuse(event, tenant, 'identity')
   if (/^\/api\/(?:v1\/)?auth\/(?:code|device)$/.test(classified) && (classified.endsWith('/code') || event.method === 'DELETE')) refuse(event, tenant, 'identity')
   if (/\/(?:imports?|exports?(?:\.[a-z]+)?|bulk|backups?|tenant-export|bank-file|wps-file)(?:\/|$)/.test(classified)) refuse(event, tenant, 'transfer')
-  if (/\/(?:share|shares|sharing|share-links?|public-links?|keys?|key-scopes|secrets|credentials)(?:\/|$)/.test(classified)) refuse(event, tenant, 'sharing')
+  if (/\/(?:share|shares|sharing|share-links?|public-links?|keys?|key-scopes|sites|site-components|secrets|credentials)(?:\/|$)/.test(classified)) refuse(event, tenant, 'sharing')
   if (write && /\/(?:settings|configuration|config)(?:\/|$)/.test(classified)) refuse(event, tenant, 'administration')
   if (write && ((event.method === 'POST' && classified.endsWith('/files')) || /\/(?:attachments?|uploads?|media|avatar|logo)(?:\/|$)/.test(classified) ||
     (getHeader(event, 'content-type') && getHeader(event, 'content-type')!.split(';', 1)[0]!.trim().toLowerCase() !== 'application/json'))) refuse(event, tenant, 'upload')

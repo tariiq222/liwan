@@ -166,6 +166,12 @@ describe('integrations navigation and locales', () => {
     expect(Object.keys(flatten(ar)).sort()).toEqual(Object.keys(flatten(en)).sort())
   })
 
+  it('has integrations.sites in both locales with the same keys', () => {
+    const sites = (locale: typeof ar) => Object.keys(flatten(locale.integrations.sites)).sort()
+    expect(sites(ar).length).toBeGreaterThan(0)
+    expect(sites(ar)).toEqual(sites(en))
+  })
+
   it('names every provider and use in both languages', () => {
     for (const locale of [ar, en]) {
       expect(Object.keys(locale.integrations.provider).sort()).toEqual(['meta', 'moyasar', 'paymob', 'tiktok', 'turnstile', 'twilio', 'unifonic', 'zatca'])

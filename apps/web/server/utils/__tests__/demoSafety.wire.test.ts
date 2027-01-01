@@ -76,7 +76,7 @@ const restricted: Array<[string, string]> = [
   ['GET', '/api/v1/inbox/conversations/export.csv'], ['POST', '/api/v1/finance/invoices/bulk/post'],
   ['POST', '/api/v1/sales/orders/7/share-link'], ['POST', '/api/v1/documents/7/share'], ['POST', '/api/v1/meetings/7/public-link'],
   ['POST', '/api/v1/documents/7/files'], ['POST', '/api/v1/projects/7/attachments'], ['POST', '/api/v1/inbox/media'],
-  ['GET', '/api/v1/inbox/hooks/whatsapp'], ['GET', '/api/v1/integrations/oauth/provider/callback'], ['GET', '/api/v1/integrations/keys'], ['POST', '/api/v1/public/sales/quotations/7/accept'],
+  ['GET', '/api/v1/inbox/hooks/whatsapp'], ['GET', '/api/v1/integrations/oauth/provider/callback'], ['GET', '/api/v1/integrations/keys'], ['GET', '/api/v1/integrations/sites'], ['GET', '/api/v1/integrations/site-components'], ['POST', '/api/v1/public/sales/quotations/7/accept'],
   ['POST', '/api/v1/integration/crm/leads'], ['PATCH', '/api/v1/hr/settings'],
 ]
 

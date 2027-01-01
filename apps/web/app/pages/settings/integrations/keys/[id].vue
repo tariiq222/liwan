@@ -19,7 +19,7 @@ const keys = useIntegrationKeys(() => !forbidden.value)
 const record = computed(() => keys.data.value?.items.find(item => item.id === id.value))
 const pageError = computed(() => keys.error.value ?? (!forbidden.value && !keys.isLoading.value && !record.value ? new ApiError(404, 'not_found', t('integrations.keys.record.notFound')) : null))
 const tags = computed<PageHeaderTag[]>(() => (record.value
-  ? [statusTag({ tone: record.value.active ? 'success' : 'neutral', label: t(record.value.active ? 'integrations.keys.active' : 'integrations.keys.inactive') }, 'integration-key-state-tag'), { label: t(`integrations.keys.kind.${record.value.kind}`), kind: 'category' }]
+  ? [statusTag({ tone: record.value.active ? 'success' : 'neutral', label: t(record.value.active ? 'integrations.keys.active' : 'integrations.keys.inactive') }, 'integration-key-state-tag')]
   : []))
 </script>
 

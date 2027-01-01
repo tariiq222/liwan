@@ -94,6 +94,7 @@ const INTEGRATIONS: SettingsPage = {
   id: 'integrations', labelKey: 'integrations.title', icon: 'i-lucide-plug-zap', to: '/settings/integrations', within: '/settings/integrations',
   domain: 'integrations', tint: 'amber',
   parts: [
+    { id: 'sites', labelKey: 'integrations.sites.title', icon: 'i-lucide-globe', capability: 'integrations.read', feature: 'integrations.sites' },
     { id: 'connections', labelKey: 'integrations.connections.title', icon: 'i-lucide-plug-zap', capability: 'integrations.read' },
     { id: 'keys', labelKey: 'integrations.keys.title', icon: 'i-lucide-key-round', capability: 'integrations.read' },
     { id: 'endpoints', labelKey: 'integrations.endpoints.title', icon: 'i-lucide-webhook', capability: 'integrations.read' },
@@ -101,7 +102,7 @@ const INTEGRATIONS: SettingsPage = {
     { id: 'providers', labelKey: 'integrations.providers.title', icon: 'i-lucide-plus', capability: 'integrations.manage' },
   ],
   groups: [
-    { id: 'developers', labelKey: 'settings.domains.integrations.tabs.developers', parts: ['connections', 'keys', 'endpoints', 'deliveries', 'providers'] },
+    { id: 'developers', labelKey: 'settings.domains.integrations.tabs.developers', parts: ['sites', 'connections', 'keys', 'endpoints', 'deliveries', 'providers'] },
   ],
 }
 const SYSTEM: SettingsPage = {
