@@ -34,7 +34,7 @@ class HumanCheckTestController(http.Controller):
         key._liwan_require_bound(BOUND_MODEL, record_id)
         connection = request.env['liwan.integration.connection'].search([
             ('company_id', '=', request.env.company.id), ('provider', '=', 'turnstile'), ('state', '=', 'connected'),
-        ])
+        ], order='id', limit=1)
         verify_human(key, token, connection)
         return {'id': record_id}
 
