@@ -24,6 +24,19 @@ TEST_PATHS = (
 )
 
 
+DISABLED_SPARSE_CONFIG = (b"[core]\n\tsparseCheckout = false\n\tsparseCheckoutCone = false\n"
+                         b"[index]\n\tsparse = false\n")
+
+
+def actions_checkout(history, commit):
+    """Reproduce actions/checkout's sparse-disable and checkout sequence."""
+    history.git("sparse-checkout", "disable")
+    history.git("config", "--local", "--unset-all", "extensions.worktreeConfig")
+    history.git("checkout", "--progress", "--force", commit)
+    metadata = history.repo / ".git/config.worktree"
+    return metadata.read_bytes() if metadata.exists() else None
+
+
 class WebCheckoutTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -77,6 +90,96 @@ class WebCheckoutTests(unittest.TestCase):
         result = self.checkout()
         self.assertEqual(self.h.git("rev-parse", "HEAD").decode(), result["checkoutCommit"])
         self.assertEqual(self.h.git("rev-parse", "refs/heads/main").decode(), self.main)
+
+    def test_actions_sparse_disable_retains_identical_source_and_metadata(self):
+        original = self.checkout()
+        self.h.git("switch", "-q", "main")
+        residue = actions_checkout(self.h, self.main)
+        self.assertIn(residue, (None, DISABLED_SPARSE_CONFIG))
+        self.assertEqual(self.checkout(), original)
+        metadata = self.h.repo / ".git/config.worktree"
+        self.assertEqual(metadata.read_bytes() if metadata.exists() else None, residue)
+        self.assertEqual((self.h.repo / "package-lock.json").read_bytes(), b'{"lockfileVersion":3}\n')
+        self.assertEqual((self.h.repo / LOCALE).read_bytes(), EDITED.encode())
+        self.assertEqual(self.h.git("status", "--porcelain=v1", "--ignored"), b"")
+
+    def test_exact_disabled_sparse_metadata_and_no_residue_are_both_accepted(self):
+        metadata = self.h.repo / ".git/config.worktree"
+        metadata.write_bytes(DISABLED_SPARSE_CONFIG)
+        with_metadata = self.checkout()
+        self.assertEqual(metadata.read_bytes(), DISABLED_SPARSE_CONFIG)
+        self.h.git("switch", "-q", "main")
+        metadata.unlink()
+        self.assertEqual(self.checkout(), with_metadata)
+        self.assertFalse(metadata.exists())
+
+    def test_disabled_sparse_metadata_rejects_all_other_contents(self):
+        metadata = self.h.repo / ".git/config.worktree"
+        alternatives = [b"", DISABLED_SPARSE_CONFIG[:-1], DISABLED_SPARSE_CONFIG + b"\n",
+                        DISABLED_SPARSE_CONFIG.replace(b"\n", b"\r\n"),
+                        DISABLED_SPARSE_CONFIG.replace(b"false", b"False", 1),
+                        DISABLED_SPARSE_CONFIG.replace(b"false", b"true ", 1),
+                        b"[core]\n\tsparseCheckout = false\n",
+                        DISABLED_SPARSE_CONFIG.replace(b" = false", b"", 1),
+                        DISABLED_SPARSE_CONFIG + b"[core]\n\tsparseCheckout = false\n",
+                        DISABLED_SPARSE_CONFIG + b"[core]\n\thooksPath = /invalid\n",
+                        DISABLED_SPARSE_CONFIG + b"[include]\n\tpath = /invalid\n",
+                        DISABLED_SPARSE_CONFIG + b"[credential]\n\thelper = /invalid\n",
+                        b"x" * (len(DISABLED_SPARSE_CONFIG) + 1)]
+        for key in (b"sparseCheckout", b"sparseCheckoutCone", b"sparse"):
+            alternatives.append(DISABLED_SPARSE_CONFIG.replace(key + b" = false", key + b" = true"))
+        for value in alternatives:
+            with self.subTest(value=value):
+                metadata.write_bytes(value)
+                self.refused()
+                self.assertEqual(metadata.read_bytes(), value)
+
+    def test_disabled_sparse_metadata_rejects_links_and_special_files(self):
+        metadata = self.h.repo / ".git/config.worktree"
+        outside = self.root / "sparse-config"
+        outside.write_bytes(DISABLED_SPARSE_CONFIG)
+        for kind in ("symlink", "hardlink", "directory", "fifo"):
+            with self.subTest(kind=kind):
+                if kind == "symlink":
+                    metadata.symlink_to(outside)
+                elif kind == "hardlink":
+                    metadata.hardlink_to(outside)
+                elif kind == "directory":
+                    metadata.mkdir()
+                else:
+                    os.mkfifo(metadata)
+                self.refused()
+                metadata.rmdir() if kind == "directory" else metadata.unlink()
+                self.assertEqual(outside.read_bytes(), DISABLED_SPARSE_CONFIG)
+
+    def test_disabled_sparse_metadata_does_not_admit_enabled_extension_or_sparse_patterns(self):
+        (self.h.repo / ".git/config.worktree").write_bytes(DISABLED_SPARSE_CONFIG)
+        for value in ("true", "false"):
+            with self.subTest(extension=value):
+                self.h.git("config", "--local", "extensions.worktreeConfig", value)
+                self.refused()
+                self.h.git("config", "--local", "--unset-all", "extensions.worktreeConfig")
+        (self.h.repo / ".git/info/sparse-checkout").write_text("/*\n")
+        self.refused()
+
+    def test_disabled_sparse_metadata_does_not_hide_hooks_index_flags_or_dirty_bytes(self):
+        metadata = self.h.repo / ".git/config.worktree"
+        metadata.write_bytes(DISABLED_SPARSE_CONFIG)
+        hook = self.h.repo / ".git/hooks/post-checkout"
+        marker = self.root / "executed"
+        hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+        hook.chmod(0o755)
+        self.refused()
+        self.assertFalse(marker.exists())
+        hook.unlink()
+        for flag in ("--assume-unchanged", "--skip-worktree"):
+            self.h.git("update-index", flag, "README.md")
+            self.refused()
+            self.h.git("update-index", "--no-assume-unchanged", "README.md")
+            self.h.git("update-index", "--no-skip-worktree", "README.md")
+        self.h.write("README.md", "hidden dirt\n")
+        self.refused()
+        self.assertEqual(metadata.read_bytes(), DISABLED_SPARSE_CONFIG)
 
     def test_synthetic_commit_is_deterministic(self):
         first = self.checkout()["checkoutCommit"]
@@ -318,6 +421,25 @@ class TestCopyCheckoutTests(unittest.TestCase):
         self.assertTrue((self.h.repo / "bin/tool").stat().st_mode & 0o111)
         self.assertEqual(self.h.git("status", "--porcelain=v1", "--ignored"), b"")
         self.assertEqual(self.h.git("rev-parse", "refs/heads/main").decode(), self.main)
+
+    def test_actions_sparse_disable_retains_identical_test_copy_and_metadata(self):
+        original = self.checkout()
+        self.h.git("switch", "-q", "main")
+        residue = actions_checkout(self.h, self.main)
+        self.assertIn(residue, (None, DISABLED_SPARSE_CONFIG))
+        self.assertEqual(self.checkout(), original)
+        metadata = self.h.repo / ".git/config.worktree"
+        self.assertEqual(metadata.read_bytes() if metadata.exists() else None, residue)
+        self.h.git("switch", "-q", "main")
+        # Exercise the exact known file even on Git versions leaving no residue.
+        metadata.write_bytes(DISABLED_SPARSE_CONFIG)
+        self.assertEqual(self.checkout(), original)
+        self.assertEqual(metadata.read_bytes(), DISABLED_SPARSE_CONFIG)
+        self.assertEqual((self.h.repo / "package-lock.json").read_bytes(), b'{"lockfileVersion":3}\n')
+        self.assertEqual((self.h.repo / LOCALE).read_bytes(), EDITED.encode())
+        self.h.git("switch", "-q", "main")
+        metadata.unlink()
+        self.assertEqual(self.checkout(), original)
 
     def test_test_copy_is_deterministic_and_cannot_change_canonical_source_mode(self):
         original = checkout.checkout_source(self.h.repo, expected=self.receipt, environ=self.env)
