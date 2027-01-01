@@ -4,6 +4,7 @@ import hashlib
 import importlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -97,6 +98,100 @@ class PreparationTests(unittest.TestCase):
             return self.subject.prepare_and_activate(self.guard, runtime_factory=self.Runtime,
                 assets=self.assets, origin_probe=self.origin, activate=self.activate,
                 clock=self.clock, monotonic=self.monotonic, deadline=940, **kwargs)
+
+    def _failed_sync_then_higher_run(self, target):
+        parent = (self.layout.operator/'prepared' if target == 'bundle' else
+                  self.layout.path('/var/lib/liwan-release/staging-web/attempts'))
+        failed_fd = []
+        real_sync, real_open = os.fsync, os.open
+        opened = []
+        def open_fd(*args, **kwargs):
+            descriptor = real_open(*args, **kwargs)
+            opened.append(descriptor)
+            return descriptor
+        def fsync(descriptor):
+            if not failed_fd and parent.exists() and (parent/'31').exists():
+                info, wanted = os.fstat(descriptor), parent.stat()
+                if (info.st_dev,info.st_ino) == (wanted.st_dev,wanted.st_ino):
+                    failed_fd.append(descriptor)
+                    raise OSError('injected parent sync failure')
+            return real_sync(descriptor)
+        with patch.object(self.subject.os,'fsync',fsync), patch.object(self.subject.os,'open',open_fd):
+            with self.assertRaisesRegex(OSError,'injected parent sync failure'):
+                self.run_prepare()
+        self.assertEqual(len(failed_fd),1)
+        for descriptor in set(opened):
+            with self.assertRaises(OSError):
+                os.fstat(descriptor)
+        with self.assertRaises(OSError):
+            os.fstat(failed_fd[0])
+        self.assertEqual(self.selector.readlink(),self.runtime/'original.sock')
+        self.assertEqual(json.loads((self.layout.state/'web-preparation.json').read_text())['lastAttemptedRunId'],31)
+        for folder in (parent,self.layout.operator/'prepared',self.layout.path('/var/lib/liwan-release/staging-web/attempts')):
+            if folder.exists():
+                self.assertEqual(list(folder.iterdir()),[])
+        # The failed receipt stays consumed, while a genuinely later signed run
+        # can complete preparation and switch from the unchanged original.
+        self.delivery['runId']=32
+        self.guard._verified_delivery=copy.deepcopy(self.delivery)
+        count = self.events.count('runtime')
+        def activate_higher(guard):
+            def probe(phase):
+                expected = 'candidate.sock' if phase == 'after' else 'original.sock'
+                self.assertEqual(self.selector.readlink(),self.runtime/expected)
+            return self.fixture.switch(probe)
+        with patch.object(self,'activate',activate_higher):
+            receipt = self.run_prepare()
+        self.assertEqual(receipt['status'],'activated')
+        self.assertEqual(receipt['runId'],32)
+        self.assertEqual(self.events.count('runtime'),count+1)
+        self.assertEqual(self.selector.readlink(),self.runtime/'candidate.sock')
+        self.assertEqual(json.loads((self.layout.state/'web-preparation.json').read_text())['lastAttemptedRunId'],32)
+
+    def test_published_bundle_parent_sync_failure_cleans_exact_attempt_and_closes_fd(self):
+        self._failed_sync_then_higher_run('bundle')
+
+    def test_new_run_parent_sync_failure_cleans_exact_attempt_and_closes_fd(self):
+        self._failed_sync_then_higher_run('root')
+
+    def _sync_failure_preserves_replacement(self, target):
+        parent = (self.layout.operator/'prepared' if target == 'bundle' else
+                  self.layout.path('/var/lib/liwan-release/staging-web/attempts'))
+        original_sync = os.fsync
+        failed_fd = []
+        def fsync(descriptor):
+            if not failed_fd and parent.exists() and (parent/'31').exists():
+                info, wanted = os.fstat(descriptor),parent.stat()
+                if (info.st_dev,info.st_ino) == (wanted.st_dev,wanted.st_ino):
+                    failed_fd.append(descriptor)
+                    (parent/'31').rename(parent/'original-attempt')
+                    (parent/'31').mkdir(mode=0o700)
+                    (parent/'31'/'owner').write_text('untouched')
+                    raise OSError('injected replaced parent sync failure')
+            return original_sync(descriptor)
+        with patch.object(self.subject.os,'fsync',fsync):
+            with self.assertRaisesRegex(OSError,'injected replaced parent sync failure'):
+                self.run_prepare()
+        self.assertEqual(len(failed_fd),1)
+        with self.assertRaises(OSError):
+            os.fstat(failed_fd[0])
+        self.assertEqual((parent/'31'/'owner').read_text(),'untouched')
+        self.assertTrue((parent/'original-attempt').is_dir())
+        self.assertEqual(self.selector.readlink(),self.runtime/'original.sock')
+        self.delivery['runId']=32
+        self.guard._verified_delivery=copy.deepcopy(self.delivery)
+        events = list(self.events)
+        with self.assertRaises(ReleaseError):
+            self.run_prepare()
+        self.assertEqual(self.events,events)
+        self.assertEqual(json.loads((self.layout.state/'web-preparation.json').read_text())['lastAttemptedRunId'],31)
+        self.assertEqual((parent/'31'/'owner').read_text(),'untouched')
+
+    def test_bundle_sync_failure_preserves_replacement_and_refuses_higher_run(self):
+        self._sync_failure_preserves_replacement('bundle')
+
+    def test_run_root_sync_failure_preserves_replacement_and_refuses_higher_run(self):
+        self._sync_failure_preserves_replacement('root')
 
     def test_verified_attempt_atomically_publishes_only_nonsecret_matching_evidence(self):
         receipt = self.run_prepare()

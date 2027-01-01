@@ -6,6 +6,7 @@ unknown switch/crash state always retains those materials for safe draining.
 """
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import hashlib
 import ipaddress
@@ -69,7 +70,6 @@ def _rename_new(parent, source, destination):
     function.restype = ctypes.c_int
     if function(parent, os.fsencode(source), parent, os.fsencode(destination), flags) != 0:
         raise OSError(ctypes.get_errno(), 'evidence publication refused')
-    os.fsync(parent)
 
 
 def _policy(layout, host):
@@ -135,45 +135,59 @@ def _claim(layout, delivery):
                           'deliverySha256':_sha(proof.canonical(delivery))},identity)
 
 
+@contextlib.contextmanager
+def _fresh_directory(layout, destination):
+    """Keep the created inode before publishing a name or syncing its parent."""
+    parent = layout.open(destination.parent, directory=True)
+    directory, identity, name = None, None, None
+    temporary = '.prepare-' + uuid.uuid4().hex
+    try:
+        try:
+            os.mkdir(temporary, mode=0o700, dir_fd=parent)
+            name = temporary
+            directory = os.open(temporary, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            info = os.fstat(directory)
+            identity = (info.st_dev, info.st_ino)
+            _require(info.st_uid == layout.owner and stat.S_IMODE(info.st_mode) == 0o700)
+            yield directory, identity
+            os.fsync(directory)
+            _rename_new(parent, temporary, destination.name)
+            name = destination.name  # rename completed even if the next fsync fails
+            os.fsync(parent)
+        except BaseException as failure:
+            if identity is not None:
+                try:
+                    _remove_owned(layout, destination.parent / name, identity)
+                except BaseException as cleanup_failure:
+                    raise failure from cleanup_failure
+            raise
+    finally:
+        try:
+            if directory is not None:
+                os.close(directory)
+        finally:
+            os.close(parent)
+
+
 def _publish(layout, run_id, rows):
     destination = proof_directory(layout, run_id)
-    parent = layout.open(destination.parent, directory=True)
-    temporary = '.prepare-' + uuid.uuid4().hex
-    created = False
-    try:
-        os.mkdir(temporary, mode=0o700, dir_fd=parent)
-        created = True
-        directory = os.open(temporary, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-        try:
-            for name, raw in rows.items():
-                descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
-                with os.fdopen(descriptor, 'wb') as handle:
-                    handle.write(raw)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-            os.fsync(directory)
-        finally:
-            os.close(directory)
-        _rename_new(parent, temporary, destination.name)
-        created = False
-    finally:
-        if created:
-            for name in rows:
-                try:
-                    os.unlink(temporary + '/' + name, dir_fd=parent)
-                except FileNotFoundError:
-                    pass
-            os.rmdir(temporary, dir_fd=parent)
-        os.close(parent)
-    return destination
+    with _fresh_directory(layout, destination) as (directory, identity):
+        for name, raw in rows.items():
+            descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+            with os.fdopen(descriptor, 'wb') as handle:
+                handle.write(raw)
+                handle.flush()
+                os.fsync(handle.fileno())
+    return identity
 
 
 def _remove_owned(layout, path, expected):
     """Capture exact identity before deletion, then unlink through owned FDs."""
     descriptor = layout.open(path, directory=True, mode=0o700)
-    parent = layout.open(path.parent, directory=True)
+    parent = None
     temporary = '.discard-' + uuid.uuid4().hex
     try:
+        parent = layout.open(path.parent, directory=True)
         info = os.fstat(descriptor)
         _require((info.st_dev,info.st_ino) == expected)
         _rename_new(parent,path.name,temporary)
@@ -182,7 +196,9 @@ def _remove_owned(layout, path, expected):
             # Another operator changed the name before capture. Return their
             # directory untouched; never replace material at the original name.
             _rename_new(parent,temporary,path.name)
+            os.fsync(parent)
             raise ReleaseError(REFUSED,2)
+        os.fsync(parent)
         count = 0
         def remove_contents(directory):
             nonlocal count
@@ -215,8 +231,11 @@ def _remove_owned(layout, path, expected):
     finally:
         # Interrupted owned deletion stays explicitly quarantined; no sweep of
         # unrelated names and no fallback that could erase replacement material.
-        os.close(parent)
-        os.close(descriptor)
+        try:
+            if parent is not None:
+                os.close(parent)
+        finally:
+            os.close(descriptor)
 
 
 def prepare_and_activate(guard, *, runtime_factory=None, assets=None, origin_probe=None,
@@ -270,16 +289,8 @@ def prepare_and_activate(guard, *, runtime_factory=None, assets=None, origin_pro
     _claim(layout,delivery)
     _mkdirs(layout,root.parent)
     _mkdirs(layout,bundle.parent)
-    parent = layout.open(root.parent,directory=True)
-    try:
-        os.mkdir(root.name, mode=0o700, dir_fd=parent)
-        os.fsync(parent)
-    finally:
-        os.close(parent)
-    descriptor = layout.open(root,directory=True,mode=0o700)
-    info = os.fstat(descriptor)
-    root_identity = (info.st_dev,info.st_ino)
-    os.close(descriptor)
+    with _fresh_directory(layout, root) as (_, root_identity):
+        pass
     runtime, bundle_identity = None, None
     try:
         runtime = (runtime_factory or SlotRuntime)(guard,delivery,root,deadline=preparation_deadline,cleanup_deadline=service_deadline)
@@ -306,9 +317,7 @@ def prepare_and_activate(guard, *, runtime_factory=None, assets=None, origin_pro
             'image':delivery['images']['linux/amd64'],'imageId':candidate_id,'containers':ids,'configHashes':config_hashes,
             'routeProofSha256':_sha(rows['route-proof.json']),'assetsProofSha256':_sha(rows['assets-proof.json']),
             'slotPlanSha256':_sha(rows['slot-plan.json'])})
-        _publish(layout,run_id,rows)
-        info = bundle.lstat()
-        bundle_identity = (info.st_dev,info.st_ino)
+        bundle_identity = _publish(layout,run_id,rows)
         # Obtain and cryptographically verify the signed delivery again, never
         # replace it with a remembered mutable object or skip live admission.
         fresh()
