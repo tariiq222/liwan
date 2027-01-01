@@ -174,6 +174,12 @@ class TestHrWorkSchedule(LiwanHrCase):
             self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(self.company.resource_calendar_id, self.calendar)
 
+    def test_work_week_route_refuses_and_omits_colour(self):
+        self._as_manager()
+        refused = self.api('PATCH', WORK_SCHEDULE, {'default_schedule_id': self.calendar.id, 'color': 'teal'})
+        self.assertEqual((refused.status_code, refused.json()['field']), (422, 'color'), refused.text)
+        self.assertNotIn('color', self.api('GET', WORK_SCHEDULE).json()['default_schedule'])
+
     def test_contended_schedule_mutations_return_reloadable_conflict(self):
         self.env['liwan.access.service']._liwan_replace_assignments(self.manager, [{
             'role_id': self.env.ref('liwan_hr.role_hr_manager').id, 'company_id': self.company.id,

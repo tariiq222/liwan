@@ -29,15 +29,13 @@ from odoo.addons.liwan_hr.controllers.hr_work_schedule import (
     timezones,
 )
 from odoo.addons.liwan_hr.serializers.dates import parse_optional_date
-from odoo.addons.liwan_hr.serializers.hr_work_schedule import (
-    parse_schedule_create,
-    parse_schedule_patch,
-)
 from odoo.addons.liwan_hr.serializers.shifts.hr_shift import (
     dump_assignment,
     dump_schedule,
     parse_assignment_create,
     parse_assignment_patch,
+    parse_shift_schedule_create,
+    parse_shift_schedule_patch,
 )
 
 ACTIVE_VALUES = {'1': True, 'true': True, '0': False, 'false': False, 'all': None}
@@ -157,7 +155,7 @@ class HrShiftController(http.Controller):
     @requires_feature('hr.enabled', 'hr.shifts', operation='write')
     @requires_capability('hr.shifts.manage')
     def create_schedule(self, **payload):
-        vals = parse_schedule_create(payload, timezones(), request.env.company.id)
+        vals = parse_shift_schedule_create(payload, timezones(), request.env.company.id)
         return schedule_body(request.env['resource.calendar'].create(vals))
 
     @http.route('/api/v1/hr/shifts/schedules/<int:schedule_id>', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -174,7 +172,7 @@ class HrShiftController(http.Controller):
     def update_schedule(self, schedule_id, **payload):
         schedule = _current_schedule(schedule_id)
         _reject_default_schedule_mutation(schedule)
-        schedule.write(parse_schedule_patch(payload, timezones()))
+        schedule.write(parse_shift_schedule_patch(payload, timezones()))
         return schedule_body(schedule)
 
     @http.route('/api/v1/hr/shifts/schedules/<int:schedule_id>/archive', type='json2', auth='user', methods=['POST'])
