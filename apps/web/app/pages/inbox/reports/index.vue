@@ -4,7 +4,7 @@ import InboxAgentTable from '@/components/inbox/reports/InboxAgentTable.vue'
 import InboxReportCharts from '@/components/inbox/reports/InboxReportCharts.vue'
 import InboxReportFilters from '@/components/inbox/reports/InboxReportFilters.vue'
 import InboxReportTabs from '@/components/inbox/reports/InboxReportTabs.vue'
-import { useInboxTeamEnabled, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
+import { useInboxTeamOpen, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 import { overviewTiles } from '@/composables/inbox/inboxReportCharts'
 import { breakdownQuery, overviewQuery, parseInboxReportRoute, reportRange, serializeInboxReportRoute, type InboxReportRoute } from '@/composables/inbox/inboxReportRoute'
 import { REPORTS_PATH } from '@/composables/inbox/inboxReportNav'
@@ -20,7 +20,7 @@ const { shown: kpisShown } = useKpiVisibility()
 const toast = useToast()
 
 // Teams belong to the team module: without it the address's team narrows nothing, since no control shows it.
-const teamOn = useInboxTeamEnabled()
+const teamOn = useInboxTeamOpen()
 const whatsApp = useInboxWhatsAppEnabled()
 const filters = computed(() => {
   const parsed = parseInboxReportRoute(route.query)

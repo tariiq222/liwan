@@ -122,6 +122,44 @@ it('offers no test send on a campaign while WhatsApp is off', async () => {
   expect(off.child('InboxCampaignActions')).toHaveLength(1)
 })
 
+describe.each(kinds)('a connected %s channel while its module is off', (kind, feature) => {
+  const row = { id: 4, company_id: 1, name: 'Support', kind, state: 'connected', team: null, connection: { id: 2, provider: kind === 'tiktok' ? 'tiktok' : 'meta', state: 'connected', label: 'x' } }
+  const screens: Array<[string, GatedCase, string]> = [
+    ['the channels card', { file: 'components/inbox/InboxChannelsSection.vue', data: { useInboxChannels: { items: [row], total: 1 } } }, 'SharedStatusBadge'],
+    ['its page', {
+      file: 'pages/settings/apps/inbox/channels/[id]/index.vue', params: { id: '4' }, data: { useInboxChannel: row, useInboxChannelAccounts: { items: [] } },
+      hooks: { useInboxProviderError: () => ({ providerText: String }), useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }) },
+    }, 'SharedRecordPage'],
+  ]
+
+  it.each(screens)('is said to be off on %s, not connected', async (_name, gated, holder) => {
+    const shown = async (retained: string[]) => {
+      const screen = await renderGated({ ...gated, retained, real: ['InboxChannelOffNotice'] }, true)
+      const { attrs } = screen.child(holder)[0]!
+      const label = holder === 'SharedStatusBadge' ? attrs.label : (attrs.tags as Array<{ label: string }>)[0]!.label
+      return [screen.control('inbox-channel-off').length, label]
+    }
+    expect(await shown([])).toEqual([0, 'inbox.channelStates.connected'])
+    expect(await shown([feature])).toEqual([1, 'inbox.channelStates.moduleOff'])
+  })
+})
+
+describe('the templates of a channel while WhatsApp is off', () => {
+  const list: GatedCase = {
+    file: 'components/inbox/InboxTemplateList.vue', props: { channelId: 4 }, real: ['InboxChannelOffNotice'],
+    data: { useInboxChannelTemplates: { items: [], total: 0 } },
+  }
+
+  it('says why, and asks for no new or synced template', async () => {
+    const on = await renderGated(list, true)
+    expect([on.control('inbox-channel-off').length, on.control('inbox-template-create').length]).toEqual([0, 1])
+    expect(on.html).toContain('inbox.templates.empty<')
+    const off = await renderGated({ ...list, retained: ['inbox.whatsapp'] }, true)
+    expect([off.control('inbox-channel-off').length, off.control('inbox-template-create').length]).toEqual([1, 0])
+    expect(off.html).toContain('inbox.templates.emptyReadonly<')
+  })
+})
+
 // The messages of a channel are on the auto-reply board, which does not offer a channel of an off kind.
 describe.each(kinds)('the entries to the automatic messages of a %s channel', (kind, feature) => {
   const entry = async (gated: GatedCase, id: string, writable: boolean, retained: string[]) =>
@@ -327,6 +365,7 @@ describe('the Meta account of a Twilio channel while WhatsApp is off', () => {
       useInboxChannelAccounts: () => ({ data: Vue.ref(undefined) }), useInboxTeamOpen: () => Vue.ref(false),
       useInboxBoardGate: () => ({ features: () => true }), openChannels: () => [],
       useInboxChannelKindWritable: () => Vue.ref(false),
+      InboxChannelOffNotice: null, useInboxChannelKindOff: () => Vue.ref(false), useSsrQuerySeed: () => {},
       useInboxCatalogEnabled: () => Vue.ref(false), useInboxWhatsAppEnabled: () => Vue.ref(false), useInboxFlowsEnabled: () => Vue.ref(false),
     }, {})
     state.metaConnection = 'none'
