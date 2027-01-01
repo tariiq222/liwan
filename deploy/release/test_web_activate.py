@@ -1,0 +1,326 @@
+"""Offline activation authority/runtime checks; no daemon, registry or network."""
+import copy
+import hashlib
+import importlib
+import importlib.util
+import io
+import json
+import os
+import unittest
+from unittest.mock import patch
+
+from deploy.release.common import ReleaseError
+from deploy.release import test_web_switch
+
+
+class ActivationTests(unittest.TestCase):
+    def setUp(self):
+        fixture = test_web_switch.SwitchTests('runTest')
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        for name in ('subject', 'layout', 'runtime', 'selector', 'now', 'tenant', 'delivery', 'guard', 'phases'):
+            setattr(self, name, getattr(fixture, name))
+        self.probe, self.switch = fixture.probe, fixture.switch
+        self.assertIsNotNone(importlib.util.find_spec('deploy.release.web_activate'), 'activation CLI missing')
+        self.activate = importlib.import_module('deploy.release.web_activate')
+        self.guard._verified_delivery = copy.deepcopy(self.delivery)
+        self.guard._snapshot['project'] = 'main-stack'
+        self.guard._snapshot['serviceImages'] = {
+            name: {'reference': 'baseline-tag-' + name, 'digest': 'baseline-' + name}
+            for name in ('proxy', 'guard', 'web')}
+        self.image_id = 'sha256:' + 'd' * 64
+        self.ids = dict(zip(('proxy', 'guard', 'web'), ('1' * 64, '2' * 64, '3' * 64)))
+        self.rows = {}
+        for name, identifier in self.ids.items():
+            self.rows[identifier] = {'id': identifier, 'service': {'proxy': 'internal-web-proxy', 'guard': 'internal-web-guard', 'web': 'internal-web-ui'}[name], 'project': 'liwan-staging-web',
+                'oneoff': 'False', 'state': 'running', 'health': 'healthy', 'memory': 128 * 1024 ** 2,
+                'image': self.image_id if name == 'web' else 'sha256:' + ('4' if name == 'proxy' else '5') * 64,
+                'configHash': '7' * 64, 'configuredImage': self.delivery['images']['linux/amd64'] if name == 'web' else 'baseline-' + name,
+                'ports': {'80/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '18181'}]} if name == 'proxy' else {},
+                'networkMode': 'liwan-staging-web_default', 'networks': {'liwan-staging-web_default': {}}}
+        names = {'proxy': 'internal-web-proxy', 'guard': 'internal-web-guard', 'web': 'internal-web-ui'}
+        self.plan = {'schemaVersion': 1, 'aiEnabled': False, 'name': 'liwan-staging-web', 'services': {}, 'networks': {
+            'ingress': {'internal': True, 'ipam': {'config': [{'subnet': '172.29.80.0/24', 'gateway': '172.29.80.1'}]}},
+            'ui': {'internal': True}, 'guard_odoo': {'external': True, 'name': 'main_guard_odoo'}}}
+        for role, attached in [('proxy', {'ingress': {}}), ('guard', {'ingress': {'aliases': ['guard']}, 'ui': {'aliases': ['guard']}, 'guard_odoo': {}}),
+                               ('web', {'ui': {'aliases': ['web']}})]:
+            self.plan['services'][names[role]] = {'networks': attached, 'environment': {},
+                'image': self.rows[self.ids[role]]['configuredImage']}
+            actual = {}
+            for key, model in attached.items():
+                network = 'main_guard_odoo' if key == 'guard_odoo' else 'liwan-staging-web_' + key
+                actual[network] = {'Aliases': [names[role], *model.get('aliases', [])]}
+            self.rows[self.ids[role]]['networks'] = actual
+            self.rows[self.ids[role]]['networkMode'] = next(iter(actual))
+        self.plan['services'][names['proxy']]['environment'] = {'DOMAIN': 'http://' + self.tenant['host'], 'LIWAN_TRUSTED_PROXIES': '172.29.80.1/32'}
+        self.plan['services'][names['web']]['environment'] = {'NUXT_ODOO_URL': 'http://internal-web-guard:8080'}
+        self.plan['services'][names['guard']]['environment'] = {'LIWAN_GUARD_WEB_URL': 'http://internal-web-ui:3000'}
+        self.bodies = {'/_nuxt/a.abcdefgh.js': b'original', '/_nuxt/b.ijklmnop.js': b'candidate'}
+        self.report = {'schemaVersion': 1, 'originalImageId': 'sha256:' + '6' * 64,
+            'candidateImage': self.delivery['images']['linux/amd64'],
+            'original': {next(iter(self.bodies)): hashlib.sha256(b'original').hexdigest()},
+            'candidate': {'/_nuxt/b.ijklmnop.js': hashlib.sha256(b'candidate').hexdigest()},
+            'available': {path: hashlib.sha256(body).hexdigest() for path, body in self.bodies.items()}}
+        self.route_raw = b'{"operator":"independently approved route bytes"}'
+        self.attestation = {'schemaVersion': 1, 'runId': 31, 'host': self.tenant['host'],
+            'image': self.delivery['images']['linux/amd64'], 'imageId': self.image_id,
+            'containers': self.ids, 'routeProofSha256': hashlib.sha256(self.route_raw).hexdigest(),
+            'assetsProofSha256': hashlib.sha256(json.dumps(self.report).encode()).hexdigest(),
+            'slotPlanSha256': hashlib.sha256(json.dumps(self.plan).encode()).hexdigest(),
+            'configHashes': {name: '7' * 64 for name in self.ids}}
+        self.operator_write('slot-plan.json', json.dumps(self.plan).encode())
+        self.operator_write('route-proof.json', self.route_raw)
+        self.operator_write('assets-proof.json', json.dumps(self.report).encode())
+        self.save_attestation()
+        self.commands = []
+
+    def operator_write(self, name, raw):
+        path = self.layout.operator / name
+        path.write_bytes(raw)
+        path.chmod(0o600)
+
+    def save_attestation(self):
+        self.operator_write('activation-proof.json', json.dumps(self.attestation).encode())
+
+    def daemon_run(self, argv, *, stdin=None):
+        self.commands.append(argv)
+        args = argv[1:]
+        if args[:2] == ['ps', '-aq']:
+            return '\n'.join(self.rows)
+        if args[:2] == ['network', 'inspect']:
+            name = args[-1]
+            return json.dumps({'name': name, 'internal': True, 'ipam': {'Config': [{'Subnet': '172.29.80.0/24', 'Gateway': '172.29.80.1'}]}})
+        if args[0] == 'inspect':
+            return json.dumps(self.rows[args[-1]])
+        if args[:2] == ['image', 'inspect']:
+            reference = args[-1]
+            return json.dumps({'baseline-proxy': 'sha256:' + '4' * 64,
+                'baseline-guard': 'sha256:' + '5' * 64, 'baseline-web': 'sha256:' + '6' * 64}[reference])
+        raise AssertionError(argv)
+
+    def authority(self):
+        return self.activate.Authority(self.guard, registry_identity=lambda reference:
+            {'platform': 'linux/amd64', 'imageId': self.image_id}, run=self.daemon_run)
+
+    def test_binding_accepts_signed_image_and_complete_retained_assets(self):
+        authority = self.authority()
+        authority('before')
+        authority('after')
+
+    def test_extra_service_fields_or_environment_are_rejected(self):
+        for role, key, value in [('web', 'mem_limit', '128m'), ('guard', 'restart', 'always'),
+                                 ('proxy', 'command', ['unapproved'])]:
+            with self.subTest(role=role, key=key):
+                plan = copy.deepcopy(self.plan)
+                plan['services'][self.activate.SERVICES[role]][key] = value
+                with self.assertRaises(ReleaseError):
+                    self.authority()._plan(plan)
+        for role in ('proxy', 'guard', 'web'):
+            with self.subTest(role=role):
+                plan = copy.deepcopy(self.plan)
+                plan['services'][self.activate.SERVICES[role]]['environment']['LIWAN_SHARED_PROXY_TOKEN'] = 'synthetic-private'
+                with self.assertRaises(ReleaseError):
+                    self.authority()._plan(plan)
+
+    def test_projection_rejects_extra_network_proof_fields(self):
+        plan = copy.deepcopy(self.plan)
+        plan['networks']['ingress']['ipam']['credential'] = 'synthetic-private'
+        with self.assertRaises(ReleaseError):
+            self.authority()._plan(plan)
+
+    def test_ai_flag_is_typed_and_controls_only_its_required_attachment(self):
+        for value in (True, 0, 'false'):
+            with self.subTest(value=value):
+                plan = copy.deepcopy(self.plan)
+                plan['aiEnabled'] = value
+                with self.assertRaises(ReleaseError):
+                    self.authority()._plan(plan)
+        plan = copy.deepcopy(self.plan)
+        plan['aiEnabled'] = True
+        plan['networks']['guard_web'] = {'external': True, 'name': 'main_guard_web'}
+        plan['services'][self.activate.SERVICES['web']]['networks']['guard_web'] = {}
+        self.authority()._plan(plan)
+
+    def test_projection_drops_secrets_without_mutating_the_rendered_plan(self):
+        from deploy.release.test_web_slot import SlotTests
+        fixture = SlotTests('runTest')
+        fixture.setUp()
+        full = fixture.render()
+        before = copy.deepcopy(full)
+        projector = getattr(self.activate, 'slot_projection', None)
+        self.assertIsNotNone(projector, 'safe plan projection is missing')
+        projected = projector(full)
+        self.assertEqual(full, before)
+        self.assertNotIn('synthetic-private', json.dumps(projected))
+        self.assertEqual(set(projected), {'schemaVersion', 'name', 'aiEnabled', 'services', 'networks'})
+        self.assertIs(projected['aiEnabled'], False)
+        self.assertEqual(projected['services']['internal-web-ui']['environment'],
+                         {'NUXT_ODOO_URL': 'http://internal-web-guard:8080'})
+        self.assertEqual(projected['services']['internal-web-guard']['environment'],
+                         {'LIWAN_GUARD_WEB_URL': 'http://internal-web-ui:3000'})
+        self.assertEqual(projected['services']['internal-web-proxy']['environment'],
+                         {'DOMAIN': 'http://internal.stg.liwanos.com', 'LIWAN_TRUSTED_PROXIES': '172.30.77.1/32'})
+        with self.assertRaises(ReleaseError):
+            self.authority()._plan(full)
+
+    def test_bad_attestation_never_authorizes(self):
+        for name, value in [('runId', 32), ('host', 'other.stg.liwanos.com'), ('imageId', 'sha256:' + '0' * 64),
+                            ('image', self.delivery['images']['linux/arm64']), ('routeProofSha256', '0' * 64),
+                            ('assetsProofSha256', '0' * 64)]:
+            with self.subTest(name=name):
+                original = copy.deepcopy(self.attestation)
+                self.attestation[name] = value
+                self.save_attestation()
+                with self.assertRaises((ReleaseError, ValueError)):
+                    self.authority()('before')
+                self.attestation = original
+                self.save_attestation()
+
+    def test_runtime_changes_and_unbounded_or_published_services_refuse(self):
+        changes = [('health', 'unhealthy'), ('memory', 0), ('oneoff', 'True'), ('image', 'sha256:' + '0' * 64),
+                   ('configuredImage', 'untrusted:latest'), ('networkMode', 'host'),
+                   ('ports', {'3000/tcp': [{'HostIp': '0.0.0.0', 'HostPort': '9999'}]})]
+        for key, value in changes:
+            with self.subTest(key=key):
+                original = copy.deepcopy(self.rows[self.ids['web']])
+                self.rows[self.ids['web']][key] = value
+                with self.assertRaises(ReleaseError):
+                    self.authority()('before')
+                self.rows[self.ids['web']] = original
+
+    def test_missing_retained_asset_refuses(self):
+        self.report['available'].pop('/_nuxt/a.abcdefgh.js')
+        self.operator_write('assets-proof.json', json.dumps(self.report).encode())
+        self.attestation['assetsProofSha256'] = hashlib.sha256(json.dumps(self.report).encode()).hexdigest()
+        self.save_attestation()
+        with self.assertRaises(ReleaseError):
+            self.authority()('before')
+
+    def test_plain_compose_alias_is_rejected(self):
+        for service in ('web', 'guard', 'proxy'):
+            original = self.rows[self.ids[service]]['service']
+            self.rows[self.ids[service]]['service'] = service
+            with self.assertRaises(ReleaseError):
+                self.authority()('before')
+            self.rows[self.ids[service]]['service'] = original
+
+    def test_expiry_during_final_proof_restores_original(self):
+        def route(phase):
+            self.probe(phase)
+            if phase == 'after':
+                self.now += 900
+        with self.assertRaises(ReleaseError):
+            self.activate.activate(self.guard, authority=self.authority(), route=route, clock=lambda: self.now, runtime=lambda: None)
+        self.assertEqual(self.selector.readlink(), self.runtime / 'original.sock')
+        self.assertEqual(self.phases, ['before', 'after', 'restored'])
+
+    def test_external_plain_alias_or_extra_network_refuses(self):
+        row = self.rows[self.ids['guard']]
+        row['networks']['main_guard_odoo']['Aliases'].append('guard')
+        with self.assertRaises(ReleaseError):
+            self.authority()('before')
+        row['networks']['main_guard_odoo']['Aliases'].remove('guard')
+        row['networks']['unexpected'] = {'Aliases': []}
+        with self.assertRaises(ReleaseError):
+            self.authority()('before')
+
+    def test_mutated_delivery_after_verification_refuses(self):
+        self.delivery['images']['linux/amd64'] = 'ghcr.io/tariiq222/liwan-web@sha256:' + '0' * 64
+        with self.assertRaises(ReleaseError):
+            self.authority()('before')
+
+    def test_probe_failure_restored_receipt_is_failed_activation(self):
+        def route(phase):
+            self.probe(phase)
+            if phase == 'after':
+                raise ReleaseError('synthetic', 2)
+        with self.assertRaises(ReleaseError):
+            self.activate.activate(self.guard, authority=self.authority(), route=route, clock=lambda: self.now, runtime=lambda: None)
+        self.assertEqual(self.selector.readlink(), self.runtime / 'original.sock')
+        self.assertEqual(self.phases, ['before', 'after', 'restored'])
+
+    def test_activation_switches_only_with_final_fresh_proofs(self):
+        receipt = self.activate.activate(self.guard, authority=self.authority(), route=self.probe, clock=lambda: self.now, runtime=lambda: None)
+        self.assertEqual(receipt['status'], 'activated')
+        self.assertEqual(self.phases, ['before', 'after'])
+
+    def test_restore_does_not_inspect_candidate_or_expired_permit(self):
+        self.switch()
+        self.now += 5000
+        self.activate.restore(self.layout, route=self.probe, runtime=lambda: None)
+        self.assertEqual(self.selector.readlink(), self.runtime / 'original.sock')
+
+    def test_restore_failed_original_runtime_keeps_journal_and_candidate(self):
+        self.switch()
+        def unavailable():
+            raise ReleaseError('original unavailable', 2)
+        with self.assertRaises(ReleaseError):
+            self.activate.restore(self.layout, route=self.probe, runtime=unavailable)
+        self.assertEqual(self.selector.readlink(), self.runtime / 'candidate.sock')
+        self.assertTrue((self.layout.state / 'web-activation.json').exists())
+
+    def test_failed_rollback_runtime_never_claims_success(self):
+        def failed_candidate(phase):
+            if phase == 'after':
+                raise ReleaseError('candidate unavailable', 2)
+            self.probe(phase)
+        def failed_original():
+            raise ReleaseError('original unavailable', 2)
+        with self.assertRaises(ReleaseError):
+            self.activate.activate(self.guard, authority=self.authority(), route=failed_candidate,
+                clock=lambda: self.now, runtime=failed_original)
+        self.assertTrue((self.layout.state / 'web-activation.json').exists())
+        self.assertFalse((self.layout.state / 'web-activation-result.json').exists())
+
+    def test_dedicated_activation_job_rejects_an_unrelated_process(self):
+        with patch.object(self.activate.web_staging._HostProbes, 'run', return_value=str(os.getpid() + 1)):
+            with self.assertRaises(ReleaseError):
+                self.activate._activation_job(self.layout)
+        with patch.object(self.activate.web_staging._HostProbes, 'run', return_value=str(os.getpid())):
+            self.activate._activation_job(self.layout)
+
+    def test_cli_activation_outside_its_systemd_job_never_touches_selector(self):
+        output = io.StringIO()
+        with patch.object(self.activate, '_installed_controller'), \
+                patch.object(self.activate.web_staging._HostProbes, 'run', return_value=str(os.getpid() + 1)), \
+                patch('sys.stderr', output):
+            self.assertEqual(self.activate.main(['activate']), 2)
+        self.assertEqual(self.selector.readlink(), self.runtime / 'original.sock')
+        self.assertFalse((self.layout.state / 'web-activation.json').exists())
+        self.assertEqual(output.getvalue(), 'web_activate: refused\n')
+
+    def test_cli_rejects_hook_data_and_does_not_print_private_identity(self):
+        for argv in ([], ['activate', '{}'], ['restore', '/tmp/anything'], ['verify'], ['activate', '--image=x']):
+            output = io.StringIO()
+            with patch('sys.stderr', output):
+                self.assertEqual(self.activate.main(argv), 2)
+            self.assertNotIn(self.tenant['host'], output.getvalue())
+
+
+class OriginalRuntimeTests(unittest.TestCase):
+    def test_restore_runtime_uses_served_pins_and_accepts_recreated_original(self):
+        from deploy.release import test_web_staging
+        from deploy.release import web_activate
+        fixture = test_web_staging.PreflightTests('runTest')
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        baseline = web_activate.web_staging._served_baseline(fixture.layout)
+        services = baseline['serviceImages']
+        changed = {'wrongImage': False}
+        def daemon(_probes, argv, *, stdin=None):
+            if argv[1:3] == ['ps', '-aq']:
+                role = argv[-1].split('=')[-1]
+                return {'proxy': '1', 'guard': '2', 'web': '3'}[role] * 64
+            if argv[1:3] == ['image', 'inspect']:
+                return json.dumps('sha256:' + 'a' * 64)
+            role = {'1': 'proxy', '2': 'guard', '3': 'web'}[argv[-1][0]]
+            return json.dumps({'id': argv[-1], 'project': fixture.config['LIWAN_RELEASE_PROJECT'], 'service': role,
+                'oneoff': 'False', 'state': 'running', 'health': 'healthy', 'memory': 1024,
+                'configuredImage': services[role]['reference'], 'image': 'sha256:' + ('b' if changed['wrongImage'] else 'a') * 64})
+        with patch.object(web_activate.web_staging._HostProbes, 'run', daemon), \
+                patch.object(web_activate.web_staging._HostProbes, 'verify_proof', lambda _self, *args: fixture.probes.verify_proof(*args)):
+            observed = web_activate._original_runtime(fixture.layout)
+            self.assertEqual(set(observed), {'proxy', 'guard', 'web'})
+            changed['wrongImage'] = True
+            with self.assertRaises(ReleaseError):
+                web_activate._original_runtime(fixture.layout)
