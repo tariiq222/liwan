@@ -1,0 +1,19 @@
+[Unit]
+Description=Fixed internal staging web listener
+IgnoreOnIsolate=yes
+Requires=liwan-staging-web-original.socket liwan-staging-web-candidate.socket
+After=liwan-staging-web-original.socket liwan-staging-web-candidate.socket
+
+[Socket]
+ListenStream=127.0.0.1:18180
+Accept=no
+Service=liwan-staging-web.service
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=no
+Backlog=256
+
+[Install]
+WantedBy=sockets.target

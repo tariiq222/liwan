@@ -321,6 +321,50 @@ claims a deployment or consumes the operator permit. A hook acknowledgement reco
 request only. Verify the serving route, returned web generation and independent rollback
 readiness before reporting deployment. Never attach a hook to a lab command.
 
+### First internal web activation
+
+The separate [staging-only entry](staging-web/) is for the operator-approved internal name on
+baseline 30. It never changes the wildcard or the OpenShip project deployment. The public
+edge continues to own TLS. The proposed internal name gets its own managed route, with the
+existing A2.3a limits and a fixed target of `http://127.0.0.1:18180`. Never put the token,
+an operator approval file, a command or a host name in a webhook body.
+
+The stock systemd front relay resolves the protected `selected.sock` link for every new
+connection. Its two fixed UNIX listeners lead to the original proxy on loopback port 18080
+or the qualified candidate on 18181. Existing connections keep their original peer. Keep both
+destinations and any assets that active browsers can request until drain is independently proven.
+Do not unlink the registered name or force certificate issuance as a rollback procedure.
+
+The operator must verify the exact signed delivery, provision and qualify the separate
+`liwan-staging-web` slot before activation. [The plan renderer](web_slot.py) consumes the trusted
+normalized Compose model with the baseline images resolved to their approved digest references.
+It emits a sensitive in-memory model. Never persist the entire model in the operator evidence,
+print it or pass it through the panel. Use only the allowlisted projection for the slot evidence.
+Verify the isolated Docker names, network memberships, exact gateway, forwarded client address,
+pinned web digest, full immutable asset inventory and the exact-host Caddy policy against
+the prepared slot. A passing renderer test grants no authority to attach a network or change a route.
+
+Install the reviewed controller under its full commit ID. Render the one placeholder in the
+activation unit with that ID. Run systemd verification before enabling any socket. Require
+the original destination to be selected and healthy before the first managed route is added.
+Validate the generated vhost, both incumbent vhosts, the unchanged wildcard and TLS through
+the exact host. Record the operator evidence in the [bring-up procedure](../../docs/operations/environment-bringup.md#internal-staging-web-job).
+
+The sole incoming job starts `liwan-staging-web-activate.service`. It has no retry or schedule.
+The one-shot receives the encrypted staging reader, which exists as Docker JSON only under the
+unit's private runtime directory during the run. The service checks the signed delivery, holds
+the release locks, verifies both destinations and records the intent and consumed run before
+the selector changes. Check the real response path and the final journal as well as the job's
+exit code. A reversal counts as a failed activation.
+
+For operator recovery on that same verified host and controller, the fixed command is
+`/usr/bin/python3 -I -B /opt/liwan/release-engine/<commit>/deploy/release/web_activate.py restore`.
+It acquires the locks separately and can only return to the original destination. Authorization
+expiry cannot grant a forward switch. Recovery must still verify the original signed release,
+its live services and its served generation. A changed socket identity or an uncertain journal
+requires independent reconciliation. Do not delete the journal or reset the last accepted run ID.
+Keep other releases blocked for this host while the internal override is active.
+
 ## Who builds and how each environment starts
 
 GitHub is the only system for source, CI, image build and release. The GitHub Actions workflow
