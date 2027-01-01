@@ -10,7 +10,7 @@ from odoo.exceptions import UserError
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
-from .common import zatca_test_documents
+from .common import MANAGER_LOGIN, MANAGER_PASSWORD, zatca_test_documents
 from .paid_event_common import PaidEventMixin
 from .write_common import PASSWORD
 from .zatca_common import LiwanZatcaCase
@@ -513,6 +513,7 @@ class TestTaxInvoicingGate(FinanceReceiptCase):
                 )
         self.assertEqual(Link.search_count([]), before)
         set_probe_feature(self, 'finance.enabled', True)
+        self.authenticate(MANAGER_LOGIN, MANAGER_PASSWORD)
         self.onboarded_journal()
         self.authenticate('buy_link_seller', PASSWORD)
         issued = self.api('POST', '/api/v1/payments/buy-links', json=body)

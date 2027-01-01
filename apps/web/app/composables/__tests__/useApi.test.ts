@@ -176,10 +176,12 @@ describe('localized server refusals', () => {
     expect((await fail(422, { code: 'invalid', message: 'x', details: { reason: 'unknown_reason' } })).message).toBe(ar['errors.api.invalid'])
   })
 
-  // What the server refuses someone who cannot do the customer's work with (vendor support among them), in the texts the
-  // application merges: a reason lives in one namespace alone, or the later file would silently win.
+  // What the server refuses someone who cannot do the customer's work with (vendor support among them), and a new online
+  // order that could not be invoiced, in the texts the application merges: a reason lives in one namespace alone, or the
+  // later file would silently win.
   it.each([
     'crm_agent_not_eligible', 'crm_meeting_person_not_eligible', 'helpdesk_person_not_eligible', 'telephony_user_not_eligible',
+    'zatca_not_linked', 'tax_invoicing_needs_finance',
   ])('words %s once in both languages', async (reason) => {
     const localesDir = fileURLToPath(new URL('../../../i18n/locales', import.meta.url))
     for (const [language, files] of Object.entries(discoverLocaleFiles(localesDir))) {

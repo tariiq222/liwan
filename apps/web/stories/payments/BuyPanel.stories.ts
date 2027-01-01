@@ -31,3 +31,4 @@ export const PriceChanged: Story = { parameters: { msw: { handlers: { api: [...h
 export const PublicLink: Story = { parameters: { msw: { handlers: { api: [http.post(`${prefix}/preview`, () => HttpResponse.json({ ...preview, customer_bound: false })), ...handlers.slice(1)] } } } }
 export const Expired: Story = { parameters: { msw: { handlers: { api: [http.post(`${prefix}/preview`, () => HttpResponse.json({ code: 'not_found', message: 'Not found' }, { status: 404 }))] } } } }
 export const Unavailable: Story = { parameters: { msw: { handlers: { api: [http.post(`${prefix}/preview`, () => HttpResponse.json({ code: 'unavailable', message: 'Unavailable' }, { status: 503 }))] } } } }
+export const NotSoldNow: Story = { parameters: { msw: { handlers: { api: [http.post(`${prefix}/preview`, () => HttpResponse.json({ code: 'invalid', message: 'This product is not available for purchase.' }, { status: 422 }))] } } } }

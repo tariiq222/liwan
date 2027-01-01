@@ -49,3 +49,16 @@ it('shows expired or disabled links as unusable with no verification controls', 
   expect(html).toContain('payments.pay.states.invalidLink.title')
   expect(html).not.toContain('type="email"')
 })
+it('says a live link sells nothing now, without a retry or verification controls', async () => {
+  const html = await render({ preview: null, error: { status: 422 } })
+  expect(html).toContain('payments.buy.unavailable')
+  expect(html).not.toContain('payments.buy.failed')
+  expect(html).not.toContain('payments.pay.retry')
+  expect(html).not.toContain('type="email"')
+})
+it('keeps the steps of an opened link when the server refuses an entry', async () => {
+  const html = await render({ challengeId: 'challenge-secret', error: { status: 422 } })
+  expect(html).toContain('payments.buy.failed')
+  expect(html).toContain('autocomplete="one-time-code"')
+  expect(html).not.toContain('payments.buy.unavailable')
+})

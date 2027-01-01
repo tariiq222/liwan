@@ -18,6 +18,8 @@ const locked = computed(() => !hydrated.value || busy.value)
 const emailValid = computed(() => BuyLinkChallengeRequestSchema.safeParse({ access_token: props.token, email: email.value.trim() }).success)
 const resendSeconds = computed(() => Math.max(0, Math.ceil((resendAt.value - now.value) / 1000)))
 const invalid = computed(() => !preview.value && (!error.value || isInvalidLink(error.value)))
+// A live link that sells nothing now: the server never tells the buyer why, and no detail of theirs would change it.
+const unavailable = computed(() => !preview.value && (error.value as { status?: number } | null)?.status === 422)
 function changeBuyer() { resetBuyer(); email.value = ''; code.value = '' }
 async function proceed() {
   const path = await confirmPurchase()
@@ -29,6 +31,7 @@ function cancelReview() { cancel(); email.value = ''; code.value = ''; void load
 <template>
   <SharedLoadingSkeleton v-if="loading || (!preview && !error && !hydrated)" />
   <UAlert v-else-if="invalid || isInvalidLink(error)" role="alert" color="error" variant="subtle" icon="i-lucide-link-2-off" :title="t('payments.pay.states.invalidLink.title')" :description="t('payments.pay.states.invalidLink.body')" data-testid="buy-invalid" />
+  <UAlert v-else-if="unavailable" role="alert" color="warning" variant="subtle" icon="i-lucide-link-2-off" :title="t('payments.buy.unavailable')" :description="t('payments.buy.unavailableHint')" data-testid="buy-unavailable" />
   <div v-else class="grid gap-(--liwan-gap-card)">
     <UAlert v-if="error" role="alert" color="warning" variant="subtle" :title="t('payments.buy.failed')" :description="t('payments.buy.retryHint')" data-testid="buy-error" />
     <UButton v-if="!preview" type="button" :label="t('payments.pay.retry')" :disabled="locked" @click="load" />
