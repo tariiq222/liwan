@@ -44,7 +44,7 @@ class LiwanTelephonyIrRule(models.Model):
         if model_name == 'liwan.telephony.call.monitor':
             # An audit: who was listened to stays readable after the tenant closes the monitoring feature.
             return domain & in_use & (
-                Domain('extension_id.user_id', '=', self.env.uid)
+                Domain('agent_user_id', '=', self.env.uid)
                 | Domain('company_id', 'in', held('telephony.calls.monitor'))
                 | Domain('company_id', 'in', held('telephony.manage')))
         opened = Domain('user_id', '=', self.env.uid) | Domain('company_id', 'in', held('telephony.calls.read_all'))

@@ -548,3 +548,8 @@ msgstr "يبدأ نطاق التحويلات بأصغر تحويلة فيه."
 #: model:ir.model.constraint,message:liwan_telephony.constraint_liwan_telephony_line_remote_range_first_unique
 msgid "A line lists each remote range once."
 msgstr "يُذكر كل نطاق تحويلات مرة واحدة في الخط."
+
+#. module: liwan_telephony
+#: code:addons/liwan_telephony/models/telephony_call_monitor.py:0
+msgid "No employee holds this extension, so its calls cannot be monitored."
+msgstr "لا يوجد موظف مرتبط بهذه التحويلة، لذلك لا يمكن الاستماع إلى مكالماتها."

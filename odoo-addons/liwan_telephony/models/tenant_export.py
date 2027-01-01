@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Telephony datasets of the tenant export: lines (metadata only), line numbers, remote extension
-ranges, extensions, queues and their members,
-break reasons, call logs, settings, IVR voice prompts (metadata) and IVR menus.
+"""Telephony datasets of the tenant export: lines (metadata only), line numbers, remote extension ranges,
+extensions, queues and their members, missed queue offers, break reasons, call logs, settings, IVR voice prompts
+(metadata) and IVR menus.
 
 SIP credentials, trunk usernames, passwords, webhook secrets and auth tokens are strictly excluded from this export.
 The audio of a voice prompt is a binary field, which the export framework never copies (it is listed under
@@ -109,6 +109,17 @@ QUEUE_MEMBER_FIELDS = (
     'queue_id',
     'extension_id',
     'position',
+    'company_id',
+    'create_date',
+    'write_date',
+)
+# The report's missed and offered counts come from these rows alone.
+QUEUE_OFFER_FIELDS = (
+    'id',
+    'queue_id',
+    'extension_id',
+    'user_id',
+    'occurred_at',
     'company_id',
     'create_date',
     'write_date',
@@ -255,6 +266,10 @@ class LiwanTelephonyTenantExport(models.AbstractModel):
                 fields=QUEUE_MEMBER_FIELDS,
             ),
             model_dataset(
+                self.env, APP, 'telephony_queue_offers', 'Missed queue offers', 'liwan.telephony.queue.offer',
+                fields=QUEUE_OFFER_FIELDS,
+            ),
+            model_dataset(
                 self.env, APP, 'telephony_break_reasons', 'Break reasons', 'liwan.telephony.break.reason',
                 fields=BREAK_REASON_FIELDS,
             ),
@@ -303,6 +318,5 @@ class LiwanTelephonyTenantExport(models.AbstractModel):
             'liwan.telephony.event': REASON_RUNTIME,
             'liwan.telephony.report.attempt': REASON_LOG,
             'liwan.telephony.recording.access': REASON_LOG,
-            'liwan.telephony.queue.offer': REASON_LOG,
             'liwan.telephony.call.monitor': REASON_LOG,
         }

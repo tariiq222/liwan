@@ -9,6 +9,7 @@ from odoo.fields import Command
 from odoo.tests import mute_logger, tagged
 
 from .common import LiwanTelephonyCase, set_feature
+from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_telephony.models.feature_registry import (
     EVENTS_FEATURE,
     MONITORING_FEATURE,
@@ -240,6 +241,48 @@ class TestTelephonyWaveOneSchema(LiwanTelephonyCase):
         monitor = self.new_monitor('telephony_trail_reader')
         for reader in (self.manager, monitor):
             self.assertEqual(self.visible(own | other, reader, self.company), own | other)
+
+    def test_the_trail_stays_with_the_person_who_was_monitored(self):
+        """Giving the extension to someone else moves no entry: the new owner never learns who listened to the old one."""
+        self.spare_extension.user_id = self.phone_user
+        live = self.live_call(self.company, '1767000009.1', self.phone_user, self.new_queue(self.company))
+        row = self.record_monitor(live, self.spare_extension, self.manager)
+        successor = self.new_telephony_user('telephony_extension_successor', self.company, self.company)
+        self.assign_roles(successor, (self.env.ref('liwan_core.role_employee'), self.company))
+        self.spare_extension.user_id = successor
+        self.env.flush_all()
+        self.assertEqual(self.visible(row, self.phone_user, self.company), row)
+        self.assertFalse(self.visible(row, successor, self.company))
+        self.assertEqual(row.agent_user_id, self.phone_user)
+
+    def test_an_extension_of_nobody_is_not_monitored(self):
+        self.assertFalse(self.spare_extension.user_id)
+        live = self.live_call(self.company, '1767000010.1', self.manager, self.new_queue(self.company))
+        with self.assertRaises(ApiError) as refused:
+            self.record_monitor(live, self.spare_extension, self.manager)
+        self.assertEqual((refused.exception.status, refused.exception.code), (422, 'invalid'))
+        self.assertFalse(self.env['liwan.telephony.call.monitor'].search([('call_id', '=', live.id)]))
+
+    def test_monitor_elsewhere_writes_and_reads_no_trail_here(self):
+        company = self.new_company('Trail of another company')
+        caller = self.new_telephony_user('telephony_monitor_abroad', company, self.company, company)
+        colleague = self.new_telephony_user('telephony_abroad_colleague', company, company)
+        listener = self.new_telephony_user('telephony_abroad_listener', company, company)
+        role = self.monitor_role(company)
+        self.assign_roles(
+            caller, (self.monitor_role(self.company), self.company), (self.env.ref('liwan_core.role_employee'), company),
+        )
+        self.assign_roles(listener, (role, company))
+        extension = self.new_extension(company, '1004', colleague)
+        live = self.live_call(company, '1767000011.1', colleague, self.new_queue(company))
+        row = self.record_monitor(live, extension, listener)
+        self.assertFalse(self.visible(row, caller, company))
+        with self.assertRaises(AccessError):
+            self.record_monitor(live, extension, caller)
+        # The same caller and call pass once the capability is held here, so its absence is what refused them.
+        self.assign_roles(caller, (role, company))
+        own = self.record_monitor(live, extension, caller)
+        self.assertEqual(self.visible(row | own, caller, company), row | own)
 
     def test_monitor_or_manage_elsewhere_hides_this_company_trail(self):
         company, caller, colleague = self.two_company_reader('telephony_trail_elsewhere')

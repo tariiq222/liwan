@@ -7,6 +7,7 @@ environment included, changes or deletes it.
 from odoo import api, fields, models
 from odoo.exceptions import AccessError
 
+from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_core.models.protected_write import marked
 
 # Holds the ids of the calls whose monitoring is being recorded: no other create of this model is accepted.
@@ -26,7 +27,8 @@ class LiwanOSTelephonyCallMonitor(models.Model):
     )
     # The listener.
     user_id = fields.Many2one('res.users', required=True, index=True, ondelete='restrict')
-    # The agent listened to.
+    # The person listened to: whoever held the extension then, and the entry stays theirs when it changes hands.
+    agent_user_id = fields.Many2one('res.users', required=True, index=True, ondelete='restrict')
     extension_id = fields.Many2one(
         'liwan.telephony.extension', required=True, index=True, ondelete='restrict', check_company=True,
     )
@@ -38,8 +40,13 @@ class LiwanOSTelephonyCallMonitor(models.Model):
     @api.model
     def _liwan_record_monitor(self, call, extension):
         """Write that the current user asked to listen to ``extension`` on ``call``, now."""
+        if not extension.user_id:
+            raise ApiError(422, 'invalid', self.env._('No employee holds this extension, so its calls cannot be monitored.'))
         with marked(self.env, {MONITOR_MARKER: {call.id}}):
-            return self.create({'call_id': call.id, 'user_id': self.env.uid, 'extension_id': extension.id})
+            return self.create({
+                'call_id': call.id, 'user_id': self.env.uid, 'agent_user_id': extension.user_id.id,
+                'extension_id': extension.id,
+            })
 
     @api.model_create_multi
     def create(self, vals_list):
