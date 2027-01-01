@@ -39,6 +39,7 @@ class EntryUnitTests(unittest.TestCase):
             BASE: '127.0.0.1:18180',
             BASE + '-original': '/run/liwan-staging-web/original.sock',
             BASE + '-candidate': '/run/liwan-staging-web/candidate.sock',
+            BASE + '-recovery': '/run/liwan-staging-web/recovery.sock',
         }
         for name, address in listeners.items():
             with self.subTest(name=name):
@@ -56,7 +57,7 @@ class EntryUnitTests(unittest.TestCase):
         # Missing ordering can serve a selector before its endpoint exists.
         for suffix in ('.socket', '.service'):
             unit = self.unit(BASE + suffix)['Unit']
-            dependencies = {BASE + '-original.socket', BASE + '-candidate.socket'}
+            dependencies = {BASE + '-original.socket', BASE + '-candidate.socket', BASE + '-recovery.socket'}
             self.assertTrue(dependencies <= set(unit['Requires'].split()))
             self.assertTrue(dependencies <= set(unit['After'].split()))
             self.assertEqual(unit['IgnoreOnIsolate'], 'yes')
@@ -67,6 +68,7 @@ class EntryUnitTests(unittest.TestCase):
             BASE: '/etc/liwan-release/staging-web/selected.sock',
             BASE + '-original': '127.0.0.1:18080',
             BASE + '-candidate': '127.0.0.1:18181',
+            BASE + '-recovery': '127.0.0.1:18182',
         }
         for name, peer in peers.items():
             with self.subTest(name=name):

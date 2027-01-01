@@ -56,6 +56,20 @@ class ActivationTests(unittest.TestCase):
         self.plan['services'][names['proxy']]['environment'] = {'DOMAIN': 'http://' + self.tenant['host'], 'LIWAN_TRUSTED_PROXIES': '172.29.80.1/32'}
         self.plan['services'][names['web']]['environment'] = {'NUXT_ODOO_URL': 'http://internal-web-guard:8080'}
         self.plan['services'][names['guard']]['environment'] = {'LIWAN_GUARD_WEB_URL': 'http://internal-web-ui:3000'}
+        self.ids['recovery'] = '8' * 64
+        self.rows[self.ids['recovery']] = copy.deepcopy(self.rows[self.ids['proxy']])
+        self.rows[self.ids['recovery']].update(id=self.ids['recovery'], service='internal-web-recovery',
+            ports={'80/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '18182'}]}, networkMode='main_edge',
+            networks={'main_edge': {'Aliases': ['internal-web-recovery']}})
+        self.plan['networks']['edge'] = {'external': True, 'name': 'main_edge'}
+        self.plan['services']['internal-web-recovery'] = copy.deepcopy(self.plan['services'][names['proxy']])
+        self.plan['services']['internal-web-recovery']['networks'] = {'edge': {}}
+        self.plan['services']['internal-web-recovery']['environment']['LIWAN_TRUSTED_PROXIES'] = '172.28.90.1/32'
+        self.recovery_baseline = {'networks': {'edge': {'name': 'main_edge', 'ipam': {'config': [{'subnet': '172.28.90.0/24', 'gateway': '172.28.90.1'}]}}},
+            'services': {'proxy': {'environment': {'LIWAN_TRUSTED_PROXIES': '172.28.90.1/32'}}, 'guard': {'image': 'baseline-tag-guard'}}}
+        loader = patch.object(self.activate, '_recovery_baseline', return_value=self.recovery_baseline, create=True)
+        loader.start()
+        self.addCleanup(loader.stop)
         self.bodies = {'/_nuxt/a.abcdefgh.js': b'original', '/_nuxt/b.ijklmnop.js': b'candidate'}
         self.report = {'schemaVersion': 1, 'originalImageId': 'sha256:' + '6' * 64,
             'candidateImage': self.delivery['images']['linux/amd64'],
@@ -74,6 +88,9 @@ class ActivationTests(unittest.TestCase):
         self.operator_write('assets-proof.json', json.dumps(self.report).encode())
         self.save_attestation()
         self.commands = []
+        self.incumbent = copy.deepcopy(self.rows[self.ids['guard']])
+        self.incumbent.update(id='9'*64, project='main-stack', service='guard', configuredImage='baseline-tag-guard',
+                              networks={'main_edge': {'Aliases': ['guard']}})
         caddy = self.layout.operator / 'Caddyfile'
         caddy.write_bytes(b'approved scoped caddy')
         caddy.chmod(0o644)
@@ -108,9 +125,10 @@ class ActivationTests(unittest.TestCase):
             return '\n'.join(self.rows)
         if args[:2] == ['network', 'inspect']:
             name = args[-1]
-            return json.dumps({'name': name, 'internal': True, 'ipam': {'Config': [{'Subnet': '172.29.80.0/24', 'Gateway': '172.29.80.1'}]}})
+            return json.dumps({'name': name, 'internal': True, 'ipam': {'Config': [{'Subnet': '172.28.90.0/24' if name == 'main_edge' else '172.29.80.0/24', 'Gateway': '172.28.90.1' if name == 'main_edge' else '172.29.80.1'}]},
+                'containers': {'9'*64: {}, self.ids['recovery']: {}} if name == 'main_edge' else {}})
         if args[0] == 'inspect':
-            return json.dumps(self.rows[args[-1]])
+            return json.dumps(self.incumbent if args[-1] == '9'*64 else self.rows[args[-1]])
         if args[:2] == ['image', 'inspect']:
             reference = args[-1]
             return json.dumps({'baseline-proxy': 'sha256:' + '4' * 64,
@@ -121,10 +139,59 @@ class ActivationTests(unittest.TestCase):
         return self.activate.Authority(self.guard, registry_identity=lambda reference:
             {'platform': 'linux/amd64', 'imageId': self.image_id}, run=self.daemon_run)
 
+    def recovery_factory(self, layout, record):
+        return self.activate.RecoveryAuthority(layout, record, run=self.daemon_run,
+            source=lambda layout: (self.guard._snapshot['serviceImages'], 'main-stack'))
+
     def test_binding_accepts_signed_image_and_complete_retained_assets(self):
         authority = self.authority()
         authority('before')
         authority('after')
+
+    def test_recovery_rejects_candidate_guard_network_and_wrong_proxy_trust(self):
+        plan = copy.deepcopy(self.plan)
+        recovery = plan['services']['internal-web-recovery']
+        recovery['networks'] = {'ingress': {}}
+        with self.assertRaises(ReleaseError):
+            self.authority()._plan(plan)
+        recovery['networks'] = {'edge': {}}
+        recovery['environment']['LIWAN_TRUSTED_PROXIES'] = '172.29.80.1/32'
+        with self.assertRaises(ReleaseError):
+            self.authority()._plan(plan)
+
+    def test_recovery_authority_refuses_original_guard_alias_or_image_drift(self):
+        self.switch()
+        with self.activate.web_switch._Transaction(self.layout) as transaction:
+            record = transaction.records()[0]
+        for change in ('alias', 'image'):
+            with self.subTest(change=change):
+                original = copy.deepcopy(self.incumbent)
+                if change == 'alias':
+                    self.incumbent['networks']['main_edge']['Aliases'] = []
+                else:
+                    self.incumbent['image'] = 'sha256:' + '0'*64
+                with self.assertRaises(ReleaseError):
+                    self.recovery_factory(self.layout, record)('recovery')
+                self.incumbent = original
+
+    def test_recovery_authority_never_inspects_failed_candidate_after_expiry(self):
+        self.switch()
+        with self.activate.web_switch._Transaction(self.layout) as transaction:
+            record = transaction.records()[0]
+        source = lambda layout: (self.guard._snapshot['serviceImages'], 'main-stack')
+        checker = getattr(self.activate, 'RecoveryAuthority', None)
+        self.assertIsNotNone(checker, 'independent recovery authority missing')
+        recovery = checker(self.layout, record, run=self.daemon_run, source=source)
+        for role in ('web', 'guard', 'proxy'):
+            self.rows[self.ids[role]]['health'] = 'unhealthy'
+        self.now += 5000
+        recovery('recovery')
+        recovery('restored')
+        inspected = [argv[-1] for argv in self.commands if argv[1] == 'inspect']
+        self.assertEqual(set(inspected), {self.ids['recovery'], '9'*64})
+        self.rows[self.ids['recovery']]['configHash'] = '0' * 64
+        with self.assertRaises(ReleaseError):
+            recovery('restored')
 
     def test_attestation_cannot_replace_independent_approved_network(self):
         self.policy['subnet']='172.29.81.0/24'
@@ -242,9 +309,9 @@ class ActivationTests(unittest.TestCase):
             if phase == 'after':
                 self.now += 900
         with self.assertRaises(ReleaseError):
-            self.activate.activate(self.guard, authority=self.authority(), route=route, clock=lambda: self.now, runtime=lambda: None)
-        self.assertEqual(self.selector.readlink(), self.runtime / 'original.sock')
-        self.assertEqual(self.phases, ['before', 'after', 'restored'])
+            self.activate.activate(self.guard, authority=self.authority(), route=route, clock=lambda: self.now, runtime=lambda: None, recovery_factory=self.recovery_factory)
+        self.assertEqual(self.selector.readlink(), self.runtime / 'recovery.sock')
+        self.assertEqual(self.phases, ['before', 'recovery', 'after', 'recovery', 'restored'])
 
     def test_external_plain_alias_or_extra_network_refuses(self):
         row = self.rows[self.ids['guard']]
@@ -267,20 +334,23 @@ class ActivationTests(unittest.TestCase):
             if phase == 'after':
                 raise ReleaseError('synthetic', 2)
         with self.assertRaises(ReleaseError):
-            self.activate.activate(self.guard, authority=self.authority(), route=route, clock=lambda: self.now, runtime=lambda: None)
-        self.assertEqual(self.selector.readlink(), self.runtime / 'original.sock')
-        self.assertEqual(self.phases, ['before', 'after', 'restored'])
+            self.activate.activate(self.guard, authority=self.authority(), route=route, clock=lambda: self.now, runtime=lambda: None, recovery_factory=self.recovery_factory)
+        self.assertEqual(self.selector.readlink(), self.runtime / 'recovery.sock')
+        self.assertEqual(self.phases, ['before', 'recovery', 'after', 'recovery', 'restored'])
 
     def test_activation_switches_only_with_final_fresh_proofs(self):
-        receipt = self.activate.activate(self.guard, authority=self.authority(), route=self.probe, clock=lambda: self.now, runtime=lambda: None)
+        receipt = self.activate.activate(self.guard, authority=self.authority(), route=self.probe, clock=lambda: self.now, runtime=lambda: None, recovery_factory=self.recovery_factory)
         self.assertEqual(receipt['status'], 'activated')
-        self.assertEqual(self.phases, ['before', 'after'])
+        self.assertEqual(self.phases, ['before', 'recovery', 'after'])
 
     def test_restore_does_not_inspect_candidate_or_expired_permit(self):
         self.switch()
         self.now += 5000
-        self.activate.restore(self.layout, route=self.probe, runtime=lambda: None)
-        self.assertEqual(self.selector.readlink(), self.runtime / 'original.sock')
+        with self.activate.web_switch._Transaction(self.layout) as transaction:
+            record = transaction.records()[0]
+        self.activate.restore(self.layout, route=self.probe, runtime=lambda: None,
+                              authority=self.recovery_factory(self.layout, record))
+        self.assertEqual(self.selector.readlink(), self.runtime / 'recovery.sock')
 
     def test_restore_failed_original_runtime_keeps_journal_and_candidate(self):
         self.switch()

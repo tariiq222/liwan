@@ -26,9 +26,11 @@ class SlotTests(unittest.TestCase):
             networks={'edge': {}}, ports=[{'target': 80, 'published': '18080'}],
             volumes=[{'type': 'bind', 'source': '/trusted/Caddyfile', 'target': '/etc/caddy/Caddyfile',
                       'read_only': True, 'bind': {'create_host_path': False}}])
+        self.baseline['networks']['edge'] = {'name': 'baseline_edge', 'ipam': {'config': [{'subnet': '172.29.50.0/24'}]}}
+        self.baseline['services']['proxy']['environment']['LIWAN_TRUSTED_PROXIES'] = '172.29.50.1/32'
         self.baseline['services']['guard'].update(environment={'LIWAN_GUARD_ODOO_URL': 'http://odoo:8069',
             'LIWAN_GUARD_WEB_URL': 'http://web:3000', 'LIWAN_GUARD_WS_URL': 'http://odoo:8072',
-            'LIWAN_SHARED_PROXY_TOKEN': 'synthetic-private'}, networks={'guard_odoo': {}, 'guard_web': {}})
+            'LIWAN_SHARED_PROXY_TOKEN': 'synthetic-private'}, networks={'edge': {}, 'guard_odoo': {}, 'guard_web': {}})
         self.baseline['services']['web'].update(environment={'NUXT_ODOO_URL': 'http://guard:8080',
             'NUXT_AI_SERVICE_URL': '', 'LIWAN_SHARED_PROXY_TOKEN': 'synthetic-private'},
             networks={'guard_web': {}, 'commercial_control': {}, 'web_egress': {}})
@@ -44,12 +46,12 @@ class SlotTests(unittest.TestCase):
         before = copy.deepcopy(self.baseline)
         plan = self.render()
         self.assertEqual(plan['name'], 'liwan-staging-web')
-        self.assertEqual(set(plan['services']), {'internal-web-proxy', 'internal-web-guard', 'internal-web-ui'})
+        self.assertEqual(set(plan['services']), {'internal-web-proxy', 'internal-web-guard', 'internal-web-ui', 'internal-web-recovery'})
         self.assertEqual(plan['services']['internal-web-ui']['image'], self.image)
         self.assertEqual(plan['services']['internal-web-proxy']['ports'],
                          [{'target': 80, 'published': '18181', 'host_ip': '127.0.0.1', 'protocol': 'tcp'}])
         for name, service in plan['services'].items():
-            if name != 'internal-web-proxy':
+            if name not in {'internal-web-proxy', 'internal-web-recovery'}:
                 self.assertNotIn('ports', service)
             for network, attachment in service['networks'].items():
                 if plan['networks'][network].get('external'):
@@ -59,6 +61,27 @@ class SlotTests(unittest.TestCase):
         self.assertEqual(plan['services']['internal-web-guard']['networks']['ui'], {'aliases': ['guard']})
         self.assertEqual(plan['services']['internal-web-ui']['networks']['ui'], {'aliases': ['web']})
         self.assertEqual(self.baseline, before)
+
+    def test_recovery_retains_assets_through_original_guard_independently(self):
+        plan = self.render()
+        recovery = plan['services']['internal-web-recovery']
+        proxy = plan['services']['internal-web-proxy']
+        self.assertEqual(recovery['image'], self.baseline['services']['proxy']['image'])
+        self.assertEqual(recovery['networks'], {'edge': {}})
+        self.assertEqual(plan['networks']['edge'], {'external': True, 'name': 'baseline_edge'})
+        self.assertEqual(recovery['ports'], [{'target': 80, 'published': '18182', 'host_ip': '127.0.0.1', 'protocol': 'tcp'}])
+        self.assertEqual(recovery['volumes'], proxy['volumes'])
+        self.assertEqual(recovery['environment']['LIWAN_TRUSTED_PROXIES'], '172.29.50.1/32')
+        self.assertNotIn('depends_on', recovery)
+        recovery['volumes'].clear()
+        self.assertTrue(proxy['volumes'])
+
+    def test_recovery_refuses_ambiguous_original_trust_and_network(self):
+        for trust in ('private_ranges', '172.29.50.0/24', '172.29.51.1/32', '172.29.50.1/32 10.0.0.1/32'):
+            with self.subTest(trust=trust):
+                self.baseline['services']['proxy']['environment']['LIWAN_TRUSTED_PROXIES'] = trust
+                with self.assertRaises(ReleaseError):
+                    self.render()
 
     def test_gateway_must_be_exact_and_inside_private_subnet(self):
         for gateway in ('172.30.77.0/24', '172.30.78.1/32', '0.0.0.0/0', '127.0.0.1/32'):

@@ -31,7 +31,7 @@ class PreparationTests(unittest.TestCase):
         self.fixture = fixture
         self.events = []
         self.image_ids = ('sha256:' + '4' * 64, 'sha256:' + '5' * 64)
-        self.ids = dict(zip(('proxy','guard','web'), ('6'*64,'7'*64,'8'*64)))
+        self.ids = dict(zip(('proxy','guard','web','recovery'), ('6'*64,'7'*64,'8'*64,'5'*64)))
         self.configs = {role: '9'*64 for role in self.ids}
         self.original = {'asset': {'path': '/_nuxt/a.aaaaaaaa.js','sha256': 'a'*64}, 'generationSha256': 'b'*64}
         self.candidate = {'asset': {'path': '/_nuxt/b.bbbbbbbb.js','sha256': 'c'*64}, 'generationSha256': 'd'*64}

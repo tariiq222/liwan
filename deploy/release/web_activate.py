@@ -31,7 +31,8 @@ REFUSED = 'web_activation_refused'
 PROJECT = web_slot.PROJECT
 SERVICES = web_slot.NAMES
 PROOF_ENVIRONMENT = {'proxy': {'DOMAIN', 'LIWAN_TRUSTED_PROXIES'},
-                     'guard': {'LIWAN_GUARD_WEB_URL'}, 'web': {'NUXT_ODOO_URL'}}
+                     'guard': {'LIWAN_GUARD_WEB_URL'}, 'web': {'NUXT_ODOO_URL'},
+                     'recovery': {'DOMAIN', 'LIWAN_TRUSTED_PROXIES'}}
 # Selected fields only: never inspect environments, credentials or logs.
 TEMPLATE = ('{"id":{{json .Id}},"state":{{json .State.Status}},'
             '"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},'
@@ -75,7 +76,7 @@ def slot_projection(plan):
                  and re.fullmatch(r'ghcr\.io/tariiq222/liwan-(?:web|guard|caddy)@sha256:[a-f0-9]{64}', source['image']))
         environment = {key: source['environment'][key] for key in sorted(PROOF_ENVIRONMENT[role])}
         _require(all(type(value) is str for value in environment.values()))
-        if role == 'proxy':
+        if role in {'proxy', 'recovery'}:
             _require(re.fullmatch(r'http://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.stg\.liwanos\.com', environment['DOMAIN']))
             peer = ipaddress.IPv4Interface(environment['LIWAN_TRUSTED_PROXIES'])
             _require(peer.network.prefixlen == 32 and str(peer) == environment['LIWAN_TRUSTED_PROXIES'])
@@ -84,7 +85,7 @@ def slot_projection(plan):
             _require(environment[key] == url)
         attachments = {}
         for key, attachment in source['networks'].items():
-            _require(key in {'ingress', 'ui', 'guard_odoo', 'commercial_control', 'web_egress', 'guard_web'}
+            _require(key in {'ingress', 'ui', 'edge', 'guard_odoo', 'commercial_control', 'web_egress', 'guard_web'}
                      and type(attachment) is dict)
             aliases = attachment.get('aliases')
             _require(aliases is None or (type(aliases) is list and all(value in {'guard', 'web'} for value in aliases)))
@@ -106,7 +107,7 @@ def slot_projection(plan):
             _require(network['internal'] is True)
             result['networks'][key] = {'internal': True}
         else:
-            _require(key in {'guard_odoo', 'commercial_control', 'web_egress', 'guard_web'}
+            _require(key in {'edge', 'guard_odoo', 'commercial_control', 'web_egress', 'guard_web'}
                      and network.get('external') is True and type(network.get('name')) is str
                      and re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}', network['name']))
             result['networks'][key] = {'external': True, 'name': network['name']}
@@ -128,12 +129,29 @@ def validate_networks(run, row, service, plan):
         allowed = {SERVICES[service], row['id'], row['id'][:12],
                    PROJECT + '-' + SERVICES[service] + '-1', PROJECT + '_' + SERVICES[service] + '_1', *aliases}
         _require(SERVICES[service] in actual and set(aliases) <= set(actual) and set(actual) <= allowed)
-    raw = run(['/usr/bin/docker', 'network', 'inspect', '--format',
-                    '{"name":{{json .Name}},"internal":{{json .Internal}},"ipam":{{json .IPAM}}}', PROJECT + '_ingress'])
-    network = web_staging._json(raw)
-    pin = plan['networks']['ingress']['ipam']['config'][0]
-    _require(network['name'] == PROJECT + '_ingress' and network['internal'] is True
-             and network['ipam']['Config'] == [{'Subnet': pin['subnet'], 'Gateway': pin['gateway']}])
+    if service == 'recovery':
+        network_name = plan['networks']['edge']['name']
+        trust = plan['services'][SERVICES['recovery']]['environment']['LIWAN_TRUSTED_PROXIES']
+        gateway = str(ipaddress.IPv4Interface(trust).ip)
+        raw = run(['/usr/bin/docker', 'network', 'inspect', '--format',
+                   '{"name":{{json .Name}},"internal":{{json .Internal}},"ipam":{{json .IPAM}}}', network_name])
+        network = web_staging._json(raw)
+        entries = network['ipam']['Config']
+        _require(network['name'] == network_name and type(entries) is list and len(entries) == 1
+                 and entries[0]['Gateway'] == gateway
+                 and ipaddress.IPv4Address(gateway) in ipaddress.IPv4Network(entries[0]['Subnet'], strict=True))
+    else:
+        raw = run(['/usr/bin/docker', 'network', 'inspect', '--format',
+                   '{"name":{{json .Name}},"internal":{{json .Internal}},"ipam":{{json .IPAM}}}', PROJECT + '_ingress'])
+        network = web_staging._json(raw)
+        pin = plan['networks']['ingress']['ipam']['config'][0]
+        _require(network['name'] == PROJECT + '_ingress' and network['internal'] is True
+                 and network['ipam']['Config'] == [{'Subnet': pin['subnet'], 'Gateway': pin['gateway']}])
+
+
+def _recovery_baseline(layout, project):
+    from deploy.release.web_slot_runtime import load_baseline
+    return load_baseline(layout, project)[1]
 
 
 class Authority:
@@ -146,6 +164,9 @@ class Authority:
         _require(isinstance(guard, web_staging.StagingGuard) and guard._held
                  and guard.delivery is not None and guard._verified_delivery == guard.delivery)
         self.guard, self.layout = guard, guard._layout
+        self.tenant = guard.tenant
+        self.baseline = guard._snapshot['serviceImages']
+        self.project = guard._snapshot['project']
         self.delivery = web_delivery._snapshot(guard.delivery)
         web_delivery._payload(self.delivery)
         reference = self.delivery['images']['linux/amd64']
@@ -159,7 +180,7 @@ class Authority:
     def _read(self):
         from deploy.release.web_prepare import _policy
         layout = self.layout
-        policy_raw, policy = _policy(layout, self.guard.tenant['host'])
+        policy_raw, policy = _policy(layout, self.tenant['host'])
         proofs = proof_directory(layout, self.delivery['runId'])
         raw = layout.read(proofs / 'activation-proof.json', mode=0o600, maximum=32768)
         route = layout.read(proofs / 'route-proof.json', mode=0o600, maximum=32768)
@@ -172,16 +193,17 @@ class Authority:
                  'imageId', 'containers', 'routeProofSha256', 'assetsProofSha256', 'slotPlanSha256', 'configHashes'}
                  and type(attestation['schemaVersion']) is int and attestation['schemaVersion'] == 1
                  and type(attestation['runId']) is int and attestation['runId'] == self.delivery['runId']
-                 and attestation['host'] == self.guard.tenant['host']
+                 and attestation['host'] == self.tenant['host']
                  and attestation['image'] == self.delivery['images']['linux/amd64']
-                 and attestation['imageId'] == self.identity['imageId']
+                 and _digest(attestation['imageId'])
+                 and (self.identity is None or attestation['imageId'] == self.identity['imageId'])
                  and attestation['routeProofSha256'] == _sha(route)
                  and attestation['assetsProofSha256'] == _sha(assets)
                  and attestation['slotPlanSha256'] == _sha(plan_raw)
                  and type(attestation['configHashes']) is dict and set(attestation['configHashes']) == set(SERVICES)
                  and all(web_staging._hex(value) for value in attestation['configHashes'].values()))
         ids = attestation['containers']
-        _require(type(ids) is dict and set(ids) == set(SERVICES) and len(set(ids.values())) == 3
+        _require(type(ids) is dict and set(ids) == set(SERVICES) and len(set(ids.values())) == len(SERVICES)
                  and all(web_staging._hex(value) for value in ids.values()))
         _require(type(report) is dict and set(report) == {'schemaVersion', 'originalImageId', 'candidateImage', 'original', 'candidate', 'available'}
                  and type(report['schemaVersion']) is int and report['schemaVersion'] == 1
@@ -207,8 +229,8 @@ class Authority:
                  and type(plan['schemaVersion']) is int and plan['schemaVersion'] == 1
                  and type(plan['aiEnabled']) is bool and plan['name'] == PROJECT
                  and type(plan['services']) is dict and set(plan['services']) == set(SERVICES.values())
-                 and type(plan['networks']) is dict and {'ingress', 'ui', 'guard_odoo'} <= set(plan['networks'])
-                 and set(plan['networks']) <= {'ingress', 'ui', 'guard_odoo', 'commercial_control', 'web_egress', 'guard_web'})
+                 and type(plan['networks']) is dict and {'ingress', 'ui', 'edge', 'guard_odoo'} <= set(plan['networks'])
+                 and set(plan['networks']) <= {'ingress', 'ui', 'edge', 'guard_odoo', 'commercial_control', 'web_egress', 'guard_web'})
         for role, name in SERVICES.items():
             service = plan['services'][name]
             _require(type(service) is dict and set(service) == {'image', 'networks', 'environment'}
@@ -234,12 +256,18 @@ class Authority:
                  and set(web['networks']) <= {'ui', 'commercial_control', 'web_egress', 'guard_web'}
                  and plan['aiEnabled'] == ('guard_web' in web['networks'])
                  and set(networks) == set().union(*(service['networks'] for service in plan['services'].values()))
-                 and proxy['environment']['DOMAIN'] == 'http://' + self.guard.tenant['host']
+                 and proxy['environment']['DOMAIN'] == 'http://' + self.tenant['host']
                  and proxy['environment']['LIWAN_TRUSTED_PROXIES'] == str(gateway) + '/32'
                  and web['environment']['NUXT_ODOO_URL'] == 'http://internal-web-guard:8080'
                  and guard['environment']['LIWAN_GUARD_WEB_URL'] == 'http://internal-web-ui:3000')
+        recovery = plan['services'][SERVICES['recovery']]
+        original = _recovery_baseline(self.layout, self.project)
+        trust = original['services']['proxy']['environment']['LIWAN_TRUSTED_PROXIES']
+        _require(recovery['networks'] == {'edge': {}}
+                 and recovery['environment'] == {'DOMAIN': 'http://' + self.tenant['host'], 'LIWAN_TRUSTED_PROXIES': trust}
+                 and plan['networks']['edge'] == {'external': True, 'name': original['networks']['edge']['name']})
         for role, name in SERVICES.items():
-            image = self.delivery['images']['linux/amd64'] if role == 'web' else self.guard._snapshot['serviceImages'][role]['digest']
+            image = self.delivery['images']['linux/amd64'] if role == 'web' else self.baseline['proxy' if role == 'recovery' else role]['digest']
             _require(plan['services'][name]['image'] == image)
             for key, attachment in plan['services'][name]['networks'].items():
                 _require(key in networks)
@@ -252,13 +280,15 @@ class Authority:
         actual = [networks[key]['name'] if key not in {'ingress', 'ui'} else PROJECT + '_' + key for key in networks]
         _require(len(set(actual)) == len(actual))
 
-    def _runtime(self, attestation, report, plan):
-        ids = self.run(['/usr/bin/docker', 'ps', '-aq', '--no-trunc', '--filter',
+    def _runtime(self, attestation, report, plan, *, recovery=False):
+        ids = [] if recovery else self.run(['/usr/bin/docker', 'ps', '-aq', '--no-trunc', '--filter',
                         'label=com.docker.compose.project=' + PROJECT]).splitlines()
-        _require(len(ids) == 3 and set(ids) == set(attestation['containers'].values()))
+        _require(recovery or (len(ids) == len(SERVICES) and set(ids) == set(attestation['containers'].values())))
         observations = {}
-        baseline = self.guard._snapshot['serviceImages']
+        baseline = self.baseline
         for service, identifier in attestation['containers'].items():
+            if recovery and service != 'recovery':
+                continue
             row = web_staging._json(self.run(['/usr/bin/docker', 'inspect', '--format', TEMPLATE, identifier]))
             _require(type(row) is dict and set(row) == {'id', 'state', 'health', 'service', 'project', 'oneoff',
                      'memory', 'image', 'configuredImage', 'ports', 'networkMode', 'networks', 'configHash'}
@@ -268,18 +298,28 @@ class Authority:
                      and row['memory'] <= 16 * 1024 ** 3 and _digest(row['image'])
                      and row['configHash'] == attestation['configHashes'][service])
             validate_networks(self.run, row, service, plan)
+            if service == 'recovery':
+                from deploy.release.web_slot_runtime import verify_recovery_guard
+                expected_guard = baseline['guard']
+                guard_id = web_staging._json(self.run(['/usr/bin/docker', 'image', 'inspect', '--format',
+                                                     '{{json .Id}}', expected_guard['digest']]))
+                _require(_digest(guard_id))
+                verify_recovery_guard(lambda args: self.run(['/usr/bin/docker', *args]),
+                    _recovery_baseline(self.layout, self.project), self.project, guard_id,
+                    configured_images={expected_guard['reference'], expected_guard['digest']})
+
             if service == 'web':
                 _require(row['configuredImage'] == attestation['image'] and row['image'] == self.identity['imageId'])
             else:
-                wanted = baseline[service]
+                wanted = baseline['proxy' if service == 'recovery' else service]
                 pinned = web_staging._json(self.run(['/usr/bin/docker', 'image', 'inspect', '--format',
                                                     '{{json .Id}}', wanted['digest']]))
                 _require(_digest(pinned) and row['image'] == pinned and row['configuredImage'] == wanted['digest'])
             ports = row['ports']
             _require(type(ports) is dict)
             published = {key: value for key, value in ports.items() if value is not None}
-            _require(published == ({'80/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '18181'}]}
-                                   if service == 'proxy' else {}))
+            _require(published == ({'80/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '18182' if service == 'recovery' else '18181'}]}
+                                   if service in {'proxy', 'recovery'} else {}))
             observations[service] = row
         original_id = web_staging._json(self.run(['/usr/bin/docker', 'image', 'inspect', '--format',
                                                   '{{json .Id}}', baseline['web']['digest']]))
@@ -296,28 +336,75 @@ class Authority:
         self.snapshot = observed
 
 
-def activate(guard, *, authority=None, route=None, clock=None, runtime=None, deadline=None):
+def _recovery_source(layout):
+    baseline = web_staging._served_baseline(layout)
+    web_staging._served_proof(layout, baseline, web_staging._HostProbes(layout))
+    config = web_staging._env(layout.read(layout.path('/etc/liwan-release/staging.env'), mode=0o600))
+    project = config['LIWAN_RELEASE_PROJECT']
+    _require(type(project) is str and re.fullmatch('[a-z][a-z0-9_-]{0,62}', project)
+             and project not in {PROJECT, web_staging.CONTROL_PROJECT})
+    return baseline['serviceImages'], project
+
+
+class RecoveryAuthority(Authority):
+    """Same measured bundle and operator policy, bound to durable exposed state.
+
+    No registry authorization, live candidate, permit or expiry is consulted.
+    Only the baseline sources and the independently recorded recovery are used.
+    """
+    def __init__(self, layout, record, *, run=None, source=_recovery_source):
+        web_switch._journal(record, phases={'intent', 'activated', 'restored'})
+        self.guard, self.layout = None, layout
+        self.delivery = web_delivery._snapshot(record['delivery'])
+        self.tenant = dict(record['tenant'])
+        self.baseline, self.project = source(layout)
+        self.identity = None
+        self.run = run or web_staging._HostProbes(layout).run
+        self.snapshot = None
+
+    def __call__(self, phase):
+        _require(phase in {'recovery', 'restored'})
+        with web_switch._Transaction(self.layout) as transaction:
+            journal, _, result, _, _, _ = transaction.records()
+            record = journal if journal is not None else result
+            _require(record is not None and record['delivery'] == self.delivery and record['tenant'] == self.tenant)
+        observed = self._read()
+        _require(self.snapshot is None or self.snapshot == observed)
+        runtime = self._runtime(observed[3], observed[4], observed[5], recovery=True)
+        _require(self._read() == observed and self._runtime(observed[3], observed[4], observed[5], recovery=True) == runtime)
+        self.snapshot = observed
+
+
+def activate(guard, *, authority=None, route=None, clock=None, runtime=None, deadline=None, recovery_factory=RecoveryAuthority):
     """Signed admission must have been obtained under these same held locks."""
     authority = authority or Authority(guard)
     route = route or RouteProbe(guard._layout, guard.tenant['host'], run_id=guard.delivery['runId'])
     clock = clock or (lambda: int(time.time()))
     runtime = runtime or (lambda: _original_runtime(guard._layout))
+    recovery = None
     def probe(phase):
-        if phase != 'restored':
+        nonlocal recovery
+        if phase in {'before', 'after'}:
             _require(deadline is None or time.monotonic() < deadline)
-        if phase != 'restored':
             authority(phase)
-        else:
-            runtime()
-        route(phase)
-        if phase == 'restored':
-            runtime()
-        if phase != 'restored':
+            route(phase)
             authority(phase)
             now = clock()
             _require(deadline is None or time.monotonic() < deadline)
             _require(web_staging._integer(now, 1) and guard.delivery['issuedAt'] <= now < guard.delivery['expiresAt']
                      and now < guard._snapshot['permit']['expiresAt'])
+        else:
+            runtime()
+            if phase in {'recovery', 'restored'}:
+                if recovery is None:
+                    with web_switch._Transaction(guard._layout) as transaction:
+                        record = transaction.records()[0]
+                    recovery = recovery_factory(guard._layout, record)
+                recovery(phase)
+            route(phase)
+            if phase in {'recovery', 'restored'}:
+                recovery(phase)
+            runtime()
     receipt = web_switch.switch(guard, guard.delivery, probe, clock=clock)
     _require(receipt['status'] == 'activated')
     return receipt
@@ -354,7 +441,7 @@ def _original_runtime(layout):
     return observations
 
 
-def restore(layout, *, route=None, runtime=None):
+def restore(layout, *, route=None, runtime=None, authority=None):
     """Caller holds release locks. Recovery reads only durable original authority."""
     with web_switch._Transaction(layout) as transaction:
         journal, _, result, _, _, _ = transaction.records()
@@ -364,10 +451,17 @@ def restore(layout, *, route=None, runtime=None):
         run_id = record['delivery']['runId']
     runtime = runtime or (lambda: _original_runtime(layout))
     route = route or RouteProbe(layout, host, run_id=run_id)
+    recovery = authority
     runtime()
     def probe(phase):
+        nonlocal recovery
         runtime()
+        if phase in {'recovery', 'restored'}:
+            recovery = recovery or RecoveryAuthority(layout, record)
+            recovery(phase)
         route(phase)
+        if phase in {'recovery', 'restored'}:
+            recovery(phase)
         runtime()
     return web_switch.restore(layout, probe)
 

@@ -330,9 +330,12 @@ existing A2.3a limits and a fixed target of `http://127.0.0.1:18180`. Never put 
 an operator approval file, a command or a host name in a webhook body.
 
 The stock systemd front relay resolves the protected `selected.sock` link for every new
-connection. Its two fixed UNIX listeners lead to the original proxy on loopback port 18080
-or the qualified candidate on 18181. Existing connections keep their original peer. Keep both
-destinations and any assets that active browsers can request until drain is independently proven.
+connection. Its three fixed UNIX listeners lead to the original proxy on loopback port 18080,
+the qualified candidate on 18181, or the recovery proxy on 18182. Existing connections keep
+their original peer. The recovery proxy reaches the original guard and serves its generation,
+with the same read-only retained asset set as the candidate. A browser that already saw
+the new page must still be able to load its chunks through a fresh connection after a reversal.
+Keep the required endpoints and assets until drain is independently proven.
 Do not unlink the registered name or force certificate issuance as a rollback procedure.
 
 After the first signed verification, [the preparer](web_prepare.py) reserves the run ID,
@@ -366,7 +369,10 @@ exit code. A reversal counts as a failed activation.
 
 For operator recovery on that same verified host and controller, the fixed command is
 `/usr/bin/python3 -I -B /opt/liwan/release-engine/<commit>/deploy/release/web_activate.py restore`.
-It acquires the locks separately and can only return to the original destination. Authorization
+It acquires the locks separately and only returns to the original generation. After possible
+exposure, probe recovery directly before selecting it. Require both generations' assets over
+the active name. Emergency return to the direct origin during a recovery fault is still
+an incomplete result. Preserve the journal and reconcile it. Authorization
 expiry cannot grant a forward switch. Recovery must still verify the original signed release,
 its live services and its served generation. A changed socket identity or an uncertain journal
 requires independent reconciliation. Do not delete the journal or reset the last accepted run ID.

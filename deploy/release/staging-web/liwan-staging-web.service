@@ -1,8 +1,8 @@
 [Unit]
 Description=Stock fixed internal staging web relay
 IgnoreOnIsolate=yes
-Requires=liwan-staging-web-original.socket liwan-staging-web-candidate.socket
-After=liwan-staging-web-original.socket liwan-staging-web-candidate.socket
+Requires=liwan-staging-web-original.socket liwan-staging-web-candidate.socket liwan-staging-web-recovery.socket
+After=liwan-staging-web-original.socket liwan-staging-web-candidate.socket liwan-staging-web-recovery.socket
 
 [Service]
 Type=simple

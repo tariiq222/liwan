@@ -76,7 +76,7 @@ def _get(host, port, path, *, tls):
     No proxy, DNS resolution of host, environment, authentication or URL override.
     A single deadline includes handshake, headers and bounded response body.
     """
-    _require(port in (443, 18080, 18181) and tls == (port == 443)
+    _require(port in (443, 18080, 18181, 18182) and tls == (port == 443)
              and re.fullmatch(r'[a-z0-9-]+\.stg\.liwanos\.com|stg\.liwanos\.com', host)
              and path.startswith('/') and re.fullmatch(r'/[a-zA-Z0-9_./-]+', path))
     deadline = time.monotonic() + TIMEOUT
@@ -109,7 +109,11 @@ def _get(host, port, path, *, tls):
 
 
 class RouteProbe:
-    """Callable phases before/restored (original) and after (candidate).
+    """Read-only proofs for original, candidate and independent recovery.
+
+    before/after include recovery health. recovery proves direct baseline+union;
+    restored also proves active baseline+union. original is emergency direct-only;
+    unexposed proves the unchanged original active route before any exposure.
 
     Fixed evidence fields: schemaVersion=1, host, artifacts (exact/apex/wildcard,
     each route/conf: sha256/device/inode), original/candidate (asset: path/sha256,
@@ -173,7 +177,7 @@ class RouteProbe:
         for port in (18080, 443):
             self._fingerprint(self.host, port, GENERATION_PATH, policy['originalGenerationSha256'])
         for port in (18080, 443):
-            self._fingerprint(APEX, port, '/favicon.ico', policy['unaffectedSha256'])
+            self._fingerprint('app.' + APEX, port, '/favicon.ico', policy['unaffectedSha256'])
         _require(self._artifacts(policy['artifacts']) == identities)
 
     def _observe(self):
@@ -214,22 +218,25 @@ class RouteProbe:
 
     def __call__(self, phase):
         try:
-            _require(phase in ('before', 'after', 'restored'))
+            _require(phase in ('before', 'after', 'recovery', 'restored', 'original', 'unexposed'))
             proof, identities = self._observe()
-            active = 'candidate' if phase == 'after' else 'original'
-            origins = [('original', 18080)]
-            if phase != 'restored':
-                origins.append(('candidate', 18181))
-            origins.append((active, 443))
-            for name, port in origins:
+            origins = [('original', 18080, False)]
+            if phase in ('before', 'after'):
+                origins.append(('candidate', 18181, True))
+            if phase in ('before', 'after', 'recovery', 'restored'):
+                origins.append(('original', 18182, True))
+            if phase not in ('recovery', 'original'):
+                origins.append(('candidate' if phase == 'after' else 'original', 443,
+                                phase in ('after', 'restored')))
+            for name, port, retained in origins:
                 version = proof[name]
-                self._fingerprint(self.host, port, version['asset']['path'], version['asset']['sha256'])
-                if name == 'candidate':
-                    old = proof['original']['asset']
-                    self._fingerprint(self.host, port, old['path'], old['sha256'])
+                assets = ('original', 'candidate') if retained else (name,)
+                for generation in assets:
+                    asset = proof[generation]['asset']
+                    self._fingerprint(self.host, port, asset['path'], asset['sha256'])
                 self._fingerprint(self.host, port, GENERATION_PATH, version['generationSha256'])
-            for port in (18080, 443):
-                self._fingerprint(APEX, port, '/favicon.ico', proof['unaffectedSha256'])
+            for port in ((18080,) if phase in ('recovery', 'original') else (18080, 443)):
+                self._fingerprint('app.' + APEX, port, '/favicon.ico', proof['unaffectedSha256'])
             _require(self._observe() == (proof, identities))
         except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError,
                 http.client.HTTPException, ReleaseError):

@@ -308,6 +308,10 @@ def prepare_and_activate(guard, *, runtime_factory=None, assets=None, origin_pro
         fresh()
         plan,ids,config_hashes = runtime.start(prepared)
         fresh()
+        _require(type(ids) is dict and type(config_hashes) is dict
+                 and set(ids) == set(web_slot.NAMES) == set(config_hashes)
+                 and len(set(ids.values())) == len(web_slot.NAMES)
+                 and all(web_staging._hex(value) for value in [*ids.values(), *config_hashes.values()]))
         projection = web_activate.slot_projection(plan)
         route_proof = {'schemaVersion':1,'host':policy['host'],'artifacts':policy['artifacts'],
                        'original':original,'candidate':candidate,'unaffectedSha256':policy['unaffectedSha256']}
