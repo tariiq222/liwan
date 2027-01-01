@@ -23,6 +23,17 @@ export function commercialEnrollmentAuthoritySql(requestId: string) {
     AND o.target_revision_id IN (s.target_revision_id,s.applied_revision_id)
     AND (c.tenant_id IS NULL OR c.tenant_id::text=${requestId}) AND (s.tenant_id IS NULL OR s.tenant_id::text=${requestId})`
 }
+/** SQL: the customer of the workspace named by `tenantId`, a uuid expression, has a first order that is still open. It may give the authority above
+ * later, once it is paid or linked, so what cannot be undone must not be decided on the authority's absence alone. Only an order that is
+ * cancelled, or whose money went back or never came, never gives it. */
+export const openEnrollmentOrderSql = (tenantId: string) =>
+  `EXISTS(SELECT 1 FROM customers c JOIN orders o ON o.customer_id=c.id WHERE (c.enrollment_request_id=${tenantId} OR c.tenant_id=${tenantId})
+    AND o.kind='new' AND NOT o.cancelled AND o.payment_state NOT IN ('refund_pending','refunded','reversed'))`
+/** The same in the caller's transaction. It holds the customer, whose lock accepting an order and issuing a replacement both take first, so none appears before the commit. */
+export async function hasOpenOrder(client: PoolClient, tenantId: string): Promise<boolean> {
+  await client.query('SELECT id FROM customers WHERE enrollment_request_id=$1 OR tenant_id=$1 FOR SHARE', [tenantId])
+  return (await client.query(`SELECT ${openEnrollmentOrderSql('$1')} AS open`, [tenantId])).rows[0].open === true
+}
 /** The same authority for a workspace founded from a Liwan subscription: a customer whose subscription is bound to the tenant that the
  * billing source feeds. The subscription's status is not read, so a suspension during the build does not stop it; a workspace being
  * deleted has none. `requestId` is a uuid expression. */
@@ -30,6 +41,9 @@ export function billingSourceAuthoritySql(requestId: string) {
   return `SELECT 1 FROM billing_source_subscriptions b JOIN customers c ON c.tenant_id=b.control_tenant_id JOIN entitlement_state st ON st.control_tenant_id=b.control_tenant_id
     WHERE b.control_tenant_id=${requestId} AND c.enrollment_request_id=${requestId} AND st.source='billing_source' AND NOT ${tenantRetiringSql('c.id')}`
 }
+/** SQL: the billing source feeds the tenant named by `tenantId`, a uuid expression: its workspace came from a Liwan subscription. */
+export const billingSourceFeedsSql = (tenantId: string) =>
+  `(EXISTS(SELECT 1 FROM billing_source_subscriptions s WHERE s.control_tenant_id=${tenantId}) OR EXISTS(SELECT 1 FROM entitlement_state e WHERE e.control_tenant_id=${tenantId} AND e.source='billing_source'))`
 /** Persisted service authority is provision-only and must match the linked tenant,
  * request, and original onboarding actor. An issuer suffix alone is never enough. */
 export function commercialProvisionAuthoritySql() {

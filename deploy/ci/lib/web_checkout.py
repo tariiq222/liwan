@@ -22,6 +22,8 @@ from deploy.ci.lib.web_candidate import HEX40, MAX_ENTRIES, SOURCE_KEYS, _Git, c
 
 RELEASE = "refs/tags/release/19.0.1.0.30"
 PIN = Path(__file__).resolve().parents[1] / "staging-web-source.json"
+_DISABLED_SPARSE_CONFIG = (b"[core]\n\tsparseCheckout = false\n\tsparseCheckoutCone = false\n"
+                          b"[index]\n\tsparse = false\n")
 CONTEXT = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "tariiq222/liwan",
            "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
            "RUNNER_ENVIRONMENT": "github-hosted"}
@@ -140,7 +142,16 @@ def _context(repo: Path, environ: Mapping[str, str]) -> tuple[_Git, str]:
             if count > MAX_ENTRIES:
                 _fail("checkout metadata exceeded limit")
     _config(git, directory)
-    for name in ("commondir", "worktrees", "config.worktree", "shallow", "info/grafts", "info/attributes",
+    # actions/checkout can leave this inert file after disabling sparse checkout
+    # and removing extensions.worktreeConfig. Admit only its exact known bytes.
+    sparse_config = directory / "config.worktree"
+    if os.path.lexists(sparse_config):
+        metadata = sparse_config.lstat()
+        if (not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1
+                or metadata.st_size != len(_DISABLED_SPARSE_CONFIG)
+                or sparse_config.read_bytes() != _DISABLED_SPARSE_CONFIG):
+            _fail("unsupported checkout metadata")
+    for name in ("commondir", "worktrees", "shallow", "info/grafts", "info/attributes",
                  "info/sparse-checkout", "objects/info/alternates", "objects/info/http-alternates"):
         if os.path.lexists(directory / name):
             _fail("unsupported checkout metadata")

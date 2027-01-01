@@ -112,7 +112,9 @@
         "pending": "Recovery request is being checked against the workspace.",
         "verified": "The effect was verified and the operation is complete.",
         "still_needs_intervention": "The effect could not be confirmed, so the operation still needs review.",
-        "failed": "The recovery request could not run."
+        "failed": "The recovery request could not run.",
+        "requeued": "What the failed setup left was removed and the operation is queued again.",
+        "cleaned": "What the failed setup left was removed. The operation is not queued again: it came from a Liwan subscription, or its order is no longer live."
       }
     },
     "abandonment": {
