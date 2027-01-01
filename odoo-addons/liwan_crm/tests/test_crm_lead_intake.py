@@ -26,13 +26,13 @@ from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models import secret_box
 from odoo.addons.liwan_crm.models import crm_lead_awaiting
 from odoo.addons.liwan_crm.models.crm_lead_intake_bucket import INTAKE, OVERFLOW
-from odoo.addons.liwan_crm.providers import turnstile
 from odoo.addons.liwan_crm.serializers import free_mail
 from odoo.addons.liwan_integrations_sa.controllers.integration import (
     charge_publishable_key,
 )
 from odoo.addons.liwan_integrations_sa.models import integration_key_usage
 from odoo.addons.liwan_integrations_sa.models.constants import INTEGRATION_USER
+from odoo.addons.liwan_integrations_sa.providers import turnstile
 
 INTAKES = '/api/v1/crm/intakes'
 LEADS = '/api/v1/integration/crm/leads'
@@ -40,7 +40,7 @@ ORIGIN = 'https://forms.example.com'
 SITE_KEY = '0x4AAAAAAA-site-key-0123'
 SECRET_KEY = 'turnstile-secret-key-0123456789'
 WRONG_VALUE = 'liwan_sk_' + 'A' * 43
-VERIFY = 'odoo.addons.liwan_crm.providers.turnstile.verify'
+VERIFY = 'odoo.addons.liwan_integrations_sa.providers.turnstile.verify'
 CHARGE_KEY = 'odoo.addons.liwan_crm.controllers.lead_intake.charge_publishable_key'
 PASSED = {'success': True, 'hostname': 'forms.example.com', 'error_codes': ()}
 MODES = {'saas': 'control_plane', 'non_saas': 'local_policy'}
@@ -1137,21 +1137,6 @@ class TestCrmLeadIntake(LiwanCrmCase):
                 self.env.flush_all()
         self.assertEqual(self.env['crm.lead.intake'].with_user(self.machine).search([('id', '=', self.server.id)]), self.server)
 
-    def test_the_machine_identity_reads_the_turnstile_connection_of_its_company_only(self):
-        self.other_provider_connection()
-        foreign = self.connect_turnstile(self.other_company)
-        Connection = self.env['liwan.integration.connection'].with_user(self.machine).with_company(self.company)
-        Connection = Connection.with_context(allowed_company_ids=[self.company.id])
-        self.assertEqual(Connection.search([]), self.connection)
-        self.assertNotIn(foreign, Connection.search([]))
-        self.assertEqual(Connection._liwan_for_use('crm.turnstile'), self.connection)
-        self.connection.state = 'error'
-        self.assertFalse(Connection.search([]))
-        self.connection.state = 'connected'
-        secrets = self.env['liwan.integration.secret'].with_user(self.machine).with_context(
-            allowed_company_ids=[self.company.id]).search([])
-        self.assertEqual(secrets.connection_id, self.connection)
-
     def test_a_key_of_another_company_finds_no_lead_to_match(self):
         foreign_intake = self.make_intake(self.other_company, name='Foreign')
         self.make_lead(self.agent, contact_name='Mine', email_from='shared@acme-corp.com', phone=PHONE_E164)
@@ -1357,7 +1342,7 @@ class TestCrmLeadIntake(LiwanCrmCase):
                 'company_ids': [Command.set([self.other_company.id])],
             })
 
-    # --- key scope, bindings and the Turnstile provider ---
+    # --- key scope and bindings ---
 
     def test_the_scope_and_its_binding_options_are_registered(self):
         registry = self.env['liwan.integration.registry']
@@ -1372,29 +1357,7 @@ class TestCrmLeadIntake(LiwanCrmCase):
         self.server.active = False
         self.assertEqual({option['id'] for option in registry._liwan_key_binding_options('crm.leads.create')}, {self.form.id})
 
-    def test_turnstile_is_a_registered_provider_with_one_secret(self):
-        provider = self.env['liwan.integration.registry']._liwan_provider_map()['turnstile']
-        self.assertEqual((provider['auth'], provider['secrets'], provider['owner']), ('keys', ('secret_key',), 'liwan_crm'))
-        use = self.env['liwan.integration.registry']._liwan_use_map()['crm.turnstile']
-        self.assertEqual((use['provider'], use['feature_key']), ('turnstile', 'crm.enabled'))
-        access = self.connection._liwan_access('crm.turnstile')
-        self.assertEqual((access['external_id'], access['secret_key']), (SITE_KEY, SECRET_KEY))
-
-    def test_the_connection_test_asks_cloudflare_whether_the_secret_is_accepted(self):
-        accepted = {'success': False, 'hostname': '', 'error_codes': ('invalid-input-response',)}
-        refused = {'success': False, 'hostname': '', 'error_codes': ('invalid-input-secret',)}
-        self.connection.state = 'pending'
-        with patch(VERIFY, return_value=accepted):
-            self.assertTrue(self.connection._liwan_test())
-        self.assertEqual((self.connection.state, self.connection.label), ('connected', 'Cloudflare Turnstile'))
-        with patch(VERIFY, return_value=refused):
-            self.assertFalse(self.connection._liwan_test())
-        self.assertEqual(self.connection.state, 'error')
-        with patch(VERIFY, side_effect=turnstile.ProviderError('down', retryable=True)):
-            self.assertFalse(self.connection._liwan_test())
-
-    def test_a_manager_of_integrations_connects_turnstile_through_the_connection_route(self):
-        self.connection.unlink()
+    def test_a_manager_of_integrations_is_offered_the_lead_scope_and_its_intakes(self):
         admin = self.env['res.users'].create({
             'name': 'Integrations admin', 'login': 'crm_intake_integrations_admin', 'password': 'crm_intake_pass_123',
             'group_ids': [Command.link(self.env.ref('liwan_core.group_employee').id)],
@@ -1403,12 +1366,6 @@ class TestCrmLeadIntake(LiwanCrmCase):
             'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': self.company.id,
         }])
         self.authenticate(admin.login, 'crm_intake_pass_123')
-        body = {'provider': 'turnstile', 'external_id': SITE_KEY, 'secrets': {'secret_key': SECRET_KEY}}
-        with patch(VERIFY, return_value={'success': False, 'hostname': '', 'error_codes': ('invalid-input-response',)}):
-            response = self.api('POST', '/api/v1/integrations/connections', body)
-        self.assertEqual(response.status_code, 201, response.text)
-        self.assertEqual(response.json()['state'], 'connected')
-        self.assertNotIn(SECRET_KEY, response.text)
         keys = self.api('GET', '/api/v1/integrations/key-scopes').json()['items']
         self.assertIn('crm.leads.create', [scope['key'] for scope in keys])
         options = self.api('GET', '/api/v1/integrations/key-scopes/crm.leads.create/binding-options').json()

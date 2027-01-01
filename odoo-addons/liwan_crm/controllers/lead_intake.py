@@ -13,7 +13,6 @@ from odoo.exceptions import UserError
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import ApiError
-from odoo.addons.liwan_crm.models.crm_lead_intake import TURNSTILE_USE
 from odoo.addons.liwan_crm.models.crm_lead_intake_bucket import (
     INTAKE,
     OVERFLOW,
@@ -23,7 +22,6 @@ from odoo.addons.liwan_crm.models.integration_registry import (
     INTAKE_MODEL,
     LEADS_CREATE_SCOPE,
 )
-from odoo.addons.liwan_crm.providers import turnstile
 from odoo.addons.liwan_crm.serializers.free_mail import is_business_email
 from odoo.addons.liwan_crm.serializers.intake import parse_lead_body
 from odoo.addons.liwan_integrations_sa.controllers.integration import (
@@ -32,6 +30,7 @@ from odoo.addons.liwan_integrations_sa.controllers.integration import (
     integration_key,
     integration_route,
 )
+from odoo.addons.liwan_integrations_sa.models.constants import HUMAN_CHECK_USE
 from odoo.addons.liwan_integrations_sa.models.errors import (
     IntegrationRateLimited,
     IntegrationRefused,
@@ -40,6 +39,7 @@ from odoo.addons.liwan_integrations_sa.models.ir_http import (
     client_address,
     once_per_request,
 )
+from odoo.addons.liwan_integrations_sa.providers import turnstile
 from odoo.addons.liwan_integrations_sa.providers.errors import ProviderError
 
 _logger = logging.getLogger(__name__)
@@ -88,7 +88,7 @@ def _human_verdict(key, token):
     if not token or not connection:
         return False
     try:
-        secret = connection._liwan_access(TURNSTILE_USE)['secret_key']
+        secret = connection._liwan_access(HUMAN_CHECK_USE)['secret_key']
     except UserError:
         return False
     try:

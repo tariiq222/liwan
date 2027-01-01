@@ -683,7 +683,7 @@ class TestIntegrationKeyMachineIdentity(IntegrationKeyCase):
         pinned = self.as_machine('liwan.integration.key', self.other).search([])
         self.assertEqual(pinned & (mine | foreign), foreign)
 
-    def test_the_addon_grants_the_identity_keys_counters_and_modules_only(self):
+    def test_the_addon_grants_the_identity_keys_counters_modules_and_turnstile(self):
         """What this addon guarantees by itself: an application grants what its own routes read, in its own rows."""
         group = self.env.ref('liwan_integrations_sa.group_integration_key')
         self.assertFalse(group.implied_ids)
@@ -691,7 +691,8 @@ class TestIntegrationKeyMachineIdentity(IntegrationKeyCase):
         rows = self.env['ir.model.access'].browse(shipped.mapped('res_id'))
         granted = rows.filtered(lambda row: row.group_id == group or not row.group_id)
         self.assertEqual(sorted(granted.mapped('model_id.model')), [
-            'ir.module.module', 'liwan.integration.key', 'liwan.integration.key.bucket', 'liwan.integration.key.usage',
+            'ir.module.module', 'liwan.integration.connection', 'liwan.integration.key', 'liwan.integration.key.bucket',
+            'liwan.integration.key.usage', 'liwan.integration.secret',
         ])
 
     def test_the_identity_reads_nothing_else(self):
