@@ -615,6 +615,7 @@ class TestAccessListsFollowThePlan(LiwanApiCase):
             ('helpdesk.tickets.merge', 'helpdesk.merge'),
             ('telephony.recordings.listen', 'telephony.recording'),
             ('telephony.supervise', 'telephony.queues'),
+            ('telephony.calls.monitor', 'telephony.monitoring'),
         ):
             if module not in self.registered:
                 continue
