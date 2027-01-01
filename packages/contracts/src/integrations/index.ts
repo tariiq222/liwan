@@ -22,6 +22,7 @@ export const IntegrationProviderCapabilitySchema = z.enum([
   'voice.call',
   'voice.status',
   'lookup',
+  'human_check',
 ])
 
 /** A provider the company can connect. Codes come from the server registry, so they are not an enum here. */
@@ -433,3 +434,4 @@ export * from './keys'
 export * from './keyScopes'
 export * from './eventTypes'
 export * from './paidInvoices'
+export * from './sites'

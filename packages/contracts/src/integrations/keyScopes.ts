@@ -8,7 +8,6 @@ import { IntegrationKeyScopeSchema } from './keys'
 /** One scope an installed application with its feature on registers. */
 export const IntegrationKeyScopeOptionSchema = z.object({
   key: IntegrationKeyScopeSchema,
-  browser_safe: z.boolean(),
   /** The model a key with this scope is bound to; null for a scope that needs no binding. */
   binding_model: z.string().min(1).nullable(),
   /** Whether a key with this scope names the customer its records belong to. */
