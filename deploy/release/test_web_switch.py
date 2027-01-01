@@ -40,7 +40,7 @@ class SwitchTests(unittest.TestCase):
         self.runtime = self.layout.path('/run/liwan-staging-web')
         self.runtime.mkdir(mode=0o700, parents=True)
         self.sockets = []
-        for name in ('original.sock', 'candidate.sock'):
+        for name in ('original.sock', 'candidate.sock', 'recovery.sock'):
             endpoint = socket.socket(socket.AF_UNIX)
             endpoint.bind(str(self.runtime / name))
             (self.runtime / name).chmod(0o600)
@@ -86,8 +86,9 @@ class SwitchTests(unittest.TestCase):
 
     def probe(self, phase):
         self.phases.append(phase)
-        target = 'candidate.sock' if phase == 'after' else 'original.sock'
-        self.assertEqual(self.selector.readlink(), self.runtime / target)
+        if phase not in ('recovery', 'original'):
+            target = 'candidate.sock' if phase == 'after' else 'recovery.sock' if phase == 'restored' else 'original.sock'
+            self.assertEqual(self.selector.readlink(), self.runtime / target)
         if phase == 'after':
             self.assertEqual(json.loads((self.layout.state / 'web-staging.json').read_text()), {'lastRunId': 31})
             self.assertTrue((self.layout.state / 'web-activation.json').is_file())
@@ -95,16 +96,89 @@ class SwitchTests(unittest.TestCase):
     def switch(self, probe=None):
         return self.subject.switch(self.guard, self.delivery, probe or self.probe, clock=lambda: self.now)
 
+    def test_candidate_page_rollback_then_new_candidate_only_chunk_remains_available(self):
+        bodies = {'original.sock': {'page': b'old page'},
+                  'candidate.sock': {'page': b'candidate page', 'candidate-only.js': b'candidate chunk'},
+                  'recovery.sock': {'page': b'old page', 'candidate-only.js': b'candidate chunk'}}
+        def fresh_request(path):
+            # Every request connects afresh through the current selector; no old stream reuse.
+            with socket.socket(socket.AF_UNIX) as client:
+                client.connect(str(self.selector))
+                return bodies[self.selector.readlink().name].get(path)
+        self.switch()
+        self.assertEqual(fresh_request('page'), b'candidate page')
+        self.subject.restore(self.layout, self.probe)
+        self.assertEqual(fresh_request('candidate-only.js'), b'candidate chunk')
+        self.assertEqual(fresh_request('page'), b'old page')
+
+    def test_failed_recovery_never_reports_success_and_preserves_intent(self):
+        self.switch()
+        def probe(phase):
+            if phase == 'recovery':
+                raise RuntimeError('independent recovery unavailable')
+            return self.probe(phase)
+        with self.assertRaises(ReleaseError):
+            self.subject.restore(self.layout, probe)
+        self.assertEqual(self.selector.readlink(), self.runtime / 'original.sock')
+        self.assertTrue(json.loads((self.layout.state / 'web-activation.json').read_text())['exposed'])
+        self.assertEqual(self.subject.restore(self.layout, self.probe)['selector'], 'recovery')
+
+    def test_failed_idempotent_recovery_recreates_durable_uncertainty(self):
+        self.switch()
+        self.subject.restore(self.layout, self.probe)
+        def probe(phase):
+            if phase == 'recovery':
+                raise RuntimeError('recovery failed later')
+            return self.probe(phase)
+        with self.assertRaises(ReleaseError):
+            self.subject.restore(self.layout, probe)
+        self.assertTrue((self.layout.state / 'web-activation.json').is_file())
+        self.assertEqual(self.selector.readlink(), self.runtime / 'original.sock')
+
+    def test_recovery_failure_before_exposure_preserves_direct_original(self):
+        def probe(phase):
+            if phase == 'recovery':
+                raise RuntimeError('recovery not ready')
+            return self.probe(phase)
+        receipt = self.switch(probe)
+        self.assertEqual(receipt['selector'], 'original')
+        self.assertEqual(self.selector.readlink(), self.runtime / 'original.sock')
+        self.assertFalse(json.loads((self.layout.state / 'web-activation-result.json').read_text())['exposed'])
+
+    def test_expiry_during_final_recovery_probe_cannot_expose_candidate(self):
+        def probe(phase):
+            self.probe(phase)
+            if phase == 'recovery':
+                self.now += 900
+        receipt = self.switch(probe)
+        self.assertEqual(receipt['selector'], 'original')
+        self.assertFalse(json.loads((self.layout.state / 'web-activation-result.json').read_text())['exposed'])
+
+    def test_expiry_during_exposure_journal_sync_never_selects_candidate(self):
+        original = self.subject._Transaction.write
+        expired = False
+        def write(transaction, name, value, expected):
+            nonlocal expired
+            result = original(transaction, name, value, expected)
+            if name == 'web-activation.json' and value['exposed'] and not expired:
+                expired = True
+                self.now += 900
+            return result
+        with patch.object(self.subject._Transaction, 'write', write):
+            receipt = self.switch()
+        self.assertEqual(receipt['selector'], 'recovery')
+        self.assertNotIn('after', self.phases)
+
     def test_forward_selection_is_durable_and_consumes_run_before_probe(self):
         receipt = self.switch()
         self.assertEqual(receipt['status'], 'activated')
         self.assertEqual(receipt['image'], 'ghcr.io/tariiq222/liwan-web@sha256:' + 'a' * 64)
         self.assertEqual(receipt['runId'], 31)
-        self.assertEqual(self.phases, ['before', 'after'])
+        self.assertEqual(self.phases, ['before', 'recovery', 'after'])
         self.assertEqual(self.guard.checks, 1)
         self.assertEqual(self.selector.readlink(), self.runtime / 'candidate.sock')
         self.assertEqual(json.loads((self.layout.state / 'web-activation.json').read_text())['phase'], 'activated')
-        self.assertEqual({p.name for p in self.runtime.iterdir()}, {'original.sock', 'candidate.sock'})
+        self.assertEqual({p.name for p in self.runtime.iterdir()}, {'original.sock', 'candidate.sock', 'recovery.sock'})
 
     def test_copied_delivery_never_authorizes_a_switch(self):
         with self.assertRaises(ReleaseError):
@@ -119,8 +193,8 @@ class SwitchTests(unittest.TestCase):
                 raise RuntimeError('synthetic candidate failure')
         receipt = self.switch(probe)
         self.assertEqual(receipt['status'], 'restored')
-        self.assertEqual(self.phases, ['before', 'after', 'restored'])
-        self.assertEqual(self.selector.readlink(), self.runtime / 'original.sock')
+        self.assertEqual(self.phases, ['before', 'recovery', 'after', 'recovery', 'restored'])
+        self.assertEqual(self.selector.readlink(), self.runtime / 'recovery.sock')
         self.assertEqual(json.loads((self.layout.state / 'web-staging.json').read_text()), {'lastRunId': 31})
         self.assertFalse((self.layout.state / 'web-activation.json').exists())
         self.assertEqual(json.loads((self.layout.state / 'web-activation-result.json').read_text())['phase'], 'restored')
@@ -132,12 +206,13 @@ class SwitchTests(unittest.TestCase):
         receipt = self.subject.restore(self.layout, self.probe)
         self.assertEqual(receipt['status'], 'restored')
         self.assertEqual(self.subject.restore(self.layout, self.probe), receipt)
-        self.assertEqual(self.phases, ['before', 'after', 'restored', 'restored'])
+        self.assertEqual(self.phases, ['before', 'recovery', 'after', 'recovery', 'restored', 'recovery', 'restored'])
 
     def test_failed_restoration_proof_keeps_journal_for_recovery(self):
         self.switch()
-        def fail(_):
-            raise RuntimeError('synthetic original failure')
+        def fail(phase):
+            if phase != 'original':
+                raise RuntimeError('synthetic recovery failure')
         with self.assertRaises(ReleaseError):
             self.subject.restore(self.layout, fail)
         self.assertTrue((self.layout.state / 'web-activation.json').is_file())
@@ -149,7 +224,7 @@ class SwitchTests(unittest.TestCase):
         self.switch()
         with self.assertRaises(ReleaseError):
             self.switch()
-        self.assertEqual(self.phases, ['before', 'after'])
+        self.assertEqual(self.phases, ['before', 'recovery', 'after'])
 
     def test_malformed_journal_is_rejected_before_replay_or_restore(self):
         self.write('web-activation.json', {'phase': 'activated'})
@@ -194,7 +269,7 @@ class SwitchTests(unittest.TestCase):
         with self.assertRaises(Crash):
             self.switch(crash)
         self.assertEqual(self.subject.restore(self.layout, self.probe)['status'], 'restored')
-        self.assertEqual(self.selector.readlink(), self.runtime / 'original.sock')
+        self.assertEqual(self.selector.readlink(), self.runtime / 'recovery.sock')
 
     def test_unheld_guard_and_replaced_lock_are_rejected(self):
         self.guard._held = False
@@ -260,8 +335,8 @@ class SwitchTests(unittest.TestCase):
             receipt = self.switch()
         self.assertTrue(failed)
         self.assertEqual(receipt['status'], 'restored')
-        self.assertEqual(self.phases, ['before', 'restored'])
-        self.assertEqual(self.selector.readlink(), self.runtime / 'original.sock')
+        self.assertEqual(self.phases, ['before', 'recovery', 'recovery', 'restored'])
+        self.assertEqual(self.selector.readlink(), self.runtime / 'recovery.sock')
         self.assertEqual(json.loads((self.layout.state / 'web-staging.json').read_text()), {'lastRunId': 31})
 
     def test_result_write_failure_retains_intent_and_retry_reproves_original(self):
@@ -324,16 +399,14 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(self.selector.readlink(), self.runtime / 'original.sock')
         self.assertEqual(self.subject.restore(self.layout, self.probe)['status'], 'restored')
 
-    def test_new_delivery_can_activate_after_a_proven_restore(self):
+    def test_new_delivery_cannot_discard_recovery_before_authorized_drain(self):
         self.switch()
         self.subject.restore(self.layout, self.probe)
         self.guard._snapshot['replay'] = {'lastRunId': 31}
         self.delivery['runId'] = 32
-        def probe(phase):
-            expected = 'candidate.sock' if phase == 'after' else 'original.sock'
-            self.assertEqual(self.selector.readlink(), self.runtime / expected)
-        self.assertEqual(self.switch(probe)['status'], 'activated')
-        self.assertEqual(json.loads((self.layout.state / 'web-staging.json').read_text()), {'lastRunId': 32})
+        with self.assertRaises(ReleaseError):
+            self.switch()
+        self.assertEqual(self.selector.readlink(), self.runtime / 'recovery.sock')
 
     def test_corrupt_completed_evidence_blocks_replay(self):
         self.switch()
@@ -342,7 +415,7 @@ class SwitchTests(unittest.TestCase):
         for operation in (self.switch, lambda: self.subject.restore(self.layout, self.probe)):
             with self.assertRaises(ReleaseError):
                 operation()
-        self.assertEqual(self.selector.readlink(), self.runtime / 'original.sock')
+        self.assertEqual(self.selector.readlink(), self.runtime / 'recovery.sock')
 
     def test_candidate_probe_cannot_change_the_verified_delivery(self):
         def change(phase):

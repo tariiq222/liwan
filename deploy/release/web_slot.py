@@ -19,7 +19,9 @@ from .common import ReleaseError
 
 REFUSED = 'web_slot_refused'
 PROJECT = 'liwan-staging-web'
-NAMES = {'proxy': 'internal-web-proxy', 'guard': 'internal-web-guard', 'web': 'internal-web-ui'}
+NAMES = {'proxy': 'internal-web-proxy', 'guard': 'internal-web-guard', 'web': 'internal-web-ui',
+         'recovery': 'internal-web-recovery'}
+BASE_ROLES = {'proxy': 'proxy', 'guard': 'guard', 'web': 'web', 'recovery': 'proxy'}
 RFC1918 = tuple(ipaddress.IPv4Network(value) for value in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
 SERVICE_FIELDS = {'image', 'restart', 'mem_limit', 'memswap_limit', 'logging', 'environment',
                   'cap_drop', 'cap_add', 'read_only', 'tmpfs', 'volumes', 'healthcheck', 'expose',
@@ -77,7 +79,8 @@ def render_plan(baseline, *, verified_delivery, tenant_host, prepared):
     _require(type(baseline) is dict and type(baseline.get('services')) is dict
              and type(baseline.get('networks')) is dict)
     services = {}
-    for role, name in NAMES.items():
+    for role in ('proxy', 'guard', 'web'):
+        name = NAMES[role]
         original = baseline['services'].get(role)
         _require(type(original) is dict and original.get('read_only') is True
                  and original.get('cap_drop') == ['ALL'] and original.get('mem_limit')
@@ -122,9 +125,33 @@ def render_plan(baseline, *, verified_delivery, tenant_host, prepared):
     proxy['networks'] = {'ingress': {}}
     guard['networks'] = {'ingress': {'aliases': ['guard']}, 'ui': {'aliases': ['guard']}}
     web['networks'] = {'ui': {'aliases': ['web']}}
+    edge = baseline['networks'].get('edge')
+    trust = baseline['services']['proxy']['environment'].get('LIWAN_TRUSTED_PROXIES')
+    _require(type(edge) is dict and type(trust) is str
+             and 'edge' in baseline['services']['proxy'].get('networks', {})
+             and 'edge' in baseline['services']['guard'].get('networks', {}))
+    try:
+        edge_config = edge['ipam']['config']
+        _require(type(edge_config) is list and len(edge_config) == 1)
+        edge_subnet = ipaddress.IPv4Network(edge_config[0]['subnet'], strict=True)
+        edge_gateway = ipaddress.IPv4Interface(trust)
+    except (ValueError, TypeError, KeyError):
+        raise ReleaseError(REFUSED, 2) from None
+    _require(str(edge_subnet) == edge_config[0]['subnet']
+             and any(edge_subnet.subnet_of(block) for block in RFC1918)
+             and edge_gateway.network.prefixlen == 32 and str(edge_gateway) == trust
+             and edge_gateway.ip in edge_subnet
+             and edge_gateway.ip not in (edge_subnet.network_address, edge_subnet.broadcast_address)
+             and edge_config[0].get('gateway', str(edge_gateway.ip)) == str(edge_gateway.ip)
+             and not subnet.overlaps(edge_subnet))
+    recovery = copy.deepcopy(proxy)
+    recovery['environment']['LIWAN_TRUSTED_PROXIES'] = trust
+    recovery['ports'][0]['published'] = '18182'
+    recovery['networks'] = {'edge': {}}
+    services[NAMES['recovery']] = recovery
     networks = {'ingress': {'internal': True, 'ipam': {'config': [{'subnet': str(subnet), 'gateway': str(gateway.ip)}]}},
                 'ui': {'internal': True}}
-    external = [('guard', 'guard_odoo')]
+    external = [('guard', 'guard_odoo'), ('proxy', 'edge')]
     for name in ('commercial_control', 'web_egress'):
         if name in baseline['services']['web'].get('networks', {}):
             external.append(('web', name))
@@ -140,5 +167,6 @@ def render_plan(baseline, *, verified_delivery, tenant_host, prepared):
                  and model['name'] not in seen and not model['name'].startswith(PROJECT))
         seen.add(model['name'])
         networks[key] = {'external': True, 'name': model['name']}
-        services[NAMES[role]]['networks'][key] = {}
+        if key != 'edge':
+            services[NAMES[role]]['networks'][key] = {}
     return {'name': PROJECT, 'services': services, 'networks': networks}

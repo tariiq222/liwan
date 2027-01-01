@@ -2,8 +2,10 @@
 
 The coordinator owns the existing global and pool release locks for the entire
 call, including every probe. `restore` deliberately needs no live approval: it
-can only select the recorded original endpoint, never promote a candidate.
-Operator roots, socket listeners and permissions must already exist.
+can only return to the baseline generation, never promote a candidate.
+After possible exposure, recovery serves the baseline plus both immutable asset
+generations until a separately authorized drain. Operator roots, socket listeners
+and permissions must already exist.
 """
 from __future__ import annotations
 
@@ -21,7 +23,7 @@ REFUSED = 'web_switch_refused'
 JOURNAL = 'web-activation.json'
 RESULT = 'web-activation-result.json'
 REPLAY = 'web-staging.json'
-FIELDS = {'contract', 'phase', 'delivery', 'tenant', 'previousRunId', 'endpoints', 'locks'}
+FIELDS = {'contract', 'phase', 'delivery', 'tenant', 'previousRunId', 'endpoints', 'locks', 'exposed'}
 
 
 def _require(condition):
@@ -47,12 +49,13 @@ def _tenant(value):
 
 def _journal(value, *, phases):
     _require(type(value) is dict and set(value) == FIELDS and type(value['contract']) is int
-             and value['contract'] == 1 and value['phase'] in phases)
+             and value['contract'] == 1 and value['phase'] in phases and type(value['exposed']) is bool)
+    _require(value['phase'] != 'activated' or value['exposed'])
     web_delivery._payload(value['delivery'])
     _tenant(value['tenant'])
     _require(web_staging._integer(value['previousRunId'])
              and value['previousRunId'] < value['delivery']['runId'])
-    for name, length in (('endpoints', 2), ('locks', 2)):
+    for name, length in (('endpoints', 3), ('locks', 2)):
         rows = value[name]
         _require(type(rows) is list and len(rows) == length
                  and all(type(row) is list and len(row) == 6
@@ -157,7 +160,7 @@ class _Transaction:
 
     def endpoints(self):
         result = []
-        for name in ('original.sock', 'candidate.sock'):
+        for name in ('original.sock', 'candidate.sock', 'recovery.sock'):
             info = os.stat(name, dir_fd=self.sockets, follow_symlinks=False)
             _require(stat.S_ISSOCK(info.st_mode) and info.st_uid == self.layout.owner
                      and info.st_nlink == 1 and not info.st_mode & 0o022)
@@ -168,7 +171,7 @@ class _Transaction:
         info = os.stat('selected.sock', dir_fd=self.operator, follow_symlinks=False)
         _require(stat.S_ISLNK(info.st_mode) and info.st_uid == self.layout.owner and info.st_nlink == 1)
         target = os.readlink('selected.sock', dir_fd=self.operator)
-        choices = [str(self.runtime / name) for name in ('original.sock', 'candidate.sock')]
+        choices = [str(self.runtime / name) for name in ('original.sock', 'candidate.sock', 'recovery.sock')]
         _require(target in choices)
         return choices.index(target), _identity(info)
 
@@ -179,7 +182,7 @@ class _Transaction:
             os.fsync(self.operator)
             return
         temporary = '.selected-' + uuid.uuid4().hex
-        target = str(self.runtime / ('original.sock', 'candidate.sock')[index])
+        target = str(self.runtime / ('original.sock', 'candidate.sock', 'recovery.sock')[index])
         os.symlink(target, temporary, dir_fd=self.operator)
         try:
             info = os.stat(temporary, dir_fd=self.operator, follow_symlinks=False)
@@ -222,7 +225,7 @@ class _Transaction:
 def _receipt(journal, status):
     return {'contract': 1, 'runId': journal['delivery']['runId'], 'status': status,
             'image': journal['delivery']['images']['linux/amd64'], 'tenant': copy.deepcopy(journal['tenant']),
-            'selector': 'candidate' if status == 'activated' else 'original'}
+            'selector': 'candidate' if status == 'activated' else ('recovery' if journal['exposed'] else 'original')}
 
 
 def _restore(transaction, probe):
@@ -232,14 +235,28 @@ def _restore(transaction, probe):
              and record['endpoints'] == transaction.endpoints())
     transaction.check()
     selection = transaction.selector()
-    _require(journal is not None or selection[0] == 0)
+    target = 2 if record['exposed'] else 0
+    _require(journal is not None or selection[0] == target)
+    _require(record['exposed'] or selection[0] == 0)
     run_id = record['delivery']['runId']
+    if journal is None:
+        journal = {**record, 'phase': 'intent'}
+        ji = transaction.write(JOURNAL, journal, None)
     if replay['lastRunId'] < run_id:
         transaction.write(REPLAY, {'lastRunId': run_id}, pi)
-    transaction.select(0, selection, record['endpoints'])
-    _require(probe('restored') is None)
+    try:
+        if record['exposed']:
+            _require(probe('recovery') is None)
+        transaction.select(target, selection, record['endpoints'])
+        _require(probe('restored' if record['exposed'] else 'unexposed') is None)
+    except Exception:
+        # A proven baseline is an emergency return, never a successful recovery.
+        # Keep the journal: candidate clients may still need retained chunks.
+        _require(probe('original') is None)
+        transaction.select(0, transaction.selector(), record['endpoints'])
+        raise
     transaction.check()
-    _require(transaction.selector()[0] == 0 and transaction.endpoints() == record['endpoints'])
+    _require(transaction.selector()[0] == target and transaction.endpoints() == record['endpoints'])
     if journal is not None:
         restored = {**journal, 'phase': 'restored'}
         transaction.write(RESULT, restored, ri)
@@ -300,11 +317,22 @@ def switch(guard, delivery, probe, *, clock=_clock):
                      and tenant == guard.tenant and transaction.endpoints() == endpoints
                      and transaction.selector() == original)
             journal = {'contract': 1, 'phase': 'intent', 'delivery': verified, 'tenant': tenant,
-                       'previousRunId': replay['lastRunId'], 'endpoints': endpoints, 'locks': transaction.locks}
+                       'previousRunId': replay['lastRunId'], 'endpoints': endpoints, 'locks': transaction.locks, 'exposed': False}
             # Evidence is durable before replay consumption or any routing change.
             transaction.write(JOURNAL, journal, None)
             try:
                 transaction.write(REPLAY, {'lastRunId': verified['runId']}, pi)
+                now = clock()
+                _require(web_staging._integer(now, 1) and verified['issuedAt'] <= now < verified['expiresAt']
+                         and now < permit['expiresAt'])
+                _require(probe('recovery') is None)
+                now = clock()
+                _require(web_staging._integer(now, 1) and verified['issuedAt'] <= now < verified['expiresAt']
+                         and now < permit['expiresAt'])
+                current, ji, _, _, _, _ = transaction.records()
+                _require(current == journal)
+                journal = {**journal, 'exposed': True}
+                transaction.write(JOURNAL, journal, ji)
                 now = clock()
                 _require(web_staging._integer(now, 1) and verified['issuedAt'] <= now < verified['expiresAt']
                          and now < permit['expiresAt'])

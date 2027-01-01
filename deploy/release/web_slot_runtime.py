@@ -107,6 +107,61 @@ def _literal(value):
     return value.replace('$$', '$')
 
 
+def load_baseline(layout, project):
+    """Read fixed trusted baseline files without candidate admission or daemon I/O."""
+    config_raw = layout.read(layout.path('/etc/liwan-release/staging.env'), mode=0o600)
+    config = web_staging._env(config_raw)
+    _require(config['LIWAN_RELEASE_PROJECT'] == project
+             and config['LIWAN_RELEASE_PROJECT'] not in {web_slot.PROJECT, web_staging.CONTROL_PROJECT})
+    shared_path = Path(config['LIWAN_SHARED_ENV_FILE'])
+    shared_raw = layout.read(shared_path, forbidden=0o007)
+    shared = web_staging._env(shared_raw)
+    filename = shared.get('LIWAN_SHARED_COMPOSE_FILE')
+    sources = [config_raw, shared_raw]
+    if shared.get('LIWAN_CONTROL_CONFIG_DIR'):
+        runtime_raw = layout.read(Path(shared['LIWAN_CONTROL_CONFIG_DIR']) / 'shared-runtime.json', forbidden=0o007)
+        runtime = web_staging._json(runtime_raw)
+        _require(type(runtime) is dict and runtime.get('schemaVersion') == 1
+                 and runtime.get('projectName') == config['LIWAN_RELEASE_PROJECT']
+                 and runtime.get('envFile') == str(shared_path) and type(runtime.get('composeFile')) is str)
+        _require(filename is None or filename == runtime['composeFile'])
+        filename = runtime['composeFile']
+        sources.append(runtime_raw)
+    _require(type(filename) is str and Path(filename).is_absolute())
+    raw = layout.read(Path(filename), forbidden=0o007)
+    sources.append(raw)
+    baseline = _strings(web_staging._json(raw), _literal)
+    _require(type(baseline) is dict and baseline.get('name') == config['LIWAN_RELEASE_PROJECT'])
+    return sources, baseline
+
+
+
+def verify_recovery_guard(run, baseline, project, expected_guard_image_id, *, configured_images=None):
+    """Check incumbent-only recovery connectivity without candidate admission.
+
+    ``run`` accepts Docker arguments without the executable. Inputs come from
+    the trusted baseline and independently pinned daemon image identity.
+    """
+    edge = baseline['networks']['edge']
+    trust = baseline['services']['proxy']['environment']['LIWAN_TRUSTED_PROXIES']
+    network = web_staging._json(run(['network', 'inspect', '--format', NETWORK, edge['name']]))
+    _require(network['name'] == edge['name'] and type(network['containers']) is dict
+             and network['ipam'].get('Config') ==
+             [{'Subnet': edge['ipam']['config'][0]['subnet'], 'Gateway': trust.removesuffix('/32')}])
+    references = {baseline['services']['guard']['image']} if configured_images is None else set(configured_images)
+    holders = []
+    for identifier in network['containers']:
+        _require(web_staging._hex(identifier))
+        row = web_staging._json(run(['inspect', '--format', ROW, identifier]))
+        if 'guard' in (row['networks'].get(edge['name'], {}).get('Aliases') or []):
+            _require(row.get('id') == identifier and row.get('project') == project
+                     and row.get('service') == 'guard' and row.get('state') == 'running'
+                     and row.get('health') == 'healthy' and row.get('oneoff') in ('False', 'false', '')
+                     and row.get('image') == expected_guard_image_id and row.get('configuredImage') in references)
+            holders.append(identifier)
+    _require(len(holders) == 1)
+
+
 class SlotRuntime:
     def __init__(self, guard, delivery, root, *, deadline=None, cleanup_deadline=None):
         _require(isinstance(guard, web_staging.StagingGuard))
@@ -173,29 +228,7 @@ class SlotRuntime:
             raise
 
     def _load(self):
-        config_raw = self.layout.read(self.layout.path('/etc/liwan-release/staging.env'), mode=0o600)
-        config = web_staging._env(config_raw)
-        _require(config['LIWAN_RELEASE_PROJECT'] == self.guard._snapshot['project']
-                 and config['LIWAN_RELEASE_PROJECT'] not in {web_slot.PROJECT, web_staging.CONTROL_PROJECT})
-        shared_path = Path(config['LIWAN_SHARED_ENV_FILE'])
-        shared_raw = self.layout.read(shared_path, forbidden=0o007)
-        shared = web_staging._env(shared_raw)
-        filename = shared.get('LIWAN_SHARED_COMPOSE_FILE')
-        sources = [config_raw, shared_raw]
-        if shared.get('LIWAN_CONTROL_CONFIG_DIR'):
-            runtime_raw = self.layout.read(Path(shared['LIWAN_CONTROL_CONFIG_DIR']) / 'shared-runtime.json', forbidden=0o007)
-            runtime = web_staging._json(runtime_raw)
-            _require(type(runtime) is dict and runtime.get('schemaVersion') == 1
-                     and runtime.get('projectName') == config['LIWAN_RELEASE_PROJECT']
-                     and runtime.get('envFile') == str(shared_path) and type(runtime.get('composeFile')) is str)
-            _require(filename is None or filename == runtime['composeFile'])
-            filename = runtime['composeFile']
-            sources.append(runtime_raw)
-        _require(type(filename) is str and Path(filename).is_absolute())
-        raw = self.layout.read(Path(filename), forbidden=0o007)
-        sources.append(raw)
-        baseline = _strings(web_staging._json(raw), _literal)
-        _require(type(baseline) is dict and baseline.get('name') == config['LIWAN_RELEASE_PROJECT'])
+        sources, baseline = load_baseline(self.layout, self.guard._snapshot['project'])
         _require(self.sources is None or self.sources == sources)
         return sources, baseline
 
@@ -222,7 +255,7 @@ class SlotRuntime:
         sources, baseline = self._load()
         self._vacant()
         identities = {}
-        for role in web_slot.NAMES:
+        for role in ('proxy', 'guard', 'web'):
             pin = self.guard._snapshot['serviceImages'][role]
             _require(baseline['services'][role]['image'] in {pin['reference'], pin['digest']}
                      and re.fullmatch(r'ghcr\.io/tariiq222/liwan-(?:web|guard|caddy)@sha256:[a-f0-9]{64}', pin['digest']))
@@ -254,6 +287,9 @@ class SlotRuntime:
             '--project-directory', str(self.root), '--env-file', '/dev/null', '--file', '-', *arguments], stdin=payload)
 
     def _network_safety(self, plan):
+        verify_recovery_guard(self._docker, self.baseline, self.admission['project'], self.identities['guard'],
+            configured_images={self.admission['serviceImages']['guard']['reference'],
+                               self.admission['serviceImages']['guard']['digest']})
         aliases = set(web_slot.NAMES.values())
         for name in web_slot.NAMES.values():
             aliases.update((web_slot.PROJECT + '-' + name + '-1', web_slot.PROJECT + '_' + name + '_1'))
@@ -330,20 +366,20 @@ class SlotRuntime:
         self.plan, self.creating = plan, True
         self._compose(plan, ['create', '--no-build', '--pull', 'never', '--no-recreate'])
         self._capture()
-        _require(len(self.owned) == 3 and len(self.private) == 2)
+        _require(len(self.owned) == len(web_slot.NAMES) and len(self.private) == 2)
         self._compose(plan, ['start', '--wait', '--wait-timeout', '90'])
         ids = {}
         for identifier, name in self.owned.items():
             role = next(role for role, service in web_slot.NAMES.items() if service == name)
             row = web_staging._json(self._docker(['inspect', '--format', ROW, identifier]))
-            expected = self.identities['candidate' if role == 'web' else role]
+            expected = self.identities['candidate' if role == 'web' else web_slot.BASE_ROLES[role]]
             _require(row['id'] == identifier and row['attempt'] == self.attempt and row['service'] == name
                      and row['project'] == web_slot.PROJECT and row['state'] == 'running' and row['health'] == 'healthy'
                      and row['oneoff'] in ('False', 'false', '') and row['image'] == expected
                      and row['configuredImage'] == plan['services'][name]['image'] and row['configHash'] == hashes[name]
                      and web_staging._integer(row['memory'], 1) and row['memory'] <= 16 * 1024 ** 3)
             published = {key: value for key, value in row['ports'].items() if value is not None}
-            _require(published == ({'80/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '18181'}]} if role == 'proxy' else {}))
+            _require(published == ({'80/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '18182' if role == 'recovery' else '18181'}]} if role in ('proxy', 'recovery') else {}))
             web_activate.validate_networks(lambda argv: self._docker(argv[1:]), row, role, projection)
             ids[role] = identifier
         _require(set(ids) == set(web_slot.NAMES))

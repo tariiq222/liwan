@@ -63,6 +63,10 @@ class RuntimeTests(unittest.TestCase):
         self.fail_start = False
         self.fail_create = False
         self.counter = 0
+        self.incumbent = {'id': 'e' * 64, 'project': 'main-stack', 'service': 'guard',
+            'state': 'running', 'health': 'healthy', 'image': 'sha256:' + '5' * 64,
+            'configuredImage': self.guard._snapshot['serviceImages']['guard']['reference'],
+            'oneoff': 'False', 'networks': {'baseline_edge': {'Aliases': ['guard']}}}
         self.runtime = self.module.SlotRuntime(self.guard, self.delivery, self.root)
         self.transport = patch.object(self.module, '_run', side_effect=self.docker)
         self.transport.start()
@@ -99,6 +103,10 @@ class RuntimeTests(unittest.TestCase):
             return '\n'.join(name for name in self.networks if '--filter' not in command or command[-1] == 'name=^' + name + '$')
         if command[:2] == ['network', 'inspect']:
             name = command[-1]
+            if name == 'baseline_edge':
+                return json.dumps({'id': 'd' * 64, 'name': name, 'internal': False, 'labels': {},
+                    'containers': {self.incumbent['id']: {}},
+                    'ipam': {'Config': [{'Subnet': '172.29.50.0/24', 'Gateway': '172.29.50.1'}]}})
             if name in self.networks:
                 return json.dumps(self.networks[name])
             for row in self.networks.values():
@@ -106,6 +114,8 @@ class RuntimeTests(unittest.TestCase):
                     return json.dumps(row)
             return json.dumps({'id': 'a' * 64, 'name': name, 'internal': True, 'labels': {}, 'containers': {}, 'ipam': {'Config': []}})
         if command[:2] == ['inspect', '--format']:
+            if command[-1] == self.incumbent['id']:
+                return json.dumps(self.incumbent)
             return json.dumps(self.objects[command[-1]])
         if command[0] == 'compose':
             plan = json.loads(stdin)
@@ -124,7 +134,7 @@ class RuntimeTests(unittest.TestCase):
                     self.objects[identifier] = {'id': identifier, 'state': 'created', 'health': None, 'service': name,
                         'project': 'liwan-staging-web', 'attempt': plan['services'][name]['labels'][self.module.ATTEMPT], 'oneoff': 'False', 'memory': 128 * 1024 ** 2,
                         'image': self.image_ids[plan['services'][name]['image']], 'configuredImage': plan['services'][name]['image'],
-                        'ports': {'80/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '18181'}]} if key == 'proxy' else {},
+                        'ports': {'80/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '18182' if key == 'recovery' else '18181'}]} if key in ('proxy', 'recovery') else {},
                         'networkMode': next(iter(networks)), 'networks': networks, 'configHash': ('7' if self.hash_mismatch else '8') * 64}
                     if self.fail_create:
                         raise ReleaseError('synthetic_partial_create', 2)
@@ -151,13 +161,75 @@ class RuntimeTests(unittest.TestCase):
     def test_pinned_images_and_ready_isolated_stack_are_returned_without_mutating_baseline(self):
         self.assertEqual(self.runtime.images(), ('sha256:' + '6' * 64, 'sha256:' + '9' * 64))
         plan, ids, hashes = self.runtime.start(self.prepared)
-        self.assertEqual(set(ids), {'proxy', 'guard', 'web'})
-        self.assertEqual(hashes, {'proxy': '8' * 64, 'guard': '8' * 64, 'web': '8' * 64})
+        self.assertEqual(set(ids), {'proxy', 'guard', 'web', 'recovery'})
+        self.assertEqual(hashes, {role: '8' * 64 for role in ('proxy', 'guard', 'web', 'recovery')})
         self.assertEqual(plan['services']['internal-web-ui']['image'], self.delivery['images']['linux/amd64'])
         self.assertEqual(json.loads(self.compose.read_text()), self.baseline)
         self.runtime.discard()
         self.assertEqual(self.objects, {})
         self.assertEqual(self.networks, {})
+
+    def test_recovery_collision_and_wrong_original_guard_refuse_before_create(self):
+        self.runtime.images()
+        for changes in ({'project': 'foreign'}, {'image': 'sha256:' + '0' * 64},
+                        {'networks': {'baseline_edge': {'Aliases': ['guard', 'internal-web-recovery']}}}):
+            with self.subTest(changes=changes):
+                saved = copy.deepcopy(self.incumbent)
+                self.incumbent.update(changes)
+                with self.assertRaises(ReleaseError):
+                    self.runtime.start(self.prepared)
+                self.assertEqual(self.objects, {})
+                self.incumbent = saved
+
+    def test_trusted_baseline_can_be_loaded_without_candidate_admission(self):
+        self.guard._held = False
+        sources, baseline = self.module.load_baseline(self.layout, 'main-stack')
+        self.assertEqual(baseline, self.baseline)
+        self.assertEqual(len(sources), 3)
+        self.assertEqual(self.calls, [])
+
+    def test_failed_recovery_disposal_retains_ownership_without_removing_shared_edge(self):
+        self.runtime.images()
+        _, ids, _ = self.runtime.start(self.prepared)
+        original = self.docker
+        def failing_remove(layout, args, **kwargs):
+            if args[0] == 'rm' and args[-1] == ids['recovery']:
+                raise ReleaseError('synthetic_remove_failed', 2)
+            return original(layout, args, **kwargs)
+        with patch.object(self.module, '_run', side_effect=failing_remove):
+            with self.assertRaises(ReleaseError) as caught:
+                self.runtime.discard()
+        self.assertEqual(caught.exception.reason, 'web_slot_cleanup_incomplete')
+        self.assertFalse(self.runtime.finished)
+        self.assertIn(ids['recovery'], self.runtime.owned)
+        self.assertIn(ids['recovery'], self.objects)
+        self.assertEqual(len(self.networks), 2)
+        self.assertFalse(any(args[:2] == ['network', 'rm'] and args[-1] == 'd' * 64 for args, _ in self.calls))
+
+    def test_recovery_original_gateway_mismatch_refuses_before_create(self):
+        self.runtime.images()
+        original = self.docker
+        def wrong_gateway(layout, args, **kwargs):
+            result = original(layout, args, **kwargs)
+            if args[:2] == ['network', 'inspect'] and args[-1] == 'baseline_edge':
+                row = json.loads(result)
+                row['ipam']['Config'][0]['Gateway'] = '172.29.50.2'
+                return json.dumps(row)
+            return result
+        with patch.object(self.module, '_run', side_effect=wrong_gateway):
+            with self.assertRaises(ReleaseError):
+                self.runtime.start(self.prepared)
+        self.assertEqual(self.objects, {})
+
+    def test_recovery_guard_verification_is_independent_of_broken_candidate(self):
+        self.assertTrue(hasattr(self.module, 'verify_recovery_guard'))
+        self.guard._held = False
+        self.module.verify_recovery_guard(lambda args: self.docker(self.layout, args), self.baseline,
+                                          'main-stack', 'sha256:' + '5' * 64)
+        self.incumbent['health'] = 'unhealthy'
+        with self.assertRaises(ReleaseError):
+            self.module.verify_recovery_guard(lambda args: self.docker(self.layout, args), self.baseline,
+                                              'main-stack', 'sha256:' + '5' * 64)
 
     def test_preexisting_project_names_refuse_before_pull_or_create(self):
         self.conflict = True
@@ -323,7 +395,7 @@ class RuntimeTests(unittest.TestCase):
         self.guard._held = False
         with self.assertRaises(ReleaseError):
             self.runtime.discard()
-        self.assertEqual(len(self.objects), 3)
+        self.assertEqual(len(self.objects), 4)
 
     def test_total_discard_budget_stops_after_sixty_seconds_and_is_not_reset(self):
         self.runtime.images()
@@ -339,7 +411,7 @@ class RuntimeTests(unittest.TestCase):
         with patch.object(self.module.time, 'monotonic', side_effect=lambda: clock[0]), patch.object(self.module, '_run', side_effect=elapsed):
             with self.assertRaises(ReleaseError):
                 self.runtime.discard()
-            self.assertEqual(len(self.objects), 2)
+            self.assertEqual(len(self.objects), 3)
             before_retry = len(self.calls)
             with self.assertRaises(ReleaseError):
                 self.runtime.discard()
@@ -365,7 +437,7 @@ class RuntimeTests(unittest.TestCase):
                 self.runtime.discard()
         self.assertTrue(deadlines)
         self.assertEqual(set(deadlines), {25.0})
-        self.assertEqual(len(self.objects), 2)
+        self.assertEqual(len(self.objects), 3)
 
     def test_expired_cleanup_deadline_refuses_before_capture_or_removal(self):
         self.runtime.images()
@@ -375,7 +447,7 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaises(ReleaseError):
             self.runtime.discard()
         self.assertEqual(len(self.calls), before)
-        self.assertEqual(len(self.objects), 3)
+        self.assertEqual(len(self.objects), 4)
 
 
 class TransportTests(unittest.TestCase):

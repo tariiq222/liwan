@@ -40,6 +40,7 @@ class RouteProbeTest(unittest.TestCase):
             'candidate': {ASSETS['candidate']: b'new javascript', GENERATION: b'{"id":"new"}'},
         }
         self.bodies['candidate'][ASSETS['original']] = b'old javascript'
+        self.bodies['recovery'] = {**self.bodies['original'], **{ASSETS['candidate']: b'new javascript'}}
         self.active = 'original'
         self.unaffected = b'original favicon'
         artifacts = {}
@@ -74,17 +75,28 @@ class RouteProbeTest(unittest.TestCase):
         path.chmod(0o600)
 
     def get(self, host, port, path, *, tls):
-        self.assertIn(port, (443, 18080, 18181))
+        self.assertIn(port, (443, 18080, 18181, 18182))
         self.assertEqual(tls, port == 443)
-        if host == 'stg.liwanos.com':
+        if host == 'app.stg.liwanos.com':
             self.assertEqual(path, '/favicon.ico')
             return self.unaffected
         self.assertEqual(host, self.proof['host'])
-        version = self.active if tls else ('original' if port == 18080 else 'candidate')
+        version = self.active if tls else ('original' if port == 18080 else 'recovery' if port == 18182 else 'candidate')
         return self.bodies[version][path]
 
     def probe(self, phase='before', **kwargs):
         return web_route_probe.RouteProbe(self.layout, kwargs.pop('host', HOST), run_id=31, get=kwargs.pop('get', self.get))(phase)
+
+    def test_apex_root_is_never_used_as_an_unaffected_health_proof(self):
+        def get(host, port, path, *, tls):
+            if host == 'stg.liwanos.com':
+                raise AssertionError('apex intentionally refuses tenant-boundary requests')
+            if host == 'app.stg.liwanos.com':
+                return self.unaffected
+            return self.get(host, port, path, tls=tls)
+        probe = web_route_probe.RouteProbe(self.layout, HOST, run_id=31, get=get)
+        probe.origin(self.policy)
+        self.assertIsNone(probe('before'))
 
     def test_origin_policy_proves_original_before_any_candidate_exists(self):
         calls = []
@@ -109,7 +121,7 @@ class RouteProbeTest(unittest.TestCase):
         self.assertIsNone(self.probe())
         self.active = 'candidate'
         self.assertIsNone(self.probe('after'))
-        self.active = 'original'
+        self.active = 'recovery'
         self.assertIsNone(self.probe('restored'))
 
     def test_retained_candidate_assets_do_not_prove_candidate_generation(self):
@@ -146,7 +158,7 @@ class RouteProbeTest(unittest.TestCase):
 
     def test_unrelated_staging_host_must_still_match_original_origin(self):
         def get(host, port, path, *, tls):
-            if host == 'stg.liwanos.com' and tls:
+            if host == 'app.stg.liwanos.com' and tls:
                 return b'changed staging'
             return self.get(host, port, path, tls=tls)
         with self.assertRaises(ReleaseError):
@@ -213,6 +225,7 @@ class RouteProbeTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.proof['candidate']['asset']['path'] = path
                 self.bodies['candidate'][path] = b'new javascript'
+                self.bodies['recovery'][path] = b'new javascript'
                 self.save()
                 self.assertIsNone(self.probe())
                 self.active = 'candidate'
@@ -266,6 +279,7 @@ class RouteProbeTest(unittest.TestCase):
             self.probe(get=failed)
 
     def test_restored_original_is_provable_when_failed_candidate_is_unreachable(self):
+        self.active = 'recovery'
         def get(host, port, path, *, tls):
             if port == 18181:
                 raise ConnectionRefusedError('failed candidate')
@@ -273,6 +287,24 @@ class RouteProbeTest(unittest.TestCase):
         self.assertIsNone(self.probe('restored', get=get))
         with self.assertRaises(ReleaseError):
             self.probe('before', get=get)
+
+    def test_recovery_must_serve_both_generations_without_candidate(self):
+        self.active = 'recovery'
+        def get(host, port, path, *, tls):
+            if port == 18181:
+                raise ConnectionRefusedError('candidate unavailable')
+            return self.get(host, port, path, tls=tls)
+        self.assertIsNone(self.probe('recovery', get=get))
+        self.assertIsNone(self.probe('restored', get=get))
+        del self.bodies['recovery'][ASSETS['candidate']]
+        with self.assertRaises(ReleaseError):
+            self.probe('restored', get=get)
+
+    def test_direct_original_alone_cannot_prove_post_exposure_recovery(self):
+        with self.assertRaises(ReleaseError):
+            self.probe('restored')
+        self.assertIsNone(self.probe('unexposed'))
+        self.assertIsNone(self.probe('original'))
 
     def test_proof_changed_during_probe_refuses(self):
         def get(host, port, path, *, tls):
