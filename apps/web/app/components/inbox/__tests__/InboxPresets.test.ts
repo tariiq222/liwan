@@ -61,6 +61,22 @@ describe('InboxPresetDetails teams', () => {
   })
 })
 
+describe('InboxPresetDetails automation', () => {
+  const SECTIONS = ['welcome', 'rules', 'away']
+  const listed = async (gated: { retained?: string[]; capabilities?: string[] }) => {
+    const { html } = await renderGated({ file: 'components/inbox/InboxPresetDetails.vue', props: { presetKey: 'clinic' }, data: { useInboxPresetPreview: preview }, ...gated }, true)
+    expect(html).toContain('preset-clinic-tags')
+    return SECTIONS.filter(name => html.includes(`id="preset-clinic-${name}"`))
+  }
+
+  it('lists the welcome, the rules and the away message only where applying adds them', async () => {
+    expect(await listed({})).toEqual(SECTIONS)
+    expect(await listed({ retained: ['inbox.automation'] })).toEqual([])
+    // The server adds them for who manages the automation only.
+    expect(await listed({ capabilities: ['inbox.settings.manage'] })).toEqual([])
+  })
+})
+
 describe('InboxPresets teams wording', () => {
   const words = async (retained: string[]) => {
     const screen = await renderGated({ file: 'components/inbox/InboxPresets.vue', retained }, true)

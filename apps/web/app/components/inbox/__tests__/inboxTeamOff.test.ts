@@ -165,7 +165,7 @@ describe('team fields while the team module is off', () => {
       vi.stubGlobal('computed', Vue.computed)
       vi.stubGlobal('useMe', () => ({ me: Vue.ref(identity(true, undefined, [], teamOn ? [] : ['inbox.team'])) }))
       const { state, stop } = mountScript(new URL(`../../../${channelPage}`, import.meta.url), {
-        InboxChannelFailedDeliveries: null, InboxTwilioWebhook: null, InboxMetaLinkFields: null, InboxChannelTabs: null,
+        InboxChannelFailedDeliveries: null, InboxTikTokTurnOff: null, InboxTwilioWebhook: null, InboxMetaLinkFields: null, InboxChannelTabs: null,
         statusTag: () => ({}), channelKindLabelKey: () => '', CHANNEL_STATE_TONE: {}, SHORTCUT_AUDIT_TONE: {},
         channelCanManageMeta: () => false, connectionOptionLabel: () => '', connectionPagePath: () => '', selectableAccounts: () => [],
         inboxTikTokErrorKey: () => null,
