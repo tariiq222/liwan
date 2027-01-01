@@ -100,7 +100,7 @@ Mechanism: the site owns the component list, and it is the only source of truth.
 
 - A site key stores `scopes = NULL`. A CHECK constraint makes `scopes` null exactly when `bound_model` is the
   site model.
-- Auth replaces `scope in key.scopes` (`liwan_integrations_sa/models/ir_http.py:241, 279`). Secret keys keep
+- Auth replaces `scope in key.scopes` (`_liwan_integration_request` and `_liwan_integration_preflight` in `liwan_integrations_sa/models/ir_http.py`). Secret keys keep
   that test. For a site key, auth looks up an enabled component row whose definition lists the scope. The lookup
   runs on every path, because refusals must do equal work.
 - `FIXED_FIELDS` (`liwan_integrations_sa/models/integration_key.py:32`) stays unchanged for both kinds. Secret
@@ -222,7 +222,7 @@ Counters live in `liwan.integration.key.bucket` with a new `budget` column (`req
 - Write overflow is charged to a shared budget of the key's size, replacing CRM's `overflow` kind
   (C/models/crm_lead_intake_bucket.py:26). CRM keeps only the intake's own limit.
 - Auth charges reads itself. One service helper runs the write order: visitor, human check, key.
-- Publishable 429s from auth must carry the origin; today's omits it (S/models/ir_http.py:260).
+- Publishable 429s from auth must carry the origin; today's omits it (`_liwan_integration_request` in `S/models/ir_http.py`).
 - Rejected: counters per application (one visitor would get several budgets).
 
 ### 9.5 Turnstile move
@@ -262,7 +262,7 @@ One site per publishable key, same row and hash, so the key value survives.
 
 ### 9.7 Preflight and caching
 
-- The CORS preflight is evaluated as a write for any publishable key today (S/models/ir_http.py:243,273-277);
+- The CORS preflight is evaluated as a write for any publishable key today (`_liwan_integration_preflight` in `S/models/ir_http.py`);
   read routes must pass preflight for a tenant in a read-only lifecycle.
 - Derive read or write from the route's declared methods, not `Access-Control-Request-Method`: the web tier
   drops that header (`apps/web/server/utils/tenantTransport.ts:319`).
