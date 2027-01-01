@@ -11,6 +11,7 @@ function mount() {
     useMe: () => ({ me: Vue.ref({ id: 1 }) }),
     useAccess: () => ({ can: () => true }),
     useInboxTeamWritable: () => Vue.ref(true),
+    useInboxTeamOpen: () => Vue.ref(true),
     refDebounced: (source: unknown) => source,
     useInboxAgents: (_enabled: unknown, term: unknown) => { asked.push(term); return { data: Vue.ref({ items: [{ id: 1 }, { id: 2 }] }), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: () => {} } },
     useSetInboxAgentAvailability: () => ({ mutate: () => {}, isPending: Vue.ref(false) }),
