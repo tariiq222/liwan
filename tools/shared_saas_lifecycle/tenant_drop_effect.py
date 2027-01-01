@@ -73,8 +73,8 @@ SERVICES = {'tenant': ('db', 'odoo'), 'restore': ('restore-db', 'restore-odoo')}
 FENCE_WAIT_SECONDS = 30
 # The copies of a workspace beside the live one, by the word `verify` reports each with, and how each name follows from the
 # database's. The removal and the proof both walk these tables: a new kind of copy is one row. Not so the `liwan_copy_*` of
-# `deploy.restore prepare`: it is a template database, which the plain DROP of `_drop_database` cannot remove (`drop_template_script`
-# of `deploy/backup/tenant_restore.py` can). It is proof-only below: `discard --copy` owns its identity checks and removal.
+# `deploy.restore prepare`: it is a template database, which the plain DROP of `Backend.drop_database` cannot remove
+# (`drop_template_script` of `deploy/backup/tenant_restore.py` can). It is proof-only below: `discard --copy` owns its identity checks and removal.
 DATABASE_COPIES = {'release_snapshot': release_copies.snapshot_name}
 FILESTORE_COPIES = {
     'filestore_pre': lambda database: database + release_copies.FILESTORE_SNAPSHOT_SUFFIX,
@@ -232,7 +232,8 @@ class Backend:
 
     `psql(service, database, sql)` returns stdout of a single-line-per-row, unaligned, tuples-only run and
     raises `database_command_failed`; `filestore(service, payload)` runs `tenant_drop_files.run` where the
-    files live and returns its evidence.
+    files live and returns its evidence. The database observations and the drop below are built on `psql`; the provision
+    cleanup (`provision_cleanup_effect.py`) uses the same ones.
     """
 
     def psql(self, service, database, sql):
@@ -249,6 +250,43 @@ class Backend:
         """Whether any helper of this copy remains; an unsupported probe never proves absence."""
         message = 'workspace_restore_probe_failed'
         raise EffectError(message)
+
+    def database_state(self, service, database):
+        """None when absent, else `{allow, stamp}` read from the maintenance database (works while fenced)."""
+        sql = ("SELECT datallowconn::text || '|' || COALESCE(shobj_description(oid, 'pg_database'), '') "
+               'FROM pg_database WHERE datname = ' + quote_literal(database))
+        value = self.psql(service, 'postgres', sql).strip('\n')
+        if not value:
+            return None
+        allow, _, stamp = value.partition('|')
+        if allow not in ('true', 'false'):
+            raise EffectError('database_command_failed')
+        return {'allow': allow == 'true', 'stamp': stamp}
+
+    def exists(self, service, database):
+        return self.database_state(service, database) is not None
+
+    def sessions(self, service, database):
+        sql = 'SELECT count(*) FROM pg_stat_activity WHERE datname = ' + quote_literal(database) + ' AND pid <> pg_backend_pid()'
+        value = self.psql(service, 'postgres', sql).strip()
+        if not value.isdigit():
+            raise EffectError('database_command_failed')
+        return int(value)
+
+    def drop_database(self, service, database, dry_run):
+        """Observe, drop with FORCE, observe again. Returns the evidence of one database."""
+        if not self.exists(service, database):
+            return {'state': 'absent', 'sessionsTerminated': 0}
+        sessions = self.sessions(service, database)
+        if dry_run:
+            return {'state': 'would_drop', 'sessionsTerminated': sessions}
+        try:
+            self.psql(service, 'postgres', f'DROP DATABASE {quote_identifier(database)} WITH (FORCE)')
+        except EffectError:
+            raise EffectError('database_drop_failed') from None
+        if self.exists(service, database):
+            raise EffectError('database_still_present')
+        return {'state': 'dropped', 'sessionsTerminated': sessions}
 
 
 PSQL_FLAGS = ['-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1']
@@ -347,6 +385,23 @@ def quote_identifier(value):
     return '"' + value + '"'
 
 
+def directory_present(path):
+    path = Path(path)
+    if path.is_symlink():
+        raise EffectError('path_symlink')
+    return path.exists()
+
+
+def run_local(operation, *args):
+    try:
+        return operation(*args)
+    except files.FileRefused as refusal:
+        code = str(refusal)
+        raise EffectError(code if code in ERROR_CODES else 'path_invalid') from None
+    except OSError:
+        raise EffectError('remove_failed') from None
+
+
 class TenantDrop:
     """The six stages over one validated plan. `permit_fn` and `clock` are seams for tests."""
 
@@ -374,32 +429,10 @@ class TenantDrop:
             self._require_no_workspace_restore_copy(database)
             self._permitted.add(stage)
 
-    def _database_state(self, service, database):
-        """None when absent, else `{allow, stamp}` read from the maintenance database (works while fenced)."""
-        sql = ("SELECT datallowconn::text || '|' || COALESCE(shobj_description(oid, 'pg_database'), '') "
-               'FROM pg_database WHERE datname = ' + quote_literal(database))
-        value = self.backend.psql(service, 'postgres', sql).strip('\n')
-        if not value:
-            return None
-        allow, _, stamp = value.partition('|')
-        if allow not in ('true', 'false'):
-            raise EffectError('database_command_failed')
-        return {'allow': allow == 'true', 'stamp': stamp}
-
-    def _exists(self, service, database):
-        return self._database_state(service, database) is not None
-
     @property
     def stamp(self):
         """Readable from outside the database: this request and this exact plan."""
         return f"liwan-drop {self.plan['requestId']} {self.request['planDigest']}"
-
-    def _sessions(self, service, database):
-        sql = 'SELECT count(*) FROM pg_stat_activity WHERE datname = ' + quote_literal(database) + ' AND pid <> pg_backend_pid()'
-        value = self.backend.psql(service, 'postgres', sql).strip()
-        if not value.isdigit():
-            raise EffectError('database_command_failed')
-        return int(value)
 
     def _read_identity(self, database):
         try:
@@ -416,21 +449,6 @@ class TenantDrop:
             raise EffectError('identity_query_failed') from None
         return snapshot
 
-    def _drop_database(self, service, database):
-        """Observe, drop with FORCE, observe again. Returns the evidence of one database."""
-        if not self._exists(service, database):
-            return {'state': 'absent', 'sessionsTerminated': 0}
-        sessions = self._sessions(service, database)
-        if self.dry_run:
-            return {'state': 'would_drop', 'sessionsTerminated': sessions}
-        try:
-            self.backend.psql(service, 'postgres', f'DROP DATABASE {quote_identifier(database)} WITH (FORCE)')
-        except EffectError:
-            raise EffectError('database_drop_failed') from None
-        if self._exists(service, database):
-            raise EffectError('database_still_present')
-        return {'state': 'dropped', 'sessionsTerminated': sessions}
-
     def _fence(self, service, database, quoted):
         """Close the database to new sessions the way tenant provisioning closes it, then end the open ones."""
         # ALLOW_CONNECTIONS false comes first: it is the state `_prove_identity` resumes from (with the stamp). A run killed
@@ -446,7 +464,7 @@ class TenantDrop:
         except EffectError:
             raise EffectError('database_fence_failed') from None
         deadline = time.monotonic() + FENCE_WAIT_SECONDS
-        while self._sessions(service, database):
+        while self.backend.sessions(service, database):
             if time.monotonic() >= deadline:
                 raise EffectError('database_fence_failed')
             self.sleep(0.2)
@@ -471,46 +489,29 @@ class TenantDrop:
         return evidence
 
     def _remove_tree(self, parent, name, pattern, stage):
-        if not self._directory_present(parent):
+        if not directory_present(parent):
             return {'state': 'absent', 'files': 0, 'directories': 0, 'bytes': 0, 'exportFiles': 0}
         args = (parent, name, pattern, self.plan['requestId'])
-        seen = self._local(files.remove_tree, *args, True)
+        seen = run_local(files.remove_tree, *args, True)
         if seen['state'] == 'absent' or self.dry_run:
             return seen
         self._permit(stage)
-        done = self._local(files.remove_tree, *args, False)
-        if self._local(files.remove_tree, *args, True)['state'] != 'absent':
+        done = run_local(files.remove_tree, *args, False)
+        if run_local(files.remove_tree, *args, True)['state'] != 'absent':
             raise EffectError('files_still_present')
         return done
 
     def _remove_file(self, parent, name, stage):
-        if not self._directory_present(parent):
+        if not directory_present(parent):
             return {'state': 'absent'}
-        seen = self._local(files.remove_file, parent, name, True)
+        seen = run_local(files.remove_file, parent, name, True)
         if seen['state'] == 'absent' or self.dry_run:
             return seen
         self._permit(stage)
-        done = self._local(files.remove_file, parent, name, False)
-        if self._local(files.remove_file, parent, name, True)['state'] != 'absent':
+        done = run_local(files.remove_file, parent, name, False)
+        if run_local(files.remove_file, parent, name, True)['state'] != 'absent':
             raise EffectError('files_still_present')
         return done
-
-    @staticmethod
-    def _directory_present(path):
-        path = Path(path)
-        if path.is_symlink():
-            raise EffectError('path_symlink')
-        return path.exists()
-
-    @staticmethod
-    def _local(operation, *args):
-        try:
-            return operation(*args)
-        except files.FileRefused as refusal:
-            code = str(refusal)
-            raise EffectError(code if code in ERROR_CODES else 'path_invalid') from None
-        except OSError:
-            raise EffectError('remove_failed') from None
 
     # ---- stages ---------------------------------------------------------------------------------------
 
@@ -525,7 +526,7 @@ class TenantDrop:
         stamp is readable from the maintenance database, so identity was proven before the fence), else the facts.
         A stamp on a database that still accepts connections never bypasses the identity read.
         """
-        state = self._database_state('db', database)
+        state = self.backend.database_state('db', database)
         if state is None:
             return None
         if not state['allow']:
@@ -546,7 +547,7 @@ class TenantDrop:
         that none of those kinds is left.
         """
         database = validate_tenant_database(self.plan)
-        state = self._database_state('db', database)
+        state = self.backend.database_state('db', database)
         if state is None:
             return {'database': database, 'verdict': 'absent', 'remaining': self._remaining(database)}
         if not state['allow']:
@@ -567,7 +568,7 @@ class TenantDrop:
             raise EffectError('path_invalid') from None
         filestores = {'filestore': database, **self._names(FILESTORE_COPIES, database)}
         held = {
-            **{word: self._exists('db', name) for word, name in self._names(DATABASE_COPIES, database).items()},
+            **{word: self.backend.exists('db', name) for word, name in self._names(DATABASE_COPIES, database).items()},
             **{word: self._files('odoo', name, dry_run=True)['state'] != 'absent' for word, name in filestores.items()},
             'restore_work': any(entry.startswith(f'{RESTORE_WORK_PREFIX}{database}-') for entry in entries),
             'release_work': release_copies.COPIES_DIRECTORY in entries and self._release_may_hold(database),
@@ -595,7 +596,7 @@ class TenantDrop:
             message = 'workspace_restore_probe_failed'
             raise EffectError(message)
         return {
-            'workspace_restore_database': self._exists('db', names.database),
+            'workspace_restore_database': self.backend.exists('db', names.database),
             'workspace_restore_filestore': self._files('odoo', names.database, dry_run=True)['state'] != 'absent',
             'workspace_restore_state': state_path.name in entries,
             'workspace_restore_state_pending': replacement_path(state_path).name in entries,
@@ -647,7 +648,7 @@ class TenantDrop:
         the only link between the database and the customer.
         """
         database = validate_tenant_database(self.plan)
-        state = self._database_state('db', database)
+        state = self.backend.database_state('db', database)
         if state is None:
             raise EffectError('database_missing')
         if not state['allow']:
@@ -679,26 +680,26 @@ class TenantDrop:
         absent = {'state': 'absent', 'sessionsTerminated': 0}
         proven = self._prove_identity(database)
         if self.dry_run:
-            return {'database': database, **self._drop_database('db', database), 'copies': self._drop_copies(copies)}
-        if proven is None and not any(self._exists('db', name) for name in copies.values()):
+            return {'database': database, **self.backend.drop_database('db', database, self.dry_run), 'copies': self._drop_copies(copies)}
+        if proven is None and not any(self.backend.exists('db', name) for name in copies.values()):
             return {'database': database, **absent, 'copies': dict.fromkeys(copies, absent)}
         self._permit('drop-database')
         # Authority and database content are both current: prove again after the permit.
         proven = self._prove_identity(database)
         if proven is None:
             return {'database': database, **absent, 'copies': self._drop_copies(copies)}
-        sessions = self._sessions('db', database)
+        sessions = self.backend.sessions('db', database)
         if not proven['fenced']:
             self._stamp_database(database)
             self._fence('db', database, quote_identifier(database))
         dropped = self._drop_copies(copies)
-        result = self._drop_database('db', database)
+        result = self.backend.drop_database('db', database, self.dry_run)
         if result['state'] == 'dropped':
             result['sessionsTerminated'] = max(result['sessionsTerminated'], sessions)
         return {'database': database, **result, 'copies': dropped}
 
     def _drop_copies(self, copies):
-        return {word: self._drop_database('db', name) for word, name in copies.items()}
+        return {word: self.backend.drop_database('db', name, self.dry_run) for word, name in copies.items()}
 
     def _stamp_database(self, database):
         """Written only after a full successful identity check: a fenced database can be resumed without a connection."""
@@ -710,7 +711,7 @@ class TenantDrop:
     def remove_filestore(self):
         """The live files and their copies, under one permit."""
         database = validate_tenant_database(self.plan)
-        blocked = self._exists('db', database)
+        blocked = self.backend.exists('db', database)
         if blocked and not self.dry_run:
             raise EffectError('database_still_present')
         copies = self._names(FILESTORE_COPIES, database)
@@ -720,7 +721,7 @@ class TenantDrop:
 
     def _prove_restore_copy(self, name):
         """A copy is dropped only when the marker inside it names THIS tenant (a restore carries the source's marker)."""
-        state = self._database_state('restore-db', name)
+        state = self.backend.database_state('restore-db', name)
         if state is None:
             return False
         if not state['allow']:
@@ -738,20 +739,20 @@ class TenantDrop:
     def _backup_tenants(self, backup_id):
         """The tenant directories in the local backup's store, or None when that backup is not there."""
         backups = self.state_dir / 'backups'
-        if not self._directory_present(backups):
+        if not directory_present(backups):
             return None
-        return self._local(files.backup_store_tenants, backups, backup_id)
+        return run_local(files.backup_store_tenants, backups, backup_id)
 
     def _prove_restore_leftovers(self, name):
         """What is left of a restore copy whose database is gone is removed only when the gate's own record of that restore names a backup of
         THIS tenant (`restore-effects/<name>.json` holds the backup id the restore was made from; it is the one fact recorded there, and the
         record is removed last so a resumed run still has it). With no record, only a copy with nothing left is finished."""
         directory = self.state_dir / 'restore-effects'
-        record = self._local(files.read_record, directory, name + '.json') if self._directory_present(directory) else None
+        record = run_local(files.read_record, directory, name + '.json') if directory_present(directory) else None
         if record is None:
             leftovers = (self._files('restore-odoo', name, dry_run=True)['state'] != 'absent'
-                         or (self._directory_present(self.state_dir / 'classifications')
-                             and self._local(files.read_record, self.state_dir / 'classifications', name + '.json') is not None))
+                         or (directory_present(self.state_dir / 'classifications')
+                             and run_local(files.read_record, self.state_dir / 'classifications', name + '.json') is not None))
             if leftovers:
                 raise EffectError('restore_copy_unbound')
             return
@@ -776,7 +777,7 @@ class TenantDrop:
                 self._permit('remove-restore-copies')
             copies.append({
                 'name': name,
-                'database': self._drop_database('restore-db', name),
+                'database': self.backend.drop_database('restore-db', name, self.dry_run),
                 'filestore': self._remove_filestores('restore-odoo', (name,), 'remove-restore-copies')[name],
                 'classification': self._remove_file(self.state_dir / 'classifications', name + '.json', 'remove-restore-copies'),
                 'restoreEffect': self._remove_file(self.state_dir / 'restore-effects', name + '.json', 'remove-restore-copies'),

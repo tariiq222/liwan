@@ -40,7 +40,7 @@ from tools.shared_saas_lifecycle.effect_schema import ODOO_EFFECT_MAX_REQUEST, S
 EFFECTS = {name: 'tools.shared_saas_lifecycle.' + name for name in (
     'odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect', 'tenant_status_effect', 'tenant_drop_effect',
     'tenant_storage_effect', 'tenant_telephony_effect', 'tenant_offsite_purge_effect', 'tenant_deletion_arm_effect', 'demo_effect',
-    'tenant_backup_effect')}
+    'tenant_backup_effect', 'provision_cleanup_effect')}
 
 MAX_REQUEST = 65536
 LARGE_REQUESTS = {'odoo_effect': ODOO_EFFECT_MAX_REQUEST}
