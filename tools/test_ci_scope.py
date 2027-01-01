@@ -13,6 +13,7 @@ from pathlib import Path
 
 import app_isolation
 import ci_scope
+import ci_stage_cache
 import odoo_shards
 
 ALL = ci_scope.STAGES
@@ -107,6 +108,38 @@ class StagesForTest(unittest.TestCase):
         for path in ('deploy/ci/lib/web_candidate_extra.py', 'deploy/ci/lib/web_qualification_extra.py'):
             with self.subTest(path=path), self.assertRaises(ci_scope.ScopeError):
                 ci_scope.require_rules([path])
+
+    def test_staging_web_controllers_select_static_by_exact_path(self):
+        # Ordinary PR/queue jobs run only their unit tests; staging_web is full and never reuses passes.
+        for path in ('deploy/ci/lib/web_checkout.py', 'deploy/ci/lib/web_evidence.py',
+                     'deploy/ci/staging-web-source.json'):
+            ci_scope.require_rules([path])
+            self.assert_stages(path, ('static',))
+            self.assertEqual(ci_scope.pull_request_stages([path], None), ('static',))
+        for path in ('deploy/ci/lib/web_checkout_extra.py', 'deploy/ci/lib/web_evidence_extra.py',
+                     'deploy/ci/staging-web-source-extra.json', 'deploy/ci/unknown.json'):
+            with self.subTest(path=path), self.assertRaisesRegex(ci_scope.ScopeError, re.escape(path)):
+                ci_scope.require_rules([path])
+
+    def test_staging_web_publisher_selects_static_by_exact_path(self):
+        path = 'deploy/ci/lib/web_publish.py'
+        ci_scope.require_rules([path])
+        self.assert_stages(path, ('static',))
+        self.assertEqual(ci_scope.pull_request_stages([path], None), ('static',))
+        for unknown in ('deploy/ci/lib/web_publish_extra.py', 'deploy/ci/lib/web_publish/extra.py'):
+            with self.subTest(path=unknown), self.assertRaisesRegex(ci_scope.ScopeError, re.escape(unknown)):
+                ci_scope.require_rules([unknown])
+
+    def test_staging_web_controller_changes_invalidate_the_selected_stage_fingerprint(self):
+        for path in ('deploy/ci/lib/web_checkout.py', 'deploy/ci/lib/web_evidence.py',
+                     'deploy/ci/staging-web-source.json'):
+            before = [('100644', 'a' * 40, path)]
+            after = [('100644', 'b' * 40, path)]
+            for stage in ALL:
+                with self.subTest(path=path, stage=stage):
+                    changed = ci_stage_cache.digest(before, stage) != ci_stage_cache.digest(after, stage)
+                    self.assertEqual(changed, stage == 'static')
+            self.assertIn('static', ci_stage_cache.NEVER_CACHED)
 
     def test_inventory_register_and_scenario_coverage_select_static(self):
         # Read by tools/test_test_inventory.py and by e2e/scenarios; no image, stage script or application opens them.

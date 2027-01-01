@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { createGuard, prospectPlan, readRegistries, requestPlan, sessionCodec } from './guard.mjs'
 
 // Demo workspaces (`demo-<12 hex>.<domain>`): a third registry file, read for demo hosts only, that can never affect a paying tenant.
-const HOUR = 3600
+const IDLE = 8 * 60 * 60
 const DAY = 86400
 const EXPIRED_URL = 'https://site.example.test/demo-expired?from=workspace'
 const token = 'synthetic-proxy-marker-'.repeat(3)
@@ -187,36 +187,49 @@ test('a demo target that a tenant or a restore target already binds is refused',
   }
 })
 
-test('a demo session lives one day and a paying tenant\'s still one hour, in the envelope, its upper bound and the cookie', async t => {
+test('a demo session lives one day and a paying tenant\'s eight idle hours, in the envelope, its upper bound and the cookie', async t => {
   const now = 1_800_000_000
   const at = seconds => sessionCodec(keys, 'test', () => now + seconds)
-  const expiry = envelope => JSON.parse(Buffer.from(envelope.split('.')[0], 'base64url').toString())[4] - now
+  const expiry = envelope => JSON.parse(Buffer.from(envelope.split('.')[0], 'base64url').toString())[5] - now
   assert.equal(expiry(at(0).seal('sid', demo(1))), DAY)
-  assert.equal(expiry(at(0).seal('sid', tenant)), HOUR)
-  assert.equal(at(DAY - 1).open(at(0).seal('sid', demo(1)), demo(1)), 'sid')
+  assert.equal(expiry(at(0).seal('sid', tenant)), IDLE)
+  assert.equal(at(DAY - 1).open(at(0).seal('sid', demo(1)), demo(1)).sid, 'sid')
   assert.throws(() => at(DAY).open(at(0).seal('sid', demo(1)), demo(1)), /invalid_session/)
-  assert.equal(at(HOUR - 1).open(at(0).seal('sid', tenant), tenant), 'sid')
-  assert.throws(() => at(HOUR).open(at(0).seal('sid', tenant), tenant), /invalid_session/)
+  // The absolute limit of a tenant is not a demo's: an extended workspace keeps its visitor.
+  assert.equal(expiry(at(0).seal('sid', demo(1), now - 8 * DAY)), DAY)
+  assert.equal(at(IDLE - 1).open(at(0).seal('sid', tenant), tenant).sid, 'sid')
+  assert.throws(() => at(IDLE).open(at(0).seal('sid', tenant), tenant), /invalid_session/)
   // The upper bound of an envelope that claims more than its workspace may have: one second is already too much.
   assert.throws(() => at(0).open(at(1).seal('sid', tenant), tenant), /invalid_session/)
   assert.throws(() => at(0).open(at(1).seal('sid', demo(1)), demo(1)), /invalid_session/)
   // The whole demo identity decides, not the host's shape or one of the names.
   for (const almost of [{ ...tenant, host: demo(1).host }, { ...tenant, tenantId: demo(1).tenantId }, { ...demo(1), database: 'acme_db', filestore: 'acme_db' }, { ...demo(1), host: demo(2).host }]) {
-    assert.equal(expiry(at(0).seal('sid', almost)), HOUR)
+    assert.equal(expiry(at(0).seal('sid', almost)), IDLE)
   }
 
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const { url } = await serve(t, stack({ demos: published(demo(1)) }), { setCookie: () => 'session_id=odoo_sid; Path=/; HttpOnly; Max-Age=604800' })
   const signIn = host => call(url, '/web/session/authenticate', { host, ...internal, ...json }, '{}')
-  for (const [target, maxAge] of [[demo(1), DAY], [tenant, HOUR]]) {
+  for (const [target, maxAge] of [[demo(1), DAY], [tenant, IDLE]]) {
     const [cookie] = (await signIn(target.host)).headers['set-cookie']
     assert.match(cookie, new RegExp(`^session_id=[\\w.-]+; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}$`))
   }
 })
 
+test('a demo session is not renewed by use, as a tenant\'s is past half its idle life', async t => {
+  const { url } = await serve(t, stack({ demos: published(demo(1)) }))
+  const old = sessionCodec(keys, 'test', () => Math.floor(Date.now() / 1000) - 5 * 60 * 60)
+  const visit = target => call(url, '/dashboard', { host: target.host, cookie: `__Host-session_id=${old.seal('sid', target)}` })
+  const [demoReply, tenantReply] = [await visit(demo(1)), await visit(tenant)]
+  assert.deepEqual([demoReply.status, demoReply.headers['set-cookie']], [200, undefined])
+  assert.deepEqual([tenantReply.status, tenantReply.headers['set-cookie'].length], [200, 1])
+})
+
 test('the envelope the web server relays to the browser keeps the workspace\'s own lifetime', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const targets = { [demo(1).host]: demo(1), [tenant.host]: tenant }
   const { url } = await serve(t, stack({ demos: published(demo(1)) }), { setCookie: (_name, req) => `session_id=${codec.seal('sid', targets[req.headers.host])}` })
-  for (const [target, maxAge] of [[demo(1), DAY], [tenant, HOUR]]) {
+  for (const [target, maxAge] of [[demo(1), DAY], [tenant, IDLE]]) {
     const [cookie] = (await call(url, '/api/auth/login', { host: target.host, ...json }, '{}')).headers['set-cookie']
     assert.match(cookie, new RegExp(`^__Host-session_id=.*; Max-Age=${maxAge}$`))
   }
@@ -342,7 +355,7 @@ test('a demo entry signs in from an empty cookie and its second step carries tha
   const issued = { '/web/session/authenticate': ['session_id=pending_sid; Path=/'], '/api/v1/auth/device': ['session_id=signed_in_sid; Path=/', device] }
   const { url, seen } = await serve(t, stack({ demos: published(demo(1)) }), { setCookie: (_name, req) => issued[req.url] })
   const hop = (path, cookie) => call(url, path, { host: demo(1).host, ...internal, ...json, cookie }, '{}')
-  const sid = pair => codec.open(pair.slice('session_id='.length), demo(1))
+  const sid = pair => codec.open(pair.slice('session_id='.length), demo(1)).sid
   const [pending] = (await hop('/web/session/authenticate', '')).headers['set-cookie'].map(cookie => cookie.split(';')[0])
   assert.equal(sid(pending), 'pending_sid')
   const [session, remembered] = (await hop('/api/v1/auth/device', pending)).headers['set-cookie'].map(cookie => cookie.split(';')[0])

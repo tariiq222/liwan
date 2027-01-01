@@ -267,6 +267,46 @@ concurrency, deadlines, cross-tenant/identity/asset refusals, changed activity/e
 This is synthetic lab evidence; independent full-build/Odoo, operational bootstrap and per-environment acceptance remain
 separate gates.
 
+## Independent staging web source
+
+The controller on protected main owns `deploy/ci/staging-web-source.json`. Change the reviewed
+base and merge pins only through review. The [manual check](../../docs/testing.md#what-each-event-runs)
+reconstructs the exact tree in each disposable runner before the selected source executes. Its local
+commit is a deterministic checkout vehicle with the accepted base as parent. GitHub retains the
+controller SHA for the workflow and no remote branch is created for the composed tree.
+
+Check the [two separate verdicts](../../docs/agents/integration-rules.md#independent-staging-web-checks-owner-decision-2027-01-01)
+before building for delivery. The check cannot push images, sign a release or wake OpenShip.
+The lab commands remain private, and `run` retains its maintenance boundary.
+
+### Signed web image and host verification
+
+`staging-web-publish.yml` is separate from the whole-release publisher. For each accepted
+manual run, the two native runners repeat the controller and candidate checks, retain an
+alias of the selected shared customer web image during the smoke and security checks, and
+verify immutable image identities in the existing private `liwan-web` package. The image
+check builds ancillary images locally. Only the web images and the document carrier are
+eligible for upload. An architecture mismatch, failed scan or missing proof blocks delivery.
+
+The signing step binds both digest references, both CI receipts, source and lockfile,
+controller SHA, publisher run and opaque audience to a dedicated Ed25519 signature.
+The envelope has a 900-second lifetime measured from issuance. The private
+`liwan-release:staging-web-<run-id>` carrier holds `/staging-web.json`. The receiver
+reads the file from a container that it never starts, then removes the container. It checks
+the latest first-attempt publisher on the current GitHub main branch, private registry
+identity, the pinned public key and the host's independently established permit. A replay,
+tag change, missing condition or ambiguous response refuses. Public GitHub API reads can be
+rate limited. A receiver refusal must be investigated before issuing a new approval.
+
+The dedicated staging controller exposes two operator checks under the existing release locks.
+Run them only on the [prepared host](../../docs/operations/environment-bringup.md#internal-staging-web-job)
+using the reviewed controller installed at its exact SHA. The fixed `preflight` argument checks
+local authority, live status, trials and capacity. The fixed `verify` argument additionally
+requires current signed delivery evidence. Neither command switches the serving route,
+claims a deployment or consumes the operator permit. A hook acknowledgement records a job
+request only. Verify the serving route, returned web generation and independent rollback
+readiness before reporting deployment. Never attach a hook to a lab command.
+
 ## Who builds and how each environment starts
 
 GitHub is the only system for source, CI, image build and release. The GitHub Actions workflow
@@ -1491,15 +1531,45 @@ still apply to every production operation. There is no production authorization 
    its protected release configuration. Use `customer` images, the `highest` tag policy and the staging signing
    key and proof directory. Configure neither incoming proof pair. Never use this role for real customers,
    the company or a demo host. Omission leaves the previous gate policy in force.
-2. **Demo.** After a successful staging acceptance for the exact served release, the separate demo operator can
-   use that approved version for new trials. A signed serving proof alone does not assert acceptance or authorize a
-   deployment. Preserve existing sessions until expiry and cleanup.
-3. **Company.** With separate owner authorization, use the dedicated ARM host and `vendor` images. Under the
+2. **Company.** With separate owner authorization, use the dedicated ARM host and `vendor` images. Under the
    approved sequence configure the `explicit` policy with the staging proof pair, the company's own signing pair
    and no self-referencing upstream pair. Verify the exact release before customers can take it.
-4. **Customer production.** With its own approval use `explicit` and `customer` images. Require both staging
-   and company proofs for the same tag, commit and release document. Do not remove either gate or reuse a
-   signing key as its own verification key.
+3. **Saudi customer production and German OVH production.** Follow the
+   [coordinated production release](../../docs/agents/integration-rules.md#coordinated-production-release-owner-decision-2026-12-31)
+   after explicit approval and staging acceptance. The Saudi host uses `explicit` and `customer` images.
+   Require both staging and company proofs for the same tag, commit and release document. Do not remove
+   either gate or reuse a signing key as its own verification key. The separate OVH operator receives
+   only public-site and customer runtime artifacts for its isolated demo. Switch new admissions in the
+   same production window as the Saudi customer switch. Preserve active trials until expiry and cleanup.
+   The existing single-host command does not coordinate the two destinations by itself.
+
+### Local coordination of the two production targets
+
+[`production_batch.py`](production_batch.py) is an operator-side library for the
+[production window](../../docs/agents/integration-rules.md#coordinated-production-release-owner-decision-2026-12-31).
+It has no live command, OpenShip integration or authority to release. Do not use the demo slot journal
+as its journal. Use a separate private directory for one operation, shared by every operator of that
+operation. Keep the deployment lock for the whole window. The library cannot fence another coordinator
+using a different directory. Host executors must also enforce durable deduplication and fencing across restarts.
+
+1. Bind the explicit release identity and the digests of the approved customer runtime images for each
+   destination, website commit and build digest, and demo contract to one operation ID. Verify the exact
+   document bytes, independent staging and company signatures, private staging acceptance and a separate
+   protected production approval. No private signing material or raw evidence belongs in either command.
+2. `prepare` is a bounded preflight. Both adapters must attest to their current inventory, health and
+   last safe point without changing public routing or live data. Germany must verify the website, demo
+   template and slot capacity. The Saudi executor must independently check its release gates.
+3. `activate` is an explicit second step. It requires fresh readiness on both sides and rechecks the
+   approval. It records intent before dispatch. The two hosts switch concurrently, without a guarantee
+   of a simultaneous response. A timeout does not cancel a host operation.
+4. `reconcile` reads both served identities before deciding the outcome. A mixed or unknown result
+   requires a hold on **new German trials only**. Check the closure receipt. Preserve existing trials
+   and Saudi customer traffic. Never automatically replay a migration, reopen admissions or restore
+   backups. A closed demo still needs an authorized reopen and new verification before completion.
+
+The injected adapters in [the tests](test_production_batch.py) exercise this contract with synthetic
+destinations. Before any live use, prove host identity, protected evidence production, cross-operation
+locking, recovery and independent external health checks on the actual deployment path.
 
 ### Transition from an earlier driver
 

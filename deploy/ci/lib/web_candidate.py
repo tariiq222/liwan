@@ -33,7 +33,7 @@ MAX_ENTRIES = 100_000
 MAX_HISTORY = 10_000
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
-LOCALE_PATH = re.compile(r"apps/web/i18n/locales/(?:ar|en)/[a-z][a-z0-9_-]*\.json\Z")
+LOCALE_PATH = re.compile(r"apps/web/i18n/locales/(?:ar|en)/[a-z][A-Za-z0-9_-]*\.json\Z")
 PAGE_PATH = re.compile(r"apps/web/app/pages/(?:[A-Za-z0-9_\[\]-]+/)*[A-Za-z0-9_\[\]-]+\.vue\Z")
 SOURCE_KEYS = frozenset({"baseCommit", "baseTree", "changeCommit", "parentCommit", "mainCommit",
                          "candidateTree", "lockSha256", "paths", "archiveSha256"})
