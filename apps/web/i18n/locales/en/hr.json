@@ -41,7 +41,10 @@
         "manager": "Manager",
         "account": "Account",
         "actions": "Actions",
-        "status": "Status"
+        "status": "Status",
+        "joinedOn": "Joining date",
+        "employeeNumber": "Employee number",
+        "email": "Email"
       },
       "access": {
         "noAccount": "No account",
@@ -154,6 +157,10 @@
       "access": "Access",
       "name": "Name",
       "workEmail": "Work email",
+      "employeeNumber": "Employee number",
+      "employeeNumberHint": "Optional. Latin letters and digits, up to 18.",
+      "employeeNumberInvalid": "Use Latin letters and digits only, up to 18.",
+      "employeeNumberTaken": "Another employee already has this number.",
       "workPhone": "Work phone",
       "jobTitle": "Job title",
       "department": "Department",
