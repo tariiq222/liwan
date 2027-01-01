@@ -28,16 +28,15 @@ from odoo.addons.liwan_integrations_sa.controllers.integration import (
     integration_key,
     integration_route,
 )
-from odoo.addons.liwan_integrations_sa.models import integration_key_usage
+from odoo.addons.liwan_integrations_sa.models import ir_http
 from odoo.addons.liwan_integrations_sa.models.constants import (
+    BUDGET_REQUESTS,
     INTEGRATION_USER,
-    KEY_CLIENT_COUNT_CAP,
 )
 from odoo.addons.liwan_integrations_sa.models.errors import IntegrationRefused
 from odoo.addons.liwan_integrations_sa.models.integration_key_usage import (
-    CLIENT_OVERFLOW,
+    Budget,
     client_bucket,
-    count_client,
     counter_transaction,
 )
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
@@ -322,34 +321,10 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
         for invalid in ('', 'not-an-address', '10.0.0.1, 10.0.0.2', '10.0.0.256', '2001:db8::1%eth0'):
             self.assertIsNone(client_bucket(invalid), invalid)
 
-    def test_the_client_count_stops_at_the_cap_and_the_rows_at_their_maximum(self):
-        key, _value = self.make_publishable()
-        now = fields.Datetime.now()
-        Bucket = self.env['liwan.integration.key.bucket']
-        with counter_transaction(self.env, key) as cr:
-            counts = [count_client(cr, key, now, '10.0.0.1') for _ in range(KEY_CLIENT_COUNT_CAP + 3)]
-        self.assertEqual(counts[:3], [1, 2, 3])
-        self.assertEqual(counts[-1], KEY_CLIENT_COUNT_CAP)
-        self.assertEqual(Bucket.search([('key_id', '=', key.id)]).request_count, KEY_CLIENT_COUNT_CAP)
-        Bucket.search([('key_id', '=', key.id)]).unlink()
-        with patch.object(integration_key_usage, 'KEY_CLIENT_ROWS_MAX', 3), counter_transaction(self.env, key) as cr:
-            for address in ('10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4', '10.0.0.5', '10.0.0.1'):
-                count_client(cr, key, now, address)
-        rows = {bucket.client_ip: bucket.request_count for bucket in Bucket.search([('key_id', '=', key.id)])}
-        self.assertEqual(rows, {'10.0.0.1': 2, '10.0.0.2': 1, '10.0.0.3': 1, CLIENT_OVERFLOW: 2})
-
-    def test_an_overflow_client_has_no_count_of_its_own(self):
-        key, _value = self.make_publishable()
-        now = fields.Datetime.now()
-        with patch.object(integration_key_usage, 'KEY_CLIENT_ROWS_MAX', 1), counter_transaction(self.env, key) as cr:
-            counts = [count_client(cr, key, now, address) for address in ('10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.1')]
-        self.assertEqual(counts, [1, None, None, 2], 'the shared overflow row is no client\'s count')
-        self.assertEqual(key._liwan_record_use(now, client_ip=None), (0, 0))
-
     def test_the_route_reads_none_for_an_overflow_client(self):
         self.wait_for_a_fresh_minute()
         _key, value = self.make_publishable()
-        with patch.object(integration_key_usage, 'KEY_CLIENT_ROWS_MAX', 0):
+        with patch.object(ir_http, 'SITE_WRITE_VISITOR_ROWS_MAX', 0):
             answer = self.call(f'{CHARGED}/{self.intake.id}', value, headers={'Origin': ORIGIN})
         self.assertEqual(answer.status_code, 200, answer.text)
         self.assertIsNone(answer.json()['client_requests'])
@@ -439,11 +414,12 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
     def test_a_use_is_marked_at_most_once_a_minute_and_never_raises(self):
         key, _value = self.make_key()
         now = fields.Datetime.now().replace(microsecond=0)
+        counted = {'budget': Budget(BUDGET_REQUESTS, 5, 60, 50), 'charge': False}
         for moment in (now, now + timedelta(seconds=10), now + timedelta(seconds=10)):
-            self.assertEqual(key._liwan_record_use(moment), (0, 0))
+            self.assertEqual(key._liwan_record_use(moment, **counted), (0, None))
         self.env['liwan.integration.key.usage'].invalidate_model()
         self.assertEqual(key.usage_ids.last_used_at, now)
-        key._liwan_record_use(now + timedelta(seconds=61))
+        key._liwan_record_use(now + timedelta(seconds=61), **counted)
         self.env['liwan.integration.key.usage'].invalidate_model()
         self.assertEqual(key.usage_ids.last_used_at, now + timedelta(seconds=61))
         self.assertEqual(len(key.usage_ids), 1)

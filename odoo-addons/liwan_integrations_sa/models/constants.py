@@ -38,12 +38,20 @@ KEY_PREFIX_LENGTH = 12
 KEY_RATE_LIMIT_DEFAULT = 60
 KEY_RATE_LIMIT_MAX = 600
 KEY_ORIGINS_MAX = 20
-# A client's per-minute count stops here: one above the largest per-client limit an intake may set (60), enough for a
-# route to read "over its limit", so a flood from one address cannot keep writing to its row.
-KEY_CLIENT_COUNT_CAP = 61
-# At most this many distinct client rows per key per minute; further clients share one overflow row.
-KEY_CLIENT_ROWS_MAX = 50
-# The key's usage row is written at most once per this interval; rate buckets are one per key (and client) per minute.
+# The budgets a key's per-minute counters are kept in, apart from each other: reads never spend the writes' budget.
+BUDGET_REQUESTS = 'requests'
+BUDGET_READS = 'reads'
+KEY_BUDGETS = [(BUDGET_REQUESTS, 'Requests'), (BUDGET_READS, 'Reads')]
+# A visitor's writes a minute, as a site sets them. The key's own limit of writes is ``rate_limit_per_minute``.
+SITE_VISITOR_LIMIT_DEFAULT = 5
+SITE_VISITOR_LIMIT_MAX = 60
+# At most this many distinct visitor rows per key and minute for writes; further visitors share one overflow row.
+SITE_WRITE_VISITOR_ROWS_MAX = 50
+# The read budget is the same for every site: a visitor's reads, the key's reads and the visitor rows a minute.
+SITE_READ_VISITOR_LIMIT = 120
+SITE_READ_KEY_LIMIT = 600
+SITE_READ_VISITOR_ROWS_MAX = 200
+# The key's usage row is written at most once per this interval; rate buckets are one per key (and client), budget and minute.
 KEY_USAGE_INTERVAL = timedelta(minutes=1)
 # Rate buckets older than this are deleted by the cron.
 KEY_BUCKET_RETENTION = timedelta(hours=24)

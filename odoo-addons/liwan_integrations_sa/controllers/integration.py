@@ -68,11 +68,14 @@ def integration_client_requests():
     """This minute's requests of the publishable key's client bucket, this request included, as counted by the auth
     method (a replay-safe single statement, never a stale read).
 
-    None when the client was counted in the shared overflow row (more than ``KEY_CLIENT_ROWS_MAX`` distinct clients
+    None when the client was counted in the shared overflow row (more than ``SITE_WRITE_VISITOR_ROWS_MAX`` distinct clients
     in the minute): that count belongs to no client, so the route's per-client limit does not apply to it and the
     human check and the key's own limit cover that client.
     """
-    return _auth().client_requests
+    visitor = _auth().visitor
+    if visitor is None:
+        return 0
+    return None if visitor.shared else visitor.requests
 
 
 def charge_publishable_key(key):

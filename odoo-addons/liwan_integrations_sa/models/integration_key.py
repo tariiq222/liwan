@@ -7,6 +7,7 @@ from odoo import Command, api, fields, models
 from odoo.exceptions import UserError, ValidationError
 
 from .constants import (
+    BUDGET_REQUESTS,
     INTEGRATION_USER,
     KEY_KINDS,
     KEY_ORIGINS_MAX,
@@ -20,7 +21,7 @@ from .errors import IntegrationRefused
 from .integration_key_usage import (
     charge_key,
     client_bucket,
-    count_client,
+    count_visitor,
     counter_transaction,
     mark_used,
 )
@@ -247,37 +248,40 @@ class LiwanIntegrationKey(models.Model):
 
     # --- usage and rate counters (models/integration_key_usage.py) ---
 
-    def _liwan_wait(self, count, now):
-        """The whole seconds to wait when ``count`` is over the key's limit, else 0."""
-        return 0 if count <= self.rate_limit_per_minute else SECONDS_PER_MINUTE - now.second
+    @staticmethod
+    def _liwan_wait(count, limit, now):
+        """The whole seconds to wait when ``count`` is over ``limit``, else 0."""
+        return 0 if count <= limit else SECONDS_PER_MINUTE - now.second
 
-    def _liwan_charge_request(self, now=None):
-        """Count one request against the key's own limit; return the whole seconds to wait, or 0 when it may run.
+    def _liwan_charge_request(self, budget_name=BUDGET_REQUESTS, limit=None, now=None):
+        """Count one request against the key's own ``limit`` of a budget (``rate_limit_per_minute`` when none is given);
+        return the whole seconds to wait, or 0 when it may run.
 
         A publishable key is charged by its route, only after the route's human check has passed (spec section 12),
         through ``charge_publishable_key`` of ``controllers/integration.py``.
         """
         self.ensure_one()
         now = now or fields.Datetime.now()
+        limit = self.rate_limit_per_minute if limit is None else limit
         with counter_transaction(self.env, self) as cr:
-            count = charge_key(cr, self, now)
-        return self._liwan_wait(count, now)
+            count = charge_key(cr, self, now, budget_name)
+        return self._liwan_wait(count, limit, now)
 
-    def _liwan_record_use(self, now, *, charge=False, client_ip=None):
+    def _liwan_record_use(self, now, *, budget, charge, client_ip=None):
         """Write what an accepted request leaves, in one transaction of its own, after every check that may fail.
 
-        A secret key's own limit is charged here (``charge``) and the wait in seconds returned; a publishable key's
-        client is counted instead and its count returned, this request included (0 when there is no client address,
-        None when the client was counted in the shared overflow row). The use is marked in the same transaction.
-        Returns ``(wait, client_requests)``.
+        Everything is counted in ``budget`` (a ``Budget``). With ``charge`` the key's own limit is charged, and the wait
+        in seconds is not 0 when it is spent. The visitor at ``client_ip`` is counted too, and its ``VisitorCount``
+        returned (None when there is no client address). The use is marked in the same transaction.
+        Returns ``(wait, visitor)``.
         """
         self.ensure_one()
         bucket = client_bucket(client_ip) if client_ip else None
         with counter_transaction(self.env, self) as cr:
-            wait = self._liwan_wait(charge_key(cr, self, now), now) if charge else 0
-            requests = count_client(cr, self, now, bucket) if bucket else 0
+            wait = self._liwan_wait(charge_key(cr, self, now, budget.name), budget.key_limit, now) if charge else 0
+            visitor = count_visitor(cr, self, now, bucket, budget) if bucket else None
             mark_used(cr, self, now)
-        return wait, requests
+        return wait, visitor
 
     # --- the technical user ---
 

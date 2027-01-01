@@ -25,10 +25,17 @@ from odoo.exceptions import ConcurrencyError
 from odoo.http import request
 from odoo.service.model import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
 
-from .constants import FEATURE, INTEGRATION_AUTH, INTEGRATION_USER
+from .constants import (
+    BUDGET_REQUESTS,
+    FEATURE,
+    INTEGRATION_AUTH,
+    INTEGRATION_USER,
+    SITE_VISITOR_LIMIT_MAX,
+    SITE_WRITE_VISITOR_ROWS_MAX,
+)
 from .errors import IntegrationRefused
 from .integration_key import binding_probe, hash_value
-from .integration_key_usage import client_bucket
+from .integration_key_usage import Budget, VisitorCount, client_bucket
 from odoo.addons.liwan_api.controllers.common import WORKING_COMPANY_KEY
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
@@ -75,9 +82,8 @@ class IntegrationAuth:
     # The allowlisted origin a CORS answer echoes; empty for a secret key.
     origin: str = ''
     retry_after: int = 0
-    # A publishable key: this minute's requests from the client's bucket, this one included (0 for a secret key or
-    # an address that is no client); None when the client was counted in the shared overflow row.
-    client_requests: int | None = 0
+    # A publishable key: this minute's count of its visitor; None for a secret key or an address that is no client.
+    visitor: VisitorCount | None = None
     # Non-secret binding of the authenticated route; JSON/context dictionaries never constitute decisions.
     customer_id: int = 0
     scope: str = ''
@@ -252,15 +258,16 @@ class LiwanIntegrationsIrHttp(models.AbstractModel):
             return REFUSAL
         # The counters commit at once, so a replay of this request (Odoo's retry runs this method again) must not
         # write them again: it reuses the first result.
-        wait, client_requests = once_per_request(USE_SLOT, key.id, lambda: key._liwan_record_use(
-            fields.Datetime.now(), charge=not publishable, client_ip=client if publishable else None,
+        budget = Budget(BUDGET_REQUESTS, SITE_VISITOR_LIMIT_MAX, key.rate_limit_per_minute, SITE_WRITE_VISITOR_ROWS_MAX)
+        wait, visitor = once_per_request(USE_SLOT, key.id, lambda: key._liwan_record_use(
+            fields.Datetime.now(), budget=budget, charge=not publishable, client_ip=client if publishable else None,
         ))
         if wait:
             log_outcome(key.id, RATE_LIMITED)
             return IntegrationAuth(RATE_LIMITED, key.id, key.company_id.id, retry_after=wait)
         log_outcome(key.id, OK)
         return IntegrationAuth(
-            OK, key.id, key.company_id.id, origin if publishable else '', client_requests=client_requests,
+            OK, key.id, key.company_id.id, origin if publishable else '', visitor=visitor,
             customer_id=key.customer_id.id or 0, scope=scope,
         )
 
