@@ -10,7 +10,7 @@ const query = (total?: number) => ({
   isLoading: Vue.ref(total === undefined), isFetching: Vue.ref(false), refetch: () => undefined,
 })
 
-async function render({ manage = false, total = 0 as number | undefined } = {}) {
+async function render({ manage = false, readOnly = false, total = 0 as number | undefined } = {}) {
   let asked: unknown
   const html = await renderShared(resolve(import.meta.dirname, '../../shifts.vue'), {}, {}, {
     modules: {
@@ -38,7 +38,11 @@ async function render({ manage = false, total = 0 as number | undefined } = {}) 
     globals: {
       useRoute: () => ({ path: '/hr/shifts', fullPath: '/hr/shifts', query: {}, hash: '' }),
       useRouter: () => ({ replace: () => undefined }),
-      useAccess: () => ({ can: (capability: string) => capability === 'hr.shifts.read' || (manage && capability === 'hr.shifts.manage') }),
+      // A read-only tenant refuses the write capability to `can`, while the page stays readable.
+      useAccess: () => {
+        const canView = (capability: string) => capability === 'hr.shifts.read' || (manage && capability === 'hr.shifts.manage')
+        return { canView, can: (capability: string) => canView(capability) && !(readOnly && capability === 'hr.shifts.manage') }
+      },
       useHrEmployee: () => ({ data: Vue.ref(undefined) }),
       useKpiVisibility: () => ({ shown: Vue.ref(false) }),
     },
@@ -52,6 +56,12 @@ async function render({ manage = false, total = 0 as number | undefined } = {}) 
 describe('/hr/shifts requests button', () => {
   it('is shown to a shift manager without waiting for the list', async () => {
     const page = await render({ manage: true, total: undefined })
+    expect(page.shown).toBe(true)
+    expect(page.asked).toMatchObject({ enabled: false })
+  })
+
+  it('is shown to a shift manager on a read-only tenant', async () => {
+    const page = await render({ manage: true, readOnly: true })
     expect(page.shown).toBe(true)
     expect(page.asked).toMatchObject({ enabled: false })
   })

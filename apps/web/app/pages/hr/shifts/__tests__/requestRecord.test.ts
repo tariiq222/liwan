@@ -136,7 +136,7 @@ describe('/hr/shifts/requests/[requestId] withdraw', () => {
   })
 
   it('a withdrawn request shows no decider fields', async () => {
-    const html = await render({ ...decided, state: 'withdrawn', can_withdraw: false })
+    const html = await render({ ...pending, state: 'withdrawn', can_withdraw: false })
     expect(html).not.toContain('hrShifts.requests.decided')
     expect(html).not.toContain('/hr/shifts/assignments/')
   })

@@ -21,7 +21,7 @@ const ALL = '__all__'
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
-const { can } = useAccess()
+const { can, canView } = useAccess()
 const hydrated = useHydrated()
 const { shown: kpisShown } = useKpiVisibility()
 
@@ -33,8 +33,9 @@ const isListRoute = computed(() => {
 })
 
 // A manager always has the requests page; anyone else only when they raised one.
-const ownRequests = useHrShiftRequests({ mine: true, limit: 1, offset: 0 }, computed(() => !canManage.value))
-const showRequests = computed(() => canManage.value || (ownRequests.data.value?.total ?? 0) > 0)
+const viewsRequests = computed(() => canView('hr.shifts.manage'))
+const ownRequests = useHrShiftRequests({ mine: true, limit: 1, offset: 0 }, computed(() => !viewsRequests.value))
+const showRequests = computed(() => viewsRequests.value || (ownRequests.data.value?.total ?? 0) > 0)
 
 function positiveInt(value: unknown): number | null {
   const parsed = Number(Array.isArray(value) ? value[0] : value)

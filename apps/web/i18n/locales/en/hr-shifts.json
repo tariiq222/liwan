@@ -146,7 +146,7 @@
       "schedule": "Work schedule",
       "reason": "Reason",
       "ownRequest": "You cannot decide a request you raised or one about your own schedule",
-      "decided": "This request was already decided",
+      "decided": "This request is no longer waiting",
       "overlap": "The employee already has a schedule in this period",
       "decidedBy": "Decided by",
       "decidedAt": "Decided at",

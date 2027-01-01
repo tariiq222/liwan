@@ -95,7 +95,8 @@ class LiwanHrShiftRequest(models.Model):
     def _liwan_notify_requester(self):
         """One bell row for the requester once the request is applied or rejected; none for vendor support.
 
-        The decider may not read an account homed in another company, so the requester's own environment names its contact.
+        The decider may not read an account homed in another company, so the account is read through ``with_user``: that
+        ``env.user`` record is elevated (superuser mode), and only the vendor support check and ``partner_id`` use it.
         The row keeps the employee's name, which the requester may not read.
         """
         self.ensure_one()

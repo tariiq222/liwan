@@ -238,7 +238,7 @@
     "odoo-addons/liwan_hr/models/shift_request.py": {
       "count": 1,
       "kind": "required",
-      "reason": "liwan_hr withdrawal of a shift change request: `self.sudo()` in `_liwan_withdraw`, for the row lock, the re-read and the single `write({'state': 'withdrawn'})`. Blocked by `access_liwan_hr_shift_request_reader`, which gives `group_cap_hr_shifts_read` read only, and a write ACL for that group would open every column of every request of the company to all shift readers. It runs only after the vendor support refusal and after the caller is known to be `requested_by_id`; the one value written is a constant, and nothing read while elevated is returned."
+      "reason": "liwan_hr withdrawal of a shift change request: `self.sudo()` in `_liwan_withdraw`, for the row lock, the re-read and the single `write({'state': 'withdrawn'})`. Blocked by `access_liwan_hr_shift_request_reader`, which gives `group_cap_hr_shifts_read` read only, and a write ACL for that group would open every column of every request of the company to all shift readers. It runs only after the vendor support refusal and after the caller is known to be `requested_by_id`; the one value written is a constant, and nothing read while elevated is returned. Also `_liwan_notify_requester` reads the requester through `self.with_user(requested_by_id).env.user`, which Odoo returns elevated: only the vendor support check and `partner_id` use it, because the decider cannot read an account homed in another company."
     },
     "odoo-addons/liwan_pmo/models/notification_types.py": {
       "count": 1,
