@@ -551,6 +551,61 @@ class InventoryTests(unittest.TestCase):
         self.databases = '1'
         with self.assertRaises(ReleaseError): self.probes.inventory('synthetic', self.pins, [])
 
+    def add_main_service(self, service):
+        identifier = format(len(self.services) + 1, '064x')
+        item = {'id': identifier, 'service': service, 'project': 'synthetic',
+                'state': 'running', 'health': None if service in staging.NO_HEALTH else 'healthy',
+                'exitCode': 0, 'oneoff': 'False', 'memory': 1024 ** 3,
+                'image': 'sha256:' + hashlib.sha256(self.pins[service]['digest'].encode()).hexdigest(),
+                'configuredImage': self.pins[service]['reference']}
+        self.services[identifier] = item
+        return item
+
+    def test_quiescent_storage_egress_without_transient_provisioner_is_accepted(self):
+        egress = self.add_main_service('tenant-storage-egress')
+        for health in (None, 'healthy'):
+            egress['health'] = health
+            with self.subTest(health=health):
+                services = self.probes.inventory('synthetic', self.pins, [])['services']
+                self.assertIn('tenant-storage-egress', services)
+                self.assertNotIn('tenant-storage', services)
+
+    def test_any_storage_provisioner_blocks_even_a_running_non_oneoff_with_egress(self):
+        self.add_main_service('tenant-storage-egress')
+        provisioner = self.add_main_service('tenant-storage')
+        for state, oneoff in (('running', 'False'), ('running', 'True'), ('exited', 'True'),
+                              ('exited', 'False'), ('created', 'False')):
+            provisioner.update(state=state, oneoff=oneoff)
+            with self.subTest(state=state, oneoff=oneoff), self.assertRaises(ReleaseError):
+                self.probes.inventory('synthetic', self.pins, [])
+
+    def test_storage_egress_keeps_state_identity_and_exact_image_checks(self):
+        egress = self.add_main_service('tenant-storage-egress')
+        for field, value in (('state', 'exited'), ('state', 'restarting'), ('health', 'unhealthy'),
+                             ('health', 'starting'), ('oneoff', 'True'), ('service', 'orphan-storage'),
+                             ('configuredImage', 'liwan-ai-egress:old'),
+                             ('image', 'sha256:' + 'a' * 64)):
+            old = egress[field]
+            egress[field] = value
+            with self.subTest(field=field, value=value), self.assertRaises(ReleaseError):
+                self.probes.inventory('synthetic', self.pins, [])
+            egress[field] = old
+        original = self.probes.run
+        def wrong_project(argv, *, stdin=None):
+            if argv[1] == 'inspect' and argv[-1] == egress['id']:
+                return json.dumps(dict(egress, project='foreign'))
+            return original(argv, stdin=stdin)
+        self.probes.run = wrong_project
+        with self.assertRaises(ReleaseError): self.probes.inventory('synthetic', self.pins, [])
+
+    def test_storage_egress_does_not_admit_missing_ai_siblings(self):
+        self.add_main_service('tenant-storage-egress')
+        for service in ('ai', 'ai-egress'):
+            item = self.add_main_service(service)
+            with self.subTest(service=service), self.assertRaises(ReleaseError):
+                self.probes.inventory('synthetic', self.pins, [])
+            del self.services[item['id']]
+
     def test_unhealthy_container_unknown_image_missing_limit_or_unexpected_service_blocks(self):
         web = next(item for item in self.services.values() if item['service'] == 'web')
         for field, value in (('state', 'restarting'), ('health', 'starting'), ('oneoff', 'True'),

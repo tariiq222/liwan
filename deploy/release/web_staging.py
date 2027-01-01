@@ -45,10 +45,10 @@ MAX_FILE = 1024 * 1024
 # This is the existing fixed host control project, not an operator/job command.
 CONTROL_PROJECT = 'liwan-control'
 MAIN_REQUIRED = frozenset({'proxy', 'guard', 'web', 'odoo', 'db', 'odoo-mail', 'odoo-egress', 'web-egress'})
-MAIN_OPTIONAL = frozenset({'ai', 'ai-egress', 'tenant-storage', 'tenant-storage-egress', 'pgbouncer', 'tiktok-relay'})
+MAIN_OPTIONAL = frozenset({'ai', 'ai-egress', 'tenant-storage-egress', 'pgbouncer', 'tiktok-relay'})
 CONTROL_REQUIRED = frozenset({'control-db', 'control-api', 'vendor-console'})
 TERMINAL_HELPERS = frozenset({'control-migrate', 'control-admin', 'control-worker'})
-NO_HEALTH = frozenset({'ai-egress', 'odoo-egress', 'tenant-storage', 'tenant-storage-egress', 'web-egress'})
+NO_HEALTH = frozenset({'ai-egress', 'odoo-egress', 'tenant-storage-egress', 'web-egress'})
 INVENTORY_SQL = """BEGIN READ ONLY;
 SET LOCAL statement_timeout = '5000ms';
 SET LOCAL lock_timeout = '1000ms';
@@ -352,8 +352,10 @@ class _HostProbes:
                          and item['oneoff'] in ('False', 'false', ''))
                 services[item['service']] = item
         _require(MAIN_REQUIRED | CONTROL_REQUIRED <= set(services))
-        for group in ({'ai', 'ai-egress'}, {'tenant-storage', 'tenant-storage-egress'}):
-            _require(not (group & set(services)) or group <= set(services))
+        # Storage provisioning uses run --rm; only its idle egress may remain.
+        # A provisioner is never an admitted steady-state service.
+        ai = {'ai', 'ai-egress'}
+        _require(not (ai & set(services)) or ai <= set(services))
         web = services['web']
         _require(_integer(web['memory'], 1))
         image_size = _json(self.run(['/usr/bin/docker', 'image', 'inspect', '--format', '{{json .Size}}', web['image']]))
