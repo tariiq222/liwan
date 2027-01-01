@@ -1,7 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
+from odoo.http import request
 
 from odoo.addons.bus.models.bus import channel_with_db
+from odoo.addons.bus.websocket import wsrequest
+from odoo.addons.liwan_api.session_company import (
+    SOCKET_COMPANY_CONTEXT,
+    WORKING_COMPANY_KEY,
+    socket_company_context,
+)
 
 
 def _is_chat_target(channel):
@@ -29,14 +36,16 @@ class LiwanChatBus(models.Model):
             if _is_chat_target(target) and target[0] == database
         }
         allowed_ids = set()
+        context = socket_company_context(self.env, self.env.context.get(SOCKET_COMPANY_CONTEXT)) if chat_ids else None
+        scoped = self.with_context(**context) if context else self
         if (
-            chat_ids
-            and self.env['liwan.entitlement.service']._liwan_feature_read('chat.enabled')
-            and self.env['liwan.chat.service']._liwan_is_internal_chat_user(self.env.user)
+            chat_ids and context
+            and scoped.env['liwan.entitlement.service']._liwan_feature_read('chat.enabled')
+            and scoped.env['liwan.chat.service']._liwan_is_internal_chat_user(scoped.env.user)
         ):
-            allowed_ids = set(self.env['discuss.channel'].search([
+            allowed_ids = set(scoped.env['discuss.channel'].search([
                 ('id', 'in', list(chat_ids)),
-                ('company_id', '=', self.env.company.id),
+                ('company_id', '=', scoped.env.company.id),
                 ('is_member', '=', True),
             ]).ids)
         targets = [
@@ -45,3 +54,19 @@ class LiwanChatBus(models.Model):
             or (target[0] == database and target[2] in allowed_ids)
         ]
         return super()._poll(targets, last, ignore_ids)
+
+
+class LiwanChatIrWebsocket(models.AbstractModel):
+    _inherit = 'ir.websocket'
+
+    def _build_bus_channel_list(self, channels):
+        """Use the canonical server session company when stock chooses group subscriptions.
+
+        This public subscription extension never writes the session. Delivery
+        revalidates the separate server-written projection on every poll.
+        """
+        req = request or wsrequest
+        selected = req.session.get(WORKING_COMPANY_KEY) if req.session.uid == self.env.uid else None
+        context = socket_company_context(self.env, selected)
+        scoped = self.with_context(**context) if context else self
+        return super(LiwanChatIrWebsocket, scoped)._build_bus_channel_list(channels)
