@@ -605,6 +605,56 @@ class TestAccessListsFollowThePlan(LiwanApiCase):
         self._open(*self.CORE_AND_INBOX, 'hr', modules=('hr.payroll',))
         self.assertIn('hr.payroll.read', {item['key'] for item in self._permissions()})
 
+    def test_a_permission_named_otherwise_follows_the_module_its_addon_declares(self):
+        for permission, module in (
+            ('hr.custody.manage', 'hr.expenses'),
+            ('inbox.templates.manage', 'inbox.whatsapp'),
+            ('inbox.orders.manage', 'inbox.catalog'),
+            ('crm.leads.import', 'crm.import'),
+            ('crm.leads.export', 'crm.export'),
+            ('helpdesk.tickets.merge', 'helpdesk.merge'),
+            ('telephony.recordings.listen', 'telephony.recording'),
+            ('telephony.supervise', 'telephony.queues'),
+        ):
+            if module not in self.registered:
+                continue
+            domain = permission.split('.')[0]
+            with self.subTest(permission=permission):
+                self._open(*self.CORE_AND_INBOX, domain)
+                keys = {item['key'] for item in self._permissions()}
+                self.assertTrue([key for key in keys if key.startswith(f'{domain}.')])
+                self.assertNotIn(permission, keys)
+                self._open(*self.CORE_AND_INBOX, domain, modules=(module,))
+                self.assertIn(permission, {item['key'] for item in self._permissions()})
+
+    def test_a_declared_module_is_a_registered_feature_of_the_same_addon(self):
+        features = self.env['liwan.feature.registry']._liwan_feature_map()
+        declared = [item for item in self.env['liwan.access.service']._liwan_capability_definitions() if item.get('feature')]
+        self.assertTrue(declared)
+        for item in declared:
+            with self.subTest(permission=item['key']):
+                feature = features[item['feature']]
+                self.assertEqual((feature['type'], feature['owner']), ('boolean', item['owner']))
+
+    def test_a_role_names_the_closed_permissions_it_holds_with_what_they_require(self):
+        permissions = self.env['liwan.access.permission'].search([('key', 'in', ('hr.employees.read', 'hr.payroll.read'))])
+        self.custom.write({'permission_ids': [Command.set(permissions.ids)]})
+        path = f'/api/v1/admin/roles/{self.custom.id}'
+        self._open(*self.CORE_AND_INBOX, 'hr', modules=('hr.payroll',))
+        self.assertEqual(self.api('GET', path).json()['closed_permissions'], [])
+        self._open(*self.CORE_AND_INBOX, 'hr')
+        role = self.api('GET', path).json()
+        self.assertEqual(role['permissions'], ['hr.employees.read', 'hr.payroll.read'])
+        self.assertEqual([(item['key'], item['dependencies']) for item in role['closed_permissions']], [
+            ('hr.payroll.read', ['hr.employees.read']),
+        ])
+        payroll = permissions.filtered(lambda item: item.key == 'hr.payroll.read')
+        self.assertEqual(role['closed_permissions'][0]['label'], {'ar': payroll.name_ar, 'en': payroll.name_en or None})
+        refused = self.api('PATCH', path, {'permissions': ['hr.payroll.read'], 'expected_version': role['version']})
+        self.assertEqual((refused.status_code, refused.json()['code']), (422, 'missing_dependency'), refused.text)
+        saved = self.api('PATCH', path, {'permissions': [], 'expected_version': role['version']})
+        self.assertEqual((saved.status_code, saved.json()['closed_permissions']), (200, []), saved.text)
+
     def test_a_role_is_offered_with_the_application_that_owns_it(self):
         """What each plan offers against the gate of the owning addon; the exceptions are named."""
         features = self.env['liwan.feature.registry']._liwan_feature_map()
@@ -634,27 +684,33 @@ class TestAccessListsFollowThePlan(LiwanApiCase):
                 if 'payroll_finance_manager' in owned:
                     self.assertEqual('payroll_finance_manager' in listed, {'hr', 'finance'} <= set(opened))
 
-    def test_the_branch_pickers_offer_the_same_roles_and_keep_the_held_ones(self):
-        branch = self.env['res.company'].create({'name': 'Plan lists branch', 'parent_id': self.env.company.id})
+    def test_the_branch_pickers_offer_the_same_roles_and_a_role_held_in_one_branch_opens_no_other(self):
+        north, south = self.env['res.company'].create([
+            {'name': f'Plan lists {name}', 'parent_id': self.env.company.id} for name in ('north', 'south')
+        ])
         for user in (self.admin, self.employee):
-            user.write({'company_ids': [Command.link(branch.id)]})
+            user.write({'company_ids': [Command.link(north.id), Command.link(south.id)]})
         self._open(*self.CORE_AND_INBOX)
-        paths = ('/api/v1/admin/access/branches', f'/api/v1/admin/users/{self.employee.id}/branches')
-
-        def offered(path):
-            response = self.api('GET', path)
-            self.assertEqual(response.status_code, 200, response.text)
-            return {role['key'] for role in response.json()['roles']}
-
-        for path in paths:
-            with self.subTest(path=path):
-                self.assertIn('inbox_manager', offered(path))
-                self.assertFalse(offered(path) & self.CLOSED_ROLES)
+        hr_manager = self.env['liwan.access.role'].search([('key', '=', 'hr_manager')])
         self.env['liwan.access.assignment'].create({
-            'user_id': self.employee.id, 'company_id': branch.id,
-            'role_id': self.env['liwan.access.role'].search([('key', '=', 'hr_manager')]).id,
+            'user_id': self.employee.id, 'company_id': north.id, 'role_id': hr_manager.id,
         })
-        self.assertEqual(offered(paths[1]) & self.CLOSED_ROLES, {'hr_manager'})
+        self.env['liwan.access.branch.rule'].create({
+            'company_id': self.env.company.id, 'branch_id': north.id, 'inherit': True, 'role_ids': [Command.set(hr_manager.ids)],
+        })
+        for path in ('/api/v1/admin/access/branches', f'/api/v1/admin/users/{self.employee.id}/branches'):
+            with self.subTest(path=path):
+                response = self.api('GET', path)
+                self.assertEqual(response.status_code, 200, response.text)
+                body = response.json()
+                offered = {role['key']: role['offered'] for role in body['roles']}
+                self.assertIs(offered['inbox_manager'], True)
+                self.assertEqual({key for key in self.CLOSED_ROLES & set(offered) if offered[key]}, set())
+                # One list serves both branches, so only the flag keeps the role out of the branch that does not hold it.
+                self.assertIs(offered['hr_manager'], False)
+                self.assertEqual(
+                    {branch['id']: branch['role_ids'] for branch in body['branches']}, {north.id: hr_manager.ids, south.id: []},
+                )
 
     def test_a_held_role_of_a_closed_application_stays_on_the_page_of_its_user(self):
         role = self.env['liwan.access.role'].search([('key', '=', 'hr_manager')])

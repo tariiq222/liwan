@@ -5,12 +5,16 @@ import { DEFAULT_STUBS, renderShared } from '@liwan/ui/test/helpers/renderShared
 import { mutation, setupSfc } from './sfcSetup'
 
 const file = resolve(import.meta.dirname, '../roles/RolePermissionForm.vue')
-const permission = (key: string) => ({ key, domain: key.split('.')[0], label: { ar: key, en: key }, description: { ar: '', en: '' }, dependencies: [], custom_role_allowed: true, sensitive: false })
-const catalog = [permission('inbox.conversations.read')]
-// The plan opened the inbox and closed HR after this role was made.
+const permission = (key: string, ar: string, en: string, dependencies: string[] = []) => ({ key, domain: key.split('.')[0], label: { ar, en }, description: { ar: '', en: '' }, dependencies, custom_role_allowed: true, sensitive: false })
+const catalog = [permission('hr.employees.read', 'قراءة الموظفين', 'Read employees')]
+// The plan closed the payroll module and the CRM application after this role was made.
+const closed = [
+  permission('hr.payroll.read', 'قراءة الرواتب', 'Read payroll', ['hr.employees.read']),
+  permission('crm.leads.read', 'قراءة الفرص', 'Read opportunities'),
+]
 const role = {
   id: 3, key: 'custom_3', name: { ar: 'دور', en: 'Role' }, description: '', type: 'custom', protected: false, active: true, assignable: true, user_count: 0, version: 'r1',
-  permissions: ['hr.employees.read', 'inbox.conversations.read'], allowed_actions: ['read', 'edit'],
+  permissions: ['crm.leads.read', 'hr.employees.read', 'hr.payroll.read'], closed_permissions: closed, allowed_actions: ['read', 'edit'],
 }
 
 function bindings(update: (input: unknown) => Promise<unknown>) {
@@ -55,26 +59,39 @@ const html = (props: Record<string, unknown>) => {
 }
 
 describe('the permissions of closed applications a role still holds', () => {
-  it('are rows of their own that an editor can clear', async () => {
-    expect(await html({})).toMatch(/domain:hr<\/h3>.*data-checked="true" data-disabled="false">closed application: hr\.employees\.read</s)
+  it('are named rows of their own that an editor can clear', async () => {
+    expect(await html({})).toMatch(/domain:crm<\/h3>.*data-checked="true" data-disabled="false">.*closed application: قراءة الفرص</s)
     const { state, draft, update } = form()
-    state.toggleClosedPermission('hr.employees.read', false)
-    expect(draft.value.permissions).toEqual(['inbox.conversations.read'])
+    state.togglePermission(closed[1], false)
+    expect(draft.value.permissions).toEqual(['hr.employees.read', 'hr.payroll.read'])
     // The row stays until the save, so a slip can be undone.
-    expect(state.closedGroups.value).toEqual([['hr', ['hr.employees.read']]])
+    expect(state.groupedPermissions.value.map(([domain, items]: [string, { key: string }[]]) => [domain, items.map(item => item.key)])).toEqual([
+      ['hr', ['hr.employees.read', 'hr.payroll.read']], ['crm', ['crm.leads.read']],
+    ])
     expect(state.changeGroups.value.map((group: { key: string }) => group.key)).toEqual(['removed', 'retained'])
-    expect(state.permissionLabel('hr.employees.read')).toBe('access.roles.closedPermission(hr.employees.read)')
+    expect(state.permissionLabel('crm.leads.read')).toBe('access.roles.closedPermission(Read opportunities)')
     await state.saveRole()
-    expect(update.mock.calls[0]![0].patch.permissions).toEqual(['inbox.conversations.read'])
-    state.toggleClosedPermission('hr.employees.read', true)
-    expect(draft.value.permissions).toEqual(['hr.employees.read', 'inbox.conversations.read'])
+    expect(update.mock.calls[0]![0].patch.permissions).toEqual(['hr.employees.read', 'hr.payroll.read'])
+    state.togglePermission(closed[1], true)
+    expect(draft.value.permissions).toEqual(['crm.leads.read', 'hr.employees.read', 'hr.payroll.read'])
+  })
+
+  it('go with the listed permission they require, which comes back with them', async () => {
+    const { state, draft, update } = form()
+    state.togglePermission(catalog[0], false)
+    expect(draft.value.permissions).toEqual(['crm.leads.read'])
+    await state.saveRole()
+    // The server refuses hr.payroll.read without hr.employees.read (missing_dependency).
+    expect(update.mock.calls[0]![0].patch.permissions).toEqual(['crm.leads.read'])
+    state.togglePermission(closed[0], true)
+    expect(draft.value.permissions).toEqual(['crm.leads.read', 'hr.employees.read', 'hr.payroll.read'])
   })
 
   it('show on the read-only page without a way to change them', async () => {
-    expect(await html({ readonly: true })).toMatch(/data-checked="true" data-disabled="true">closed application: hr\.employees\.read</)
+    expect(await html({ readonly: true })).toMatch(/data-checked="true" data-disabled="true">.*closed application: قراءة الرواتب</)
   })
 
-  it('are not guessed before the catalog has loaded', () => {
-    expect(form({ permissions: [] }).state.closedGroups.value).toEqual([])
+  it('wait for the catalog, whose permissions may require them', () => {
+    expect(form({ permissions: [] }).state.groupedPermissions.value).toEqual([])
   })
 })

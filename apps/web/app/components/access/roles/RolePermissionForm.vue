@@ -32,17 +32,19 @@ const locked = computed(() => !hydrated.value || !canEdit.value || state.value.s
 // Built-in roles are read-only seed data with an unlocalized description; the readonly view shows
 // its localized purpose text, while an editable (custom) role always edits the stored value.
 const descriptionView = computed(() => canEdit.value ? draft.value.description : builtinRoleDescription(props.role, t, te))
-const permissionByKey = computed(() => new Map<string, PermissionDefinition>(props.permissions.map((permission) => [permission.key, permission])))
-const permissionLabel = (key: string) => permissionByKey.value.get(key)?.label[locale.value === 'ar' ? 'ar' : 'en'] ?? permissionByKey.value.get(key)?.label.ar ?? t('access.roles.closedPermission', { key })
+// The loaded catalog, then what the role still holds of closed applications and modules: it stays in sight, and an editor may take it away.
+const definitions = computed(() => props.permissions.length ? [...props.permissions, ...props.role.closed_permissions] : [])
+const permissionByKey = computed(() => new Map<string, PermissionDefinition>(definitions.value.map((permission) => [permission.key, permission])))
+const listedKeys = computed(() => new Set<string>(props.permissions.map((permission) => permission.key)))
+const permissionLabel = (key: string) => {
+  const label = permissionByKey.value.get(key)?.label
+  const name = label?.[locale.value === 'ar' ? 'ar' : 'en'] ?? label?.ar ?? key
+  return listedKeys.value.has(key) ? name : t('access.roles.closedPermission', { key: name })
+}
 const permissionDescription = (permission: PermissionDefinition) => permission.description[locale.value === 'ar' ? 'ar' : 'en'] ?? permission.description.ar
 const domainLabel = (domain: string) => permissionDomainLabel(domain, t, te)
-const groupedPermissions = computed(() => Object.entries(props.permissions.reduce<Record<string, PermissionDefinition[]>>((groups, permission) => {
+const groupedPermissions = computed(() => Object.entries(definitions.value.reduce<Record<string, PermissionDefinition[]>>((groups, permission) => {
   (groups[permission.domain] ??= []).push(permission)
-  return groups
-}, {})))
-// What the role holds beyond the loaded catalog belongs to closed applications. It stays in sight, and an editor may take it away.
-const closedGroups = computed(() => Object.entries((props.permissions.length ? props.role.permissions.filter((key) => !permissionByKey.value.has(key)) : []).reduce<Record<string, string[]>>((groups, key) => {
-  (groups[key.split('.')[0]!] ??= []).push(key)
   return groups
 }, {})))
 const addedPermissions = computed(() => draft.value.permissions.filter((key) => !props.role.permissions.includes(key as typeof props.role.permissions[number])))
@@ -70,19 +72,13 @@ function togglePermission(permission: PermissionDefinition, checked: boolean) {
   } else {
     const remove = (key: PermissionDefinition['key']) => {
       next.delete(key)
-      for (const candidate of props.permissions) {
+      for (const candidate of definitions.value) {
         if (candidate.dependencies.includes(key as PermissionDefinition['key'])) remove(candidate.key)
       }
     }
     remove(permission.key)
   }
   draft.value.permissions = sorted([...next])
-}
-
-function toggleClosedPermission(key: string, checked: boolean) {
-  if (locked.value) return
-  const kept = draft.value.permissions.filter((item) => item !== key)
-  draft.value.permissions = sorted(checked ? [...kept, key] : kept)
 }
 
 // A saved role returns to where the editor came from; the page decides where that is.
@@ -125,19 +121,6 @@ async function saveRole() {
               <span v-if="permission.dependencies.length" class="block text-xs text-muted">{{ t('access.roles.requires') }}: <span>{{ joinList(permission.dependencies.map((key) => permissionLabel(key)), t) }}</span></span>
             </template>
           </UCheckbox>
-        </div>
-      </SharedSubCard>
-      <SharedSubCard v-for="[domain, keys] in closedGroups" :key="`closed-${domain}`" tone="tinted" as="section" class="grid gap-3" :data-testid="`role-closed-${domain}`">
-        <h3 class="text-sm font-semibold text-highlighted">{{ domainLabel(domain) }}</h3>
-        <div class="liwan-auto-grid gap-3">
-          <UCheckbox
-            v-for="key in keys"
-            :key="key"
-            :model-value="draft.permissions.includes(key)"
-            :disabled="locked"
-            :label="permissionLabel(key)"
-            @update:model-value="(value) => toggleClosedPermission(key, Boolean(value))"
-          />
         </div>
       </SharedSubCard>
     </fieldset>

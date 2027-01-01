@@ -100,30 +100,27 @@ class TestBranchPresets(TransactionCase):
                 {'id': self.branch.id, 'inherit': True, 'role_ids': []}])
             self.assertEqual(policy['preset'], expected)
 
-    def test_the_role_pickers_leave_out_what_is_not_offered_and_keep_what_a_branch_holds(self):
+    def test_the_role_lists_say_what_is_offered_and_the_central_preset_writes_the_rest_too(self):
         closed = self.env['liwan.access.role'].create({'key': 'preset_closed_app', 'name_ar': 'Closed application', 'type': 'built_in'})
-        service = type(self.env['liwan.access.service'])
-        offered = service._liwan_offered_role_domain
-        self.patch(service, '_liwan_offered_role_domain', lambda model: offered(model) & Domain('id', '!=', closed.id))
+        custom = self.env['liwan.access.role'].with_company(self.branch).create({'name_ar': 'Branch role'})
+        # The whole answer, not a part of it: which other roles the plan of this database opens is not this test's matter.
+        self.patch(type(self.env['liwan.access.service']), '_liwan_offered_role_domain', lambda model: Domain('id', '!=', closed.id))
 
-        def listed(state):
-            return closed.id in [role['id'] for role in state['roles']]
+        def not_offered(state):
+            return {role['id'] for role in state['roles'] if not role['offered']}
 
         policy = self.service._liwan_branch_policy()
-        self.assertFalse(listed(policy))
-        self.assertFalse(listed(self.service._liwan_user_branch_access(self.parent_user)))
-        policy = self.service._liwan_update_branch_policy(policy['version'], 'inherited', [
-            {'id': self.branch.id, 'inherit': True, 'role_ids': [closed.id]},
-        ])
-        self.assertTrue(listed(policy))
-        self.env['liwan.access.assignment'].create({
-            'user_id': self.parent_user.id, 'company_id': self.branch.id, 'role_id': closed.id,
-        })
-        self.assertTrue(listed(self.service._liwan_user_branch_access(self.parent_user)))
-        # The central preset covers every management role, so an application opened later is covered too.
+        self.assertEqual(not_offered(policy), {closed.id})
+        self.assertIn(self.employee_role.id, [role['id'] for role in policy['roles']])
+        access = self.service._liwan_user_branch_access(self.parent_user)
+        self.assertEqual(not_offered(access), {closed.id})
+        self.assertIn(custom.id, [role['id'] for role in access['roles']])
+        # What the preset card names, read from the same list: every management role, so an application opened later is covered too.
+        named = {role['id'] for role in policy['roles'] if role['active'] and role['key'] != 'employee'}
         central = self.apply('central_branches')
         self.assertEqual(central['preset'], 'central_branches')
-        self.assertIn(closed.id, central['branches'][0]['role_ids'])
+        self.assertIn(closed.id, named)
+        self.assertEqual(set(central['branches'][0]['role_ids']), named)
 
     def test_unknown_preset_is_rejected_and_audited_change_is_logged(self):
         with self.assertRaisesRegex(ValidationError, 'invalid'):

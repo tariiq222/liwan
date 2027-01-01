@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import Command, api, models
 
+from .feature_registry import QUEUES_FEATURE, RECORDING_FEATURE
 from .ir_http import EVENTS_USER
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
@@ -24,6 +25,9 @@ PERMISSION_DEPENDENCIES = {
 # Held by the events identity alone, in every company it belongs to; no role carries it.
 EVENTS_APPLY = 'telephony.events.apply'
 
+# The sub-feature of a key whose routes need one that the key itself does not begin with.
+PERMISSION_FEATURES = {'telephony.recordings.listen': RECORDING_FEATURE, 'telephony.supervise': QUEUES_FEATURE}
+
 
 class LiwanTelephonyAccessService(models.AbstractModel):
     _inherit = 'liwan.access.service'
@@ -31,7 +35,7 @@ class LiwanTelephonyAccessService(models.AbstractModel):
     @api.model
     def _liwan_capability_definitions(self):
         return super()._liwan_capability_definitions() + tuple(
-            {'key': key, 'owner': 'liwan_telephony'} for key in sorted(PERMISSIONS | {EVENTS_APPLY})
+            {'key': key, 'owner': 'liwan_telephony', 'feature': PERMISSION_FEATURES.get(key)} for key in sorted(PERMISSIONS | {EVENTS_APPLY})
         )
 
     @api.model

@@ -41,6 +41,9 @@ PERMISSION_DEPENDENCIES = {
     SETTINGS_MANAGE: {SETTINGS_READ},
 }
 
+# The sub-feature of a key whose routes need one that the key itself does not begin with.
+PERMISSION_FEATURES = {MERGE: 'helpdesk.merge'}
+
 
 class LiwanHelpdeskAccessService(models.AbstractModel):
     _inherit = 'liwan.access.service'
@@ -48,7 +51,7 @@ class LiwanHelpdeskAccessService(models.AbstractModel):
     @api.model
     def _liwan_capability_definitions(self):
         return super()._liwan_capability_definitions() + tuple(
-            {'key': key, 'owner': 'liwan_helpdesk'} for key in sorted(PERMISSIONS)
+            {'key': key, 'owner': 'liwan_helpdesk', 'feature': PERMISSION_FEATURES.get(key)} for key in sorted(PERMISSIONS)
         )
 
     @api.model

@@ -133,7 +133,10 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_capability_definitions(self):
-        """Pure descriptors composed through super(); each addon adds only the keys it owns."""
+        """Pure descriptors composed through super(); each addon adds only the keys it owns.
+
+        ``feature`` names the addon's own sub-feature a key works with, where the key itself does not begin with it.
+        """
         return tuple({'key': key, 'owner': 'liwan_core'} for key in sorted(CAPABILITIES))
 
     @api.model

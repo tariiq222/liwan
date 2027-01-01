@@ -8,8 +8,11 @@ describe('branch authorization contracts', () => {
     expect(BranchPolicySchema.safeParse({ version: 'b1-v2', mode: 'delegated', preset: 'single_company', strict_scopes: [], branches: [], roles: [] }).success).toBe(true)
     expect(BranchPolicySchema.safeParse({ version: 'b1-v2', mode: 'delegated', preset: 'custom', strict_scopes: ['hr'], branches: [], roles: [] }).success).toBe(true)
     expect(UserBranchAccessSchema.safeParse({ version: 'b1-v2-u1-r3', branches: [], roles: [
-      { id: 3, key: 'custom_reader', name: { ar: 'قراءة', en: null }, company_id: 2, active: false },
+      { id: 3, key: 'custom_reader', name: { ar: 'قراءة', en: null }, company_id: 2, active: false, offered: false },
     ] }).success).toBe(true)
+    expect(UserBranchAccessSchema.safeParse({ version: 'b1-v2-u1-r3', branches: [], roles: [
+      { id: 3, key: 'custom_reader', name: { ar: 'قراءة', en: null }, company_id: 2, active: false },
+    ] }).success).toBe(false)
   })
   it('rejects duplicate ids, injected fields and invalid scalar types', () => {
     const branch = { id: 2, role_ids: [3] }

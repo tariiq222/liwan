@@ -793,17 +793,25 @@ class LiwanEntitlementService(models.AbstractModel):
         )
 
     @api.model
-    def _liwan_permission_gates(self, permission):
-        """What PERMISSION follows: the gate of its domain, and its module's.
+    def _liwan_permission_gates(self, permissions):
+        """What each of PERMISSIONS follows, by record: the gate of its domain, and its module's.
 
-        The module is the longest dotted prefix of the key that is a registered boolean: ``<app>.<module>.read`` follows
-        ``<app>.<module>`` as well as ``<app>.enabled``.
+        The module is the ``feature`` its addon declares in ``_liwan_capability_definitions``. Without one it is the
+        longest dotted prefix of the key that is a registered boolean: ``<app>.<module>.read`` follows ``<app>.<module>``
+        as well as ``<app>.enabled``.
         """
         booleans = self._liwan_registry()._liwan_boolean_keys()
-        parts = permission.key.split('.')
-        prefixes = ('.'.join(parts[:length]) for length in range(len(parts) - 1, 0, -1))
-        module = next((prefix for prefix in prefixes if prefix in booleans), None)
-        return self._liwan_domain_gates(permission) | ({module} if module else set())
+        definitions = self.env['liwan.access.service']._liwan_capability_map()
+
+        def module(key):
+            parts = key.split('.')
+            prefixes = ('.'.join(parts[:length]) for length in range(len(parts) - 1, 0, -1))
+            return definitions.get(key, {}).get('feature') or next((prefix for prefix in prefixes if prefix in booleans), None)
+
+        return {
+            permission: self._liwan_domain_gates(permission) | ({module(permission.key)} - {None})
+            for permission in permissions
+        }
 
     @api.model
     def _liwan_gates_granted(self, gates):
@@ -848,13 +856,14 @@ class LiwanEntitlementService(models.AbstractModel):
             item['owner']: key for key, item in self._liwan_registry()._liwan_feature_map().items()
             if item['type'] == 'boolean' and key.endswith('.enabled')
         }
+        gates = self._liwan_permission_gates(roles.permission_ids)
 
         def offered(role):
             if self._liwan_role_always_open(role):
                 return True
             own = application_gates.get(owners[role.id])
             return self._liwan_gates_granted({own} if own else self._liwan_domain_gates(role.permission_ids)) and any(
-                self._liwan_gates_granted(self._liwan_permission_gates(permission)) for permission in role.permission_ids
+                self._liwan_gates_granted(gates[permission]) for permission in role.permission_ids
             )
 
         return roles.filtered(lambda role: not offered(role))
@@ -867,9 +876,9 @@ class LiwanEntitlementService(models.AbstractModel):
         must see it and be able to take it away.
         """
         readable = set(self._liwan_readable_features())
-        return self.env['liwan.access.permission'].search([], order='key').filtered(
-            lambda permission: self._liwan_permission_gates(permission) <= readable,
-        )
+        permissions = self.env['liwan.access.permission'].search([], order='key')
+        gates = self._liwan_permission_gates(permissions)
+        return permissions.filtered(lambda permission: gates[permission] <= readable)
 
     @api.model
     def _liwan_legacy_features_for(self, selected_modules):

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { BranchPolicy } from '@liwan/contracts'
 import BranchRoleAssignments from '@/components/access/branches/BranchRoleAssignments.vue'
+import { branchPickerRoles } from '@/components/access/branches/branchRoles'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import { useUpdateBranchPolicy } from '@/composables/useBranchAccess'
 import { accessSaveError } from '@/utils/accessErrors'
@@ -33,7 +34,7 @@ const modeItems = computed(() => ['isolated', 'delegated', 'inherited'].map(valu
     <template v-if="draft.mode === 'inherited'">
       <fieldset class="grid min-w-0 gap-3">
         <legend class="mb-1 text-sm font-medium text-highlighted">{{ t('access.branches.branchRoles') }}</legend>
-        <BranchRoleAssignments v-model="draft.branches" :roles="policy.roles" inherited :disabled="locked" />
+        <BranchRoleAssignments v-model="draft.branches" :roles="branchPickerRoles(policy.roles, policy.branches)" inherited :disabled="locked" />
       </fieldset>
       <UAlert v-if="state.dirty" color="warning" variant="subtle" :title="t('access.branches.roleWarning')" />
     </template>

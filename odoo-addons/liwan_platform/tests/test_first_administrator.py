@@ -8,6 +8,7 @@ from odoo.exceptions import AccessError, UserError
 from odoo.fields import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
 
+from .test_first_administrator_employee import BEFORE, load_migration
 from odoo.addons.liwan_platform.models.first_administrator import (
     EMAIL_VARIABLE,
     NAME_VARIABLE,
@@ -251,6 +252,20 @@ class TestFirstAdministrator(TransactionCase):
                 with self.env.cr.savepoint():
                     service._liwan_invite_account('Second', 'second@acme.com.sa', assignments)
         self.assertEqual(self._accounts(), before)
+
+    def test_the_upgrade_makes_an_administrator_invited_before_it_an_employee_too(self):
+        owner, _message = self.step._liwan_invite(VALUES)
+        company = self.tenant_profile.root_company_id
+        system_only = [{'role_id': self.system_role.id, 'company_id': company.id}]
+        second = self.service.with_user(owner).with_company(company)._liwan_invite_account('Second', 'second@acme.com.sa', system_only)
+        withdrawn = self.service.with_company(company)._liwan_invite_account('Withdrawn', 'withdrawn@acme.com.sa', system_only)
+        self.step._liwan_withdraw(withdrawn)
+        owner.liwan_access_assignment_ids.filtered(lambda assignment: assignment.role_id == self.employee_role).unlink()
+        for _run in range(2):
+            load_migration().migrate(self.env.cr, BEFORE)
+            self.assertEqual(owner.liwan_access_assignment_ids.role_id, self.system_role | self.employee_role)
+        for user in (second, withdrawn, self.support):
+            self.assertNotIn(self.employee_role, user.liwan_access_assignment_ids.role_id)
 
     def test_a_failed_delivery_is_cancelled_and_sent_again(self):
         server = type(self.env['ir.mail_server'])

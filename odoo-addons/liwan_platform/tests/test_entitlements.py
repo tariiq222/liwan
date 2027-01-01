@@ -498,6 +498,28 @@ class TestEntitlements(TransactionCase):
                 self._grant(*granted)
                 self._assert_unlisted(probes, unlisted)
 
+    def test_the_module_an_addon_declares_replaces_the_one_the_key_names(self):
+        items = self._listing_probe()
+        declared, prefixed = items['zz_one.items'], items['zz_one.extra']
+        access = type(self.env['liwan.access.service'])
+        definitions = access._liwan_capability_definitions
+        self.patch(access, '_liwan_capability_definitions', lambda model: (
+            *definitions(model),
+            {'key': declared.key, 'owner': 'zz_app_one', 'feature': 'zz_one.extra'},
+            {'key': prefixed.key, 'owner': 'zz_app_one', 'feature': None},
+        ))
+        role = self._probe_role('zz_declared', [declared], 'zz_app_one')
+        for granted, listed in (
+            (('zz_one.enabled',), False),
+            (('zz_one.extra',), False),
+            (('zz_one.enabled', 'zz_one.extra'), True),
+        ):
+            with self.subTest(granted=granted):
+                self._grant(*granted)
+                both = declared | prefixed
+                self.assertEqual(self.service._liwan_listed_permissions() & both, both if listed else both.browse())
+                self._assert_unlisted(role, role.browse() if listed else role)
+
     def test_the_first_administrator_gets_a_role_only_when_every_application_it_touches_is_granted(self):
         items = self._listing_probe()
         bridged = self._probe_role('zz_bridged', [items['zz_one.items'], items['zz_two.items']], 'zz_app_one')
