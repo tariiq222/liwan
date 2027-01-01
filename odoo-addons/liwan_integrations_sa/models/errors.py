@@ -5,7 +5,7 @@ from odoo.exceptions import UserError
 
 
 class ReconnectRequired(UserError):
-    """The provider no longer honours the stored grant: the administrator must connect the account again."""
+    """The stored grant is refused by the provider or lacks the access a use needs: the administrator must connect the account again."""
 
 
 class IntegrationRefused(NotFound):

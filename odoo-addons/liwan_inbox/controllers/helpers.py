@@ -98,12 +98,13 @@ def find_agent(user_id, field, company=None):
     return user.id
 
 
-def require_team_module(team_id, current_id):
-    """403 `feature_not_included` when a request links a team other than the stored one while the team module is off.
+def require_team_module(linked_id, current_id):
+    """403 `feature_not_included` when a request names a team, or the assignee of a rule, other than the stored one while the
+    team module is off.
 
     Clearing the link, or sending the stored one back, never needs the module.
     """
-    if team_id and team_id != current_id:
+    if linked_id and linked_id != current_id:
         request.env['liwan.entitlement.service'].require(TEAM_FEATURE)
 
 
@@ -171,6 +172,15 @@ def visible_message(message_id):
         raise not_found()
     visible_conversation(message.conversation_id.id)
     return message
+
+
+def require_in_working_company(*capabilities):
+    """403 unless the caller holds one of `capabilities` in the working company, whose settings the route serves.
+
+    The route gate admits a session whose grant is in a branch only.
+    """
+    if not any(holds(capability, request.env.company) for capability in capabilities):
+        raise ApiError(403, 'forbidden', f'{" or ".join(capabilities)} capability is required in the current company')
 
 
 def no_content():

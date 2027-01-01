@@ -6,8 +6,11 @@ import { useInboxPresetPreview } from '@/composables/inbox/useInboxSettings'
 // Read-only list of what applying a sector preset would add or set, from the server's single copy of the preset.
 const props = defineProps<{ presetKey: InboxPresetKey }>()
 const { t } = useI18n()
+const { can } = useAccess()
 // Without the team module a preset creates no team and routes no rule to one.
 const teamWritable = useInboxTeamWritable()
+// It adds the welcome, the rules and the away message for who manages the automation, while that module is on.
+const addsAutomation = computed(() => can('inbox.automation.manage'))
 const { data, error, isPending, refetch } = useInboxPresetPreview(() => props.presetKey)
 const sectionId = (name: string) => `preset-${props.presetKey}-${name}`
 const tn = (key: string, named?: Record<string, unknown>) => t(`inbox.settings.presets.details.${key}`, named ?? {})
@@ -45,7 +48,7 @@ const status = (exists: boolean) => ({ tone: exists ? 'neutral' : 'success', lab
         </ul>
       </section>
 
-      <section class="grid gap-2" :aria-labelledby="sectionId('welcome')">
+      <section v-if="addsAutomation" class="grid gap-2" :aria-labelledby="sectionId('welcome')">
         <h4 :id="sectionId('welcome')" class="text-sm font-semibold text-highlighted">{{ tn('welcome') }}</h4>
         <p class="text-xs text-muted">{{ tn('welcomeNote') }}</p>
         <p class="text-sm text-muted">{{ data.welcome.body }}</p>
@@ -54,7 +57,7 @@ const status = (exists: boolean) => ({ tone: exists ? 'neutral' : 'success', lab
         </ul>
       </section>
 
-      <section class="grid gap-2" :aria-labelledby="sectionId('rules')">
+      <section v-if="addsAutomation" class="grid gap-2" :aria-labelledby="sectionId('rules')">
         <h4 :id="sectionId('rules')" class="text-sm font-semibold text-highlighted">{{ tn('rules') }}</h4>
         <p class="text-xs text-muted">{{ tn('rulesNote') }}</p>
         <ul class="grid gap-2">
@@ -70,7 +73,7 @@ const status = (exists: boolean) => ({ tone: exists ? 'neutral' : 'success', lab
         </ul>
       </section>
 
-      <section class="grid gap-2" :aria-labelledby="sectionId('away')">
+      <section v-if="addsAutomation" class="grid gap-2" :aria-labelledby="sectionId('away')">
         <h4 :id="sectionId('away')" class="text-sm font-semibold text-highlighted">{{ tn('away') }}</h4>
         <p class="text-xs text-muted">{{ tn('awayNote') }}</p>
         <p class="text-sm text-muted">{{ data.away.body }}</p>

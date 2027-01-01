@@ -1,4 +1,4 @@
-import { provisioningActor } from './commercial-enrollment-authority.js'
+import { billingSourceFeedsSql, provisioningActor } from './commercial-enrollment-authority.js'
 import { randomUUID } from 'node:crypto'
 import { assertReconfigureAuthority, type SubscriptionRunner } from './subscription-reconfigure.js'
 import type { ObserveRunner } from './subscription-reconcile.js'
@@ -21,9 +21,9 @@ import { lstat } from 'node:fs/promises'
 import { createAdminPasswordRunner } from './admin-password-runner.js'
 import { createTenantStatusRunner } from './tenant-status-runner.js'
 import { forgetPushedStatus } from '../entitlements/lifecycle.js'
-import { openEffectChannel } from './effect-channel.js'
+import { openEffectChannel, type EffectName } from './effect-channel.js'
 import { resolveOdooBackupAuthority,recordOdooBackup,resolveCommercialOdooRestore,findVerifiedRestoreCommercialEffect } from './odoo-backup.js'
-import { assertFoundingExecutionCurrent, requireCleanedFoundingObservation, completeFoundingExecution, confirmFoundingExecution, markFoundingExecutionClosing, publishFoundingExecution, readFoundingExecution, requireFoundingExecutionConfirmation, requireFoundingExecutionPublication, type FoundingExecutionPermit, type FoundingExecutionProof } from '../billing-source/founding-execution.js'
+import { assertFoundingExecutionCurrent, executionNamesJob, requireCleanedFoundingObservation, completeFoundingExecution, confirmFoundingExecution, markFoundingExecutionClosing, publishFoundingExecution, readFoundingExecution, requireFoundingExecutionConfirmation, requireFoundingExecutionPublication, type FoundingExecutionPermit, type FoundingExecutionProof } from '../billing-source/founding-execution.js'
 import { foundingExecutionBindingSchema, foundingExecutionGrantSchema, sameExecutionBinding, sameExecutionGrant, validateFoundingExecutionReply } from '../billing-source/founding-execution-wire.js'
 
 /** The request the subscription effect receives; `admin_login` is sent only when the control plane stored one. */
@@ -69,6 +69,12 @@ const CAPTURE_LIMIT_MS=(3600+12*1024/2)*1000
 export const CAPTURE_HEARTBEAT_MS=15_000
 /** The gate's answer to a finished backup (`tenant_backup_effect`). */
 const captureResultSchema=z.strictObject({state:z.literal('captured'),capturedAt:z.iso.datetime({offset:true})})
+const SUBSCRIPTION_EFFECT={effect:'subscription_effect',permits:['modules','apply']} as const
+const PROVISION_CLEANUP_EFFECT={effect:'provision_cleanup_effect',permits:['clean-up']} as const
+/** The gate's answer to a clean-up that ran: every step is done or had nothing to do. */
+const cleanUpStep=(...done:string[])=>z.looseObject({state:z.enum(['absent',...done])})
+const cleanUpResultSchema=z.strictObject({dryRun:z.literal(false),database:cleanUpStep('dropped'),filestore:cleanUpStep('removed','resumed'),credential:cleanUpStep('removed'),
+  classification:cleanUpStep('removed'),pending:cleanUpStep('removed'),reservation:cleanUpStep('removed'),gate:cleanUpStep('released')})
 /** Non-reclaimable physical reservation + current durable claim per stage.
  * Losing the control connection cancels the owned child and cannot activate.
  * Unknown physical state always remains quarantined. */
@@ -91,7 +97,7 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
       ? await findVerifiedRestoreCommercialEffect(pool,authority.controlTenantId,job.approvalId,authority.targetDatabase)
       : undefined
     const onboarding=job.operation==='provision'?await pool.query(`SELECT o.admin_name,o.admin_login,o.host,o.issuer,o.actor_uid,o.request_id,o.control_tenant_id,o.founding,o.stage,t.name,j.id AS job_id,
-      (EXISTS(SELECT 1 FROM billing_source_subscriptions s WHERE s.control_tenant_id=o.control_tenant_id) OR EXISTS(SELECT 1 FROM entitlement_state e WHERE e.control_tenant_id=o.control_tenant_id AND e.source='billing_source')) AS source_owned FROM shared_onboardings o
+      ${billingSourceFeedsSql('o.control_tenant_id')} AS source_owned FROM shared_onboardings o
       JOIN tenants t ON t.id=o.control_tenant_id JOIN shared_jobs j ON j.id=o.job_id
       WHERE o.request_id=$1 AND o.job_digest=$2 AND j.payload_digest=o.job_digest AND o.tenant_slug=$3 AND o.database_name=$4`,[job.requestId,payloadDigest(job),job.binding.tenantId,job.binding.database]):null
     if(job.operation==='provision' && !onboarding?.rowCount)throw Error('shared_onboarding_missing')
@@ -172,7 +178,7 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
         }})
       const stalled=()=>{errorCode??='shared_effect_timeout';fail()}
       let silence=setTimeout(stalled,EFFECT_SILENCE_MS)
-      const abort=()=>fail()
+      const abort=()=>{errorCode??='shared_worker_stopping';fail()}
       signal.addEventListener('abort',abort,{once:true})
       const heartbeat=setInterval(()=>{
         if(!claim || checking || failed)return
@@ -181,20 +187,21 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
       },15000)
     })
   }
-  const subscriptionExecute=async(request:Record<string,unknown>,assertOwned?:()=>Promise<void>,cancel?:AbortSignal)=>{
+  /** One effect whose permits are answered with a plain `proceed`, for its own stages only and each time `assertOwned` has passed again. */
+  const permitExecute=async({effect,permits}:{effect:EffectName;permits:readonly string[]},request:Record<string,unknown>,assertOwned?:()=>Promise<void>,cancel?:AbortSignal)=>{
     if(signal.aborted)throw Error('shared_worker_stopping')
     if(cancel?.aborted)throw Error('observe_aborted')
     return new Promise<unknown>((resolve,reject)=>{
       let result:unknown,error:Error|undefined,chain=Promise.resolve()
-      const fail=(e:unknown)=>{error=e instanceof Error?e:Error('shared_effect_unverified');channel.stop()}
-      const channel=openEffectChannel({config,effect:'subscription_effect',request,
+      const fail=(e:unknown)=>{error??=e instanceof Error?e:Error('shared_effect_unverified');channel.stop()}
+      const channel=openEffectChannel({config,effect,request,
         onFault:()=>fail(Error('shared_protocol_invalid')),
         onLine:line=>{
           chain=chain.then(async()=>{
             if(error)return
             const message=JSON.parse(line)
             if(message.permit){
-              if(!assertOwned || !['modules','apply'].includes(message.permit))throw Error('shared_protocol_invalid')
+              if(!assertOwned || !permits.includes(message.permit))throw Error('shared_protocol_invalid')
               await assertOwned()
               if(error || signal.aborted)throw Error('shared_lease_lost')
               channel.send({proceed:true})
@@ -232,17 +239,17 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
     // Older tenants without it get no login, and the effect then grants no roles.
     const admin=input.action==='reconfigure'?await pool.query("SELECT admin_login FROM shared_onboardings WHERE control_tenant_id=$1 AND database_name=$2 AND ($3::text IS NULL OR host=$3) AND stage='active'",[job.controlTenantId,target?.binding.database??job.binding.database,target?null:job.host]):undefined
     const request=subscriptionRequest(input,admin?.rowCount===1?admin.rows[0].admin_login:undefined)
-    return subscriptionExecute(target?{...request,tenant:{...request.tenant,host:target.host},restore:target.restore}:request,async()=>{await assertCurrent()})
+    return permitExecute(SUBSCRIPTION_EFFECT,target?{...request,tenant:{...request.tenant,host:target.host},restore:target.restore}:request,async()=>{await assertCurrent()})
   }
   const observeSubscription:ObserveRunner=async input=>{
     const row=await pool.query('SELECT host,tenant_id AS "tenantId",database_name AS database,filestore,registry_revision::float8 AS "registryRevision" FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled=true',[input.tenant_id])
     if(!row.rowCount)throw Error('tenant_binding_mismatch')
-    return await subscriptionExecute(subscriptionObservationRequest(row.rows[0],input),undefined,input.signal) as Awaited<ReturnType<ObserveRunner>>
+    return await permitExecute(SUBSCRIPTION_EFFECT,subscriptionObservationRequest(row.rows[0],input),undefined,input.signal) as Awaited<ReturnType<ObserveRunner>>
   }
   const observeRestoreSubscription:ObserveRunner=async input=>{
     if(!z.uuid().safeParse(input.restore_id).success)throw Error('shared_restore_approval_unavailable')
     const target=await transaction(pool,client=>resolveCommercialOdooRestore(client,runtime,{tenantId:input.tenant_id,approvalId:input.restore_id,database:input.database}))
-    const result=await subscriptionExecute({
+    const result=await permitExecute(SUBSCRIPTION_EFFECT,{
       action:'observe',tenant:{database:input.database,host:target.host},restore:target.restore,attemptId:randomUUID(),fence:0,
     },undefined,input.signal) as Awaited<ReturnType<ObserveRunner>> & {database?:string}
     if(result.database!==input.database)throw Error('tenant_binding_mismatch')
@@ -307,11 +314,9 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
     const execution=await readFoundingExecution(pool,proof.binding.job_id)
     if(!execution?.grant || !sameExecutionBinding(execution.binding,proof.binding) || !sameExecutionGrant(execution.grant,proof.grant))throw Error('founding_execution_identity')
     const stored=await pool.query(`SELECT j.*,o.host FROM shared_jobs j JOIN shared_onboardings o ON o.job_id=j.id WHERE j.id=$1`,[proof.binding.job_id])
-    const row=stored.rows[0],job=row?bindJob(row.payload):undefined,b=proof.binding
-    if(!row || job?.operation!=='provision' || row.control_tenant_id!==b.control_tenant_id || job.requestId!==b.request_id
-      || row.payload_digest!==b.payload_digest || payloadDigest(job)!==b.payload_digest || row.business_key!==businessKey(job)
-      || job.foundingSha256!==b.founding_digest || row.attempt_id!==b.attempt_id || !Number.isSafeInteger(Number(row.fence)) || Number(row.fence)<b.fence
-      || job.binding.database!==b.database || job.binding.filestore!==b.filestore || row.host!==b.host)throw Error('founding_execution_identity')
+    const row=stored.rows[0],b=proof.binding
+    if(!row || !executionNamesJob(b,row,row.host))throw Error('founding_execution_identity')
+    const job=bindJob(row.payload)
     if(signal.aborted)throw Error('shared_worker_stopping')
     const schema=z.strictObject({closed:z.literal(true),receipt_id:z.uuid().refine(value=>value===value.toLowerCase()),foundingExecution:z.strictObject({binding:foundingExecutionBindingSchema,grant:foundingExecutionGrantSchema})})
     return new Promise((resolve,reject)=>{
@@ -333,9 +338,14 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
       signal.addEventListener('abort',fail,{once:true})
     })
   }
+  const cleanUpProvision:NonNullable<SharedFencedAdapter['cleanUpProvision']>=async({job,attemptId,fence,controlTenantId,host,foundingExecution:proof,assertOwned})=>{
+    const result=await permitExecute(PROVISION_CLEANUP_EFFECT,{action:'clean_up',job,businessKey:businessKey(job),payloadDigest:payloadDigest(job),attemptId,fence,controlTenantId,host,
+      ...(proof?{foundingExecution:{binding:proof.binding,grant:proof.grant}}:{})},assertOwned)
+    if(!cleanUpResultSchema.safeParse(result).success)throw Error('shared_protocol_invalid')
+  }
   return {
     getFoundingRetryEligibility:config.founding?retrySource?.getFoundingRetryEligibility:undefined,
-    foundingExecution,closeFounding,
+    foundingExecution,closeFounding,cleanUpProvision,
     subscriptionRunner,observeSubscription,observeUsage,
     observeRestoreSubscription,reconcileBackup,capture,
     async observe(job,onFailure){
@@ -411,7 +421,7 @@ async function countRecheckFailure(pool:Pool,row:OnboardingCandidate,errorCode:Q
  * and a transient database error only backs the candidate off without counting. */
 export async function reconcileOdooOnboardings(pool:Pool,config:Config,adapter:SharedFencedAdapter,log:ReconcileLog){
   const candidates=await pool.query(`SELECT o.request_id,o.control_tenant_id,o.job_id,o.job_digest,o.issuer,o.actor_uid,o.host,o.recheck_failures,o.founding_sha256,o.stage,j.payload,
-    (EXISTS(SELECT 1 FROM billing_source_subscriptions s WHERE s.control_tenant_id=o.control_tenant_id) OR EXISTS(SELECT 1 FROM entitlement_state e WHERE e.control_tenant_id=o.control_tenant_id AND e.source='billing_source')) AS source_owned FROM shared_onboardings o JOIN shared_jobs j ON j.id=o.job_id
+    ${billingSourceFeedsSql('o.control_tenant_id')} AS source_owned FROM shared_onboardings o JOIN shared_jobs j ON j.id=o.job_id
     WHERE j.state='verified' AND (o.stage IN ('queued','verifying','activating') OR (o.stage='active' AND EXISTS(SELECT 1 FROM billing_source_founding_executions execution WHERE execution.job_id=j.id AND execution.state='delivered'))) AND (o.recheck_after IS NULL OR o.recheck_after<=clock_timestamp())
     ORDER BY o.created_at LIMIT 10`)
   for(const row of candidates.rows){

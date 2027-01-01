@@ -20,7 +20,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     msw: { handlers: { api: [http.get('/api/v1/me', () => HttpResponse.json(identity))] } },
-    ...storyContext('apps/web/app/components/inbox/InboxComposer.vue:402', 'تنبيه يظهر حين تكون قناة واتساب أو TikTok غير مفعّلة في مساحة العمل، فيشرح لماذا لا يظهر إجراء يرسل أو يغيّر شيئًا عند المزوّد. لا يرسم شيئًا في غير هذه الحالة.'),
+    ...storyContext('apps/web/app/components/inbox/InboxComposer.vue:404', 'تنبيه يظهر حين تكون قناة واتساب أو TikTok غير مفعّلة في مساحة العمل، فيشرح لماذا لا يظهر إجراء يرسل أو يغيّر شيئًا عند المزوّد. لا يرسم شيئًا في غير هذه الحالة.'),
   },
 } satisfies Meta<typeof InboxChannelOffNotice>
 export default meta

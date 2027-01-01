@@ -101,6 +101,13 @@ describe.skipIf(!url)('platform operation actions (live PostgreSQL)', () => {
     })
   })
 
+  it('answers 409 for the recovery of a job whose failed setup was already cleaned, and keeps that outcome', async () => {
+    const { id } = await stuck()
+    await pool.query("INSERT INTO shared_job_recoveries(job_id,issuer,actor_uid,reason,state,completed_at,clean_up_attempt_id) SELECT id,'operator',0,$2,'cleaned',now(),attempt_id FROM shared_jobs WHERE id=$1", [id, reason])
+    expect(await ask(await grantedActor(pool, 'operations.manage'), id, 'recover')).toEqual(refusal(409, 'shared_job_cleaned'))
+    expect(await requests(id, 'recover')).toEqual([{ issuer: 'operator', uid: 0, reason, state: 'cleaned' }])
+  })
+
   it('refuses an abandonment whose confirmation names another operation or none, before any lookup', async () => {
     const { id } = await stuck()
     const actor = await grantedActor(pool, 'operations.manage')

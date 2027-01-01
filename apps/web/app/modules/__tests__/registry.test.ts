@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { KNOWN_CAPABILITIES, MeSchema } from '@liwan/contracts'
-import { canUse, capabilityAllowed, featureForCapability, featureForPath, hasFeature, isWriteCapability, subFeatureForCapability } from '../registry'
+import { canUse, capabilityAllowed, featureForCapability, featureForPath, hasFeature, isWriteCapability, moduleOpen, subFeatureForCapability } from '../registry'
 import { firstAllowedPath, postLoginPath } from '../../utils/accessPolicy'
 import { useNav } from '../../composables/nav/shellModules'
 
@@ -15,6 +15,22 @@ const withdrawnPmo = {
     writable_features: ['meetings.enabled', 'hr.enabled'],
   },
 }
+
+describe('moduleOpen', () => {
+  const open = (readable: string[], writable: string[]) => moduleOpen((key, write = false) => (write ? writable : readable).includes(key), 'inbox.team', 'inbox.enabled')
+  const both = ['inbox.enabled', 'inbox.team']
+
+  it('is closed for a module that is not held, or kept for reading while the tenant may write the application', () => {
+    expect(open(both, both)).toBe(true)
+    expect(open(['inbox.enabled'], ['inbox.enabled'])).toBe(false)
+    expect(open(both, ['inbox.enabled'])).toBe(false)
+  })
+
+  it('stays open on a tenant that can only read', () => {
+    expect(open(both, [])).toBe(true)
+    expect(open(['inbox.enabled'], [])).toBe(false)
+  })
+})
 
 describe('module registry', () => {
   it('hides withdrawn project navigation while keeping meetings', () => {

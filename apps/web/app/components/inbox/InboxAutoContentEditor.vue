@@ -3,7 +3,7 @@ import InboxCommerceContentEditor from '@/components/inbox/InboxCommerceContentE
 import InboxInteractiveBuilder from '@/components/inbox/InboxInteractiveBuilder.vue'
 import type { InboxChannelKind } from '@liwan/contracts'
 import { TWILIO_TEXT_MAX, type AutoContentDraft, type AutoContentMode, type TwilioAutoContentOptions } from '@/composables/inbox/inboxAutomation'
-import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
+import { useInboxCatalogOpen } from '@/composables/inbox/useInboxCatalog'
 
 // What an automatic message or a rule reply says: plain text, or an interactive message built with the same builder
 // the composer uses (reply buttons, a list or a link). The button and row ids the builder generates are the option
@@ -21,9 +21,9 @@ const textLength = computed(() => props.twilio ? Array.from(draft.value.body.tri
 const textError = computed(() => props.twilio && textLength.value > maxText.value
   ? t('inbox.automation.content.twilioBodyLimit', { max: maxText.value })
   : undefined)
-const catalogOn = useInboxCatalogEnabled()
+const catalogOpen = useInboxCatalogOpen()
 // A stored commerce message stays editable even if the feature was switched off since.
-const modes = computed<AutoContentMode[]>(() => props.allowed.filter(mode => mode !== 'commerce' || (props.kind !== 'tiktok' && ((catalogOn.value && (!props.twilio || props.twilio.hasMeta)) || draft.value.mode === 'commerce'))))
+const modes = computed<AutoContentMode[]>(() => props.allowed.filter(mode => mode !== 'commerce' || (props.kind !== 'tiktok' && ((catalogOpen.value && (!props.twilio || props.twilio.hasMeta)) || draft.value.mode === 'commerce'))))
 const modeItems = computed(() => modes.value.map(value => ({ value, label: t(`inbox.automation.content.${value}`) })))
 // A mode the channel does not carry (a stored interactive welcome on a TikTok channel) falls back to the first one.
 watch(modes, (allowed) => { if (!allowed.includes(draft.value.mode)) draft.value.mode = allowed[0] ?? 'text' }, { immediate: true })
