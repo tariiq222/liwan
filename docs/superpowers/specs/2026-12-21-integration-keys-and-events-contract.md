@@ -306,7 +306,8 @@ Checked by the zod (create and read) and again by the server:
 
 Checked by the server on create (422 `invalid`):
 
-- A `bound_record` outside the creator's current company is refused.
+- A `bound_record` outside the creator's current company is refused, and so is one that is not among the binding options
+  of every scope of the key that needs a bound record.
 - For `helpdesk.tickets.create`, `customer_id` is an active customer of the customers service, of the creator's current
   company or shared by the companies: exactly the customers `customer-options` lists. Any other id is refused.
 
@@ -318,8 +319,8 @@ of the customers service. A holder of `integrations.read` only is refused (403).
 
 - A secret key that holds `crm.leads.create` is bound to one CRM intake record in `server` mode
   (`crm.lead.intake`); the zod accepts any non-empty model string.
-- A key that holds `crm.leads.reference.write` is a secret key bound to one CRM intake record; it writes only on a lead
-  that intake created or matched.
+- A key that holds `crm.leads.reference.write` is a secret key bound to one CRM intake record in `server` mode; it writes
+  only on a lead that intake created or matched.
 - A key that holds `helpdesk.tickets.create` is bound to one helpdesk intake record (model name P6a's).
 - A key cannot hold scopes that need two different bindings.
 - `subscriptions.*` and `finance.paid_invoices.read` keys are unbound (`bound_record: null`); their record checks are the
@@ -344,7 +345,9 @@ Design: `2027-01-01-site-connection-foundation-design.md`. This subsection recor
 
 The session settings routes (section 5, and the website routes for site keys) are the only writers of keys. The technical user of section 9 has read-only
 access to the key model (no create, write or unlink), and no `/api/v1/integration/*` route serializes key rows.
-Usage lives in separate usage models, on which the technical user has read, create and write, and never unlink:
+Usage lives in separate usage models, on which the technical user has read access only (no create, write or unlink). The
+counters and the last use are written in SQL on a cursor of their own, never through the ORM
+(`liwan_integrations_sa/models/integration_key_usage.py`):
 
 - one usage row per key holds `last_used_at`, written at most once a minute; the key read shape takes
   `last_used_at` from it;

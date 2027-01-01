@@ -184,6 +184,20 @@ class LiwanIntegrationKey(models.Model):
         if not record or 'company_id' not in record._fields or record.company_id != self.company_id:
             raise ValidationError(self.env._('The bound record must be a record of the key\'s company.'))
 
+    def _liwan_check_binding_offered(self):
+        """The owner of every bound scope of a secret key offers the bound record.
+
+        Run on create in the caller's environment, as the binding options are listed: a constraint runs elevated, where the
+        owner's record rules would not narrow the options.
+        """
+        registry = self.env['liwan.integration.registry']
+        scope_map = registry._liwan_key_scope_map()
+        for scope in self.scopes or ():
+            if not scope_map[scope]['binding_model']:
+                continue
+            if self.bound_res_id not in {option['id'] for option in registry._liwan_key_binding_options(scope)}:
+                raise ValidationError(self.env._('The scope %(scope)s cannot be bound to this record.', scope=scope))
+
     def _liwan_check_customer(self, definitions):
         needs_customer = any(definition['needs_customer'] for definition in definitions)
         if needs_customer != bool(self.customer_id):
@@ -211,6 +225,7 @@ class LiwanIntegrationKey(models.Model):
         key = self.create({
             **values, 'company_id': self.env.company.id, 'value_hash': hash_value(value), 'prefix': prefix,
         })
+        key._liwan_check_binding_offered()
         key._liwan_audit('create')
         return key, value
 

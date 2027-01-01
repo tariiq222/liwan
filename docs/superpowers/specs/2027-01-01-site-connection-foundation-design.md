@@ -204,6 +204,8 @@ The site owns the component list; the mechanism is in 5.3.
 
 - Shape: `{key: 'crm.lead_form', owner, scopes, manage_capability, label, fields}`. Each field:
   `{name, type, label, required}`; types: boolean, integer, selection, relation, relations, rows (with columns).
+- Label keys live under `integrations.sites.component.<component key>.*` in the web's `integrations` namespace, because
+  the website pages load only that namespace (as `integrations.use.*` and `integrations.keys.scope.*` do).
 - Each field names a real Odoo field the application adds to the site by `_inherit` (CRM: `crm_form_ids`). The
   service validates, writes and serializes through `_fields`. Options come from a `super()` hook, like
   S/models/key_registry.py:37.

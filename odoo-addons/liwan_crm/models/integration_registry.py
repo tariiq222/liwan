@@ -32,12 +32,12 @@ class LiwanCrmIntegrationRegistry(models.AbstractModel):
     def _liwan_site_component_definitions(self):
         return super()._liwan_site_component_definitions() + ({
             'key': LEAD_FORM_COMPONENT, 'owner': OWNER, 'scopes': (LEADS_CREATE_SCOPE,),
-            'manage_capability': 'crm.settings.manage', 'label': 'crm.siteComponents.lead_form.label',
+            'manage_capability': 'crm.settings.manage', 'label': 'integrations.sites.component.crm.lead_form.label',
             'fields': ({
-                'name': 'crm_form_ids', 'type': 'rows', 'label': 'crm.siteComponents.lead_form.forms', 'required': True,
+                'name': 'crm_form_ids', 'type': 'rows', 'label': 'integrations.sites.component.crm.lead_form.forms', 'required': True,
                 'columns': (
-                    {'name': 'name', 'type': 'text', 'label': 'crm.siteComponents.lead_form.formName', 'required': True},
-                    {'name': 'intake_id', 'type': 'relation', 'label': 'crm.siteComponents.lead_form.intake', 'required': True},
+                    {'name': 'name', 'type': 'text', 'label': 'integrations.sites.component.crm.lead_form.formName', 'required': True},
+                    {'name': 'intake_id', 'type': 'relation', 'label': 'integrations.sites.component.crm.lead_form.intake', 'required': True},
                 ),
             },),
         },)

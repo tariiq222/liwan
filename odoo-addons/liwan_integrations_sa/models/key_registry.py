@@ -40,7 +40,8 @@ class LiwanIntegrationKeyRegistry(models.AbstractModel):
     def _liwan_key_binding_options(self, scope_key):
         """``[{'id', 'name'}]`` of the current company's records a key with ``scope_key`` may be bound to.
 
-        The owning application answers for its own scope through ``super()``; the service knows none.
+        The owning application answers for its own scope through ``super()``; the service knows none. A key is created only
+        on a record listed here, so a bound scope whose owner offers nothing cannot be granted.
         """
         return []
 

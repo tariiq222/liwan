@@ -51,7 +51,8 @@ intake: they belong to the website.
 
 CRM registers, through `liwan.integration.registry` (`models/integration_registry.py`):
 
-- the key scopes `crm.leads.create` (browser-safe; for a secret key, bound to a `server` intake) and `crm.leads.reference.write`;
+- the key scopes `crm.leads.create` (browser-safe) and `crm.leads.reference.write` (secret keys only). A secret key with either
+  scope is bound to an active `server` intake of its company; creating one on a `web_form` intake is 422 `invalid`;
 - the website component `crm.lead_form` (scope `crm.leads.create`, capability `crm.settings.manage`), whose one field is
   `crm_form_ids` on `liwan.integration.site`: rows of `liwan.crm.site.form` (`name`, `intake_id`).
 

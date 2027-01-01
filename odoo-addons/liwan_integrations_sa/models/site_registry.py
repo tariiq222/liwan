@@ -38,11 +38,12 @@ class LiwanIntegrationSiteRegistry(models.AbstractModel):
         """Pure descriptors, added by the owning application through ``super()``::
 
             {'key': 'desk.ticket_form', 'owner': 'liwan_desk', 'scopes': ('desk.tickets.create',),
-             'manage_capability': 'desk.settings.manage', 'label': 'desk.siteComponents.ticket_form.label',
+             'manage_capability': 'desk.settings.manage', 'label': 'integrations.sites.component.desk.ticket_form.label',
              'fields': ({'name': 'desk_team_id', 'type': 'relation', 'label': '...', 'required': True},)}
 
         ``manage_capability`` is the owner's capability that changing the component needs besides ``integrations.manage``;
-        each ``label`` is a locale key. ``fields`` names the fields the owner adds to ``liwan.integration.site`` through
+        each ``label`` is a locale key under ``integrations.sites.component.<component key>``, in the one namespace the
+        website pages of the web load. ``fields`` names the fields the owner adds to ``liwan.integration.site`` through
         ``_inherit``, each of a type of ``FIELD_TYPES``; a ``rows`` field also names its ``columns`` (the same shape) on the
         model of its rows.
         """

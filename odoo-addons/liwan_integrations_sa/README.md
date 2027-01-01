@@ -161,7 +161,8 @@ the key's company alone), not in its home company only (`models/access_service.p
             intakes = self.env['crm.lead.intake'].search([('company_id', '=', self.env.company.id), ('mode', '=', 'server')])
             return [{'id': intake.id, 'name': intake.name} for intake in intakes]
 
-`binding_model` describes the secret key of the scope. `browser_safe` lets a website component list the scope, which is
+`binding_model` describes the secret key of the scope, and `_liwan_key_binding_options` lists the records it may be bound
+to: creating a key on any other record is 422 `invalid`. `browser_safe` lets a website component list the scope, which is
 the only way a publishable key comes to hold it; such a scope needs no customer. A scope whose `binding_model` is
 `liwan.integration.site` is browser-only. A scope no installed addon registers cannot be granted (422) and never
 authenticates. The owning application grants the machine identity what its routes need, with ACL rows in its own addon,
@@ -184,13 +185,15 @@ An application exposes something to websites by describing a component and addin
     def _liwan_site_component_definitions(self):
         return super()._liwan_site_component_definitions() + ({
             'key': 'desk.ticket_form', 'owner': 'liwan_desk', 'scopes': ('desk.tickets.create',),
-            'manage_capability': 'desk.settings.manage', 'label': 'desk.siteComponents.ticket_form.label',
+            'manage_capability': 'desk.settings.manage', 'label': 'integrations.sites.component.desk.ticket_form.label',
             'fields': ({'name': 'desk_team_id', 'type': 'relation', 'label': '...', 'required': True},),
         },)
 
 Field types are `boolean`, `integer`, `selection`, `text`, `relation`, `relations` and `rows` (with `columns`); each
-field names a real field of the site model. Relation options come from `_liwan_site_component_options(component, path)`,
-composed through `super()`. A scope is listed by at most one component. The service stores, validates, serializes and
+field names a real field of the site model. A component's label keys live under
+`integrations.sites.component.<component key>.*` in the web's `integrations` namespace, because the website pages load only
+that namespace (as `integrations.use.*` and `integrations.keys.scope.*` do). Relation options come from
+`_liwan_site_component_options(component, path)`, composed through `super()`. A scope is listed by at most one component. The service stores, validates, serializes and
 renders these fields generically. `manage_capability` is what changing the component needs besides
 `integrations.manage`. Each component also needs the feature of the scopes it lists.
 

@@ -129,7 +129,7 @@ class TestDemoSeedReadOnlyApplications(unittest.TestCase):
             key for key, definition in registry.items()
             if definition['type'] == 'boolean' and key.split('.')[0] in ('inbox', 'telephony', 'payments', 'integrations')
         }
-        self.assertEqual(len(seed_demo.DEMO_READ_ONLY_KEYS), 17)
+        self.assertEqual(len(seed_demo.DEMO_READ_ONLY_KEYS), 18)
         self.assertEqual(set(seed_demo.DEMO_READ_ONLY_KEYS), outward)
         features = seed_demo.resolve_demo_features(registry)
         retained = seed_demo.build_profile_policy_vals(features)['retained_read_features']

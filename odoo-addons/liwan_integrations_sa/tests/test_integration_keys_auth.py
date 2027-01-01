@@ -95,6 +95,7 @@ TEST_SCOPES = (
     scope('test_keys.echo'),
     scope('test_keys.spare'),
     scope('test_keys.bound', browser_safe=True, binding_model=BOUND_MODEL),
+    scope('test_keys.bound_too', binding_model=BOUND_MODEL),
     scope('test_keys.items', browser_safe=True, binding_model=SITE_MODEL),
     scope('test_keys.ticket', needs_customer=True),
     scope('test_keys.partner', binding_model='res.partner'),
@@ -111,6 +112,17 @@ TEST_COMPONENTS = (
 def register_test_scopes(case):
     registry = type(case.env['liwan.integration.registry'])
     original, components = registry._liwan_key_scope_definitions, registry._liwan_site_component_definitions
+    original_options = registry._liwan_key_binding_options
+    binding_models = {item['key']: item['binding_model'] for item in TEST_SCOPES}
+
+    def binding_options(model, scope_key):
+        """Every record of the current company, of the model a test scope is bound to."""
+        if not binding_models.get(scope_key):
+            return original_options(model, scope_key)
+        records = model.env[binding_models[scope_key]].search([('company_id', '=', model.env.company.id)])
+        return [{'id': record.id, 'name': record.display_name} for record in records]
+
+    case.patch(registry, '_liwan_key_binding_options', binding_options)
     case.patch(registry, '_liwan_key_scope_definitions', lambda model: (*original(model), *TEST_SCOPES))
     case.patch(registry, '_liwan_site_component_definitions', lambda model: (*components(model), *TEST_COMPONENTS))
 

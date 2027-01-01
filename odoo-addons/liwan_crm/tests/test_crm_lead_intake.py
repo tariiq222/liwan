@@ -529,13 +529,14 @@ class TestCrmLeadIntake(CrmIntakeCase):
         self.assertEqual(self.lead_count(), 2)
 
     def test_a_key_of_the_wrong_kind_for_the_intake_mode_answers_404(self):
-        _secret, secret_on_form = self.make_key(self.form)
-        self.assertEqual(self.call(secret_on_form).status_code, 404)
-        # The model refuses a form on a server intake; the route must not depend on that.
+        # The models refuse a secret key on a web form and a form on a server intake; the route must not depend on that.
+        secret, secret_on_form = self.make_key(self.server)
         site, publishable_on_server = self.make_site(forms={'default': self.form})
         self.env.flush_all()
+        self.env.cr.execute('UPDATE liwan_integration_key SET bound_res_id = %s WHERE id = %s', [self.form.id, secret.id])
         self.env.cr.execute('UPDATE liwan_crm_site_form SET intake_id = %s WHERE site_id = %s', [self.server.id, site.id])
         self.env.invalidate_all()
+        self.assertEqual(self.call(secret_on_form).status_code, 404)
         self.assertEqual(self.post_form(publishable_on_server).status_code, 404)
         self.assertEqual(self.lead_count(), 0)
 
@@ -1268,7 +1269,28 @@ class TestCrmLeadIntake(CrmIntakeCase):
         self.server.active = False
         self.assertEqual([option['id'] for option in registry._liwan_key_binding_options('crm.leads.create')], [second.id])
 
+    def test_a_secret_key_is_bound_to_a_server_intake_only(self):
+        self.as_integrations_admin()
+        for scopes in (['crm.leads.create'], ['crm.leads.reference.write']):
+            with self.subTest(scopes=scopes):
+                refused = self.create_key(scopes, self.form)
+                self.assertEqual((refused.status_code, refused.json().get('code')), (422, 'invalid'), refused.text)
+                created = self.create_key(scopes, self.server)
+                self.assertEqual(created.status_code, 201, created.text)
+
     def test_a_manager_of_integrations_is_offered_the_lead_scope_and_its_intakes(self):
+        self.as_integrations_admin()
+        keys = self.api('GET', '/api/v1/integrations/key-scopes').json()['items']
+        self.assertIn('crm.leads.create', [scope['key'] for scope in keys])
+        options = self.api('GET', '/api/v1/integrations/key-scopes/crm.leads.create/binding-options').json()
+        self.assertEqual({option['id'] for option in options['items']}, {self.server.id})
+
+    def create_key(self, scopes, intake):
+        return self.api('POST', '/api/v1/integrations/keys', json={
+            'name': 'Server', 'scopes': scopes, 'bound_record': {'model': 'crm.lead.intake', 'id': intake.id},
+        })
+
+    def as_integrations_admin(self):
         admin = self.env['res.users'].create({
             'name': 'Integrations admin', 'login': 'crm_intake_integrations_admin', 'password': 'crm_intake_pass_123',
             'group_ids': [Command.link(self.env.ref('liwan_core.group_employee').id)],
@@ -1277,10 +1299,6 @@ class TestCrmLeadIntake(CrmIntakeCase):
             'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': self.company.id,
         }])
         self.authenticate(admin.login, 'crm_intake_pass_123')
-        keys = self.api('GET', '/api/v1/integrations/key-scopes').json()['items']
-        self.assertIn('crm.leads.create', [scope['key'] for scope in keys])
-        options = self.api('GET', '/api/v1/integrations/key-scopes/crm.leads.create/binding-options').json()
-        self.assertEqual({option['id'] for option in options['items']}, {self.server.id})
 
     # --- source codes ---
 

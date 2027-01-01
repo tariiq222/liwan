@@ -96,6 +96,21 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
         self.assertEqual(self.create(scopes=['test_keys.ticket'], customer_id=customer.id).status_code, 201)
         self.assertEqual(self.env['liwan.integration.key'].search_count([('kind', '=', 'secret')]), 2)
 
+    def test_a_key_is_bound_only_to_a_record_every_scope_offers(self):
+        offered = self.make_meta(external_id='222222222222')
+        options = {'test_keys.bound': [{'id': offered.id, 'name': 'Offered'}]}
+        self.patch(
+            type(self.env['liwan.integration.registry']), '_liwan_key_binding_options',
+            lambda model, scope_key: options.get(scope_key, []),
+        )
+        on_offered = {'model': BOUND_MODEL, 'id': offered.id}
+        self.assertError(self.create(**self.bound_body()), 422, 'invalid')
+        self.assertEqual(self.create(**self.bound_body(bound_record=on_offered)).status_code, 201)
+        both = self.bound_body(scopes=['test_keys.bound', 'test_keys.bound_too'], bound_record=on_offered)
+        self.assertError(self.create(**both), 422, 'invalid')
+        options['test_keys.bound_too'] = options['test_keys.bound']
+        self.assertEqual(self.create(**both).status_code, 201)
+
     def test_a_scope_of_a_closed_feature_is_refused_on_create(self):
         set_probe_feature(self, enabled=False)
         refused = self.create(**self.bound_body())
@@ -153,7 +168,9 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
         })
         self.assertEqual(scopes['total'], len(scopes['items']))
         options = self.api('GET', f'{BASE}/key-scopes/test_keys.bound/binding-options')
-        self.assertEqual(options.json(), {'items': [], 'total': 0}, options.text)
+        self.assertEqual(
+            options.json(), {'items': [{'id': self.intake.id, 'name': self.intake.display_name}], 'total': 1}, options.text,
+        )
         self.assertError(self.api('GET', f'{BASE}/key-scopes/test_keys.unknown/binding-options'), 404, 'not_found')
         set_probe_feature(self, enabled=False)
         self.assertNotIn('test_keys.bound', {item['key'] for item in self.api('GET', f'{BASE}/key-scopes').json()['items']})
