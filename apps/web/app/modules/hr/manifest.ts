@@ -1,4 +1,4 @@
-import { HrInsuranceBellKindSchema, HrLeaveBellKindSchema, HrOnboardingStepBellKindSchema, HrShiftRequestBellKindSchema, HrWarningBellKindSchema } from '@liwan/contracts'
+import { HrInsuranceBellKindSchema, HrLeaveBellKindSchema, HrOnboardingStepBellKindSchema, HrShiftRequestBellKindSchema, HrShiftRequestDecidedBellKindSchema, HrWarningBellKindSchema } from '@liwan/contracts'
 import type { AppContextLink, AppManifest } from '../types'
 import { hrBellHref, hrBellTitleInApp } from './bell'
 import { hrPersonalEntries } from './personal'
@@ -138,7 +138,7 @@ const manifest: AppManifest = {
   attention: [leaveApprovalAttention, leaveCancellationAttention],
   bell: {
     capabilities: ['hr.employees.read'],
-    kinds: [...HrLeaveBellKindSchema.options, HrOnboardingStepBellKindSchema.value, HrWarningBellKindSchema.value, HrInsuranceBellKindSchema.value, HrShiftRequestBellKindSchema.value].map(kind => ({ kind, href: hrBellHref, title: hrBellTitleInApp })),
+    kinds: [...HrLeaveBellKindSchema.options, HrOnboardingStepBellKindSchema.value, HrWarningBellKindSchema.value, HrInsuranceBellKindSchema.value, HrShiftRequestBellKindSchema.value, HrShiftRequestDecidedBellKindSchema.value].map(kind => ({ kind, href: hrBellHref, title: hrBellTitleInApp })),
   },
   personal: hrPersonalEntries,
   commands: [

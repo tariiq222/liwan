@@ -40,7 +40,7 @@ function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: '
       '@/composables/settings/useApprovalSettingsLock': { useApprovalSettingsLock: () => ({ locked: Vue.ref(locked), reason: Vue.ref(locked ? 'locked-reason' : undefined) }) },
       '@liwan/ui/app/utils/pageHeaderTag': { statusTag },
       '@/components/inbox/InboxChannelFailedDeliveries.vue': empty,
-      '@/components/inbox/InboxTikTokTurnOff.vue': empty,
+      '@/components/inbox/InboxTikTokPauses.vue': empty,
       '@/components/inbox/InboxTwilioWebhook.vue': empty,
       '@/components/inbox/InboxMetaLinkFields.vue': empty,
       '@/components/inbox/InboxChannelTabs.vue': empty,

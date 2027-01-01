@@ -903,6 +903,12 @@ msgstr "طُلب تغيير دوام"
 #. module: liwan_hr
 #. odoo-python
 #: code:addons/liwan_hr/models/shift_request.py:0
+msgid "Your shift change request was decided"
+msgstr "بُتّ في طلبك لتغيير الدوام"
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/shift_request.py:0
 msgid "The employee of a shift request belongs to another company."
 msgstr "موظف طلب تغيير الدوام يتبع شركة أخرى."
 

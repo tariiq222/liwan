@@ -17,9 +17,10 @@ class LiwanInboxFeatureRegistry(models.AbstractModel):
                 'parent': 'inbox.enabled',
                 'label_ar': 'واتساب',
                 'label_en': 'WhatsApp',
-                'off_warning_ar': 'تتوقف القناة في الاتجاهين. رسائل العملاء التي تصل أثناء الإيقاف لا تُحفظ، وقد لا يمكن استرجاعها. تبقى المحادثات السابقة قابلة للقراءة.',
+                'off_warning_ar': 'تتوقف القناة في الاتجاهين. رسائل العملاء التي تصل أثناء الإيقاف لا تُحفظ، وقد لا يمكن استرجاعها. الرسائل الصادرة التي كانت في الانتظار تُرسل عند إعادة تشغيل الوحدة. تبقى المحادثات السابقة قابلة للقراءة.',
                 'off_warning_en': 'The channel stops in both directions. Customer messages that arrive while it is off are not stored '
-                                  'and may not be recoverable. Earlier conversations stay readable.',
+                                  'and may not be recoverable. Outgoing messages that were waiting are sent when the module is '
+                                  'switched back on. Earlier conversations stay readable.',
             },
             {
                 'key': 'inbox.tiktok',
@@ -29,11 +30,12 @@ class LiwanInboxFeatureRegistry(models.AbstractModel):
                 'parent': 'inbox.enabled',
                 'label_ar': 'تيك توك',
                 'label_en': 'TikTok',
-                'off_warning_ar': 'يتوقف استقبال الرسائل والرد من ليوان، وما يصل أثناء الإيقاف لا يُحفظ. بعد إعادة التشغيل يمكن استيراد جزء منه (محادثات آخر 90 يومًا، وأحدث 20 رسالة في كل محادثة). الرسائل التلقائية التي يرسلها تيك توك، مثل الترحيب، تستمر ما لم توقفها قبل إيقاف الوحدة. تبقى المحادثات السابقة قابلة للقراءة.',
+                'off_warning_ar': 'يتوقف استقبال الرسائل والرد من ليوان، وما يصل أثناء الإيقاف لا يُحفظ. بعد إعادة التشغيل يمكن استيراد جزء منه (محادثات آخر 90 يومًا، وأحدث 20 رسالة في كل محادثة). الرسائل التلقائية التي يرسلها تيك توك، مثل الترحيب، تتوقف مع الوحدة وتعود عند إعادة تشغيلها. الرسائل الصادرة التي كانت في الانتظار تُرسل عند إعادة تشغيل الوحدة. تبقى المحادثات السابقة قابلة للقراءة.',
                 'off_warning_en': 'Receiving and replying from LiwanOS stops, and messages that arrive while it is off are not stored. '
                                   'After switching it back on, part of them can be imported (conversations of the last 90 days, '
                                   'the 20 newest messages of each). Automatic messages that TikTok sends itself, such as the '
-                                  'welcome, continue unless you turn them off before switching the module off. '
+                                  'welcome, stop with the module and come back when it is switched on again. '
+                                  'Outgoing messages that were waiting are sent when the module is switched back on. '
                                   'Earlier conversations stay readable.',
             },
             {
@@ -44,6 +46,9 @@ class LiwanInboxFeatureRegistry(models.AbstractModel):
                 'parent': 'inbox.enabled',
                 'label_ar': 'الفريق والتوزيع',
                 'label_en': 'Team and distribution',
+                'off_warning_ar': 'مع سياسة «المسندة لي فقط» لا تصل المحادثة الجديدة إلى الموظف إلا بعد أن يسندها أحد إليه.',
+                'off_warning_en': 'With the "assigned to me only" policy, a new conversation reaches an agent only after someone '
+                                  'assigns it to them.',
             },
             {
                 'key': 'inbox.automation',

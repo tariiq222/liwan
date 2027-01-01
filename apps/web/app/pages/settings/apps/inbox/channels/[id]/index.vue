@@ -5,7 +5,7 @@ import { useInboxProviderError } from '@/composables/inbox/inboxProviderError'
 import { InboxChannelPatchSchema } from '@liwan/contracts'
 import { statusTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import InboxChannelFailedDeliveries from '@/components/inbox/InboxChannelFailedDeliveries.vue'
-import InboxTikTokTurnOff from '@/components/inbox/InboxTikTokTurnOff.vue'
+import InboxTikTokPauses from '@/components/inbox/InboxTikTokPauses.vue'
 import InboxTwilioWebhook from '@/components/inbox/InboxTwilioWebhook.vue'
 import InboxMetaLinkFields from '@/components/inbox/InboxMetaLinkFields.vue'
 import InboxChannelTabs from '@/components/inbox/InboxChannelTabs.vue'
@@ -238,7 +238,7 @@ function confirmDelete() {
         </dl>
       </SharedRecordSection>
 
-      <InboxTikTokTurnOff v-if="isTikTok" :channel="channel" />
+      <InboxTikTokPauses v-if="isTikTok" :channel="channel" />
 
       <form v-if="manage" @submit.prevent="saveDetails">
         <SharedUnsavedChanges :dirty="detailsDirty && !patching" />

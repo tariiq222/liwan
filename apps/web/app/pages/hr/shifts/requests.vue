@@ -10,7 +10,7 @@ const hydrated = useHydrated()
 
 // The request record is a child of this route: `/hr/shifts/requests/<id>` opens one page, not two.
 const isListRoute = computed(() => (route.path.replace(/\/+$/, '') || '/') === '/hr/shifts/requests')
-const STATES: HrShiftRequest['state'][] = ['pending', 'applied', 'rejected']
+const STATES: HrShiftRequest['state'][] = ['pending', 'applied', 'rejected', 'withdrawn']
 const stateFilter = computed(() => {
   const asked = Array.isArray(route.query.state) ? route.query.state[0] : route.query.state
   return STATES.find(state => state === asked)

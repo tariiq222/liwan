@@ -174,4 +174,8 @@ def dump_channel(channel):
         'tiktok_welcome_audit': channel.tiktok_welcome_audit or None,
         'tiktok_questions_enabled': channel.tiktok_questions_enabled,
         'tiktok_prompts_enabled': channel.tiktok_prompts_enabled,
+        'tiktok_pauses': [
+            {'type': pause.auto_type, 'state': pause.state, 'error': pause.error or None}
+            for pause in channel._liwan_tiktok_shown_pauses()
+        ],
     }
