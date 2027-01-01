@@ -50,7 +50,7 @@ it('carries the operator\'s latest recovery request and lists the operations it 
   const stuck = { ...shared, status: 'needs_intervention', stage: 'needs_intervention', reason: 'shared_execution_needs_attention',
     recovery: { state: 'still_needs_intervention', error: null, requested_at: '2026-11-10T00:00:00.000Z' } }
   expect(operationFeedSchema.parse(stuck)).toEqual(stuck)
-  for (const state of ['requeued', 'cleaned']) expect(operationFeedSchema.safeParse({ ...stuck, recovery: { ...stuck.recovery, state } }).success).toBe(true)
+  for (const state of ['requeued', 'cleaned', 'not_applied']) expect(operationFeedSchema.safeParse({ ...stuck, recovery: { ...stuck.recovery, state } }).success).toBe(true)
   expect(operationFeedSchema.safeParse({ ...stuck, recovery: { ...stuck.recovery, state: 'done' } }).success).toBe(false)
   expect([...RECOVERABLE_OPERATIONS]).toEqual(['provision', 'backup', 'restore'])
 })
