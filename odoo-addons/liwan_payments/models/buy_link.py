@@ -132,12 +132,14 @@ class LiwanOSPaymentsBuyLink(models.Model):
     def _liwan_eligible(self, partner=None):
         self.ensure_one()
         product = self.product_id
+        customer = partner or self.partner_id
         self._liwan_commercial_ready()
+        if not self._liwan_existing_order(customer):
+            self.env['liwan.payments.service']._liwan_require_order_invoicing(self.company_id, customer)
         if not self.env['liwan.payments.service']._liwan_buy_product_eligible(self.company_id, product) or product.default_code != self.product_code:
             raise self._liwan_unavailable()
         if not self.partner_id and not self._liwan_public_product(product):
             raise ValidationError(self.env._('This product requires a named customer.'))
-        customer = partner or self.partner_id
         if customer and (not self._liwan_buyer_eligible(customer) or (self.partner_id and self.partner_id != customer)):
             raise ValidationError(self.env._('This customer is not available for purchase.'))
 
@@ -157,7 +159,6 @@ class LiwanOSPaymentsBuyLink(models.Model):
             ('company_id', '=', company.id), ('type', '=', 'sale'),
         ], limit=1)):
             raise ValidationError(self.env._('Set up invoicing and a live payment gateway before issuing buy links.'))
-        self.env['liwan.payments.service']._liwan_require_order_invoicing(company, self.partner_id)
 
     @api.model
     def _liwan_public_product(self, product):
@@ -253,9 +254,11 @@ class LiwanOSPaymentsBuyLink(models.Model):
         return hashlib.sha256(canonical.encode()).hexdigest()
 
     def _liwan_existing_order(self, partner):
-        quotes = self.env['liwan.payments.buy.quote'].search([
-            ('link_id', '=', self.id), ('partner_id', '=', partner.id), ('order_id', '!=', False),
-        ], order='id desc')
+        """The order this link opened for ``partner`` that may still be paid; for any buyer while ``partner`` is empty."""
+        domain = [('link_id', 'in', self.ids), ('order_id', '!=', False)]
+        if partner:
+            domain.append(('partner_id', '=', partner.id))
+        quotes = self.env['liwan.payments.buy.quote'].search(domain, order='id desc')
         return quotes.order_id.filtered(lambda order: order.state in OPEN_STATES and not order._liwan_past_deadline())[:1]
 
     def _liwan_quote(self, buyer_token, quantity):

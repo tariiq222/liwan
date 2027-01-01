@@ -17,15 +17,19 @@ class LiwanPaymentsService(models.AbstractModel):
         """Refuse a new online order whose invoice would be refused as ``not_linked`` once it is paid.
 
         It asks ``zatca_blocks_posting``, the rule of that later refusal, about the invoice stock would make of the order; both
-        records are only computed. A company without a sales journal of its own has no invoice to ask about: the pay link
-        refuses that one (``_liwan_payment_recordable``).
+        records are only computed. The currency of the buyer may choose the journal, so while the buyer is unknown the order is
+        refused only when the invoice would be in every currency a sales journal of the company is kept in. A company without a
+        sales journal of its own has no invoice to ask about: the pay link refuses that one (``_liwan_payment_recordable``).
         """
         super()._liwan_require_order_invoicing(company, partner)
         env = self._liwan_elevated(self).env
-        if not env['account.journal']._liwan_own_journal(company, 'sale'):
+        journals = env['account.journal'].with_context(active_test=True).search([('company_id', '=', company.id), ('type', '=', 'sale')])
+        if not journals:
             return
         order = env['sale.order'].with_company(company).new({'company_id': company.id, 'partner_id': partner.id})
-        if not zatca_blocks_posting(order.env['account.move'].new(order._prepare_invoice())):
+        values = order._prepare_invoice()
+        invoices = [values] if partner else [values, *({**values, 'currency_id': currency.id} for currency in journals.currency_id)]
+        if not all(zatca_blocks_posting(order.env['account.move'].new(invoice)) for invoice in invoices):
             return
         if self.env['liwan.entitlement.service']._liwan_feature_included('finance.enabled'):
             reason, message = ZATCA_NOT_LINKED, 'link the sales journal to ZATCA before taking online payments'

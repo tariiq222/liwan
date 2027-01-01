@@ -12,6 +12,7 @@ from odoo.tools import mute_logger
 
 from .common import zatca_test_documents
 from .paid_event_common import PaidEventMixin
+from .write_common import PASSWORD
 from .zatca_common import LiwanZatcaCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -20,7 +21,10 @@ from odoo.addons.liwan_finance.models.payments_tax_gate import (
     TAX_INVOICING_NEEDS_FINANCE,
     ZATCA_NOT_LINKED,
 )
-from odoo.addons.liwan_finance.models.posting_gate import PostingRefused
+from odoo.addons.liwan_finance.models.posting_gate import (
+    PostingRefused,
+    zatca_blocks_posting,
+)
 from odoo.addons.liwan_payments.models.buy_link import token_digest
 from odoo.addons.liwan_payments.models.order_service import (
     InvoicingRefused,
@@ -44,6 +48,8 @@ class FinanceReceiptCase(ReceiptMoves, PaidEventMixin, LiwanZatcaCase):
         cls.env['ir.config_parameter'].set_param('sale.automatic_invoice', 'True')
         cls.provider = cls.env['payment.provider'].search([('code', '=', 'paymob'), ('company_id', '=', cls.company.id)])
         cls.provider.write({**PAYMOB_CREDENTIALS, 'paymob_account_country_id': cls.env.ref('base.sa').id, 'state': 'test'})
+        cls.usd = cls.env.ref('base.USD')
+        cls.usd.active = True
         cls.visit = cls.env['product.product'].create({
             'name': 'Visit', 'default_code': 'VISIT', 'type': 'service', 'list_price': 100.0,
             'taxes_id': [Command.set(cls.sale_vat.ids)],
@@ -67,6 +73,38 @@ class FinanceReceiptCase(ReceiptMoves, PaidEventMixin, LiwanZatcaCase):
         order = self.online_order(percent, company)
         journal.edi_format_ids = formats
         return order
+
+    def usd_journal(self, company):
+        """A second sales journal of ``company``, in US dollars, which ZATCA is owed documents of; it is not linked."""
+        journal = self.env['account.journal'].create({
+            'name': 'Dollar sales', 'code': 'USDS', 'type': 'sale', 'company_id': company.id, 'currency_id': self.usd.id,
+        })
+        journal.edi_format_ids = self.env.ref('l10n_sa_edi.edi_sa_zatca')
+        return journal
+
+    def pay_in_dollars(self, company):
+        """Give the buyer a price list in US dollars in ``company``."""
+        buyer = self.b2c_buyer.with_company(company)
+        buyer.property_product_pricelist = self.env['product.pricelist'].create({
+            'name': 'Dollars', 'currency_id': self.usd.id, 'company_id': company.id,
+        })
+
+    def assert_gate(self, company, refused, journal):
+        """The gate refuses a new order of the buyer or not, exactly as the posting of the invoice stock makes of one in ``journal``."""
+        service = self.env['liwan.payments.service']
+        if refused:
+            with self.assertRaises(InvoicingRefused):
+                service._liwan_new_order(company, self.b2c_buyer)
+        with patch.object(self.registry['liwan.payments.service'], '_liwan_require_order_invoicing', lambda *_args: None):
+            order = service._liwan_new_order(company, self.b2c_buyer)
+        service._liwan_add_line(order, self.visit)
+        order = self.env['sale.order'].with_company(company).browse(order.id)
+        order.action_confirm()
+        order._force_lines_to_invoice_policy_order()
+        invoice = order._create_invoices(final=True)
+        self.assertEqual((invoice.journal_id, zatca_blocks_posting(invoice)), (journal, refused))
+        if not refused:
+            self.assertTrue(service._liwan_new_order(company, self.b2c_buyer))
 
     def receipt(self, amount, **link):
         """A captured gateway receipt of ``amount``, not recorded yet."""
@@ -438,6 +476,78 @@ class TestTaxInvoicingGate(FinanceReceiptCase):
         self.assertIn(f'/pay/order/{order.id}', self.env['liwan.payments.service']._liwan_payment_path(order))
         self.assert_waiting(order, self.visitor_pays(order, 115.0), 115.0)
 
+    @mute_logger(LOGGER)
+    def test_an_order_older_than_the_vat_registration_is_still_paid(self):
+        token = 'r' * 43
+        self.company.liwan_vat_registered = False
+        self.assertFalse(self.sale_journal.edi_format_ids)
+        link = self.buy_link(token)
+        path = link._liwan_order('buyer', link._liwan_quote('buyer', 1)['quote_token'], 1)['path']
+        order = self.env['liwan.payments.buy.quote'].search([('link_id', '=', link.id)]).order_id
+        self.orders_before += 1
+        self.company.liwan_vat_registered = True
+        self.assertEqual(self.sale_journal.edi_format_ids.mapped('code'), ['sa_zatca'])
+        self.assert_refused(ZATCA_NOT_LINKED)
+        self.assertEqual(self.env['liwan.payments.service']._liwan_payment_path(order), path)
+        again = link._liwan_quote('buyer', 1)
+        self.assertEqual(link._liwan_order('buyer', again['quote_token'], 1)['path'], path)
+        self.assert_waiting(order, self.visitor_pays(order, order.amount_total), order.amount_total)
+
+    def test_staff_who_issue_a_buy_link_read_what_is_missing(self):
+        self.patch(self.registry['liwan.payments.service'], '_liwan_buy_product', lambda _service, _template_id: self.visit)
+        self.buy_link('s' * 43)
+        self.user_with('buy_link_seller', ['payments.links.manage', 'payments.settings.manage'])
+        self.authenticate('buy_link_seller', PASSWORD)
+        Link = self.env['liwan.payments.buy.link']
+        before = Link.search_count([])
+        body = {
+            'product_id': self.visit.product_tmpl_id.id, 'customer_id': None, 'min_quantity': 1, 'max_quantity': 3,
+            'expires_at': (fields.Datetime.now() + timedelta(days=1)).isoformat() + 'Z',
+        }
+        for finance, reason in ((True, ZATCA_NOT_LINKED), (False, TAX_INVOICING_NEEDS_FINANCE)):
+            with self.subTest(finance=finance):
+                set_probe_feature(self, 'finance.enabled', finance)
+                answer = self.api('POST', '/api/v1/payments/buy-links', json=body)
+                self.assertEqual(
+                    (answer.status_code, answer.json().get('code'), answer.json().get('details')), (422, 'invalid', {'reason': reason}), answer.text,
+                )
+        self.assertEqual(Link.search_count([]), before)
+        set_probe_feature(self, 'finance.enabled', True)
+        self.onboarded_journal()
+        self.authenticate('buy_link_seller', PASSWORD)
+        issued = self.api('POST', '/api/v1/payments/buy-links', json=body)
+        self.assertEqual(issued.status_code, 200, issued.text)
+        self.assertEqual(Link.search_count([]), before + 1)
+
+    def test_the_journal_of_the_currency_of_the_buyer_decides(self):
+        """The first sales journal answers for the riyal buyer alone."""
+        self.onboarded_journal()
+        dollars = self.usd_journal(self.company)
+        self.assert_gate(self.company, False, self.sale_journal)
+        self.pay_in_dollars(self.company)
+        self.assert_gate(self.company, True, dollars)
+        dollars.sudo().l10n_sa_production_csid_json = self.sale_journal.sudo().l10n_sa_production_csid_json
+        self.sale_journal.sudo().l10n_sa_production_csid_json = False
+        self.assert_gate(self.company, False, dollars)
+
+    def test_a_link_for_any_buyer_opens_while_one_currency_is_linked_and_asks_again_of_the_buyer(self):
+        token, prefix = 'h' * 43, '/api/v1/public/payments/buy-links/'
+        self.buy_link(token)
+        dollars = self.usd_journal(self.company)
+        self.assertEqual(self.api('POST', prefix + 'preview', json={'access_token': token}).status_code, 422)
+        self.onboarded_journal()
+        dollars.sudo().l10n_sa_production_csid_json = self.sale_journal.sudo().l10n_sa_production_csid_json
+        self.sale_journal.sudo().l10n_sa_production_csid_json = False
+        self.assertEqual(self.api('POST', prefix + 'preview', json={'access_token': token}).status_code, 200)
+        purchase = {'access_token': token, 'buyer_token': 'buyer', 'quantity': 1}
+        riyals = self.api('POST', prefix + 'quote', json=purchase)
+        self.assertEqual((riyals.status_code, riyals.json()), (422, {
+            'code': 'invalid', 'message': 'This product is not available for purchase.',
+        }))
+        self.pay_in_dollars(self.company)
+        quote = self.api('POST', prefix + 'quote', json=purchase)
+        self.assertEqual((quote.status_code, quote.json().get('currency')), (200, 'USD'), quote.text)
+
     def test_a_public_buy_link_is_unavailable_until_the_journal_is_linked(self):
         token, prefix = 'g' * 43, '/api/v1/public/payments/buy-links/'
         link = self.buy_link(token)
@@ -648,6 +758,18 @@ class TestBranchReceipts(FinanceReceiptCase):
         self.branch_journal.edi_format_ids = [Command.unlink(zatca.id)]
         self.finish_due()
         self.assert_paid_in(self.branch_journal, order, tx)
+
+    def test_a_branch_is_asked_of_its_own_journals_whatever_its_root_is_linked_to(self):
+        zatca = self.env.ref('l10n_sa_edi.edi_sa_zatca')
+        (self.sale_journal | self.branch_journal).edi_format_ids = [Command.link(zatca.id)]
+        self.onboarded_journal()
+        self.assert_gate(self.company, False, self.sale_journal)
+        self.assert_gate(self.branch, True, self.branch_journal)
+        dollars = self.usd_journal(self.branch)
+        dollars.sudo().l10n_sa_production_csid_json = self.sale_journal.sudo().l10n_sa_production_csid_json
+        self.assert_gate(self.branch, True, self.branch_journal)
+        self.pay_in_dollars(self.branch)
+        self.assert_gate(self.branch, False, dollars)
 
     @mute_logger(RECEIPT_LOGGER)
     def test_a_refund_of_an_older_invoice_in_the_journal_of_the_root_is_credited_in_the_branch_one(self):

@@ -264,6 +264,7 @@ class LiwanSalesService(models.AbstractModel):
         if not deliverable_email(order.partner_id.email):
             _invalid_code('customer_email_missing', 'the customer has no usable e-mail address')
         self._liwan_require_product_line(order)
+        self._liwan_require_invoicing(order)
         sender, refusal = self.env['liwan.mail.send']._liwan_sender_or_refusal()
         if refusal:
             raise LiwanAccessRule(refusal.code, f'the quotation cannot be mailed: {refusal}', status=503)
@@ -286,7 +287,8 @@ class LiwanSalesService(models.AbstractModel):
         404 unreadable, 403 ``forbidden`` not a staff document the caller owns or may assign, 403
         ``support_cannot_decide`` for vendor support on an order another application bills, 403
         ``transition_forbidden`` when cancelled, 422 ``quotation_expired`` on an expired draft and 422 ``invalid`` on
-        ``lines`` when a draft has no product line. A draft is moved to ``sent`` with the current answer settings so the
+        ``lines`` when a draft has no product line. 422 ``invalid`` with a reason when it awaits an online payment that could
+        not be invoiced (``_liwan_require_invoicing``). A draft is moved to ``sent`` with the current answer settings so the
         public page opens; a sent or confirmed order keeps its existing state, answer and snapshot (a directly confirmed
         order without a snapshot gets ``none`` so its read-only page opens). No e-mail is queued.
         """
@@ -301,6 +303,8 @@ class LiwanSalesService(models.AbstractModel):
             if order.is_expired:
                 _invalid_code('quotation_expired', 'the quotation has expired; extend its validity date before sharing')
             self._liwan_require_product_line(order)
+        self._liwan_require_invoicing(order)
+        if order.state == 'draft':
             order._liwan_renew_link()
             order._liwan_forget_answer(self._liwan_answer_snapshot())
             order.action_quotation_sent()
@@ -309,6 +313,13 @@ class LiwanSalesService(models.AbstractModel):
             order.write(self._liwan_answer_snapshot() if order.state == 'sent' else {'liwan_answer_mode': 'none'})
         token = order._portal_ensure_token()
         return f'/quote/{order.id}?access_token={token}'
+
+    @api.model
+    def _liwan_require_invoicing(self, order):
+        """Refuse to give the customer ``order`` while it asks for an online payment that could not be invoiced: the payments
+        service raises ``InvoicingRefused``, whose reason staff read."""
+        if order._liwan_awaits_payment() and payments_open(self.env):
+            self.env['liwan.payments.service']._liwan_require_order_invoicing(order.company_id, order.partner_id)
 
     @api.model
     def _liwan_require_product_line(self, order):

@@ -196,19 +196,69 @@ class TestBuyLinks(LiwanOrderCase):
                 }))
         self.assertEqual(self.env['sale.order'].search_count([]), before)
 
-    def test_a_refusal_after_the_link_opened_is_as_generic(self):
-        quote = self.quote()
+    def test_the_known_buyer_is_the_one_whose_order_must_be_invoiceable(self):
+        asked = []
+        self.patch(
+            type(self.env['liwan.payments.service']), '_liwan_require_order_invoicing',
+            lambda _service, _company, partner: asked.append(partner),
+        )
+        self.link._liwan_eligible()
+        self.link._liwan_eligible(self.customer)
+        self.link.partner_id = self.customer
+        self.link._liwan_eligible()
+        self.assertEqual(asked, [self.env['res.partner'], self.customer, self.customer])
 
+    def refuse_orders(self, asked_with_buyer=False):
+        """Refuse new orders from now on, or only once the buyer is known."""
         def refuse(_service, _company, partner):
-            if partner:
+            if partner or not asked_with_buyer:
                 raise InvoicingRefused(REFUSED_REASON, 'no tax invoicing')
         self.patch(type(self.env['liwan.payments.service']), '_liwan_require_order_invoicing', refuse)
-        answer = self.api('POST', '/api/v1/public/payments/buy-links/order', json={
-            'access_token': self.token, 'buyer_token': 'buyer', 'quantity': 1, 'quote_token': quote['quote_token'],
-        })
+
+    def step(self, action, **body):
+        return self.api('POST', f'/api/v1/public/payments/buy-links/{action}', json={'access_token': self.token, **body})
+
+    def assert_generic(self, answer):
         self.assertEqual((answer.status_code, answer.json()), (422, {
             'code': 'invalid', 'message': 'This product is not available for purchase.',
         }))
+
+    def test_every_later_step_of_an_opened_link_is_refused_as_generically(self):
+        quote = self.quote()
+        purchase = {'buyer_token': 'buyer', 'quantity': 1}
+        self.assertEqual(self.step('preview').status_code, 200)
+        counted = ('sale.order', 'liwan.payments.buy.quote', 'liwan.payments.buy.verification')
+        before = [self.env[model].search_count([]) for model in counted]
+        self.refuse_orders()
+        for action, body in (
+            ('challenge', {'email': 'payer@example.test'}), ('verify', {'challenge_id': 'c', 'code': '000000'}),
+            ('quote', purchase), ('order', {**purchase, 'quote_token': quote['quote_token']}),
+        ):
+            with self.subTest(action=action):
+                self.assert_generic(self.step(action, **body))
+        self.assertEqual([self.env[model].search_count([]) for model in counted], before)
+
+    def test_a_refusal_of_the_known_buyer_alone_is_as_generic(self):
+        quote = self.quote()
+        purchase = {'buyer_token': 'buyer', 'quantity': 1}
+        self.refuse_orders(asked_with_buyer=True)
+        self.assertEqual(self.step('preview').status_code, 200)
+        self.assert_generic(self.step('quote', **purchase))
+        self.assert_generic(self.step('order', **purchase, quote_token=quote['quote_token']))
+
+    def test_the_link_leads_back_to_an_order_that_may_still_be_paid(self):
+        path = self.order(self.quote())['path']
+        self.refuse_orders()
+        self.assertEqual(self.step('preview').status_code, 200)
+        again = self.step('quote', buyer_token='buyer', quantity=1)
+        self.assertEqual(again.status_code, 200, again.text)
+        answer = self.step('order', buyer_token='buyer', quantity=1, quote_token=again.json()['quote_token'])
+        self.assertEqual((answer.status_code, answer.json()), (200, {'path': path}))
+        other = self.env['res.partner'].create({'name': 'Other buyer'})
+        with self.assertRaises(InvoicingRefused):
+            self.link._liwan_eligible(other)
+        self.Quotes.search([('link_id', '=', self.link.id)]).order_id.liwan_payment_deadline = fields.Datetime.now() - timedelta(minutes=1)
+        self.assert_generic(self.step('preview'))
 
     def test_export_classifies_credentials_without_removing_business_records(self):
         technical = self.env['liwan.tenant.export.hooks']._liwan_export_technical_models()

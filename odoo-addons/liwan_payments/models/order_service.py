@@ -68,9 +68,9 @@ class LiwanPaymentsService(models.AbstractModel):
 
     @api.model
     def _liwan_require_order_invoicing(self, company, partner):
-        """Extension point: raise ``InvoicingRefused`` for a new online order of ``company`` for ``partner`` (empty while unknown)
-        whose payment could not be invoiced. It is asked before anything is created; an order that exists keeps its link and
-        its payments."""
+        """Extension point: raise ``InvoicingRefused`` for a new online order of ``company`` for ``partner`` whose payment could
+        not be invoiced; while the buyer is unknown (empty), only when no buyer's could be. It is asked before anything is
+        created; an order that exists keeps its pay page and its payments."""
 
     @api.model
     def _liwan_new_order(self, company, partner, prepayment_percent=1.0):

@@ -216,13 +216,16 @@ class AppointmentBookingController(http.Controller):
         The answer is a path, not a URL: the browser that shows it knows the tenant's public origin. Sending it is not
         done here. A link past its read validity is not handed out again: the window is the company's privacy policy from
         the appointment's end, or from the booking's creation while it has no time, so the route answers 422 and the
-        manager raises ``link_valid_days_after_end`` instead.
+        manager raises ``link_valid_days_after_end`` instead. An invitation to a paying type whose online order would be
+        refused is not handed out either: its requester could pick no time.
         """
         reject_unknown(payload, ())
         booking = get_company_booking(booking_id)
         require_open_booking(booking)
         if request.env['liwan.appointment.guest']._liwan_link_expired(booking, fields.Datetime.now()):
             raise ApiError(422, 'invalid', 'the link validity of this booking has ended; raise the setting to share it again')
+        if booking.type_id._liwan_takes_payment() and not booking.sale_order_line_id:
+            request.env['liwan.payments.service']._liwan_require_order_invoicing(booking.type_id.company_id, booking.partner_ids[:1])
         return {'path': booking.get_portal_url()}
 
     @staticmethod
