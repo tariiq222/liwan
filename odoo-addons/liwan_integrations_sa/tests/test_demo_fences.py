@@ -29,6 +29,7 @@ KEYS_CONNECTIONS = {
     'meta': ('123456789012345', {'access_token': 'EAAB-demo-token', 'app_secret': 'demo-app-secret'}),
     'twilio': ('AC' + '0' * 32, {'auth_token': 'demo-auth-token'}),
     'unifonic': ('demo-app', {'app_sid': 'demo-app-sid'}),
+    'turnstile': ('demo-site-key', {'secret_key': 'demo-secret-key'}),
 }
 
 

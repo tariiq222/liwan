@@ -20,7 +20,6 @@ from . import (
     followup,
     import_batch,
     intake,
-    integration_connection,
     integration_registry,
     lead_reference,
     mail_message,

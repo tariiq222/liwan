@@ -129,7 +129,7 @@ Unmerged branches and local lanes are not tracked here; check live state with
   provider and use registry (`liwan.integration.registry`), the stored connections with their encrypted secrets
   (`liwan.integration.connection`, `liwan.integration.secret`), the OAuth start, callback and token refresh, the
   webhook accessors, `/api/v1/integrations` and the `integrations.enabled` feature. It defines the providers `meta`,
-  `tiktok`, `twilio` and `unifonic` (SMS from a registered sender name, no delivery receipt); an application registers what it does with a provider (a use) and reads the credentials through the
+  `tiktok`, `twilio`, `unifonic` (SMS from a registered sender name, no delivery receipt) and `turnstile` (human check of public forms); an application registers what it does with a provider (a use) and reads the credentials through the
   connection, never from another application. An `external` provider (`zatca` from `liwan_finance`, the payment
   gateways from `liwan_integrations_payments`) stores nothing here: its owner derives the status at read time. It
   depends on `liwan_api` only. The customer page is `/settings/integrations`.

@@ -11,6 +11,21 @@
             <field name="model_id" ref="model_liwan_integration_secret"/>
             <field name="domain_force">[('company_id', 'in', company_ids)]</field>
         </record>
+        <!-- The machine identity of the integration keys reads the Turnstile connection of its company and the secrets of
+             that connection, and nothing of any other provider, for the human check of a public form. A group rule applies
+             to the members of its group only: the managers of integrations and every other group keep their own rows. -->
+        <record id="rule_liwan_integration_connection_turnstile_integration_key" model="ir.rule">
+            <field name="name">liwan.integration.connection: the integration key reads the connected Turnstile connection only</field>
+            <field name="model_id" ref="model_liwan_integration_connection"/>
+            <field name="groups" eval="[Command.link(ref('group_integration_key'))]"/>
+            <field name="domain_force">[('provider', '=', 'turnstile'), ('state', '=', 'connected')]</field>
+        </record>
+        <record id="rule_liwan_integration_secret_turnstile_integration_key" model="ir.rule">
+            <field name="name">liwan.integration.secret: the integration key reads the secrets of the Turnstile connection only</field>
+            <field name="model_id" ref="model_liwan_integration_secret"/>
+            <field name="groups" eval="[Command.link(ref('group_integration_key'))]"/>
+            <field name="domain_force">[('connection_id.provider', '=', 'turnstile'), ('connection_id.state', '=', 'connected')]</field>
+        </record>
         <record id="liwan_integration_sender_company_rule" model="ir.rule">
             <field name="name">liwan.integration.sender: multi-company</field>
             <field name="model_id" ref="model_liwan_integration_sender"/>
