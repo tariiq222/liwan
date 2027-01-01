@@ -1,4 +1,4 @@
-import { isCommercialEnrollmentActor, requireCommercialEnrollmentAuthority, requireCommercialRecoveryOwner } from './commercial-enrollment-authority.js'
+import { hasOpenOrder, isCommercialEnrollmentActor, requireCommercialEnrollmentAuthority, requireCommercialRecoveryOwner } from './commercial-enrollment-authority.js'
 import { isTenantDeletionActor, requireTenantDeletionAuthority } from './tenant-deletion-authority.js'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
@@ -19,7 +19,8 @@ export const registryTargetSchema = z.strictObject({
   host: z.string().max(253).regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/),
   tenantId: registryTenantIdSchema, database: resource, filestore: resource,
   enabled: z.boolean(), registryRevision: revision.refine(n => n > 0),
-  /** The workspace is being or has been deleted. Only the tenant deletion authority publishes it; a retired target is never enabled, and a backup capture refuses it. */
+  /** The workspace is being or has been deleted, or its failed setup was cleaned for good. Only the tenant deletion authority and `retireCleanedRoute` publish it; a retired target is never
+   * enabled, and a backup capture refuses it. */
   retired: z.boolean().default(false),
 }).refine(t => t.database === t.filestore).refine(t => !(t.retired && t.enabled))
 type RegistryTarget = z.infer<typeof registryTargetSchema>
@@ -473,7 +474,7 @@ export async function withFoundingExecutionDisabledRoute<T>(pool: Pool, path: st
  * Retires the route of a job whose failed setup was cleaned and that will not run again: its database is gone for good, and only a retired
  * target leaves the list that releases and scheduled backups capture. Every condition is read here under the publication's locks: the clean-up
  * of exactly the job's attempt ended `cleaned`, the job was not queued again, the onboarding never became active, the route is the job's own
- * and disabled, and the execution of a founded job is `closed`. Anything else is refused. False when the route is retired already.
+ * and disabled, the customer has no open order that could still ask for the workspace, and the execution of a founded job is `closed`. Anything else is refused. False when the route is retired already.
  */
 export async function retireCleanedRoute(pool: Pool, path: string, controlTenantId: string): Promise<boolean> {
   const refuse = () => { throw new RegistryError('cleaned_route_not_retirable') }
@@ -483,7 +484,7 @@ export async function retireCleanedRoute(pool: Pool, path: string, controlTenant
     const onboarding = (await client.query(`SELECT o.host,o.founding_sha256 FROM shared_onboardings o JOIN shared_job_recoveries r ON r.job_id=o.job_id
       WHERE o.job_id=$1 AND o.control_tenant_id=$2 AND o.stage IN ('queued','verifying','needs_intervention') AND r.state='cleaned' AND r.clean_up_attempt_id=$3 FOR SHARE`,
     [row.id, controlTenantId, row.attempt_id])).rows[0]
-    if (!onboarding) return refuse()
+    if (!onboarding || await hasOpenOrder(client, controlTenantId)) return refuse()
     const execution = await readTenantFoundingExecution(client, controlTenantId, true)
     if (execution ? execution.state !== 'closed' || !executionNamesJob(execution.binding, row, onboarding.host) : onboarding.founding_sha256) return refuse()
     const target = await lockedTarget(client, controlTenantId), { binding } = bindJob(row.payload)

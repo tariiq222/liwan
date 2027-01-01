@@ -114,7 +114,7 @@ export async function runSharedWorkerMain(): Promise<void> {
       { name: 'founding-closures', run: () => processFoundingClosures(pool, config, adapter, { log }) },
       { name: 'founding-retries', run: () => processFoundingRetryRequests(pool, config, adapter) },
       { name: 'job-recoveries', run: () => processJobRecoveries(pool, adapter, { log }) },
-      { name: 'cleaned-routes', run: () => retireCleanedRoutes(pool, config.tenantRegistryPath!, { log }) },
+      { name: 'cleaned-routes', run: () => retireCleanedRoutes(pool, config.tenantRegistryPath!) },
       { name: 'job-abandonments', run: () => processJobAbandonments(pool, adapter, { log }) },
       { name: 'onboarding-reconcile', run: () => reconcileOdooOnboardings(pool, config, adapter, log) },
       { name: 'commercial-scheduler', run: () => commercial.tick() },

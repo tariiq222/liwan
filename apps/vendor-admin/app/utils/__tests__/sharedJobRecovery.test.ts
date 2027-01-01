@@ -14,9 +14,10 @@ describe('recover control for a stuck shared job', () => {
     expect(canRecoverJob({ ...stuck, source: 'legacy' }, run)).toBe(false)
     expect(canRecoverJob(null, run)).toBe(false)
   })
-  it('waits for a pending request, and allows asking again after it ended', () => {
+  it('waits for a pending request, allows asking again after it ended, and offers nothing for a cleaned job, which the API always refuses', () => {
     expect(canRecoverJob({ ...stuck, recovery: { state: 'pending' } }, run)).toBe(false)
-    for (const state of ['verified', 'still_needs_intervention', 'failed', 'requeued', 'cleaned']) expect(canRecoverJob({ ...stuck, recovery: { state } }, run)).toBe(true)
+    expect(canRecoverJob({ ...stuck, recovery: { state: 'cleaned' } }, run)).toBe(false)
+    for (const state of ['verified', 'still_needs_intervention', 'failed', 'requeued']) expect(canRecoverJob({ ...stuck, recovery: { state } }, run)).toBe(true)
   })
 })
 

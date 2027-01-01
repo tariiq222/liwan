@@ -7,10 +7,10 @@ import { isTransientDatabaseError, transaction } from '../db.js'
 import { actorLabel } from '../admin-auth/grants.js'
 import { executionNamesJob, markFoundingExecutionClosing, readFoundingExecution, type FoundingExecutionProof } from '../billing-source/founding-execution.js'
 import { isTenantRetiring } from '../commercial/tenant-deletion-read.js'
-import { billingSourceFeedsSql } from './commercial-enrollment-authority.js'
+import { billingSourceFeedsSql, hasOpenOrder, openEnrollmentOrderSql } from './commercial-enrollment-authority.js'
 import { requireJobRequestAuthority } from './job-store.js'
 import { recoverSharedJob, requireWorkerAuthority, type ProvisionJob, type SharedFencedAdapter } from './job-worker.js'
-import { requeueProvision } from './onboarding.js'
+import { failureCode, requeueProvision } from './onboarding.js'
 import { assertSameBinding, bindJob, businessKey, payloadDigest } from './provisioning.js'
 import { resolveRegistryBinding, retireCleanedRoute, type RegistryActor } from './registry-store.js'
 
@@ -78,13 +78,14 @@ async function storeRequest(client: PoolClient, input: { jobId: string; attemptI
 
 type CleanUpTarget = { job: ProvisionJob; attemptId: string; fence: number; controlTenantId: string; host: string; foundingExecution?: FoundingExecutionProof; outcome: 'requeued' | 'cleaned' }
 
-/** Whether the job can run again. Without a live order behind it a commercial job is never claimed again, and its order does not come back. A
- * vendor account's missing grant can, so the job of one waits in the queue, where the dispatcher leaves it until then. */
+/** Whether the job can run again. A commercial job ends when nothing can claim it any more: no live order stands behind it and none is open,
+ * such as the unpaid replacement of a rejected transfer. What can come back, that payment or a vendor account's missing grant, leaves the job
+ * in the queue, where the dispatcher does not pick it until then. */
 async function outcomeOf(client: PoolClient, row: Record<string, any>): Promise<'requeued' | 'cleaned'> {
   try { await requireWorkerAuthority(client, row) }
   catch (error) {
     const code = error instanceof Error ? error.message : undefined
-    if (code === 'enrollment_authority_invalid') return 'cleaned'
+    if (code === 'enrollment_authority_invalid') return await hasOpenOrder(client, row.control_tenant_id) ? 'requeued' : 'cleaned'
     if (code !== 'shared_job_forbidden') throw error
   }
   return 'requeued'
@@ -239,19 +240,22 @@ export async function processJobRecoveries(pool: Pool, adapter: SharedFencedAdap
   return due.length
 }
 
-/** Cleaned routes the worker retires per pass; the rest wait for the next one. */
-const RETIREMENT_BATCH = 20
-
 /**
- * The worker's pass over the jobs that ended `cleaned` and whose route is still listed. A founded one waits for its execution to be closed,
- * whichever came first. `retireCleanedRoute` decides; a route it refuses is logged, stays as it is and is looked at again in the next pass.
+ * The worker's pass over the jobs that ended `cleaned` and whose route is still listed. Two kinds wait without an error: a founded job whose
+ * execution is not closed yet, whichever came first, and a job whose customer has an open order again. `retireCleanedRoute` decides. A route it
+ * refuses stays as it is and never holds back the others: each one is tried in every pass, and the pass ends with one error for all of them.
  */
-export async function retireCleanedRoutes(pool: Pool, path: string, input: { log?: (message: string, error?: unknown) => void } = {}): Promise<void> {
+export async function retireCleanedRoutes(pool: Pool, path: string): Promise<void> {
   const cleaned = (await pool.query(`SELECT r.job_id,j.control_tenant_id FROM shared_job_recoveries r JOIN shared_jobs j ON j.id=r.job_id
     JOIN shared_registry_bindings b ON b.control_tenant_id=j.control_tenant_id LEFT JOIN billing_source_founding_executions e ON e.job_id=r.job_id
-    WHERE r.state='cleaned' AND NOT b.retired AND (e.job_id IS NULL OR e.state='closed') ORDER BY r.completed_at,r.job_id LIMIT $1`, [RETIREMENT_BATCH])).rows
+    WHERE r.state='cleaned' AND NOT b.retired AND (e.job_id IS NULL OR e.state='closed') AND NOT ${openEnrollmentOrderSql('j.control_tenant_id')}
+    ORDER BY r.completed_at,r.job_id`)).rows
+  const refused: { jobId: string; error: unknown }[] = []
   for (const row of cleaned) {
     try { await retireCleanedRoute(pool, path, row.control_tenant_id) }
-    catch (error) { input.log?.(`route of cleaned job ${row.job_id} is not retired`, error) }
+    catch (error) { refused.push({ jobId: row.job_id, error }) }
+  }
+  if (refused.length) {
+    throw new AggregateError(refused.map(({ error }) => error), `cleaned_routes_not_retired: ${refused.map(({ jobId, error }) => `${jobId} ${failureCode(error)}`).join(', ')}`)
   }
 }

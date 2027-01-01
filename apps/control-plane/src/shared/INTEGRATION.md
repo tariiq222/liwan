@@ -76,8 +76,9 @@ policyForCreate/verifiedManagedCreate/publicReceipt), not their dedicated runtim
    (`requestProvisionCleanUp`): the host removes what that attempt left, a fresh
    readback is `absent`, and the same job returns to `queued` in the transaction
    that records the outcome (`requeued`). A present effect is never cleaned. A job
-   that a Liwan subscription founded, or whose order no longer passes the claim's
-   own authority check (`requireWorkerAuthority`), is not queued again: it ends
+   that a Liwan subscription founded, or that no longer passes the claim's own
+   authority check (`requireWorkerAuthority`) while its customer has no open first
+   order (`openEnrollmentOrderSql`), is not queued again: it ends
    `cleaned`, which is final for that attempt, and its route is retired
    (`retireCleanedRoute`), after the execution of a founded job is `closed`.
    Verified replay still requires fresh matching readback.

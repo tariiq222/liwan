@@ -121,12 +121,17 @@ observes that nothing is left, and records the outcome:
 - `requeued`: the same job is queued again, runs under a new attempt and keeps its route. This is the outcome while the order is live and for
   a setup a vendor account asked for (if that account lost its grant meanwhile, the job waits in the queue until it has it again). A first trial
   whose order is less than 72 hours old is then delivered by itself. An older one gets its workspace, and its order stays a stalled activation.
+  It is also the outcome while the customer has an unpaid first order, such as the replacement of a transfer finance rejected: the job waits in
+  the queue and runs once that order is paid.
 - `cleaned`: the job will not run again, stays in `needs_intervention`, and the worker retires its route, so releases and scheduled backups stop
   listing a database that is gone. The address stays taken. Two kinds of job end here:
   - a job that came from a Liwan subscription. The closure of its founding execution, which an interrupted write had kept open, finishes in a
     later worker pass, and the route is retired after it. End that subscription in Liwan and open a new one with another address;
-  - a job whose order no longer allows it, usually a paid order: the recovery of paid orders cancels and refunds it once its setup is stuck.
-    A new order of that customer needs another address.
+  - a job whose order was cancelled, refunded or reversed, with no open first order of that customer left. This is the usual end of a paid order:
+    the recovery of paid orders cancels and refunds it once its setup is stuck. No later order of this customer record can be delivered: it
+    fails with `provision_needs_intervention`, and a paid one is cancelled and refunded. To sell to this customer again, create a new customer
+    record (New customer in the console, or `POST /v1/commercial/customers`; the same administrator email is accepted) and place the order
+    there. It gets its own workspace and its own address.
 - `verified` or `still_needs_intervention`: the workspace was there, so nothing was removed.
 - `failed`, with the code in `error`: fix the cause and ask again. A stopped clean-up is finished by the next request.
 
@@ -148,7 +153,13 @@ These codes come from the control side, when the command is run or later from th
 
 Between `requeued` and the new copy of the template the workspace is listed for releases and scheduled backups and has no database. A release or a
 scheduled capture in that window fails for that database. Wait until the setup has finished before a release. If it failed again, clean it again.
-An order cancelled in that window leaves its job `queued`, where nothing runs it and the clean-up does not accept it.
+For a job that waits for a payment, that window lasts until the customer pays.
+
+A `queued` job whose order is cancelled, or whose unpaid order is never paid, stays `queued`: nothing runs it, the clean-up does not accept it, and
+its workspace stays listed without a database. No command settles this today.
+
+A first order opened after the outcome `cleaned` and before the route was retired keeps the route listed for as long as it is open. Cancel that
+order while it is unpaid and use a new customer record. The worker then retires the route by itself.
 
 `SELECT state,error,completed_at FROM shared_job_recoveries WHERE job_id='<operation-id>'` shows the outcome. Do not remove the files, the
 database or the runtime gate by hand to make a retry pass. The one exception, a leftover filestore directory, is among the limits of the effect.
