@@ -4,7 +4,7 @@ from odoo.addons.liwan_integrations_sa.models.constants import MANAGE
 
 
 def dump_keys(keys):
-    """Whitelist keys as `IntegrationKeySchema`; the value and its hash never appear.
+    """Whitelist secret keys as `IntegrationKeySchema`; the value and its hash never appear.
 
     A customer is named only to a holder of `integrations.manage` whose own access reads it: `integrations.read` opens
     no customer, and stock lets every employee read contacts. To anyone else its name is null.
@@ -25,12 +25,10 @@ def _dump(key, names):
         'id': key.id,
         'company_id': key.company_id.id,
         'name': key.name,
-        'kind': key.kind,
         'scopes': list(key.scopes),
         'bound_record': {'model': key.bound_model, 'id': key.bound_res_id} if key.bound_model else None,
         'customer': {'id': key.customer_id.id, 'name': names.get(key.customer_id.id)} if key.customer_id else None,
         'rate_limit_per_minute': key.rate_limit_per_minute,
-        'allowed_origins': list(key.allowed_origins) if key.allowed_origins else None,
         'prefix': key.prefix,
         'active': key.active,
         'created_at': iso(key.create_date),
@@ -48,7 +46,6 @@ def dump_scope(definition):
     """One registered scope as the settings page offers it."""
     return {
         'key': definition['key'],
-        'browser_safe': definition['browser_safe'],
         'binding_model': definition['binding_model'],
         'needs_customer': definition['needs_customer'],
     }

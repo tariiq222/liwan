@@ -8,10 +8,10 @@ from odoo.addons.liwan_integrations_sa.models.constants import SITE_MODEL
 
 BASE = '/api/v1/integrations'
 KEY_FIELDS = {
-    'id', 'company_id', 'name', 'kind', 'scopes', 'bound_record', 'customer', 'rate_limit_per_minute',
-    'allowed_origins', 'prefix', 'active', 'created_at', 'last_used_at', 'rotated_at',
+    'id', 'company_id', 'name', 'scopes', 'bound_record', 'customer', 'rate_limit_per_minute', 'prefix', 'active',
+    'created_at', 'last_used_at', 'rotated_at',
 }
-VALUE = r'^liwan_(sk|pk)_[A-Za-z0-9_-]{43}$'
+VALUE = r'^liwan_sk_[A-Za-z0-9_-]{43}$'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -22,7 +22,7 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
         self.login(self.admin)
 
     def create(self, **body):
-        return self.api('POST', f'{BASE}/keys', {'name': 'Website', 'kind': 'secret', 'scopes': ['test_keys.echo'], **body})
+        return self.api('POST', f'{BASE}/keys', {'name': 'Server', 'scopes': ['test_keys.echo'], **body})
 
     def bound_body(self, **body):
         return {'scopes': ['test_keys.bound'], 'bound_record': {'model': BOUND_MODEL, 'id': self.intake.id}, **body}
@@ -37,8 +37,8 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
         self.assertEqual(set(key), KEY_FIELDS)
         self.assertEqual(key['prefix'], body['value'][len('liwan_sk_'):][:12])
         self.assertEqual(
-            (key['company_id'], key['rate_limit_per_minute'], key['allowed_origins'], key['bound_record']),
-            (self.env.company.id, 60, None, None),
+            (key['company_id'], key['rate_limit_per_minute'], key['bound_record']),
+            (self.env.company.id, 60, None),
         )
         self.assertTrue(key['created_at'].endswith('Z'))
         listed = self.api('GET', f'{BASE}/keys')
@@ -68,17 +68,14 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
         actions = self.env['liwan.integration.key.audit'].search([('key_record_id', '=', key_id)]).mapped('action')
         self.assertEqual(sorted(actions), sorted(['create', 'rotate', 'update', 'disable', 'delete']))
 
-    def test_the_kind_and_binding_rules(self):
+    def test_the_scope_and_binding_rules(self):
         customer = self.env['res.partner'].create({'name': 'Customer', 'company_id': self.env.company.id})
         foreign_customer = self.env['res.partner'].create({'name': 'Foreign', 'company_id': self.other.id})
         site = {'model': SITE_MODEL, 'id': self.make_site()[0].id}
         refused = {
-            'publishable': self.bound_body(kind='publishable', allowed_origins=[ORIGIN]),
-            'publishable on a site': self.bound_body(kind='publishable', allowed_origins=[ORIGIN], bound_record=site),
-            'secret on a site': self.bound_body(bound_record=site),
-            'secret with a browser-only scope': {'scopes': ['test_keys.items'], 'bound_record': site},
-            'secret without a binding': self.bound_body(bound_record=None),
-            'secret with origins': {'allowed_origins': [ORIGIN]},
+            'on a site': self.bound_body(bound_record=site),
+            'browser-only scope': {'scopes': ['test_keys.items'], 'bound_record': site},
+            'without a binding': self.bound_body(bound_record=None),
             'ticket without customer': {'scopes': ['test_keys.ticket']},
             'customer on another key': {'customer_id': customer.id},
             'customer of another company': {'scopes': ['test_keys.ticket'], 'customer_id': foreign_customer.id},
@@ -107,11 +104,13 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
         set_probe_feature(self, enabled=True)
         self.assertEqual(self.create(**self.bound_body()).status_code, 201)
 
-    def test_origins_on_a_secret_key_are_refused_on_update(self):
+    def test_kind_and_origins_are_refused_on_update(self):
         key_id = self.create().json()['key']['id']
-        response = self.api('PATCH', f'{BASE}/keys/{key_id}', {'allowed_origins': [ORIGIN]})
-        self.assertError(response, 422, 'invalid')
-        self.assertEqual(response.json()['field'], 'allowed_origins')
+        for field, value in (('kind', 'secret'), ('allowed_origins', [ORIGIN])):
+            with self.subTest(field=field):
+                response = self.api('PATCH', f'{BASE}/keys/{key_id}', {field: value})
+                self.assertError(response, 422, 'invalid')
+                self.assertEqual(response.json()['field'], field)
 
     def test_another_company_key_is_not_found(self):
         foreign, _value = self.make_key(company=self.other)
@@ -133,7 +132,7 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
         self.assertError(self.api('GET', f'{BASE}/key-scopes/test_keys.bound/binding-options'), 403, 'forbidden')
         self.assertError(self.api('GET', f'{BASE}/key-scopes/test_keys.ticket/customer-options'), 403, 'forbidden')
         for method, path, body in (
-            ('POST', f'{BASE}/keys', {'name': 'x', 'kind': 'secret', 'scopes': ['test_keys.echo']}),
+            ('POST', f'{BASE}/keys', {'name': 'x', 'scopes': ['test_keys.echo']}),
             ('PATCH', f'{BASE}/keys/{key_id}', {'name': 'x'}),
             ('POST', f'{BASE}/keys/{key_id}/rotate', None),
             ('DELETE', f'{BASE}/keys/{key_id}', None),
@@ -150,7 +149,7 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
         scopes = self.api('GET', f'{BASE}/key-scopes').json()
         by_key = {item['key']: item for item in scopes['items']}
         self.assertEqual(by_key['test_keys.bound'], {
-            'key': 'test_keys.bound', 'browser_safe': True, 'binding_model': BOUND_MODEL, 'needs_customer': False,
+            'key': 'test_keys.bound', 'binding_model': BOUND_MODEL, 'needs_customer': False,
         })
         self.assertEqual(scopes['total'], len(scopes['items']))
         options = self.api('GET', f'{BASE}/key-scopes/test_keys.bound/binding-options')
