@@ -186,6 +186,64 @@
     },
     {
       "addon": "liwan_chat",
+      "file": "odoo-addons/liwan_chat/models/bus.py",
+      "line": 22,
+      "class": "LiwanChatBus",
+      "model": "bus.bus",
+      "method": "_poll",
+      "stock": [
+        {
+          "module": "bus",
+          "file": "addons/bus/models/bus.py",
+          "line": 171,
+          "class": "BusBus",
+          "decorators": [
+            "api.model"
+          ],
+          "params": "self, channels, last ~ 0, ignore_ids ~ None",
+          "body_sha256": "7c2e00ced9cb32b8"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_chat",
+      "file": "odoo-addons/liwan_chat/models/bus.py",
+      "line": 62,
+      "class": "LiwanChatIrWebsocket",
+      "model": "ir.websocket",
+      "method": "_build_bus_channel_list",
+      "stock": [
+        {
+          "module": "bus",
+          "file": "addons/bus/models/ir_websocket.py",
+          "line": 15,
+          "class": "IrWebsocket",
+          "decorators": [],
+          "params": "self, channels",
+          "body_sha256": "d88c87ea36fc074b"
+        },
+        {
+          "module": "html_editor",
+          "file": "addons/html_editor/models/ir_websocket.py",
+          "line": 11,
+          "class": "IrWebsocket",
+          "decorators": [],
+          "params": "self, channels",
+          "body_sha256": "307e1bc22959005f"
+        },
+        {
+          "module": "mail",
+          "file": "addons/mail/models/discuss/ir_websocket.py",
+          "line": 14,
+          "class": "IrWebsocket",
+          "decorators": [],
+          "params": "self, channels",
+          "body_sha256": "54a9746b4797ed6e"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_chat",
       "file": "odoo-addons/liwan_chat/models/discuss_channel.py",
       "line": 27,
       "class": "DiscussChannel",

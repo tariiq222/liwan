@@ -14,6 +14,10 @@ from odoo.addons.liwan_api.controllers.common import (
     WORKING_COMPANY_KEY,
     working_company,
 )
+from odoo.addons.liwan_api.session_company import (
+    SOCKET_COMPANY_CONTEXT,
+    project_socket_company,
+)
 from odoo.addons.liwan_api.tests.common import (
     NOT_FOUND_ID,
     PASSWORD,
@@ -236,6 +240,53 @@ class TestWorkingCompany(WorkingCompanyCase):
         self.assertEqual(finished.json()['company']['id'], self.branch_a.id)
         self.assertEqual(finished.json()['home_capabilities'], finished.json()['capabilities'])
         self.assertEqual(self.me()['company']['id'], self.branch_a.id)
+        stored = root.session_store.get(self.opener.cookies.get_dict()['session_id'])
+        self.assertNotIn(SOCKET_COMPANY_CONTEXT, stored.context)
+
+    def test_switch_projects_only_its_authorized_company_without_dirtying_unchanged_sessions(self):
+        session = self.sign_in('wc_roamer')
+        response = self.switch(self.branch_b)
+        self.assertEqual(response.status_code, 200, response.text)
+        stored = root.session_store.get(session.sid)
+        self.assertEqual(stored[WORKING_COMPANY_KEY], self.branch_b.id)
+        self.assertEqual(stored.context[SOCKET_COMPANY_CONTEXT], self.branch_b.id)
+        self.assertFalse(stored.is_dirty)
+        project_socket_company(stored, self.roamer.id, self.branch_b.id)
+        self.assertFalse(stored.is_dirty)
+
+    def test_socket_projection_does_not_write_stateless_or_another_users_session(self):
+        session = self.sign_in('wc_roamer')
+        for can_save, actor in ((False, self.roamer.id), (True, self.b_user.id)):
+            with self.subTest(can_save=can_save, actor=actor):
+                session.can_save = can_save
+                session.is_dirty = False
+                before = dict(session.context)
+                project_socket_company(session, actor, self.branch_b.id)
+                self.assertEqual(session.context, before)
+                self.assertFalse(session.is_dirty)
+
+    def test_own_data_and_client_context_do_not_rewrite_the_selected_socket_company(self):
+        session = self.sign_in('wc_roamer')
+        self.assertEqual(self.switch(self.branch_b).status_code, 200)
+        session = root.session_store.get(session.sid)
+        req = SimpleNamespace(
+            env=self.env(user=self.roamer, context={
+                **self.env.context, common.OWN_DATA_CONTEXT: True, SOCKET_COMPANY_CONTEXT: self.branch_c.id,
+                'allowed_company_ids': [self.branch_c.id],
+            }),
+            session=session,
+        )
+
+        def update_context(**values):
+            req.env = req.env(context={**req.env.context, **values})
+
+        req.update_context = update_context
+        with mock.patch.object(common, 'request', req):
+            common._pin_current_company()
+        self.assertEqual(req.env.company, self.branch_a)
+        self.assertEqual(session.context[SOCKET_COMPANY_CONTEXT], self.branch_b.id)
+        self.assertEqual(session[WORKING_COMPANY_KEY], self.branch_b.id)
+        self.assertFalse(session.is_dirty)
 
 
 @tagged('post_install', '-at_install', 'liwan')
