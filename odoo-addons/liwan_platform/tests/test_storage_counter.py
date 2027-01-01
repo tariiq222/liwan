@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from contextlib import closing, contextmanager, suppress
+from datetime import timedelta
 from io import BytesIO
 from unittest.mock import patch
 
@@ -12,7 +13,11 @@ from odoo.tools import SQL
 
 from odoo.addons.base.models.assetsbundle import AssetsBundle
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
-from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
+from odoo.addons.liwan_platform.models.entitlement_service import (
+    INBOUND_MEDIA_CONTEXT,
+    INBOUND_MEDIA_TOKEN,
+    OPERATOR_CONTEXT,
+)
 
 MIB = 1048576
 # A wait on another cursor's lock would never end in one thread: fail instead.
@@ -222,6 +227,78 @@ class TestStorageCounter(TransactionCase):
         self._limit_above_usage()
         big.unlink()
         self.Attachment.create({'name': 'new.txt', 'raw': b'y', 'mimetype': 'text/plain'})
+
+    def _inbound_upload(self, size, token=INBOUND_MEDIA_TOKEN):
+        attachments = self.Attachment.with_context(**{INBOUND_MEDIA_CONTEXT: token})
+        return attachments.create({'name': 'inbound.txt', 'raw': b'x' * size, 'mimetype': 'text/plain'})
+
+    def _set_read_only(self, state):
+        values = {
+            'payment_suspended': {'status': 'suspended', 'suspension_reason': 'non_payment'},
+            'expired': {'valid_until': self.service._liwan_utc_today() - timedelta(days=1)},
+        }[state]
+        self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write(values)
+        self.assertEqual(self.service._liwan_effective_state(), state)
+
+    def _assert_upload_refused(self, code, create):
+        with self.assertRaises(LiwanAccessRule) as caught:
+            create()
+        self.assertEqual(caught.exception.code, code)
+
+    def test_an_inbound_file_is_stored_and_counted_above_the_limit(self):
+        self.Attachment.create({'name': 'a.txt', 'raw': b'x' * (2 * MIB), 'mimetype': 'text/plain'})
+        self._set_limit(1)
+        used = self._used()
+        record = self._inbound_upload(1000)
+        self.assertEqual(self._used(), used + 1000)
+        self.assertEqual(self._used(), self.service._liwan_count_storage_bytes())
+        # The claim leaves the flag to the daily settle: the file is counted and readable before and after it.
+        self.assertFalse(record.liwan_over_storage_limit)
+        self.assertGreater(self.service._liwan_over_limit_storage_bytes(), 0)
+        self.service._liwan_settle_storage()
+        self.assertTrue(record.liwan_over_storage_limit)
+        self.assertEqual(len(record.raw), 1000)
+
+    def test_an_inbound_file_is_stored_in_a_read_only_tenant(self):
+        self._limit_above_usage()
+        for state in ('payment_suspended', 'expired'):
+            with self.subTest(state=state), closing(self.cr.savepoint()):
+                self._set_read_only(state)
+                used = self._used()
+                self._inbound_upload(1000)
+                self.assertEqual(self._used(), used + 1000)
+            self.env.invalidate_all()
+
+    def test_a_staff_upload_stays_refused_above_the_limit_and_in_a_read_only_tenant(self):
+        values = {'name': 'staff.txt', 'raw': b'y', 'mimetype': 'text/plain'}
+        self.Attachment.create({'name': 'a.txt', 'raw': b'x' * (2 * MIB), 'mimetype': 'text/plain'})
+        self._set_limit(1)
+        self._assert_upload_refused('feature_not_included', lambda: self.Attachment.create(values))
+        self._limit_above_usage()
+        for state in ('payment_suspended', 'expired'):
+            with self.subTest(state=state), closing(self.cr.savepoint()):
+                self._set_read_only(state)
+                self._assert_upload_refused('tenant_read_only', lambda: self.Attachment.create(values))
+            self.env.invalidate_all()
+
+    def test_a_string_in_the_inbound_media_context_exempts_nothing(self):
+        self.Attachment.create({'name': 'a.txt', 'raw': b'x' * (2 * MIB), 'mimetype': 'text/plain'})
+        self._set_limit(1)
+        self._assert_upload_refused('feature_not_included', lambda: self._inbound_upload(1, token='1'))
+
+    def test_an_inbound_claim_calls_the_limit_warning_only_in_an_active_tenant(self):
+        self.Attachment.create({'name': 'a.txt', 'raw': b'x' * (2 * MIB), 'mimetype': 'text/plain'})
+        self._set_limit(1)
+        used = self._used()
+        with patch.object(type(self.service), '_liwan_storage_claimed', autospec=True) as claimed:
+            self._inbound_upload(1000)
+            claimed.assert_called_once()
+            self.assertEqual(claimed.call_args.args[1:], (used, used + 1000, MIB))
+            claimed.reset_mock()
+            # The warning writes rows as its recipients, which a suspended tenant refuses.
+            self._set_read_only('payment_suspended')
+            self._inbound_upload(1000)
+            claimed.assert_not_called()
 
 
 @tagged('post_install', '-at_install', 'liwan')
