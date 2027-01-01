@@ -73566,6 +73566,17 @@
               }
             ]
           },
+          "employee_number": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9]{1,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "job_title": {
             "type": "string"
           },
@@ -73866,6 +73877,12 @@
                     }
                   ]
                 },
+                "employee_number": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "id": {
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
@@ -73873,6 +73890,17 @@
                 },
                 "job_title": {
                   "type": "string"
+                },
+                "joined_on": {
+                  "anyOf": [
+                    {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "manager": {
                   "anyOf": [
@@ -73957,6 +73985,8 @@
                 "manager",
                 "active",
                 "access",
+                "joined_on",
+                "employee_number",
                 "nationality",
                 "contract"
               ],
@@ -74053,6 +74083,17 @@
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991,
                 "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "employee_number": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9]{1,18}$",
+                "type": "string"
               },
               {
                 "type": "null"
@@ -74274,6 +74315,12 @@
               }
             ]
           },
+          "employee_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -74281,6 +74328,17 @@
           },
           "job_title": {
             "type": "string"
+          },
+          "joined_on": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "manager": {
             "anyOf": [
@@ -74365,6 +74423,8 @@
           "manager",
           "active",
           "access",
+          "joined_on",
+          "employee_number",
           "nationality",
           "contract"
         ],

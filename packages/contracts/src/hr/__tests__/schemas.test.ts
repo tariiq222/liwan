@@ -49,6 +49,8 @@ const EMPLOYEE = {
   manager: { id: 11, name: 'Huda' },
   active: true,
   access: { user_id: 7, login: 'sara', role: 'employee', active: true },
+  joined_on: null,
+  employee_number: null,
   nationality: null,
   contract: null,
 }
@@ -242,6 +244,25 @@ describe('Phase 3b HR input and compatibility schemas', () => {
     expect(() => HrEmployeeSchema.parse({ ...EMPLOYEE, nationality: undefined })).toThrow()
     expect(HrEmployeeCreateSchema.parse({ name: 'Sara', nationality_id: 192 }).nationality_id).toBe(192)
     expect(HrEmployeePatchSchema.parse({ nationality_id: null })).toEqual({ nationality_id: null })
+  })
+
+  it('carries the joining date and the employee number, null for callers who do not manage the employee', () => {
+    const managed = { ...EMPLOYEE, joined_on: '2025-03-01', employee_number: 'E1001' }
+    expect(HrEmployeeListSchema.parse({ items: [managed], total: 1 }).items[0]).toMatchObject({ joined_on: '2025-03-01', employee_number: 'E1001' })
+    for (const key of ['joined_on', 'employee_number'] as const) {
+      const { [key]: _removed, ...without } = managed
+      expect(() => HrEmployeeSchema.parse(without)).toThrow()
+    }
+    expect(() => HrEmployeeSchema.parse({ ...managed, joined_on: '01/03/2025' })).toThrow()
+  })
+
+  it('writes the employee number trimmed, clears it with null and rejects anything but 18 letters and digits', () => {
+    expect(HrEmployeeCreateSchema.parse({ name: 'Sara', employee_number: ' E1002 ' }).employee_number).toBe('E1002')
+    expect(HrEmployeePatchSchema.parse({ employee_number: null })).toEqual({ employee_number: null })
+    for (const employee_number of ['ab-1', 'A'.repeat(19), 123]) {
+      expect(() => HrEmployeeCreateSchema.parse({ name: 'Sara', employee_number })).toThrow()
+      expect(() => HrEmployeePatchSchema.parse({ employee_number })).toThrow()
+    }
   })
 
   it('accepts strict employee and department writes with nullable relations', () => {
