@@ -43,6 +43,7 @@ const validChannelProviderRef = (value: { kind: string; provider?: string; has_m
 export const InboxChannelStateSchema = z.enum(['draft', 'connected', 'error', 'disabled'])
 export const InboxAutomationChannelSchema = z.object({
   ...InboxChannelRefFields,
+  company_id: Id,
   state: InboxChannelStateSchema,
 }).strict().refine(validChannelProviderRef)
 export const InboxAutomationChannelListSchema = list(InboxAutomationChannelSchema)
@@ -634,6 +635,7 @@ export const InboxChannelAccountListSchema = list(InboxChannelConnectionSchema)
 
 export const InboxChannelSchema = z.object({
   id: Id,
+  company_id: Id,
   name: z.string(),
   kind: InboxChannelKindSchema,
   state: InboxChannelStateSchema,
@@ -665,6 +667,7 @@ export const InboxChannelListSchema = list(InboxChannelSchema)
 // health) is part of this reference.
 export const InboxChannelWorkSchema = z.object({
   ...InboxChannelRefFields,
+  company_id: Id,
   team: InboxRefSchema.nullable(),
 }).strict().refine(validChannelProviderRef)
 export const InboxChannelWorkListSchema = list(InboxChannelWorkSchema)

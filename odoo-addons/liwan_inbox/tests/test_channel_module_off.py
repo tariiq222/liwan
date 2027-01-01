@@ -19,6 +19,7 @@ from odoo.tests import tagged
 
 from . import tiktok_payloads as tt
 from . import whatsapp_payloads as wa
+from .automation_common import RULE_BODY
 from .campaign_common import SENT_IDS, CampaignCase
 from .health_common import meta
 from .test_twilio_transport import INBOUND, PUBLIC_URL, TOKEN, make_twilio_channel
@@ -479,23 +480,70 @@ class TestChannelModuleAutomation(ChannelModuleCase):
         self.assertEqual((contact.marketing_consent, contact.marketing_consent_source), ('opted_out', 'keyword'))
         self.assertFalse(self.automated(message.conversation_id))
 
-    def test_a_tiktok_welcome_cannot_be_switched_off_while_tiktok_keeps_sending_it(self):
+    def test_a_tiktok_welcome_is_switched_off_at_tiktok_with_the_module_off(self):
         channel = self.channels['tiktok']
-        channel._liwan_set_auto_message('welcome', {'body': 'Welcome'})
-        channel.write({'welcome_enabled': True, 'tiktok_welcome_id': 'am-welcome'})
-        self.switch_off(TIKTOK_FEATURE)
         self.login(self.manager)
         path = f'{BASE}/channels/{channel.id}/automation'
-        with patch.object(tiktok, 'set_auto_message_status') as status:
-            self.assertNotIncluded(self.api('PATCH', path, {'welcome': {'enabled': False}}), TIKTOK_FEATURE)
-            status.assert_not_called()
-            self.assertTrue(self.reload(channel).welcome_enabled)
-            self.switch_on(TIKTOK_FEATURE)
-            self.assertEqual(self.api('PATCH', path, {'welcome': {'enabled': False}}).status_code, 200)
-        status.assert_called_once()
-        self.assertFalse(self.reload(channel).welcome_enabled)
+        # The switch alone, and the whole block of the form with its stored values.
+        for retained, block in (
+            (True, {'enabled': False}), (False, {'enabled': False}),
+            (True, {'enabled': False, 'idle_days': 0, 'content': {'body': 'Welcome'}}),
+        ):
+            with self.subTest(retained=retained, block=block):
+                self.switch_on(TIKTOK_FEATURE)
+                with patch.object(tiktok, 'create_auto_message', return_value='am-welcome'), patch.object(tiktok, 'update_auto_message'):
+                    channel._liwan_set_auto_message('welcome', {'body': 'Welcome'})
+                    channel.write({'welcome_enabled': True, 'tiktok_welcome_id': 'am-welcome'})
+                self.switch_off(TIKTOK_FEATURE, retained=retained)
+                with patch.object(tiktok, 'set_auto_message_status') as status:
+                    response = self.api('PATCH', path, {'welcome': block})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual([call.args[1:] for call in status.call_args_list], [('WELCOME_MESSAGE', False)])
+                self.assertFalse(self.reload(channel).welcome_enabled)
 
-    def test_a_save_that_leaves_the_welcome_as_stored_keeps_the_rest_of_the_form(self):
+    def test_a_closed_channel_takes_no_automation_change(self):
+        self.login(self.manager)
+        changes = (
+            {'away': {'enabled': True, 'content': {'body': 'Closed'}}}, {'csat': {'enabled': True}}, {'welcome': {'content': {'body': 'Hi'}}},
+        )
+        for kind, channel in self.channels.items():
+            self.switch_off(CHANNEL_FEATURES[kind])
+            path = f'{BASE}/channels/{channel.id}/automation'
+            stored = self.get(path).json()
+            for change in changes:
+                with self.subTest(kind=kind, change=change):
+                    self.assertNotIncluded(self.api('PATCH', path, change), CHANNEL_FEATURES[kind])
+            self.assertEqual(self.get(path).json(), stored)
+
+    def test_a_rule_of_a_closed_channel_is_deleted_but_never_edited(self):
+        self.login(self.manager)
+        for kind, channel in self.channels.items():
+            rule, everywhere = (self.make_rule(match_kind='any', channel_id=channel_id) for channel_id in (channel.id, False))
+            self.switch_off(CHANNEL_FEATURES[kind])
+            path, other = f'{BASE}/rules/{rule.id}', f'{BASE}/rules/{everywhere.id}'
+            with self.subTest(kind=kind):
+                for change in ({'name': 'Renamed'}, {'active': False}, {'channel_id': None}):
+                    self.assertNotIncluded(self.api('PATCH', path, change), CHANNEL_FEATURES[kind])
+                self.assertEqual((self.reload(rule).name, rule.active, rule.channel_id), ('rule', True, channel))
+                # A rule of every channel stays editable, and cannot be moved to the closed one.
+                self.assertEqual(self.api('PATCH', other, {'name': 'Renamed'}).status_code, 200)
+                self.assertNotIncluded(self.api('PATCH', other, {'channel_id': channel.id}), CHANNEL_FEATURES[kind])
+                self.assertNotIncluded(self.api('POST', f'{BASE}/rules', {**RULE_BODY, 'channel_id': channel.id}), CHANNEL_FEATURES[kind])
+                self.assertEqual(self.api('DELETE', path).status_code, 204)
+
+    def test_a_closed_channel_rings_no_first_reply_alert(self):
+        self.settings.first_response_alert_minutes = 1
+        for kind, conversation in self.conversations.items():
+            with self.subTest(kind=kind):
+                conversation.first_response_alerted = False
+                self.switch_off(CHANNEL_FEATURES[kind])
+                self.env['liwan.inbox.conversation']._liwan_run_first_response_alerts()
+                self.assertFalse(conversation.first_response_alerted)
+                self.switch_on(CHANNEL_FEATURES[kind])
+                self.env['liwan.inbox.conversation']._liwan_run_first_response_alerts()
+                self.assertTrue(conversation.first_response_alerted)
+
+    def test_sending_back_the_stored_welcome_changes_nothing(self):
         channel = self.channels['tiktok']
         channel._liwan_set_auto_message('welcome', {'body': 'Welcome'})
         self.switch_off(TIKTOK_FEATURE)
@@ -508,16 +556,16 @@ class TestChannelModuleAutomation(ChannelModuleCase):
                     [enabled, held or None, channel.id],
                 )
                 self.env.invalidate_all()
-                away = f'We are closed ({enabled}, {held})'
+                welcome = {'enabled': enabled, 'content': {'body': 'Welcome'}}
+                path = f'{BASE}/channels/{channel.id}/automation'
                 with patch.object(requests, 'request') as request:
-                    response = self.api('PATCH', f'{BASE}/channels/{channel.id}/automation', {
-                        'welcome': {'enabled': enabled, 'content': {'body': 'Welcome'}},
-                        'away': {'enabled': True, 'content': {'body': away}},
-                    })
+                    response = self.api('PATCH', path, {'welcome': welcome})
+                    refused = self.api('PATCH', path, {'welcome': welcome, 'away': {'content': {'body': 'We are closed'}}})
                 self.assertEqual(response.status_code, 200, response.text)
+                self.assertNotIncluded(refused, TIKTOK_FEATURE)
                 request.assert_not_called()
                 self.reload(channel)
-                self.assertEqual((channel.welcome_enabled, channel._liwan_auto_message('away').body), (enabled, away))
+                self.assertEqual((channel.welcome_enabled, channel._liwan_auto_message('away').body), (enabled, False))
 
     def test_a_real_change_of_a_tiktok_welcome_is_refused_and_stores_nothing(self):
         channel = self.channels['tiktok']

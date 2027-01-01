@@ -20,6 +20,7 @@ from .tiktok_shortcut import AUDIT_STATUSES, AUTO_TYPES, ENABLED_FIELDS
 from .tiktok_sync import ACTIVE_STATES
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.adapters import errors, tiktok
+from odoo.addons.liwan_integrations_sa.models.errors import ReconnectRequired
 from odoo.addons.liwan_integrations_sa.providers import errors as integration_errors
 from odoo.addons.liwan_integrations_sa.providers import tiktok as integration_tiktok
 
@@ -27,6 +28,7 @@ _logger = logging.getLogger(__name__)
 
 RELAY_TIMEOUT_SECONDS = 5
 RELAY_TOKEN_HEADER = 'X-Liwan-Proxy-Token'
+WELCOME_TYPE = 'WELCOME_MESSAGE'
 
 
 def _liwan_tiktok_relay_config():
@@ -137,6 +139,28 @@ class LiwanInboxChannel(models.Model):
         self.env['liwan.inbox.tiktok.unbind']._liwan_queue(open_ids)
         return result
 
+    @api.ondelete(at_uninstall=False)
+    def _liwan_tiktok_stop_before_delete(self):
+        """Switch off what TikTok sends by itself for the channels: without the row LiwanOS could no longer stop it.
+
+        The ORM asks this after every local refusal (the checks of `unlink`, the approval fence, the access rights) and
+        before the rows go, so a refused deletion changes nothing at TikTok. A refusal of TikTok, or a failure that may
+        pass, keeps the channel. An account LiwanOS cannot speak for any more (disabled, or to be connected again) does not.
+        """
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return
+        for channel in self.filtered(lambda channel: channel.kind == 'tiktok' and channel.connection_id.state != 'disabled'):
+            lost = channel.connection_id.state == 'error'
+            try:
+                for auto_type in channel._liwan_tiktok_held_types():
+                    channel._liwan_tiktok_switch(auto_type, False)
+            except ReconnectRequired:
+                _logger.info('tiktok channel %s is deleted without its account: it must be connected again', channel.id)
+            except LiwanAccessRule:
+                if not lost:
+                    raise
+                _logger.info('tiktok channel %s is deleted although its marked account refused the call', channel.id)
+
     @api.model
     def _liwan_tiktok_channels_of(self, open_ids):
         """The TikTok channels of these business accounts, whatever their state."""
@@ -200,12 +224,12 @@ class LiwanInboxChannel(models.Model):
         """Switch the account's own welcome off at TikTok when the welcome is disabled here (D10).
 
         Only a real change of the switch counts: the automation form sends the stored value back with every save. While the
-        TikTok module is off a real change is refused, because TikTok would not follow it.
+        TikTok module is off the welcome can still be switched off, because TikTok keeps sending it; switching it on is refused.
         """
         switched = self.browse()
         if 'welcome_enabled' in vals:
             switched = self.filtered(lambda channel: channel.kind == 'tiktok' and channel.welcome_enabled != vals['welcome_enabled'])
-        if switched and self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+        if switched and vals['welcome_enabled'] and self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
             self._liwan_require_kind('tiktok')
         result = super().write(vals)
         for channel in switched.filtered(lambda channel: not channel.welcome_enabled):
@@ -230,35 +254,55 @@ class LiwanInboxChannel(models.Model):
     def _liwan_tiktok_push_welcome(self):
         """Push the welcome record to TikTok's own WELCOME_MESSAGE (D10); LiwanOS never sends that message itself.
 
-        While the TikTok module is off the credentials are refused, and the change with them: TikTok would keep the old one.
+        While the TikTok module is off only switching the welcome off passes: the credentials of any other change are refused.
         """
         self.ensure_one()
         if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
             return  # A demo keeps the welcome row only: plain writes push it and must not fail.
         if not self.welcome_enabled and not self.tiktok_welcome_id:
             return  # TikTok holds no welcome to switch off.
+        if not self.welcome_enabled:
+            self._liwan_tiktok_switch(WELCOME_TYPE, False)
+            return
         credentials = self._liwan_credentials()
         try:
-            if not self.welcome_enabled:
-                tiktok.set_auto_message_status(credentials, 'WELCOME_MESSAGE', False)
-                return
             welcome = self._liwan_auto_message('welcome')
             if not welcome:
                 if self.tiktok_welcome_id:
-                    tiktok.delete_auto_message(credentials, 'WELCOME_MESSAGE', self.tiktok_welcome_id)
+                    tiktok.delete_auto_message(credentials, WELCOME_TYPE, self.tiktok_welcome_id)
                     self.write({'tiktok_welcome_id': False, 'tiktok_welcome_audit': False})
                 return
             content = {'welcome_message': {'content': welcome.body}}
             if self.tiktok_welcome_id:
-                tiktok.update_auto_message(credentials, 'WELCOME_MESSAGE', self.tiktok_welcome_id, content)
+                tiktok.update_auto_message(credentials, WELCOME_TYPE, self.tiktok_welcome_id, content)
             else:
-                self.tiktok_welcome_id = tiktok.create_auto_message(credentials, 'WELCOME_MESSAGE', content)
+                self.tiktok_welcome_id = tiktok.create_auto_message(credentials, WELCOME_TYPE, content)
         except errors.ProviderError as error:
-            raise LiwanAccessRule(
-                INVALID, self.env._('TikTok refused the change: %(error)s', error=str(error)),
-                details={'reason': 'inbox_tiktok_auto_message_refused'},
-            ) from error
+            raise self._liwan_tiktok_refusal(error) from error
         self.tiktok_welcome_audit = 'reviewing'
+
+    def _liwan_tiktok_refusal(self, error):
+        return LiwanAccessRule(
+            INVALID, self.env._('TikTok refused the change: %(error)s', error=str(error)),
+            details={'reason': 'inbox_tiktok_auto_message_refused'},
+        )
+
+    def _liwan_tiktok_switch(self, auto_type, enabled):
+        """Switch one automatic message type of the account; switching off works with the TikTok module off too."""
+        try:
+            tiktok.set_auto_message_status(self._liwan_credentials(closing=not enabled), auto_type, enabled)
+        except errors.ProviderError as error:
+            raise self._liwan_tiktok_refusal(error) from error
+
+    def _liwan_tiktok_held_types(self):
+        """The automatic message types TikTok may still send for the channel: it holds an item of the type, or has it switched on.
+
+        A welcome switched off here is off there too, unlike an item pushed while its kind was never switched from here.
+        """
+        self.ensure_one()
+        held = [WELCOME_TYPE] if self.tiktok_welcome_id and self.welcome_enabled else []
+        pushed = set(self.tiktok_shortcut_ids.filtered('provider_id').mapped('kind'))
+        return held + [auto_type for kind, auto_type in AUTO_TYPES.items() if kind in pushed or self[ENABLED_FIELDS[kind]]]
 
     def _liwan_tiktok_set_enabled(self, kind, enabled):
         """Switch one kind of automatic message on or off; enabling recreates every stored item.
@@ -267,14 +311,7 @@ class LiwanInboxChannel(models.Model):
         created again (a new provider id) instead of being updated: they are queued and the cron pushes them.
         """
         self.ensure_one()
-        credentials = self._liwan_credentials()
-        try:
-            tiktok.set_auto_message_status(credentials, AUTO_TYPES[kind], enabled)
-        except errors.ProviderError as error:
-            raise LiwanAccessRule(
-                INVALID, self.env._('TikTok refused the change: %(error)s', error=str(error)),
-                details={'reason': 'inbox_tiktok_auto_message_refused'},
-            ) from error
+        self._liwan_tiktok_switch(AUTO_TYPES[kind], enabled)
         self.write({ENABLED_FIELDS[kind]: enabled})
         if not enabled:
             return
@@ -287,7 +324,7 @@ class LiwanInboxChannel(models.Model):
         self.ensure_one()
         credentials = self._liwan_credentials()
         if self.tiktok_welcome_id:
-            _enabled, audits = self._liwan_tiktok_auto_messages(credentials, 'WELCOME_MESSAGE')
+            _enabled, audits = self._liwan_tiktok_auto_messages(credentials, WELCOME_TYPE)
             self.tiktok_welcome_audit = audits.get(self.tiktok_welcome_id) or self.tiktok_welcome_audit
         for kind, auto_type in AUTO_TYPES.items():
             shortcuts = self.tiktok_shortcut_ids.filtered(

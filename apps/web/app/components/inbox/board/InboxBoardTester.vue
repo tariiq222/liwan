@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import type { InboxRuleTestFlowAnswers, InboxRuleTestResult } from '@liwan/contracts'
 import InboxFlowPicker from '@/components/inbox/InboxFlowPicker.vue'
-import { flowInputFields } from '@/composables/inbox/inboxAutomation'
+import { flowInputFields, ruleMatchKinds } from '@/composables/inbox/inboxAutomation'
+import type { InboxBoardChannel } from '@/composables/inbox/inboxBoardNodes'
 import { localInputToUtc } from '@/composables/inbox/inboxCampaignParams'
+import { useInboxFlowsOpen } from '@/composables/inbox/inboxFeatures'
 import { useTestInboxRules } from '@/composables/inbox/useInboxAutomation'
 import { useInboxFlow } from '@/composables/inbox/useInboxFlows'
 
@@ -10,12 +12,14 @@ import { useInboxFlow } from '@/composables/inbox/useInboxFlows'
 // automation would do: inside or outside hours, the welcome or away message, and the rules that match in order.
 // A dry run on the server; nothing is sent and no conversation changes. The board lights the steps of the result.
 const result = defineModel<InboxRuleTestResult | null>('result', { default: null })
-const props = defineProps<{ channelId: number | null }>()
+const props = defineProps<{ channel: InboxBoardChannel | null }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
 const { mutate: run, isPending } = useTestInboxRules()
-const mode = ref<'text' | 'flow' | 'option'>('text')
+const channelId = computed(() => props.channel?.id ?? null)
+type TestMode = 'text' | 'flow' | 'option'
+const mode = ref<TestMode>('text')
 const EMPTY = '__empty__'
 const text = ref('')
 const optionId = ref('')
@@ -25,22 +29,23 @@ const at = ref('')
 const flowAnswers = ref<InboxRuleTestFlowAnswers>({})
 const selectedFlow = useInboxFlow(() => (mode.value === 'flow' ? flowId.value : null))
 const inputFields = computed(() => flowInputFields(selectedFlow.data.value))
-const modeItems = computed(() => [
-  { value: 'text', label: t('inbox.automation.test.modes.text') },
-  { value: 'flow', label: t('inbox.automation.test.modes.flow') },
-  { value: 'option', label: t('inbox.automation.test.modes.option') },
-])
+// A form can be tried where a rule may wait for one: with the forms module on, and not on TikTok.
+const flowsOpen = useInboxFlowsOpen()
+const modes = computed(() => (['text', 'flow', 'option'] as const)
+  .filter(value => value !== 'flow' || (flowsOpen.value && ruleMatchKinds(props.channel?.kind ?? 'whatsapp').includes('flow'))))
+const modeItems = computed(() => modes.value.map(value => ({ value, label: t(`inbox.automation.test.modes.${value}`) })))
+watch(modes, (offered) => { if (!offered.includes(mode.value)) mode.value = 'text' }, { flush: 'sync' })
 const optInItems = computed(() => [
   { value: EMPTY, label: t('inbox.automation.test.noAnswer') },
   { value: 'true', label: t('inbox.automation.rules.flowOptInYes') },
   { value: 'false', label: t('inbox.automation.rules.flowOptInNo') },
 ])
-const off = computed(() => !hydrated.value || props.channelId === null)
+const off = computed(() => !hydrated.value || channelId.value === null)
 const canRun = computed(() => !off.value && !isPending.value)
 
 watch(flowId, () => { flowAnswers.value = {} }, { flush: 'sync' })
 // A form belongs to one channel, and so does a result.
-watch(() => props.channelId, () => {
+watch(channelId, () => {
   flowId.value = null
   result.value = null
 }, { flush: 'sync' })
@@ -97,11 +102,11 @@ function cleanedFlowAnswers(): InboxRuleTestFlowAnswers | undefined {
 }
 
 function submit() {
-  if (!canRun.value || props.channelId === null) return
-  const channelId = props.channelId
+  const triedOn = channelId.value
+  if (!canRun.value || triedOn === null) return
   const answers = cleanedFlowAnswers()
   run({
-    channel_id: channelId,
+    channel_id: triedOn,
     text: mode.value === 'text' ? text.value.trim() || null : null,
     option_id: mode.value === 'option' ? optionId.value.trim() || null : null,
     flow_id: mode.value === 'flow' ? flowId.value : null,
@@ -109,7 +114,7 @@ function submit() {
     at: localInputToUtc(at.value),
   }, {
     // The answer of a channel the board has left says nothing about this one.
-    onSuccess: (value) => { if (props.channelId === channelId) result.value = value },
+    onSuccess: (value) => { if (channelId.value === triedOn) result.value = value },
     onError: e => toast.add({ title: e instanceof Error ? e.message : t('errors.generic'), color: 'error' }),
   })
 }
@@ -126,7 +131,7 @@ function submit() {
             :label="t('inbox.automation.test.mode')"
             :disabled="off"
             data-testid="inbox-rule-test-mode"
-            @update:model-value="mode = $event as 'text' | 'flow' | 'option'"
+            @update:model-value="mode = $event as TestMode"
           />
         </UFormField>
         <UFormField :label="t('inbox.automation.test.hours')" :description="t('inboxBoard.tester.atHint')">
@@ -138,7 +143,7 @@ function submit() {
       </UFormField>
       <template v-else-if="mode === 'flow'">
         <UFormField :label="t('inbox.automation.test.flow')" :description="t('inbox.automation.test.flowHint')">
-          <InboxFlowPicker v-model="flowId" :channel-id="props.channelId" :disabled="off" data-testid="inbox-rule-test-flow" />
+          <InboxFlowPicker v-model="flowId" :channel-id="channelId" :disabled="off" data-testid="inbox-rule-test-flow" />
         </UFormField>
         <SharedSubCard v-if="flowId !== null && inputFields.length > 0" class="flex flex-col gap-3" data-testid="inbox-rule-test-flow-answers">
           <div>

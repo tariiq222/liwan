@@ -17144,8 +17144,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled",
-        "inbox.tiktok"
+        "inbox.enabled"
       ],
       "handler": "enable_shortcuts",
       "no_capability_reason": null

@@ -117,15 +117,18 @@ class TikTokSettingsController(http.Controller):
 
     @http.route(f'{SHORTCUTS_PATH}/enable', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature(INBOX_FEATURE, TIKTOK_FEATURE, operation='write')
+    @requires_feature(INBOX_FEATURE, operation='write')
     @requires_capability(MANAGE_CHANNELS)
     def enable_shortcuts(self, channel_id, **payload):
+        """Switch one kind on or off at TikTok; off needs no TikTok module, because TikTok sends these messages without LiwanOS."""
         channel = tiktok_channel(channel_id)
         check_fields(payload, {'kind', 'enabled'}, required=('kind', 'enabled'))
         if not isinstance(payload['kind'], str) or payload['kind'] not in LIMITS:
             reject('kind must be question or prompt', 'kind')
         if not isinstance(payload['enabled'], bool):
             reject('enabled must be true or false', 'enabled')
+        if payload['enabled']:
+            request.env['liwan.entitlement.service'].require(TIKTOK_FEATURE)
         channel._liwan_tiktok_set_enabled(payload['kind'], payload['enabled'])
         shortcuts = channel.tiktok_shortcut_ids
         return {
