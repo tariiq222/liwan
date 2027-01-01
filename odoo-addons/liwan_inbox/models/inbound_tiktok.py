@@ -77,6 +77,7 @@ class LiwanInboxInbound(models.AbstractModel):
         automation = self.env['liwan.inbox.automation']
         if automation._liwan_record_csat(conversation, message):
             return conversation  # a survey answer neither reopens the conversation nor triggers the rules
+        self._liwan_join_team(conversation)
         self.env['liwan.inbox.conversation.cycle']._liwan_open_for(conversation, message.date)
         conversation.write({
             'unread': True,

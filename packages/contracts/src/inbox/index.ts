@@ -633,6 +633,13 @@ export const InboxChannelConnectionSchema = z.object({
 // holder of the channels capability who may not read the integrations page.
 export const InboxChannelAccountListSchema = list(InboxChannelConnectionSchema)
 
+export const InboxTikTokPauseStateSchema = z.enum(['stopping', 'stopped', 'restoring'])
+export const InboxTikTokPauseSchema = z.object({
+  type: z.enum(['welcome', 'question', 'prompt']),
+  state: InboxTikTokPauseStateSchema,
+  error: z.string().nullable(),
+}).strict()
+
 export const InboxChannelSchema = z.object({
   id: Id,
   company_id: Id,
@@ -656,6 +663,8 @@ export const InboxChannelSchema = z.object({
   tiktok_welcome_audit: z.enum(['reviewing', 'approved', 'rejected']).nullable().default(null),
   tiktok_questions_enabled: z.boolean().default(false),
   tiktok_prompts_enabled: z.boolean().default(false),
+  // What TikTok is being told to stop while its module is off, or to restore; empty when nothing is held.
+  tiktok_pauses: z.array(InboxTikTokPauseSchema).default([]),
 }).strict().refine((value) => {
   const { connection, meta_connection: meta, meta_phone_number_id: number } = value
   return connection.provider === 'twilio'
@@ -929,6 +938,7 @@ export type InboxRuleTestResult = z.infer<typeof InboxRuleTestResultSchema>
 export type InboxPresetPreview = z.infer<typeof InboxPresetPreviewSchema>
 export type InboxSettingsPatch = z.infer<typeof InboxSettingsPatchSchema>
 export type InboxChannel = z.infer<typeof InboxChannelSchema>
+export type InboxTikTokPauseState = z.infer<typeof InboxTikTokPauseStateSchema>
 export type InboxChannelAccountList = z.infer<typeof InboxChannelAccountListSchema>
 export type InboxChannelConnection = z.infer<typeof InboxChannelConnectionSchema>
 export type InboxChannelWork = z.infer<typeof InboxChannelWorkSchema>

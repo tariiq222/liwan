@@ -160,6 +160,17 @@ describe('InboxChannelSchema', () => {
     expect(InboxChannelSchema.safeParse({ ...native, twilio_webhook_url: twilio.twilio_webhook_url }).success).toBe(false)
   })
 
+  it('carries what TikTok is being told to stop or restore, none by default', () => {
+    const channel = channelFixture.items[0]!
+    const pause = { type: 'welcome', state: 'stopping', error: null }
+    const parsed = (tiktok_pauses?: unknown) => InboxChannelSchema.safeParse({ ...channel, tiktok_pauses })
+    expect(parsed().data?.tiktok_pauses).toEqual([])
+    expect(parsed([pause, { type: 'prompt', state: 'restoring', error: 'refused' }]).success).toBe(true)
+    expect(parsed([{ ...pause, type: 'away' }]).success).toBe(false)
+    expect(parsed([{ ...pause, state: 'done' }]).success).toBe(false)
+    expect(parsed([{ ...pause, attempts: 1 }]).success).toBe(false)
+  })
+
   it('never carries a secret value', () => {
     const keys = Object.keys(InboxChannelSchema.shape)
     expect(keys).not.toContain('access_token')

@@ -128,8 +128,8 @@ class LiwanInboxTenantExport(models.AbstractModel):
     def _liwan_export_technical_models(self):
         runtime = (
             'liwan.inbox.report.day', 'liwan.inbox.cost.day', 'liwan.inbox.template.day', 'liwan.inbox.template.click',
-            'liwan.inbox.tiktok.sync', 'liwan.inbox.tiktok.unbind', 'liwan.inbox.applied.preset',
-            'liwan.inbox.board.node',
+            'liwan.inbox.tiktok.pause', 'liwan.inbox.tiktok.sync', 'liwan.inbox.tiktok.unbind',
+            'liwan.inbox.applied.preset', 'liwan.inbox.board.node',
         )
         return {
             **super()._liwan_export_technical_models(),
