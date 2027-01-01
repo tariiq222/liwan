@@ -72,7 +72,9 @@ class TestTikTokModuleGate(CampaignCase):
 
     def live_channel(self, business_id='business-open-id-1'):
         """A channel whose welcome and one question TikTok holds, and whose prompts are switched on there."""
-        channel = self.make_tiktok_channel(business_id, tiktok_prompts_enabled=True, tiktok_welcome_id='am-welcome')
+        channel = self.make_tiktok_channel(
+            business_id, tiktok_prompts_enabled=True, tiktok_welcome_id='am-welcome', welcome_enabled=True,
+        )
         self.env['liwan.inbox.tiktok.shortcut'].create({
             'channel_id': channel.id, 'kind': 'question', 'question': 'Open?', 'answer': 'Yes', 'provider_id': 'am-question',
         })
@@ -97,14 +99,59 @@ class TestTikTokModuleGate(CampaignCase):
         channel = self.live_channel()
         shortcut = channel.tiktok_shortcut_ids
         self.login(self.manager)
-        refusal = errors.ProviderError('auto message refused', retryable=False, code=40001)
-        with patch.object(tiktok, 'set_auto_message_status', side_effect=refusal):
-            response = self.api('DELETE', f'/api/v1/inbox/channels/{channel.id}')
-        self.assertError(response, 422, 'invalid')
-        self.assertEqual(response.json()['details'], {'reason': 'inbox_tiktok_auto_message_refused'})
-        self.env.invalidate_all()
-        self.assertEqual((channel.exists(), shortcut.provider_id), (channel, 'am-question'))
-        self.assertFalse(self.env['liwan.inbox.tiktok.unbind'].search([]))
+        for failure in (
+            errors.ProviderError('auto message refused', retryable=False, code=40001),
+            errors.ProviderError('provider unreachable: ConnectTimeout', retryable=True),
+        ):
+            with self.subTest(failure=str(failure)), patch.object(tiktok, 'set_auto_message_status', side_effect=failure):
+                response = self.api('DELETE', f'/api/v1/inbox/channels/{channel.id}')
+                self.assertError(response, 422, 'invalid')
+                self.assertEqual(response.json()['details'], {'reason': 'inbox_tiktok_auto_message_refused'})
+                self.env.invalidate_all()
+                self.assertEqual((channel.exists(), shortcut.provider_id), (channel, 'am-question'))
+                self.assertFalse(self.env['liwan.inbox.tiktok.unbind'].search([]))
+
+    def test_a_channel_of_a_lost_connection_is_deleted(self):
+        """Disabled, marked for a reconnect, and found to need one by this very deletion (an expired grant, a missing scope)."""
+        self.login(self.manager)
+        past = fields.Datetime.now() - timedelta(days=1)
+        refusal = errors.ProviderError('access token is invalid', retryable=False, code=40105)
+        for state, values, calls in (
+            ('disabled', {'state': 'disabled'}, 0),
+            ('marked', {'state': 'error'}, 1),
+            ('marked-expired', {'state': 'error', 'token_expires_at': past}, 0),
+            ('revoked', {'token_expires_at': past, 'refresh_expires_at': past}, 0),
+            ('narrowed', {'scopes': 'user.info.basic'}, 0),
+        ):
+            channel = self.live_channel(f'business-{state}')
+            channel.connection_id.write(values)
+            with self.subTest(state=state), patch.object(tiktok, 'set_auto_message_status', side_effect=refusal) as status:
+                response = self.api('DELETE', f'/api/v1/inbox/channels/{channel.id}')
+                self.assertEqual(response.status_code, 204, response.text)
+                self.assertEqual(status.call_count, calls)
+                self.assertFalse(channel.exists())
+
+    def test_a_welcome_that_is_already_off_is_not_called_for(self):
+        channel = self.make_tiktok_channel(tiktok_welcome_id='am-welcome', welcome_enabled=False)
+        self.login(self.manager)
+        with patch.object(requests, 'request') as request:
+            self.assertEqual(self.api('DELETE', f'/api/v1/inbox/channels/{channel.id}').status_code, 204)
+        request.assert_not_called()
+
+    def test_tiktok_is_called_before_the_tenant_profile_is_locked(self):
+        """The quota claim locks the tenant's one profile row, so no network call may run while it is held."""
+        channel, order = self.live_channel(), []
+        entitlement = type(self.env['liwan.entitlement.service'])
+        claim = entitlement._liwan_claim_channels
+
+        def claimed(service, delta):
+            order.append('claim')
+            return claim(service, delta)
+
+        with patch.object(tiktok, 'set_auto_message_status', side_effect=lambda *_args: order.append('tiktok')), \
+                patch.object(entitlement, '_liwan_claim_channels', claimed):
+            channel.unlink()
+        self.assertEqual(order, ['tiktok'] * 3 + ['claim'])
 
     def test_a_refused_or_empty_deletion_calls_nobody(self):
         channel = self.live_channel()

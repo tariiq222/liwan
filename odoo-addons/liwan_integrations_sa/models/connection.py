@@ -121,7 +121,7 @@ class LiwanIntegrationConnection(models.Model):
         if self.state == 'disabled':
             raise UserError(self.env._('This connection is disabled.'))
         if not set(use['scopes']) <= set((self.scopes or '').split()):
-            raise UserError(self.env._('The connection has not granted the access %(use)s needs; connect the account again.', use=use_key))
+            raise ReconnectRequired(self.env._('The connection has not granted the access %(use)s needs; connect the account again.', use=use_key))
         values = {name: value for name, value in self._liwan_secrets().items() if name not in INTERNAL_SECRETS}
         if self._liwan_definition()['auth'] == AUTH_OAUTH:
             # The refresh commits on a cursor of its own, which this transaction's snapshot does not see.

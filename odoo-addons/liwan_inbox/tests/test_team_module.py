@@ -19,6 +19,7 @@ from odoo.addons.liwan_inbox.models.automation import (
 from odoo.addons.liwan_inbox.models.constants import (
     AUTOMATION_FEATURE,
     CAMPAIGNS_FEATURE,
+    INBOX_FEATURE,
     TEAM_FEATURE,
 )
 from odoo.addons.liwan_inbox.models.presets import PRESETS
@@ -272,6 +273,22 @@ class TestInboxTeamModule(AgentCase):
         self.switch(TEAM_FEATURE, enabled=True)
         self.assertSeen(self.agent2, stored, False)
         self.assertEqual(self.new_conversation(2).team_id, self.team)
+
+    def test_the_whole_inbox_off_widens_nothing(self):
+        """Switching the application off closes the team module with it, while the history stays readable."""
+        self.settings.visibility_policy = 'team'
+        self.channel.team_id = self.team
+        self.set_company_hours(self.open_hours_now())
+        self.env['liwan.inbox.working.hours']._liwan_write(self.team, self.closed_hours_now())
+        stored = self.with_attachment(self.make_conversation(team_id=self.team.id))
+        self.switch(INBOX_FEATURE, enabled=False, retained=True)
+        entitlement = self.env['liwan.entitlement.service']
+        self.assertEqual((entitlement._liwan_feature_included(TEAM_FEATURE), entitlement._liwan_feature_read(INBOX_FEATURE)), (False, True))
+        self.assertSeen(self.agent2, stored, False)
+        self.login(self.agent)
+        self.assertEqual(self.get(f'{BASE}/conversations/{stored[0].id}').status_code, 200)
+        self.assertEqual(self.channel._liwan_receiving_team(), self.team)
+        self.assertFalse(self.settings._liwan_is_open(fields.Datetime.now(), self.team))
 
     def test_assigned_only_still_hides_with_the_module_off(self):
         self.settings.visibility_policy = 'assigned_only'

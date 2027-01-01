@@ -10,6 +10,7 @@ from odoo.tools import mute_logger
 from .common import ACCESS_TOKEN, ACCOUNT_ID, APP_SECRET, LiwanIntegrationsCase, grant
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models import secret_box
+from odoo.addons.liwan_integrations_sa.models.errors import ReconnectRequired
 from odoo.addons.liwan_integrations_sa.providers import errors, meta
 
 
@@ -62,7 +63,7 @@ class TestIntegrationAccess(LiwanIntegrationsCase):
     def test_a_missing_scope_is_refused(self):
         narrow = grant(scopes={'user.info.basic'})
         connection = self.make_tiktok(narrow)
-        with self.assertRaisesRegex(UserError, 'message.list.read|connect the account again'):
+        with self.assertRaisesRegex(ReconnectRequired, 'connect the account again'):
             connection._liwan_access('test.tiktok')
         full = self.make_tiktok(grant(open_id='other-open-id'))
         self.assertEqual(full._liwan_access('test.tiktok')['external_id'], 'other-open-id')

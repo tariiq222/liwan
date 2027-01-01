@@ -9,7 +9,7 @@ from odoo.exceptions import ValidationError
 
 from .access_service import REPLY
 from .batch import process_each
-from .constants import AUTOMATION_FEATURE, FIRST_RESPONSE_CRON_BATCH, TEAM_FEATURE
+from .constants import AUTOMATION_FEATURE, FIRST_RESPONSE_CRON_BATCH
 from .notification_types import FIRST_RESPONSE_KIND, KIND
 
 _logger = logging.getLogger(__name__)
@@ -19,10 +19,10 @@ class LiwanInboxConversationAutomation(models.Model):
     _inherit = 'liwan.inbox.conversation'
 
     def _liwan_agents(self):
-        """Active users who can reply in the conversation's company: its team's members while the team module is on, else every agent."""
+        """Active users who can reply in the conversation's company: its team's members while teams act, else every agent."""
         self.ensure_one()
         service = self.env['liwan.access.service']
-        members = self.env['liwan.entitlement.service']._liwan_feature_included(TEAM_FEATURE) and self.team_id.member_ids
+        members = self.env['liwan.entitlement.service']._liwan_inbox_teams_act() and self.team_id.member_ids
         users = members or self.env.ref('liwan_inbox.group_cap_inbox_conversations_reply').all_user_ids
         return users.filtered(lambda user: user.active and service._liwan_has_capability(user, REPLY, company=self.company_id))
 

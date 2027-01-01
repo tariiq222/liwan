@@ -14,5 +14,8 @@ class LiwanInboxAppliedPreset(models.Model):
     settings_id = fields.Many2one('liwan.inbox.settings', required=True, index=True, ondelete='cascade')
     company_id = fields.Many2one(related='settings_id.company_id', store=True, index=True)
     key = fields.Selection([(key, key.replace('_', ' ').title()) for key in PRESETS], required=True)
+    # The automatic messages and the menu rules too: false while every application lacked the automation module or right.
+    # Null only in a row older than the column, which is how the 19.0.1.38.0 migration tells it from a new one.
+    automation_created = fields.Boolean(readonly=True, default=False)
 
     _settings_key_unique = models.Constraint('UNIQUE(settings_id, key)', 'A preset is applied once.')

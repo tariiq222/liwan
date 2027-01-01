@@ -390,9 +390,10 @@ Unmerged branches and local lanes are not tracked here; check live state with
   (teams, availability and shifts, automatic distribution), `inbox.automation`, `inbox.campaigns`,
   `inbox.catalog`, `inbox.flows` and `inbox.reports`. Company answering hours are base data, open with automation,
   campaigns or team. A channel kind whose module is off neither receives nor sends; its history stays readable, and what
-  TikTok sends by itself can still be switched off. While `inbox.team` is off the inbox is one shared box (owner decision
-  2026-12-31): the `team` visibility hides nothing, new conversations join no team and rules neither assign nor move; stored
-  team links are kept and act again when the module returns. `assigned_only` is not part of the module.
+  TikTok sends by itself can still be switched off. While `inbox.enabled` is on and `inbox.team` is off the inbox is one
+  shared box (owner decision 2026-12-31): the `team` visibility hides nothing, new conversations join no team and rules
+  neither assign nor move; stored team links are kept and act again when the module returns. `assigned_only` is not part of
+  the module.
 - `odoo-addons/liwan_inventory` (Inventory, `/api/v1/inventory`, rank 4) depends on the foundation `liwan_api`,
   the shared service `liwan_products` and stock `stock`/`sale_stock` (delivery of a sale is switched off by default).
   It owns the inventory application over stock's engine: warehouses, locations (archive/restore), stock on hand,
