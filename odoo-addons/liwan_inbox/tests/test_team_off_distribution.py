@@ -164,7 +164,7 @@ class TestSharedBoxDistribution(AgentCase):
             rows[company] = self.env['liwan.inbox.settings']._get_for_company(company)
 
         def run(company):
-            # The event cron runs in the root company, which reaches its branches; an independent company answers in its own session.
+            # The event cron runs in the root company, which reaches its branches. Here an independent company runs its distribution in its own session, to prove its pool and pointer are separate; this is not the production cron path.
             session = company if company == other else root
             conversation = self.make_conversation(channel=channels.get(company)).with_company(session)
             self.env['liwan.inbox.automation'].with_company(session)._liwan_run(conversation, conversation.message_ids)
