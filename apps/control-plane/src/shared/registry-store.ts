@@ -7,8 +7,9 @@ import { lstat, open, readFile } from 'node:fs/promises'
 import { withPublicationLock, beginPublication, completePublication } from './registry-publisher.js'
 import { prepareCommercialRestorePublication, revalidateCommercialRestorePublication, type CommercialRestoreRunner } from './shared-backup.js'
 import { actorHolds, actorLabel } from '../admin-auth/grants.js'
-import { markFoundingExecutionClosing, readTenantFoundingExecution, requireFoundingExecutionPublication, requireFoundingRegistryPublication, type FoundingExecutionBinding, type FoundingExecutionGrant, type FoundingExecutionPermit } from '../billing-source/founding-execution.js'
+import { executionNamesJob, markFoundingExecutionClosing, readTenantFoundingExecution, requireFoundingExecutionPublication, requireFoundingRegistryPublication, type FoundingExecutionBinding, type FoundingExecutionGrant, type FoundingExecutionPermit } from '../billing-source/founding-execution.js'
 import { sameExecutionBinding, sameExecutionGrant } from '../billing-source/founding-execution-wire.js'
+import { bindJob } from './provisioning.js'
 import { maintenanceOpenSql } from './workspace-maintenance-read.js'
 
 const revision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1)
@@ -278,7 +279,7 @@ export async function publishRegistryMutation(pool: Pool, path: string, actor: R
 /** What a tenant's move writes into the registry, or null when the tenant already is where it should be. */
 export type RegistryMove<T> = { result: T; change: { controlTenantId: string; target: RegistryTarget } | null }
 /**
- * Publishes one tenant's move onto or off the shared runtime, for the host operator only. `move` checks the tenant and writes its own
+ * Publishes one tenant's move onto or off the shared runtime, or the retirement of a cleaned setup's route, for the host operator only. `move` checks the tenant and writes its own
  * rows in the publication's transaction, after the registry's locks; the registry rows follow in the same transaction. The snapshot is
  * built and checked before the barrier is raised, so a refused move and a dry run leave neither a change nor a barrier. A move that
  * finds nothing to change still refuses while the published file is not at the database's revision: `registry-recover` finishes it.
@@ -466,6 +467,30 @@ export async function withFoundingExecutionDisabledRoute<T>(pool: Pool, path: st
     // No row transaction spans the source close. The registry and filesystem locks serialize all publishers.
     return action()
   }))
+}
+
+/**
+ * Retires the route of a job whose failed setup was cleaned and that will not run again: its database is gone for good, and only a retired
+ * target leaves the list that releases and scheduled backups capture. Every condition is read here under the publication's locks: the clean-up
+ * of exactly the job's attempt ended `cleaned`, the job was not queued again, the onboarding never became active, the route is the job's own
+ * and disabled, and the execution of a founded job is `closed`. Anything else is refused. False when the route is retired already.
+ */
+export async function retireCleanedRoute(pool: Pool, path: string, controlTenantId: string): Promise<boolean> {
+  const refuse = () => { throw new RegistryError('cleaned_route_not_retirable') }
+  return publishTenantMove(pool, path, hostOperatorActor(), { reason: 'Retire the route of a cleaned setup', dryRun: false }, async client => {
+    const row = (await client.query("SELECT * FROM shared_jobs WHERE control_tenant_id=$1 AND payload->>'operation'='provision' AND state='needs_intervention' FOR SHARE", [controlTenantId])).rows[0]
+    if (!row) return refuse()
+    const onboarding = (await client.query(`SELECT o.host,o.founding_sha256 FROM shared_onboardings o JOIN shared_job_recoveries r ON r.job_id=o.job_id
+      WHERE o.job_id=$1 AND o.control_tenant_id=$2 AND o.stage IN ('queued','verifying','needs_intervention') AND r.state='cleaned' AND r.clean_up_attempt_id=$3 FOR SHARE`,
+    [row.id, controlTenantId, row.attempt_id])).rows[0]
+    if (!onboarding) return refuse()
+    const execution = await readTenantFoundingExecution(client, controlTenantId, true)
+    if (execution ? execution.state !== 'closed' || !executionNamesJob(execution.binding, row, onboarding.host) : onboarding.founding_sha256) return refuse()
+    const target = await lockedTarget(client, controlTenantId), { binding } = bindJob(row.payload)
+    if (!target || target.enabled || target.host !== onboarding.host || target.database !== binding.database || target.filestore !== binding.filestore) return refuse()
+    if (target.retired) return { result: false, change: null }
+    return { result: true, change: { controlTenantId, target: { ...target, retired: true, registryRevision: revisionAfter(target.registryRevision) } } }
+  })
 }
 
 /** Source activation recovery uses the same publication serialization while it verifies the existing route and confirms delivery. No row transaction spans action. */

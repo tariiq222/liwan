@@ -43,11 +43,11 @@ it.each([false, true])('forwards the signed operator and the reason, answering 2
   expect(await response.json()).toEqual(result)
   expect(requestSharedJobRecovery).toHaveBeenCalledWith(pool, tenant, job, { issuer: vendorActorIssuer('recover-test'), actorUid: 7 }, 'Operator checked the worker host')
 })
-it('answers 409 when the job cannot be recovered', async () => {
-  vi.mocked(requestSharedJobRecovery).mockRejectedValue(new Error('shared_job_not_recoverable'))
+it.each(['shared_job_not_recoverable', 'shared_job_cleaned'])('answers 409 %s when the job cannot be recovered', async code => {
+  vi.mocked(requestSharedJobRecovery).mockRejectedValue(new Error(code))
   const response = await post({ reason: 'Operator checked the worker host' })
   expect(response.status).toBe(409)
-  expect((await response.json()).code).toBe('shared_job_not_recoverable')
+  expect((await response.json()).code).toBe(code)
 })
 it.each(['reconfigure', undefined])('answers 409 naming the unsupported operation (%s)', async operation => {
   vi.mocked(requestSharedJobRecovery).mockRejectedValue(new UnsupportedRecoveryOperation(operation))

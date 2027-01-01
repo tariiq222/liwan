@@ -78,6 +78,7 @@ These host-side commands of `apps/control-plane/src/admin.ts` talk only to the c
 | `suspend` | `<tenant-id> --reason ...` | Suspends the tenant as the vendor: the full lockout, which a payment or a source's own status never lifts. The tenant id is the control tenant id. A tenant billing feeds has its subscription suspended; a tenant the Liwan instance (`billing_source`) or the team (`manual`) feeds has no subscription, so its entitlement status goes to `suspended` with reason `vendor` instead. A tenant billing feeds without a subscription, an `ended` tenant and a tenant suspended for non-payment are refused. So is a tenant not hosted on the shared runtime (`tenant_hosted_elsewhere`), on a dry run too. |
 | `resume` | `<tenant-id> --reason ...` | Lifts a vendor suspension. For a billing tenant by the vendor route's own rule (an overdue invoice puts the subscription back to past due with a fresh grace period); for a `billing_source` or `manual` tenant the entitlement status returns to `active`. A non-payment suspension is not the vendor's to lift (`not suspended by the vendor`); an `ended` tenant and one not hosted on the shared runtime (`tenant_hosted_elsewhere`) are refused. |
 | `operation-retry` | `<operation-id> --reason ...` | Asks for a stuck shared job in `needs_intervention` to be reconciled by observation; the worker never re-executes it. A legacy `operations` id is refused (`legacy operations cannot be retried from the host; retry shared jobs only`). |
+| `operation-retry --clean-up` | `<operation-id> --clean-up --confirm <operation-id> --reason ...` | For a `provision` job that failed half-way. The worker removes what the job's last attempt left on its host and then queues the same job again. A job that a Liwan subscription founded, or whose order was cancelled or refunded, is cleaned and never queued again. The id is repeated in `--confirm` on purpose. See [Clean up a failed provision](#clean-up-a-failed-provision). |
 | `operation-cancel` | `<operation-id> --confirm <operation-id> --reason ...` | Asks for a stuck shared job to be closed as failed; the worker closes it only when the effect is observed absent. The id is repeated in `--confirm` on purpose. |
 | `actor-grant` | `<liwan-user-id> --issuer <trusted-issuer> --subject <account-uuid> --capability <capability> --reason ...` | Gives a Liwan user a capability on the platform API (`workspaces.read`, `workspaces.suspend`, `workspaces.deletion.withdraw`, `workspaces.admin_contact.manage`, `workspaces.support.enter`, `operations.manage`, `releases.read`, `backups.read`, `backups.start`, `health.read`, `ai_provider.manage`, `audit.read`). An unknown capability is refused before anything is written. |
 | `actor-revoke` | `<liwan-user-id> --issuer <trusted-issuer> --subject <account-uuid> --capability <capability> --reason ...` | Ends the user's active grant of the capability; the row stays as history. A user who never held the capability is an error (usually a typo); one whose grant is already revoked gets `already revoked`. |
@@ -98,7 +99,7 @@ Every `billing-source-*` command checks the change it would record under `--dry-
 
 **Founding retry integration gate (task 03.03): do not authorize real customer retries from this candidate.** Schema 110 depends on the real schema 109 from the paired-demo work; the branch deliberately contains no replacement 109. The source eligibility read is a point-in-time decision. Fresh reads at claim and owned permits do not make termination/refund marking atomic with the remote effect. A source-issued execution exclusion/consume contract is a separate integration gate; no such lease is implemented here.
 
-`billing-source-founding <id> --retry --operator <name> --reason ...` records one pending request for the same immutable provision job. The worker owns the source key and observes before it acts: an exact present effect requests the existing observation-only recovery; absence permits the same job to be queued only with no started event, matching payload/onboarding/founding digests and binding, current original authority, the same source revision, no retirement or delivery, and founding enabled without the global pause. Partial, unknown and started effects are refused. It records approval/refusal on `billing_source_founding_retries` and the audit trail. Queued and running retries re-read eligibility outside DB locks and pin its original deadline under locks. Nothing resets the source's 72-hour failure clock, creates a second job, deletes a workspace or issues a refund. During this founding recovery episode, intermediate pending feedback is neither inserted nor dispatched, even when the local outbox was missing or pending: the source can already own the failure episode. Existing failed and true delivered feedback still flow. A sender rechecks the durable request marker after acquiring its per-subscription session lock; recovery drains already-running pending sends, releases that lock, then reads eligibility. A visible unconfirmed pending send refuses approval (`founding_retry_feedback_unconfirmed`). A timed-out remote request is not proved completed by that local barrier and remains part of the remote-exclusion acceptance gate. Genuine source/business revisions still refuse. `operation-retry` keeps its observation-only behavior.
+`billing-source-founding <id> --retry --operator <name> --reason ...` records one pending request for the same immutable provision job. The worker owns the source key and observes before it acts: an exact present effect requests the existing observation-only recovery; absence permits the same job to be queued only with no started event, matching payload/onboarding/founding digests and binding, current original authority, the same source revision, no retirement or delivery, and founding enabled without the global pause. Partial, unknown and started effects are refused. It records approval/refusal on `billing_source_founding_retries` and the audit trail. Queued and running retries re-read eligibility outside DB locks and pin its original deadline under locks. Nothing resets the source's 72-hour failure clock, creates a second job, deletes a workspace or issues a refund. During this founding recovery episode, intermediate pending feedback is neither inserted nor dispatched, even when the local outbox was missing or pending: the source can already own the failure episode. Existing failed and true delivered feedback still flow. A sender rechecks the durable request marker after acquiring its per-subscription session lock; recovery drains already-running pending sends, releases that lock, then reads eligibility. A visible unconfirmed pending send refuses approval (`founding_retry_feedback_unconfirmed`). A timed-out remote request is not proved completed by that local barrier and remains part of the remote-exclusion acceptance gate. Genuine source/business revisions still refuse. `operation-retry` without `--clean-up` keeps its observation-only behavior.
 
 If the source refuses delivery with `delivery_deadline_reached`, the delivery outbox keeps its newest body and its timestamp, stays unacknowledged for that refused request and records `last_error=delivery_deadline_reached`, with no further scheduled attempt (`next_attempt_at=infinity`). A `delivery_failed` issue whose subject starts `subscription:<id>:delivery-deadline:` records only the configured source endpoint fingerprint, exact refused request fingerprint and timestamp, never the address or payload. This is a settlement hold, not a successful delivery or an ordinary stale packet: later body updates, resend, recovery restamp and competing send failures cannot clear it. Usage and other subscriptions continue. If the source or failure episode changed and cannot be distinguished, keep the hold for reconciliation; this package provides no automatic or manual-clear bypass. Reconcile the actual effect and inactive route through the source exclusion/closure contract before deciding settlement. Neither the hold nor its issue authorizes a refund or proves that a physical writer stopped.
 
@@ -108,6 +109,49 @@ Founding stops by itself in two cases, and resumes when the shared worker has ru
 
 - The two newest foundings failed one after the other: the issue `founding_failed` with the subject `founding:paused` is open, and new subscriptions wait. Find the cause first (the effect gate, usually), because a started, partial or unknown founding cannot be executed again through this operation. Recovering one of the two with `operation-retry` also ends the pause.
 - The control-plane database was restored: follow steps 5 to 7 of [Reconcile after a restore](../../docs/operations/control-plane-backup-restore.md#reconcile-after-a-restore-up-to-one-hour-old).
+
+### Clean up a failed provision
+
+`operation-retry <operation-id> --clean-up --confirm <operation-id> --operator <name> --reason ...` records one request on
+`shared_job_recoveries`, bound to the attempt the job has now. `--dry-run` makes the same checks and writes nothing. The shared worker does
+the rest: it observes the workspace, and if the workspace is there and verified it completes the job and removes nothing. Otherwise it runs
+`provision_cleanup_effect` ([what it removes and its refusal codes](../../tools/shared_saas_lifecycle/README.md#provision-cleanup-effect)),
+observes that nothing is left, and records the outcome:
+
+- `requeued`: the same job is queued again, runs under a new attempt and keeps its route. This is the outcome while the order is live and for
+  a setup a vendor account asked for (if that account lost its grant meanwhile, the job waits in the queue until it has it again). A first trial
+  whose order is less than 72 hours old is then delivered by itself. An older one gets its workspace, and its order stays a stalled activation.
+- `cleaned`: the job will not run again, stays in `needs_intervention`, and the worker retires its route, so releases and scheduled backups stop
+  listing a database that is gone. The address stays taken. Two kinds of job end here:
+  - a job that came from a Liwan subscription. The closure of its founding execution, which an interrupted write had kept open, finishes in a
+    later worker pass, and the route is retired after it. End that subscription in Liwan and open a new one with another address;
+  - a job whose order no longer allows it, usually a paid order: the recovery of paid orders cancels and refunds it once its setup is stuck.
+    A new order of that customer needs another address.
+- `verified` or `still_needs_intervention`: the workspace was there, so nothing was removed.
+- `failed`, with the code in `error`: fix the cause and ask again. A stopped clean-up is finished by the next request.
+
+These codes come from the control side, when the command is run or later from the worker. They are checked again at the effect's permit and while it runs:
+
+| Code | Meaning |
+| --- | --- |
+| `shared_job_not_recoverable` | The job is not in `needs_intervention`. |
+| `cleanup_operation_unsupported` | The job is not a `provision`. |
+| `cleanup_attempt_missing` | The job never ran, so it left nothing. |
+| `cleanup_attempt_changed` | The job has run again since the request. Look at the new failure first. |
+| `cleanup_route_enabled` | The workspace's route is enabled. |
+| `cleanup_onboarding_active` | The onboarding is active or being activated. |
+| `tenant_retiring` | The workspace is being or has been deleted, or its setup was already cleaned and its route retired. |
+| `shared_job_cleaned` | The clean-up of this attempt already ended `cleaned`. The outcome is final, for `operation-retry` with and without `--clean-up`. |
+| `cleanup_founding_unproven` | A subscription founded the workspace and no execution of this attempt, still undelivered, proves it. A founding that never started belongs to `billing-source-founding --retry`. |
+| `shared_job_recovery_pending` | Another kind of request for this job is pending. Wait for its outcome. |
+| `effect_not_proven_absent:<state>` | The host reported the clean-up done and the observation after it was not `absent`. |
+
+Between `requeued` and the new copy of the template the workspace is listed for releases and scheduled backups and has no database. A release or a
+scheduled capture in that window fails for that database. Wait until the setup has finished before a release. If it failed again, clean it again.
+An order cancelled in that window leaves its job `queued`, where nothing runs it and the clean-up does not accept it.
+
+`SELECT state,error,completed_at FROM shared_job_recoveries WHERE job_id='<operation-id>'` shows the outcome. Do not remove the files, the
+database or the runtime gate by hand to make a retry pass. The one exception, a leftover filestore directory, is among the limits of the effect.
 
 `workspaces.support.enter` requires an explicit grant in each authority: this command grants the control-plane capability only.
 In the Liwan workspace, assign `platform_center.workspaces.support.enter` through a custom role, together with its required

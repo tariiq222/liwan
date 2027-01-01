@@ -27,6 +27,9 @@ export interface SharedFencedAdapter extends SubscriptionAdapter {
   getFoundingRetryEligibility?: SourceClient['getFoundingRetryEligibility']
   foundingExecution?: FoundingExecutionSource['foundingExecution']
   closeFounding?: (proof: FoundingExecutionProof) => Promise<{ closed: true; receipt_id: string; foundingExecution: FoundingExecutionProof }>
+  /** Removes what one failed provision attempt left on its host; a second run finishes an interrupted one. `assertOwned` is asked before the
+   * first change and all through it. Rejects with the code of what refused or stopped it. */
+  cleanUpProvision?(input: { job: ProvisionJob; attemptId: string; fence: number; controlTenantId: string; host: string; foundingExecution?: FoundingExecutionProof; assertOwned: () => Promise<void> }): Promise<void>
   /** An observation that cannot be made is `unknown`; `onFailure` receives why. */
   observe(job: SharedJob, onFailure?: (error: unknown) => void): Promise<unknown>
   applyFenced(input: { job: SharedJob; jobId?: string; attemptId: string; fence: number; foundingExecution?: FoundingExecutionProof; assertOwned: () => Promise<void> }): Promise<void>
@@ -34,8 +37,10 @@ export interface SharedFencedAdapter extends SubscriptionAdapter {
    * stops it, and its reason is the error that says why. */
   capture?(input: { job: CaptureJob; assertOwned: () => Promise<void>; stopping: AbortSignal }): Promise<{ capturedAt: string }>
 }
+export type ProvisionJob = Extract<SharedJob, { operation: 'provision' }>
 export type CaptureJob = Extract<SharedJob, { operation: 'capture' }>
-async function requireWorkerAuthority(client: PoolClient, row: Record<string, any>) {
+/** What a claim and every owned step ask of the job's own actor. `enrollment_authority_invalid`: no live order stands behind a commercial job. */
+export async function requireWorkerAuthority(client: PoolClient, row: Record<string, any>) {
   const actor = { issuer: row.issuer as string, actorUid: Number(row.actor_uid) }
   if (row.payload?.operation !== 'provision' || !actor.issuer.endsWith(':commercial-fulfillment')) {
     return requireJobAuthority(client, row.control_tenant_id, actor)

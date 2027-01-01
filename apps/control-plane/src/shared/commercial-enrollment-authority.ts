@@ -30,6 +30,9 @@ export function billingSourceAuthoritySql(requestId: string) {
   return `SELECT 1 FROM billing_source_subscriptions b JOIN customers c ON c.tenant_id=b.control_tenant_id JOIN entitlement_state st ON st.control_tenant_id=b.control_tenant_id
     WHERE b.control_tenant_id=${requestId} AND c.enrollment_request_id=${requestId} AND st.source='billing_source' AND NOT ${tenantRetiringSql('c.id')}`
 }
+/** SQL: the billing source feeds the tenant named by `tenantId`, a uuid expression: its workspace came from a Liwan subscription. */
+export const billingSourceFeedsSql = (tenantId: string) =>
+  `(EXISTS(SELECT 1 FROM billing_source_subscriptions s WHERE s.control_tenant_id=${tenantId}) OR EXISTS(SELECT 1 FROM entitlement_state e WHERE e.control_tenant_id=${tenantId} AND e.source='billing_source'))`
 /** Persisted service authority is provision-only and must match the linked tenant,
  * request, and original onboarding actor. An issuer suffix alone is never enough. */
 export function commercialProvisionAuthoritySql() {

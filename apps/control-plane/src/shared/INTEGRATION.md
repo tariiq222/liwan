@@ -72,6 +72,14 @@ policyForCreate/verifiedManagedCreate/publicReceipt), not their dedicated runtim
    the verified event and completes the job without executing anything. An
    absent, partial, unknown or unverified readback leaves the job in
    `needs_intervention`, and a key or digest mismatch is refused.
+   A failed provision can run again only through an operator's clean-up request
+   (`requestProvisionCleanUp`): the host removes what that attempt left, a fresh
+   readback is `absent`, and the same job returns to `queued` in the transaction
+   that records the outcome (`requeued`). A present effect is never cleaned. A job
+   that a Liwan subscription founded, or whose order no longer passes the claim's
+   own authority check (`requireWorkerAuthority`), is not queued again: it ends
+   `cleaned`, which is final for that attempt, and its route is retired
+   (`retireCleanedRoute`), after the execution of a founded job is `closed`.
    Verified replay still requires fresh matching readback.
    Do not mark active from `record_verified`, a journal alone, or a process exit.
 8. Receipt construction requires durable verified journal AND fresh readback.

@@ -16,7 +16,7 @@ describe('recover control for a stuck shared job', () => {
   })
   it('waits for a pending request, and allows asking again after it ended', () => {
     expect(canRecoverJob({ ...stuck, recovery: { state: 'pending' } }, run)).toBe(false)
-    for (const state of ['verified', 'still_needs_intervention', 'failed']) expect(canRecoverJob({ ...stuck, recovery: { state } }, run)).toBe(true)
+    for (const state of ['verified', 'still_needs_intervention', 'failed', 'requeued', 'cleaned']) expect(canRecoverJob({ ...stuck, recovery: { state } }, run)).toBe(true)
   })
 })
 
