@@ -368,6 +368,7 @@ const role = {
 const roleDetail = {
   ...role,
   permissions: moduleUiCapabilities,
+  closed_permissions: [],
   allowed_actions: ['read', 'edit', 'disable', 'enable', 'delete', 'clone'],
 }
 

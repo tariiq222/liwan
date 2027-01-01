@@ -45,10 +45,10 @@ MAX_FILE = 1024 * 1024
 # This is the existing fixed host control project, not an operator/job command.
 CONTROL_PROJECT = 'liwan-control'
 MAIN_REQUIRED = frozenset({'proxy', 'guard', 'web', 'odoo', 'db', 'odoo-mail', 'odoo-egress', 'web-egress'})
-MAIN_OPTIONAL = frozenset({'ai', 'ai-egress', 'tenant-storage', 'tenant-storage-egress', 'pgbouncer', 'tiktok-relay'})
+MAIN_OPTIONAL = frozenset({'ai', 'ai-egress', 'tenant-storage-egress', 'pgbouncer', 'tiktok-relay'})
 CONTROL_REQUIRED = frozenset({'control-db', 'control-api', 'vendor-console'})
 TERMINAL_HELPERS = frozenset({'control-migrate', 'control-admin', 'control-worker'})
-NO_HEALTH = frozenset({'ai-egress', 'odoo-egress', 'tenant-storage', 'tenant-storage-egress', 'web-egress'})
+NO_HEALTH = frozenset({'ai-egress', 'odoo-egress', 'tenant-storage-egress', 'web-egress'})
 INVENTORY_SQL = """BEGIN READ ONLY;
 SET LOCAL statement_timeout = '5000ms';
 SET LOCAL lock_timeout = '1000ms';
@@ -352,8 +352,10 @@ class _HostProbes:
                          and item['oneoff'] in ('False', 'false', ''))
                 services[item['service']] = item
         _require(MAIN_REQUIRED | CONTROL_REQUIRED <= set(services))
-        for group in ({'ai', 'ai-egress'}, {'tenant-storage', 'tenant-storage-egress'}):
-            _require(not (group & set(services)) or group <= set(services))
+        # Storage provisioning uses run --rm; only its idle egress may remain.
+        # A provisioner is never an admitted steady-state service.
+        ai = {'ai', 'ai-egress'}
+        _require(not (ai & set(services)) or ai <= set(services))
         web = services['web']
         _require(_integer(web['memory'], 1))
         image_size = _json(self.run(['/usr/bin/docker', 'image', 'inspect', '--format', '{{json .Size}}', web['image']]))
@@ -397,6 +399,58 @@ class _HostProbes:
 
 
 
+def _served_baseline(paths):
+    """Trusted served-30 identity/image inputs, independent of activation permit."""
+    base = load_source()['baseCommit']
+    served_raw = paths.read(paths.state / 'served.json')
+    served = _json(served_raw)
+    _require(type(served) is dict and set(served) == {'commit', 'ref', 'version', 'odooCommit', 'at'}
+             and served['commit'] == base and served['ref'] == 'refs/tags/release/19.0.1.0.30'
+             and type(served['version']) is list and all(type(part) is int for part in served['version'])
+             and served['version'] == list(release_version('release/19.0.1.0.30')) and _hex(served['odooCommit'], 40) and zoned_time(served['at']))
+    expected_current = paths.path('/opt/liwan/releases') / base
+    paths.current(paths.path('/opt/liwan/current'), expected_current)
+    paths.current(paths.state.parent / 'current', expected_current)
+    release_env_raw = paths.read(paths.state / 'release.env')
+    release_env = _env(release_env_raw)
+    _require(release_env == {'LIWAN_IMAGE_TAG': base, 'ODOO_COMMIT': served['odooCommit']})
+    release_record_raw = paths.read(paths.state / 'releases' / (base + '.json'))
+    release_record = _json(release_record_raw)
+    _require(type(release_record) is dict and set(release_record) == {'images'}
+             and type(release_record['images']) is list and 0 < len(release_record['images']) <= 64
+             and len(release_record['images']) % 2 == 0)
+    image_pins = {}
+    for digest, tag in zip(release_record['images'][::2], release_record['images'][1::2]):
+        _require(type(digest) is str and re.fullmatch(r'ghcr\.io/tariiq222/liwan-[a-z-]+@sha256:[a-f0-9]{64}', digest)
+                 and type(tag) is str and re.fullmatch(r'liwan-[a-z-]+:' + base, tag)
+                 and tag not in image_pins)
+        image_pins[tag] = digest
+    catalog_raw = paths.read(expected_current / 'deploy/production-images.json')
+    compose_raw = [paths.read(expected_current / name) for name in
+                   ('deploy/stack/compose.yml', 'deploy/control-plane/compose.production.yml')]
+    service_images = _service_images(catalog_raw, {str(index): raw.decode('utf-8') for index, raw in enumerate(compose_raw)}, base, image_pins)
+    return {'base': base, 'served': served, 'servedRaw': served_raw, 'releaseEnvRaw': release_env_raw,
+            'current': expected_current, 'serviceImages': service_images,
+            'releaseRecordRaw': release_record_raw, 'catalogRaw': catalog_raw, 'composeRaw': compose_raw}
+
+
+def _served_proof(paths, baseline, probes):
+    """Validate the original release signature without an activation permit."""
+    base, served = baseline['base'], baseline['served']
+    proof_raw = paths.read(paths.state / 'proof' / (base + '.json'), maximum=32768)
+    _require(paths.read(paths.path('/srv/liwan-staging/release-proof') / (base + '.json'), maximum=32768) == proof_raw)
+    signed = _json(proof_raw)
+    _require(type(signed) is dict and set(signed) == {'contract', 'payload', 'signature'})
+    payload = signed['payload']
+    _require(type(payload) is dict and set(payload) == {'tag', 'commit', 'releaseDocumentDigest', 'environment', 'at'}
+             and payload['tag'] == served['ref'].removeprefix('refs/tags/') and payload['commit'] == base
+             and payload['environment'] == 'staging' and _hex(payload['releaseDocumentDigest']) and zoned_time(payload['at']))
+    key = paths.path('/etc/liwan-release/release-proof-signing.pem.pub')
+    key_raw = paths.read(key, maximum=4096)
+    probes.verify_proof(proof_raw, payload, key)
+    return proof_raw, key_raw, key
+
+
 class StagingGuard:
     """A held local admission snapshot; verify alone grants no activation authority.
 
@@ -411,6 +465,7 @@ class StagingGuard:
         self._locks = []
         self.readiness = None
         self.delivery = None
+        self._verified_delivery = None
 
     @property
     def tenant(self):
@@ -495,37 +550,17 @@ class StagingGuard:
         paths.absent(paths.state / 'maintenance' / 'active')
         replay = _json(paths.read(paths.state / 'web-staging.json', mode=0o600))
         _require(type(replay) is dict and set(replay) == {'lastRunId'} and _integer(replay['lastRunId']))
-        base = load_source()['baseCommit']
-        served_raw = paths.read(paths.state / 'served.json')
-        served = _json(served_raw)
-        _require(type(served) is dict and set(served) == {'commit', 'ref', 'version', 'odooCommit', 'at'}
-                 and served['commit'] == base and served['ref'] == 'refs/tags/release/19.0.1.0.30'
-                 and type(served['version']) is list and all(type(part) is int for part in served['version'])
-                 and served['version'] == list(release_version('release/19.0.1.0.30')) and _hex(served['odooCommit'], 40) and zoned_time(served['at']))
-        expected_current = paths.path('/opt/liwan/releases') / base
-        paths.current(paths.path('/opt/liwan/current'), expected_current)
-        paths.current(paths.state.parent / 'current', expected_current)
-        release_env_raw = paths.read(paths.state / 'release.env')
-        release_env = _env(release_env_raw)
-        _require(release_env == {'LIWAN_IMAGE_TAG': base, 'ODOO_COMMIT': served['odooCommit']})
+        baseline = _served_baseline(paths)
+        base, served = baseline['base'], baseline['served']
+        served_raw, release_env_raw = baseline['servedRaw'], baseline['releaseEnvRaw']
         worker_raw = paths.read(paths.path('/var/lib/liwan-release/worker-permit'))
         worker_permit = _json(worker_raw)
         _require(type(worker_permit) is dict and set(worker_permit) == {'commit', 'state', 'at'}
                  and worker_permit['commit'] == base and worker_permit['state'] == 'committed' and zoned_time(worker_permit['at']))
-        proof_raw = paths.read(paths.state / 'proof' / (base + '.json'), maximum=32768)
-        _require(paths.read(paths.path('/srv/liwan-staging/release-proof') / (base + '.json'), maximum=32768) == proof_raw
-                 and hashlib.sha256(proof_raw).hexdigest() == permit['servedProofSha256'])
-        signed = _json(proof_raw)
-        _require(type(signed) is dict and set(signed) == {'contract', 'payload', 'signature'})
-        payload = signed['payload']
-        _require(type(payload) is dict and set(payload) == {'tag', 'commit', 'releaseDocumentDigest', 'environment', 'at'}
-                 and payload['tag'] == served['ref'].removeprefix('refs/tags/') and payload['commit'] == base
-                 and payload['environment'] == 'staging' and _hex(payload['releaseDocumentDigest']) and zoned_time(payload['at']))
-        key = paths.path('/etc/liwan-release/release-proof-signing.pem.pub')
-        key_raw = paths.read(key, maximum=4096)
+        proof_raw, key_raw, key = _served_proof(paths, baseline, self._probes)
+        _require(hashlib.sha256(proof_raw).hexdigest() == permit['servedProofSha256'])
         public_raw = paths.read(paths.operator / 'public.pem', maximum=4096)
         _require(self._probes.key_identity(key) != self._probes.key_identity(paths.operator / 'public.pem'))
-        self._probes.verify_proof(proof_raw, payload, key)
         demo_dir = control_state / demo_state.REGISTRY_DIRECTORY
         # Validate trust before the existing descriptor-based read; pending/missing snapshots fail closed.
         demo_file = demo_dir / demo_state.REGISTRY_FILE
@@ -546,21 +581,8 @@ class StagingGuard:
         _require(type(restores) is dict and set(restores) == {'schemaVersion', 'snapshotRevision', 'targets'}
                  and type(restores['schemaVersion']) is int and restores['schemaVersion'] == 1
                  and _integer(restores['snapshotRevision']) and restores['targets'] == [])
-        release_record_raw = paths.read(paths.state / 'releases' / (base + '.json'))
-        release_record = _json(release_record_raw)
-        _require(type(release_record) is dict and set(release_record) == {'images'}
-                 and type(release_record['images']) is list and 0 < len(release_record['images']) <= 64
-                 and len(release_record['images']) % 2 == 0)
-        image_pins = {}
-        for digest, tag in zip(release_record['images'][::2], release_record['images'][1::2]):
-            _require(type(digest) is str and re.fullmatch(r'ghcr\.io/tariiq222/liwan-[a-z-]+@sha256:[a-f0-9]{64}', digest)
-                     and type(tag) is str and re.fullmatch(r'liwan-[a-z-]+:' + base, tag)
-                     and tag not in image_pins)
-            image_pins[tag] = digest
-        catalog_raw = paths.read(expected_current / 'deploy/production-images.json')
-        compose_raw = [paths.read(expected_current / name) for name in
-                       ('deploy/stack/compose.yml', 'deploy/control-plane/compose.production.yml')]
-        service_images = _service_images(catalog_raw, {str(index): raw.decode('utf-8') for index, raw in enumerate(compose_raw)}, base, image_pins)
+        service_images = baseline['serviceImages']
+        release_record_raw, catalog_raw, compose_raw = baseline['releaseRecordRaw'], baseline['catalogRaw'], baseline['composeRaw']
         os.close(paths.open(paths.docker_config, directory=True, mode=0o700))
         docker_raw = paths.read(paths.docker_config / 'config.json', mode=0o600, maximum=16384)
         Registry(paths.docker_config)  # constructor validates auth-only configuration; no Docker/registry operation
@@ -602,31 +624,49 @@ class StagingGuard:
         _require(delivery['runId'] > self._snapshot['replay']['lastRunId']
                  and delivery['evidence'] == permit['expectedEvidence'] and delivery['audience'] == permit['audience']
                  and self._clock() < delivery['expiresAt'])
+        self._verified_delivery = web_delivery._snapshot(delivery)
         self.delivery = delivery
         return delivery
 
 
 @contextlib.contextmanager
-def _guard(layout, probes, clock):
+def _release_locks(layout, probes):
+    """Hold the same fixed locks for admission and permit-independent recovery."""
     probes.identity()
-    guard = StagingGuard(layout, probes, clock)
+    locks = []
     with contextlib.ExitStack() as stack:
         for path in (layout.path('/var/lib/liwan-release/lock'), layout.state / 'lock'):
             descriptor = layout.open(path, mode=0o600)
             stack.callback(os.close, descriptor)
             info = os.fstat(descriptor)
             _require(info.st_nlink == 1)
-            guard._locks.append((path, (info.st_dev, info.st_ino, info.st_nlink)))
+            locks.append((path, (info.st_dev, info.st_ino, info.st_nlink)))
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise ReleaseError(REFUSED, 2) from None
+        yield locks
+
+
+@contextlib.contextmanager
+def _guard(layout, probes, clock):
+    guard = StagingGuard(layout, probes, clock)
+    with _release_locks(layout, probes) as locks:
+        guard._locks = locks
         guard._held = True
         try:
             guard.recheck()
             yield guard
         finally:
             guard._held = False
+
+
+@contextlib.contextmanager
+def staging_locks():
+    """Privileged staging-host-only recovery; no permit/candidate admission."""
+    layout = _Layout()
+    with _release_locks(layout, _HostProbes(layout)):
+        yield layout
 
 
 @contextlib.contextmanager

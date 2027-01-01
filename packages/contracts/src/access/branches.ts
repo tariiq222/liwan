@@ -14,7 +14,8 @@ export const BRANCH_PRESET_MODES = {
   independent_branches: 'delegated',
   group_of_companies: 'isolated',
 } as const satisfies Record<z.infer<typeof BranchPresetSchema>, z.infer<typeof Mode>>
-const Role = z.object({ id: Id, key: z.string().min(1), name: LocalizedLabelSchema, company_id: Id.nullable(), active: z.boolean() }).strict()
+// `offered`: the tenant's plan opens the role; one it does not open is never newly given, only kept or removed.
+const Role = z.object({ id: Id, key: z.string().min(1), name: LocalizedLabelSchema, company_id: Id.nullable(), active: z.boolean(), offered: z.boolean() }).strict()
 const UniqueBranches = <T extends z.ZodType<{ id: number }>>(item: T) => z.array(item)
   .refine(items => new Set(items.map(branch => branch.id)).size === items.length, 'duplicate branch')
 

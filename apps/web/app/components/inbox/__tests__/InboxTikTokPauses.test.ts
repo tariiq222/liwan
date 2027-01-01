@@ -40,4 +40,12 @@ describe('what TikTok sends by itself, while its module stops or restores it', (
     }, true)).child('InboxTikTokPauses').length
     expect([await page('tiktok'), await page('whatsapp')]).toEqual([1, 0])
   })
+
+  it('stands in the TikTok panel of the flow board, where the welcome is switched on', async () => {
+    const held = [pause('welcome', 'restoring', 'TikTok refused')]
+    const drawn = await renderGated({
+      file: 'components/inbox/board/panels/Tiktok.vue', props: { channelId: 4, readonly: false }, data: { useInboxChannel: { tiktok_pauses: held } },
+    }, true)
+    expect(drawn.child('InboxTikTokPauses').map(item => item.attrs.channel)).toEqual([{ tiktok_pauses: held }])
+  })
 })

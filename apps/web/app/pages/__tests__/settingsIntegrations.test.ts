@@ -172,11 +172,12 @@ describe('integrations navigation and locales', () => {
       expect(Object.keys(locale.integrations.use.inbox).sort()).toEqual(['tiktok', 'twilio', 'whatsapp'])
       expect(Object.keys(locale.integrations.use.twilio)).toEqual(['messaging', 'voice', 'lookup'])
       expect(Object.keys(locale.integrations.use.unifonic)).toEqual(['messaging'])
-      expect(Object.keys(locale.integrations.use.crm)).toEqual(['turnstile'])
+      expect(Object.keys(locale.integrations.use.turnstile)).toEqual(['human_check'])
+      expect(Object.keys(locale.integrations.use)).not.toContain('crm')
     }
   })
 
-  // The labels the Turnstile connection builds from the server's names (odoo-addons/liwan_crm/models/integration_registry.py).
+  // The labels the Turnstile connection builds from the server's names (odoo-addons/liwan_integrations_sa/models/registry.py).
   it('words the fields of the Turnstile connection in both languages', () => {
     for (const locale of [ar, en]) {
       const keys = Object.keys(flatten(locale))

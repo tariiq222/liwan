@@ -5,6 +5,8 @@
     "chooseFile": "Choose file",
     "clearDate": "Clear date",
     "close": "Close",
+    "columnLocked": "Always shown",
+    "columns": "Columns",
     "create": "Create",
     "discardAndLeave": "Leave without saving",
     "discardChanges": "Discard changes",

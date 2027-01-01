@@ -135,6 +135,9 @@ PAYROLL_PERMISSION_DEPENDENCIES = {
     'hr.payroll.finance.manage': {'hr.payroll.read'},
 }
 
+# The sub-feature of a key whose routes need one that the key itself does not begin with.
+PERMISSION_FEATURES = {'hr.custody.manage': 'hr.expenses'}
+
 
 class LiwanHrAccessService(models.AbstractModel):
     _inherit = 'liwan.access.service'
@@ -235,7 +238,7 @@ class LiwanHrAccessService(models.AbstractModel):
     @api.model
     def _liwan_capability_definitions(self):
         return super()._liwan_capability_definitions() + tuple(
-            {'key': key, 'owner': 'liwan_hr'} for key in sorted(HR_PERMISSIONS | PRIVATE_HR_PERMISSIONS | PAYROLL_PERMISSIONS | EXPENSE_PERMISSIONS)
+            {'key': key, 'owner': 'liwan_hr', 'feature': PERMISSION_FEATURES.get(key)} for key in sorted(HR_PERMISSIONS | PRIVATE_HR_PERMISSIONS | PAYROLL_PERMISSIONS | EXPENSE_PERMISSIONS)
         )
 
     @api.model

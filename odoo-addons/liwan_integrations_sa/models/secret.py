@@ -8,8 +8,9 @@ class LiwanIntegrationSecret(models.Model):
     """One encrypted secret of a connection (a token, an app secret, a webhook handshake token).
 
     ``value_enc`` is ciphertext of ``liwan_core.models.secret_box`` under the purpose ``liwan_integrations``.
-    Only ``integrations.manage`` holds an ACL row here; a consuming addon grants its own capability groups
-    read access with its own ACL rows. A value never leaves the server in an answer.
+    ACL rows here belong to ``integrations.manage`` and to the machine identity of the integration keys, which a
+    rule limits to the secrets of a connected Turnstile connection. A consuming addon grants its own capability
+    groups read access with its own ACL rows. A value never leaves the server in an answer.
     """
     _name = 'liwan.integration.secret'
     _inherit = 'liwan.sealed.mixin'

@@ -321,6 +321,63 @@ claims a deployment or consumes the operator permit. A hook acknowledgement reco
 request only. Verify the serving route, returned web generation and independent rollback
 readiness before reporting deployment. Never attach a hook to a lab command.
 
+### First internal web activation
+
+The separate [staging-only entry](staging-web/) is for the operator-approved internal name on
+baseline 30. It never changes the wildcard or the OpenShip project deployment. The public
+edge continues to own TLS. The proposed internal name gets its own managed route, with the
+existing A2.3a limits and a fixed target of `http://127.0.0.1:18180`. Never put the token,
+an operator approval file, a command or a host name in a webhook body.
+
+The stock systemd front relay resolves the protected `selected.sock` link for every new
+connection. Its three fixed UNIX listeners lead to the original proxy on loopback port 18080,
+the qualified candidate on 18181, or the recovery proxy on 18182. Existing connections keep
+their original peer. The recovery proxy reaches the original guard and serves its generation,
+with the same read-only retained asset set as the candidate. A browser that already saw
+the new page must still be able to load its chunks through a fresh connection after a reversal.
+Keep the required endpoints and assets until drain is independently proven.
+Do not unlink the registered name or force certificate issuance as a rollback procedure.
+
+After the first signed verification, [the preparer](web_prepare.py) reserves the run ID,
+checks the operator's pinned origin and prepares only the isolated `liwan-staging-web` slot.
+[The plan renderer](web_slot.py) consumes the trusted normalized Compose model with the baseline
+images resolved to approved digests. The in-memory model contains secrets. Only its allowlisted
+projection may appear in evidence. Verify isolated Docker names, network memberships, the exact
+gateway, forwarded client address and scoped Caddy policy. The only asset fallback is for a
+canonical immutable URL on an eligible 404 response from the guard. The upstream response is
+preserved when it sets a cookie. The activation refuses ambiguous static assets or changed authority.
+
+The same job verifies the delivery again and rechecks capacity, host identities, trials and
+the candidate before switching. It cannot renew an expired signature. A failure before any
+possible selection can remove only this attempt's proven objects. If even one request could
+have reached the candidate, keep its assets, network and containers for drain and reconcile
+with the journal. No global cleanup is appropriate. Candidate preparation and activation
+each have a monotonic run record. Do not reset either one to manufacture a retry.
+
+Install the reviewed controller under its full commit ID. Render the one placeholder in the
+activation unit with that ID. Run systemd verification before enabling any socket. Require
+the original destination to be selected and healthy before the first managed route is added.
+Validate the generated vhost, both incumbent vhosts, the unchanged wildcard and TLS through
+the exact host. Record the operator evidence in the [bring-up procedure](../../docs/operations/environment-bringup.md#internal-staging-web-job).
+
+The sole incoming job starts `liwan-staging-web-activate.service`. It has no retry or schedule.
+The one-shot receives the encrypted staging reader, which exists as Docker JSON only under the
+unit's private runtime directory during the run. The service checks the signed delivery, holds
+the release locks, verifies both destinations and records the intent and consumed run before
+the selector changes. Check the real response path and the final journal as well as the job's
+exit code. A reversal counts as a failed activation.
+
+For operator recovery on that same verified host and controller, the fixed command is
+`/usr/bin/python3 -I -B /opt/liwan/release-engine/<commit>/deploy/release/web_activate.py restore`.
+It acquires the locks separately and only returns to the original generation. After possible
+exposure, probe recovery directly before selecting it. Require both generations' assets over
+the active name. Emergency return to the direct origin during a recovery fault is still
+an incomplete result. Preserve the journal and reconcile it. Authorization
+expiry cannot grant a forward switch. Recovery must still verify the original signed release,
+its live services and its served generation. A changed socket identity or an uncertain journal
+requires independent reconciliation. Do not delete the journal or reset the last accepted run ID.
+Keep other releases blocked for this host while the internal override is active.
+
 ## Who builds and how each environment starts
 
 GitHub is the only system for source, CI, image build and release. The GitHub Actions workflow

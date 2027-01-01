@@ -23,6 +23,9 @@ AUTH_KEYS = 'keys'
 AUTH_OAUTH = 'oauth'
 AUTH_EXTERNAL = 'external'
 AUTH_TYPES = (AUTH_KEYS, AUTH_OAUTH, AUTH_EXTERNAL)
+TURNSTILE_PROVIDER = 'turnstile'
+# The registered use of the Turnstile connection: the human check of a public form (models/registry.py).
+HUMAN_CHECK_USE = 'turnstile.human_check'
 # Integration keys (spec 2026-12-21-integration-keys-and-events-contract.md, sections 8 and 9).
 # The auth method of /api/v1/integration/* routes (``models/ir_http.py``) and the identity it runs as.
 INTEGRATION_AUTH = 'integration_key'

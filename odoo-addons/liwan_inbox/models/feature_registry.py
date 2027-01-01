@@ -46,9 +46,9 @@ class LiwanInboxFeatureRegistry(models.AbstractModel):
                 'parent': 'inbox.enabled',
                 'label_ar': 'الفريق والتوزيع',
                 'label_en': 'Team and distribution',
-                'off_warning_ar': 'مع سياسة «المسندة لي فقط» لا تصل المحادثة الجديدة إلى الموظف إلا بعد أن يسندها أحد إليه.',
-                'off_warning_en': 'With the "assigned to me only" policy, a new conversation reaches an agent only after someone '
-                                  'assigns it to them.',
+                'off_warning_ar': 'مع سياسة «المسند إليه فقط» لا تصل المحادثة الجديدة إلى الموظف إلا بعد أن يسندها أحد إليه، ويمكنك تفعيل التوزيع التلقائي.',
+                'off_warning_en': 'With the "Assignee only" policy, a new conversation reaches an agent only after someone '
+                                  'assigns it to them; you can turn on automatic distribution.',
             },
             {
                 'key': 'inbox.automation',

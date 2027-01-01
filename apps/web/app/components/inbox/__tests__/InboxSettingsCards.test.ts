@@ -6,7 +6,7 @@ import * as Vue from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../../composables/useApi'
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
-import { useInboxTeamOpen } from '../../../composables/inbox/inboxFeatures'
+import { useInboxSharedBox, useInboxTeamOpen } from '../../../composables/inbox/inboxFeatures'
 import { identity } from '../../../utils/__tests__/renderGated'
 
 const policyFile = new URL('../InboxPolicyCard.vue', import.meta.url).pathname
@@ -37,7 +37,7 @@ function mountCard<Settings>(filename: string, props: CardProps<Settings>, bindi
   vi.stubGlobal('computed', Vue.computed)
   vi.stubGlobal('useMe', () => ({ me: Vue.ref(bindings.me ?? identity(true)) }))
   const all = {
-    _defineComponent: Vue.defineComponent, computed: Vue.computed, ApiError, useSettingsForm, useInboxTeamOpen,
+    _defineComponent: Vue.defineComponent, computed: Vue.computed, ApiError, useSettingsForm, useInboxTeamOpen, useInboxSharedBox,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
     useApprovalSettingsLock: () => ({ locked: Vue.ref(supportLocked), reason: Vue.ref(supportLocked ? 'LOCKED' : undefined) }),
     useUpdateInboxSettings: () => ({ mutateAsync }), useUpdateInboxCampaignSettings: () => ({ mutateAsync }),

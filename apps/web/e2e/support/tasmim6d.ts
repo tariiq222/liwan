@@ -64,7 +64,7 @@ export const ROLES = RoleListSchema.parse({
   total: 3,
 })
 export const ROLE_DETAIL = RoleDetailSchema.parse({
-  ...ROLES.items[2], permissions: ['pmo.projects.read'], allowed_actions: ['read', 'edit', 'clone', 'disable', 'delete'],
+  ...ROLES.items[2], permissions: ['pmo.projects.read'], closed_permissions: [], allowed_actions: ['read', 'edit', 'clone', 'disable', 'delete'],
 })
 export const CATALOG = PermissionCatalogSchema.parse({
   version: 'p',
