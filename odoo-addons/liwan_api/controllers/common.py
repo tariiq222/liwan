@@ -20,6 +20,10 @@ from odoo.exceptions import (
 from odoo.http import request
 from odoo.service.model import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
 
+from odoo.addons.liwan_api.session_company import (
+    WORKING_COMPANY_KEY,
+    project_socket_company,
+)
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_platform.models.base import MIRROR_CONTEXT
 
@@ -34,8 +38,6 @@ MOBILE_EXEMPT_PATHS = frozenset({
 # http layer replays a read-only route that wrote on a read/write cursor. Answering one here would
 # report a conflict that the replay resolves.
 REPLAYED_BY_ODOO = (*PG_CONCURRENCY_EXCEPTIONS_TO_RETRY, ConcurrencyError, ReadOnlySqlTransaction)
-# The company a session works in, stored in the Odoo session by ``POST /api/v1/me/company``.
-WORKING_COMPANY_KEY = 'liwan_working_company_id'
 # Request context flag set for a route that serves the caller's own employment data: it acts in the home company.
 OWN_DATA_CONTEXT = 'liwan_own_data_route'
 # The page states the user and company it was loaded for, so a page that moved to another user or company before it
@@ -378,6 +380,7 @@ def select_working_company(company_id):
     if company_id not in request.env['liwan.access.service']._liwan_membership_company_ids():
         raise ApiError(404, 'not_found', 'company does not exist')
     request.session[WORKING_COMPANY_KEY] = company_id
+    project_socket_company(request.session, request.env.uid, company_id)
     _pin_current_company()
 
 

@@ -19,21 +19,23 @@ from .sms_gateway import (
 )
 
 # Every limit of the sign-in code lives here, in one place, so no route repeats a number:
-# six digits, five minutes, five attempts, a 60-second resend cooldown, and three send caps: hourly and
-# daily per user, and a tenant-wide daily ceiling on SMS that only guards the messaging bill.
+# six digits, five minutes, five attempts, a 60-second resend cooldown, hourly and daily send caps per user, and
+# the tenant's daily SMS budgets, which only guard the messaging bill. They are operator policy, never a tenant setting.
 CODE_LENGTH = 6
 CODE_TTL = timedelta(minutes=5)
 CODE_ATTEMPTS = 5
 RESEND_COOLDOWN = timedelta(seconds=60)
 HOURLY_SENDS = 5
 USER_DAILY_SENDS = 10
-# The tenant ceiling is a multiple of the per-user cap, so one user can never reach it alone.
-TENANT_CEILING_USERS = 5
-DAILY_SENDS = USER_DAILY_SENDS * TENANT_CEILING_USERS
+# Each purpose has its own daily SMS budget for the whole tenant: three codes a seat, never under 50.
+TENANT_SENDS_PER_SEAT = 3
+TENANT_SENDS_FLOOR = 50
+# Liwan operations are told once a day per budget when this share of it is spent, and again if it runs out.
+TENANT_WARNING_PERCENT = 80
 PURGE_AFTER = timedelta(days=30)
 CHANNELS = ('sms', 'email')
 # What a code is for: finishing a sign-in, or verifying the mobile number it is sent to. The two purposes
-# keep separate budgets, cooldowns and usable codes; only the tenant ceiling is shared (it guards the bill).
+# keep separate budgets (the tenant's included), cooldowns and usable codes.
 PURPOSES = ('signin', 'verify_mobile')
 # A code nobody revoked and nobody consumed is the one a user may enter; the newest one wins.
 ACTIVE = [('revoked_at', '=', False), ('consumed_at', '=', False)]
@@ -78,7 +80,7 @@ class IssueOutcome(NamedTuple):
 
 
 class LiwanLoginCodeQuota(models.Model):
-    """Singleton write fence for sign-in code sends in this tenant database."""
+    """The code sends of this tenant database: their singleton write fence and their daily SMS budget."""
     _name = 'liwan.login.code.quota'
     _description = 'LiwanOS Sign-in Code Quota'
     _liwan_scope = 'tenant'
@@ -94,6 +96,19 @@ class LiwanLoginCodeQuota(models.Model):
             SQL.identifier(self._table), self.id,
         ))
         self.invalidate_recordset(['write_date'])
+
+    @api.model
+    def _liwan_seat_count(self):
+        """The seats the SMS budgets are sized by: the active internal accounts.
+
+        The platform answers with the purchased seats where the tenant's plan limits them.
+        """
+        return self.env['res.users'].with_context(active_test=True).search_count([('share', '=', False)])
+
+    @api.model
+    def _liwan_tenant_budget(self):
+        """How many SMS codes of one purpose the whole tenant may send in one day."""
+        return max(TENANT_SENDS_FLOOR, self._liwan_seat_count() * TENANT_SENDS_PER_SEAT)
 
 
 class LiwanLoginCode(models.Model):
@@ -184,8 +199,8 @@ class LiwanLoginCode(models.Model):
     def _liwan_send_refusal(self, user, destination, channel, purpose):
         """The refusal code the cooldown or a cap raises for this send, or None when it may go out.
 
-        The cooldown and the per-user and per-destination caps count the codes of one purpose; the
-        tenant ceiling counts every SMS, whatever it is for, and never refuses an email.
+        Every cap counts the codes of one purpose, failed sends included. The tenant budget counts SMS only,
+        so it never refuses an email; it is asked last because it records the alert of the send it admits.
         """
         now = fields.Datetime.now()
         latest = self.search([('user_id', '=', user.id), ('purpose', '=', purpose), *LIVE], limit=1)
@@ -205,15 +220,32 @@ class LiwanLoginCode(models.Model):
             destination_match, ('channel', '=', channel), ('purpose', '=', purpose), ('create_date', '>=', cutoff),
         ]) >= HOURLY_SENDS:
             return 'send_limit_reached'
-        if channel == 'sms' and self._liwan_daily_sends() >= DAILY_SENDS:
-            self.env['liwan.login.code.alert']._liwan_raise()
+        if channel == 'sms' and not self._liwan_admit_tenant_send(purpose):
             return 'daily_send_cap'
         return None
 
     @api.model
-    def _liwan_daily_sends(self):
-        """How many SMS codes went out today, across every user: the ceiling that guards the messaging bill."""
-        return self.search_count([('channel', '=', 'sms'), ('create_date', '>=', self._liwan_midnight())])
+    def _liwan_admit_tenant_send(self, purpose):
+        """Whether today's tenant budget of PURPOSE holds one more SMS; the alert row tells Liwan operations.
+
+        The caller holds the quota fence and, on True, creates the code row that spends the send.
+        """
+        sent = self._liwan_daily_sends(purpose)
+        budget = self.env['liwan.login.code.quota']._liwan_tenant_budget()
+        alerts = self.env['liwan.login.code.alert']
+        if sent >= budget:
+            alerts._liwan_raise(purpose)
+            return False
+        if (sent + 1) * 100 >= budget * TENANT_WARNING_PERCENT:
+            alerts._liwan_warn(purpose)
+        return True
+
+    @api.model
+    def _liwan_daily_sends(self, purpose):
+        """How many SMS codes of PURPOSE went out today across every user."""
+        return self.search_count([
+            ('channel', '=', 'sms'), ('purpose', '=', purpose), ('create_date', '>=', self._liwan_midnight()),
+        ])
 
     @api.model
     def _liwan_user_daily_sends(self, user, purpose):
