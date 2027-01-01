@@ -8,9 +8,9 @@
 
 **Tech Stack:** Odoo 19 Community (Python, PostgreSQL), zod in `packages/contracts`, Nuxt 4 + Nuxt UI + `@tanstack/vue-query` in `apps/web`, vitest, Storybook.
 
-**Spec:** `docs/superpowers/specs/2027-01-01-site-connection-foundation-design.md`. Source notes: `.scratch/site-connect/DESIGN.md`, `.scratch/site-connect/ARCH.md` (binding).
+**Spec:** `docs/superpowers/specs/2027-01-01-site-connection-foundation-design.md`. The spec is binding.
 
-Prefixes: S = `odoo-addons/liwan_integrations_sa`, C = `odoo-addons/liwan_crm`, W = `apps/web`. This plan starts from a branch that already contains PR1 (`PLAN-1-turnstile-move.md`): S at `19.0.1.7.0`, C at `19.0.1.16.0`, `verify_human` in `S/controllers/human_check.py`.
+Prefixes: S = `odoo-addons/liwan_integrations_sa`, C = `odoo-addons/liwan_crm`, W = `apps/web`. This plan starts from a branch that already contains PR1 (`docs/superpowers/plans/2027-01-01-site-connect-turnstile-move.md`): S at `19.0.1.7.0`, C at `19.0.1.16.0`, `verify_human` in `S/controllers/human_check.py`.
 
 ## Global Constraints
 
@@ -29,7 +29,7 @@ Prefixes: S = `odoo-addons/liwan_integrations_sa`, C = `odoo-addons/liwan_crm`, 
 - User-facing strings use `t()` in the owning locale namespace (`integrations.json`, `crm.json`), Arabic and English together. UI follows `DESIGN.md`: the create form is a route-backed panel, a site is a page.
 
 Planner's calls inside the architect's decisions (flagged in the hand-back report):
-- Row columns need a `text` type (the form's slug); ARCH 3 lists none.
+- Row columns need a `text` type (the form's slug); spec 9.3 lists none.
 - The site's `active` is the only on/off switch; the site key's own `active` is not exposed.
 - Today's rule is kept: a component with a scope that is not `*.read` cannot be enabled without a human-check connection.
 - Demo visitors are fenced from `sites` and `site-components` as they are from `keys`.

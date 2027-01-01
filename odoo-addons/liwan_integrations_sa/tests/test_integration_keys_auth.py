@@ -179,7 +179,7 @@ class IntegrationKeyCase(LiwanIntegrationsCase):
         super().setUp()
         register_test_scopes(self)
         # The owning application grants the machine identity what its routes read: here, the bound model and its rows.
-        # Group rules are OR-ed, so these rows stay readable where an installed application narrows the same model.
+        # Group rules are OR-ed, so these rows stay readable although this addon narrows the same model to Turnstile.
         group = self.env.ref('liwan_integrations_sa.group_integration_key')
         model_id = self.env['ir.model']._get_id(BOUND_MODEL)
         self.env['ir.model.access'].create({

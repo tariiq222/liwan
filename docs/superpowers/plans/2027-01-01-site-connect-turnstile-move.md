@@ -8,7 +8,7 @@
 
 **Tech Stack:** Odoo 19 Community (Python), `hand_over_xml_ids` of `liwan_api`, vitest for one locale test.
 
-**Spec:** `docs/superpowers/specs/2027-01-01-site-connection-foundation-design.md` (sections 8 item 5, 9.5, 9.9). Source notes: `.scratch/site-connect/ARCH.md` section 5.
+**Spec:** `docs/superpowers/specs/2027-01-01-site-connection-foundation-design.md` (sections 8 item 5, 9.5, 9.9).
 
 Prefixes below: S = `odoo-addons/liwan_integrations_sa`, C = `odoo-addons/liwan_crm`. Lane: `/Users/tariq/code/liwan/.worktrees/flow-board`, branch `api-site-connect`.
 
@@ -23,7 +23,7 @@ Prefixes below: S = `odoo-addons/liwan_integrations_sa`, C = `odoo-addons/liwan_
 - Versions: S `19.0.1.6.0` -> `19.0.1.7.0` with `migrations/19.0.1.7.0/pre-take-over-turnstile-access.py`; C `19.0.1.15.0` -> `19.0.1.16.0` with `migrations/19.0.1.16.0/README.md` (one sentence: its Turnstile rows and rules went to `liwan_integrations_sa`, which took their xml ids over).
 - The four xml ids keep their names and rows: `access_liwan_integration_connection_integration_key`, `access_liwan_integration_secret_integration_key`, `rule_liwan_integration_connection_turnstile_integration_key`, `rule_liwan_integration_secret_turnstile_integration_key`.
 - Connection rows do not change. No `sudo()` is added. The human check fails closed. Every refusal of the lead route stays the same 404.
-- Accepted visible changes (ARCH 5): Turnstile is offered to a tenant with integrations on and CRM off; the use's label no longer names CRM.
+- Accepted visible changes (spec 9.5): Turnstile is offered to a tenant with integrations on and CRM off; the use's label no longer names CRM.
 - Sensitive path: clean independent review and a tester pass before push (`docs/agents/integration-rules.md`).
 - Implementers do not commit; each task ends by reporting changed files. Every Python file starts with the Odoo licence line. Odoo tests run only through `npm run test:odoo` on a scratch database, never on `liwan_dev` or `odoo19`.
 
@@ -32,7 +32,7 @@ Prefixes below: S = `odoo-addons/liwan_integrations_sa`, C = `odoo-addons/liwan_
 1. A database where `liwan_crm` never held the four xml ids (CRM not installed, or the migration runs twice): the upgrade must pass and leave one row per record. Test in Task 1 (`test_running_it_again_changes_nothing`, `test_nothing_to_take_over_is_not_an_error`).
 2. The machine identity after the rows move: it must still read no Meta, Twilio or other provider's connection or secret, and no Turnstile connection in state `error` or `disabled`. Test in Task 1 (`test_the_identity_reads_only_the_connected_turnstile_connection_of_its_company`).
 3. A caller still using the old use key `crm.turnstile`: it must get the "not registered" error, not a silent pass. Test in Task 1 (`test_the_old_use_key_is_gone`).
-4. Odoo replays a lead request after a serialization failure: Cloudflare is asked once and a failed verdict stays failed. Tests stay in C (`test_a_replayed_request_asks_cloudflare_and_charges_the_intake_once`, `test_a_replayed_request_keeps_a_failed_human_check_failed`) and must pass unchanged but for the patched path.
+4. Odoo replays a lead request after a serialization failure: Cloudflare is asked once and a failed verdict stays failed. The passed-verdict replay is tested in C by `test_a_replayed_request_asks_cloudflare_and_charges_the_intake_once` (`odoo-addons/liwan_crm/tests/test_crm_lead_intake.py`), and the refused-verdict replay in S by `test_a_replayed_request_keeps_a_refused_verdict` (`odoo-addons/liwan_integrations_sa/tests/test_integrations_human_check.py`). Both must pass unchanged but for the patched path.
 5. A tenant with CRM off and integrations on connects Turnstile: the connection test must reach Cloudflare through the generic probe. Test in Task 1 (`test_the_generic_probe_serves_turnstile`).
 
 ---

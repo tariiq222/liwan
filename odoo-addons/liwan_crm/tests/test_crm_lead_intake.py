@@ -984,14 +984,6 @@ class TestCrmLeadIntake(LiwanCrmCase):
         intake_charge.assert_called_once()
         self.assertEqual(self.lead_count(), 1)
 
-    def test_a_replayed_request_keeps_a_failed_human_check_failed(self):
-        _key, value = self.make_key(self.form)
-        refused = {'success': False, 'hostname': 'forms.example.com', 'error_codes': ('invalid-input-response',)}
-        with patch(VERIFY, return_value=refused) as verify:
-            response = self.call(value, lead_body(human_check_token='token'), origin=ORIGIN)
-        self.assertEqual(response.status_code, 422)
-        verify.assert_called_once()
-
     def test_a_failed_human_check_reaches_no_counter_no_lead_and_no_dedup(self):
         existing = self.make_lead(self.agent, contact_name='Existing', email_from='visitor@acme-corp.com')
         _key, value = self.make_key(self.form)

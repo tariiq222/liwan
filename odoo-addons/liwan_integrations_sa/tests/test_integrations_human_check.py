@@ -3,16 +3,18 @@
 from unittest.mock import patch
 
 from odoo import http
-from odoo.exceptions import UserError
+from odoo.exceptions import ConcurrencyError, UserError
 from odoo.tests import tagged
 
 from .test_integration_keys_auth import (
     ORIGIN,
     TURNSTILE_SECRET,
+    TURNSTILE_SITE_KEY,
     VERIFY,
     IntegrationKeyCase,
     human_verdict,
 )
+from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_integrations_sa.controllers.human_check import verify_human
 from odoo.addons.liwan_integrations_sa.controllers.integration import (
     integration_key,
@@ -22,15 +24,34 @@ from odoo.addons.liwan_integrations_sa.controllers.site_guard import integration
 from odoo.addons.liwan_integrations_sa.providers.errors import ProviderError
 
 HUMAN = '/api/v1/integration/test/human'
+HUMAN_REPLAYED = '/api/v1/integration/test/human-replayed'
+HUMAN_ATTEMPTS = []
 LOGGER = 'odoo.addons.liwan_integrations_sa.controllers.human_check'
+
+
+def check_human(token):
+    site = integration_site()
+    verify_human(integration_key(), token, site.human_check_connection_id)
+    return site
 
 
 class HumanCheckTestController(http.Controller):
 
     @integration_route(HUMAN, scope='test_keys.bound', methods=['POST'], cors=True)
     def human(self, token='', **_):
-        site = integration_site()
-        verify_human(integration_key(), token, site.human_check_connection_id)
+        return {'id': check_human(token).id}
+
+    @integration_route(HUMAN_REPLAYED, scope='test_keys.bound', methods=['POST'], cors=True)
+    def human_replayed(self, token='', **_):
+        """A refused check whose request then fails once with a serialization-style failure, so Odoo replays it."""
+        try:
+            site = check_human(token)
+        except ApiError:
+            HUMAN_ATTEMPTS.append(1)
+            if len(HUMAN_ATTEMPTS) == 1:
+                msg = 'forced replay'
+                raise ConcurrencyError(msg) from None
+            raise
         return {'id': site.id}
 
 
@@ -73,6 +94,23 @@ class TestIntegrationsHumanCheck(IntegrationKeyCase):
             self.connection.state = 'disabled'
             self.assertCheckFailed(self.check())
         verify.assert_not_called()
+
+    def test_an_access_without_a_secret_key_fails_closed(self):
+        access = {'external_id': TURNSTILE_SITE_KEY, 'app_id': None}
+        with patch.object(type(self.connection), '_liwan_access', return_value=access), \
+                patch(VERIFY, return_value=human_verdict()) as verify:
+            self.assertCheckFailed(self.check())
+        verify.assert_not_called()
+
+    def test_a_replayed_request_keeps_a_refused_verdict(self):
+        HUMAN_ATTEMPTS.clear()
+        with patch(VERIFY, side_effect=[human_verdict(success=False), human_verdict()]) as verify:
+            response = self.call(
+                HUMAN_REPLAYED, self.value, headers={'Origin': ORIGIN}, body={'token': 'tok'},
+            )
+        self.assertCheckFailed(response)
+        self.assertEqual(len(HUMAN_ATTEMPTS), 2, 'the request was replayed once')
+        verify.assert_called_once()
 
     def test_an_unexpected_failure_is_logged_by_class_only(self):
         with patch(VERIFY, side_effect=RuntimeError(TURNSTILE_SECRET)), self.assertLogs(LOGGER, 'WARNING') as logs:

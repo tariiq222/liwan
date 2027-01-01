@@ -76,6 +76,10 @@ application, behind `integrations.enabled`. The site key is the account id of th
 widget), the secret key its one secret (encrypted, write-only); the connection test asks Cloudflare whether the secret is
 accepted (`providers/turnstile.py`). Nothing of Turnstile is in the repository or the environment.
 
+An application route of a publishable key calls `verify_human(key, token, connection)` (`controllers/human_check.py`)
+before it charges the key. It raises 422 `invalid` with field `human_check` unless Cloudflare accepts the token for a
+host the key allows. It fails closed, and the verdict is asked once per request, replays included.
+
 The machine identity of the integration keys reads `liwan.integration.connection` and `liwan.integration.secret`, limited
 by a group rule to the connected Turnstile connection of the request's company and its secrets
 (`security/integrations_rules.xml`), and nothing of any other provider.
@@ -364,4 +368,6 @@ The service knows no customer model; the bridge `liwan_integrations_customers` o
 
 `migrations/19.0.1.1.0/pre-connection-shape.py` deletes the old status-only rows and drops the `kind` column.
 `migrations/19.0.1.7.0/pre-take-over-turnstile-access.py` takes the xml ids of the Turnstile access rows and rules over
-from `liwan_crm` before the data files load, so the same rows are updated.
+from `liwan_crm` before the data files load, so the same rows are updated. Upgrade `liwan_integrations_sa` and
+`liwan_crm` in the same run: upgrading `liwan_crm` alone removes the access rows and rules it no longer declares before
+this addon's pre-migration has taken them over, and the human check then fails closed until this addon is upgraded.

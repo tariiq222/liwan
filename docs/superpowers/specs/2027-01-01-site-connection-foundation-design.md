@@ -1,7 +1,7 @@
 # Site connection: foundation design
 
 Status: Approved by the owner on 2027-01-01, including the site-key exception to 'scopes fixed at create' (5.3)
-and the compatibility obligation for website routes (5.4.7). Not implemented.
+and the compatibility obligation for website routes (5.4.7). The Turnstile move (section 9.5, the first of two PRs) is implemented; the rest is not implemented.
 
 Extends `docs/superpowers/specs/2026-12-21-integration-keys-and-events-contract.md` (decisions F and G).
 Path class: sensitive (authorization, public browser access, tenant isolation).
@@ -235,6 +235,7 @@ Counters live in `liwan.integration.key.bucket` with a new `budget` column (`req
   C 19.0.1.16.0 carries a README.
 - Connection rows do not change.
 - Rejected: CRM keeps the provider (other applications would depend on CRM).
+- Two visible changes are accepted with this move: Turnstile is offered to a tenant that has integrations on and CRM off, and the label of the use no longer names CRM.
 
 ### 9.6 Migration
 
