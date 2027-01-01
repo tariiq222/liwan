@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
 import copy
+import hashlib
 import io
 import json
 import os
@@ -14,6 +15,13 @@ from unittest.mock import patch
 from deploy.ci.lib import web_checkout as checkout
 from deploy.ci.lib.web_candidate import compose_candidate
 from deploy.test_web_candidate import EDITED, History, LOCALE
+
+
+TEST_PATHS = (
+    "apps/web/e2e/tasmim6-6c-calendar.spec.ts",
+    "odoo-addons/liwan_finance/tests/test_finance_closing.py",
+    "odoo-addons/liwan_hr/tests/test_payroll_eos.py",
+)
 
 
 class WebCheckoutTests(unittest.TestCase):
@@ -220,6 +228,205 @@ class WebCheckoutTests(unittest.TestCase):
         self.assertNotIn("mainCommit", pin)
         self.assertEqual(pin["baseCommit"], "1d17cac4b4399b68f25dae38515a38fae9d3bd74")
         self.assertEqual(pin["paths"], ["apps/web/i18n/locales/ar/findWorkspace.json"])
+
+
+class TestCopyCheckoutTests(unittest.TestCase):
+    """Real disposable histories include an unrelated HR test only on main."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.h = History(self.root)
+        self.before = {path: "header\noriginal date\n" + "footer\n" * 8 for path in TEST_PATHS}
+        self.after = {path: text.replace("original date", "correct date")
+                      for path, text in self.before.items()}
+        for path, text in self.before.items():
+            self.h.write(path, text)
+        self.h.base = self.h.commit()
+        self.h.git("tag", "-a", "release/19.0.1.0.30", "-m", "accepted", self.h.base)
+        self.h.merge({LOCALE: EDITED})
+        self.source_change = self.h.change
+        # The independently authored expected validation tree has no extra HR test.
+        for path, text in self.after.items():
+            self.h.write(path, text)
+        validation = self.h.commit()
+        self.test_tree = self.h.git("rev-parse", validation + "^{tree}").decode()
+        self.h.git("switch", "-qc", "expected-validation")
+        self.h.git("switch", "-q", "main")
+        for path, text in self.before.items():
+            self.h.write(path, text)
+        self.h.write(TEST_PATHS[2], self.before[TEST_PATHS[2]] + "unrelated HR test\n")
+        self.h.commit()
+        self.h.git("branch", "-D", "reviewed")
+        reviewed_after = {**self.after, TEST_PATHS[2]: self.after[TEST_PATHS[2]] + "unrelated HR test\n"}
+        self.h.merge(reviewed_after)
+        self.main = self.h.change
+        self.correction = self.h.change
+        self.parent = self.h.parent
+        self.receipt = compose_candidate(self.h.repo, base=self.h.base, change=self.source_change,
+                                         main=self.main, output=self.root / "receipt.tar")
+        del self.receipt["mainCommit"]
+        patch_bytes = self.h.git("diff", "--no-ext-diff", "--no-textconv", "--binary", "--full-index",
+                                 "--no-renames", "--src-prefix=a/", "--dst-prefix=b/",
+                                 self.parent, self.correction, "--") + b"\n"
+        self.blobs = tuple((path,
+                            self.h.git("rev-parse", self.parent + ":" + path).decode(),
+                            self.h.git("rev-parse", self.correction + ":" + path).decode(),
+                            self.h.git("rev-parse", self.h.base + ":" + path).decode(),
+                            self.h.git("rev-parse", validation + ":" + path).decode())
+                           for path in TEST_PATHS)
+        self.pins = {"TEST_SOURCE": (self.h.base, self.source_change, self.receipt["candidateTree"]),
+                     "TEST_CORRECTION": self.correction, "TEST_PARENT": self.parent,
+                     "TEST_PATCH_SHA256": hashlib.sha256(patch_bytes).hexdigest(),
+                     "TEST_BLOBS": self.blobs, "TEST_TREE": self.test_tree}
+        self.env = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "tariiq222/liwan",
+                    "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+                    "GITHUB_SHA": self.main, "GITHUB_WORKSPACE": str(self.h.repo),
+                    "RUNNER_ENVIRONMENT": "github-hosted"}
+
+    def checkout(self):
+        # Override the trusted policy only for the synthetic history, never via CLI/env.
+        with patch.multiple(checkout, **self.pins):
+            return checkout.checkout_test_copy(self.h.repo, expected=self.receipt, environ=self.env)
+
+    def refused(self):
+        before = (self.h.repo / ".git/HEAD").read_bytes(), (self.h.repo / ".git/index").read_bytes()
+        with self.assertRaises(ValueError):
+            self.checkout()
+        self.assertEqual(((self.h.repo / ".git/HEAD").read_bytes(),
+                          (self.h.repo / ".git/index").read_bytes()), before)
+
+    def test_test_copy_retains_canonical_identity_and_changes_only_reviewed_test_bytes(self):
+        result = self.checkout()
+        self.assertEqual(result["source"], {**self.receipt, "mainCommit": self.main})
+        self.assertEqual(self.h.git("rev-parse", result["checkoutCommit"] + "^{tree}").decode(),
+                         self.receipt["candidateTree"])
+        evidence = result["testCopy"]
+        self.assertEqual(evidence, {"correctionCommit": self.correction, "parentCommit": self.parent,
+                                    "tree": self.test_tree, "checkoutCommit": evidence["checkoutCommit"]})
+        self.assertEqual(self.h.git("rev-parse", "HEAD").decode(), evidence["checkoutCommit"])
+        self.assertEqual(self.h.git("rev-parse", "HEAD^1").decode(), result["checkoutCommit"])
+        self.assertEqual(self.h.git("rev-parse", "HEAD^{tree}").decode(), self.test_tree)
+        changed = self.h.git("diff-tree", "--no-commit-id", "--name-only", "-r",
+                             result["checkoutCommit"], "HEAD").decode().splitlines()
+        self.assertEqual(changed, list(TEST_PATHS))
+        for path, expected in self.after.items():
+            self.assertEqual((self.h.repo / path).read_text(), expected)
+        self.assertEqual((self.h.repo / LOCALE).read_bytes(), EDITED.encode())
+        self.assertEqual((self.h.repo / "README.md").read_bytes(), b"base\n")
+        self.assertTrue((self.h.repo / "bin/tool").stat().st_mode & 0o111)
+        self.assertEqual(self.h.git("status", "--porcelain=v1", "--ignored"), b"")
+        self.assertEqual(self.h.git("rev-parse", "refs/heads/main").decode(), self.main)
+
+    def test_test_copy_is_deterministic_and_cannot_change_canonical_source_mode(self):
+        original = checkout.checkout_source(self.h.repo, expected=self.receipt, environ=self.env)
+        self.assertEqual(set(original), {"source", "checkoutCommit"})
+        self.assertEqual(self.h.git("rev-parse", "HEAD^{tree}").decode(), self.receipt["candidateTree"])
+        self.assertEqual((self.h.repo / TEST_PATHS[2]).read_text(), self.before[TEST_PATHS[2]])
+        self.h.git("switch", "-q", "main")
+        first = self.checkout()
+        self.h.git("switch", "-q", "main")
+        second = self.checkout()
+        self.assertEqual(first, second)
+        self.assertEqual(original["checkoutCommit"], first["checkoutCommit"])
+
+    def test_exact_cli_option_prints_separate_canonical_and_test_identities(self):
+        pin = self.root / "pin.json"
+        pin.write_text(json.dumps(self.receipt))
+        output = io.StringIO()
+        with patch.multiple(checkout, **self.pins), patch.object(checkout, "PIN", pin), \
+                patch("sys.argv", ["web_checkout", "--test-copy"]), \
+                patch.dict(os.environ, self.env, clear=True), \
+                patch("pathlib.Path.cwd", return_value=self.h.repo), redirect_stdout(output):
+            self.assertEqual(checkout.main(), 0)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["testCopy"]["tree"], self.test_tree)
+        self.assertEqual(result["source"]["candidateTree"], self.receipt["candidateTree"])
+        self.assertNotEqual(result["checkoutCommit"], result["testCopy"]["checkoutCommit"])
+
+    def test_cli_malformed_duplicate_or_extra_options_never_change_the_checkout(self):
+        before = (self.h.repo / ".git/HEAD").read_bytes(), (self.h.repo / ".git/index").read_bytes()
+        for arguments in (["--test-copy=true"], ["--test-copy", "--test-copy"],
+                          ["--test-copy", "private-input"], ["--test-cop"], ["--"],
+                          ["--repo", str(self.h.repo), "--test-copy"]):
+            with self.subTest(arguments=arguments), patch("sys.argv", ["web_checkout", *arguments]), \
+                    redirect_stderr(io.StringIO()) as errors, redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(checkout.main(), 2)
+                self.assertEqual(output.getvalue(), "")
+                self.assertNotIn("private-input", errors.getvalue())
+                self.assertLess(len(errors.getvalue()), 100)
+        self.assertEqual(((self.h.repo / ".git/HEAD").read_bytes(),
+                          (self.h.repo / ".git/index").read_bytes()), before)
+
+    def test_unrelated_source_pin_cannot_opt_into_the_trusted_test_policy(self):
+        with self.assertRaises(ValueError):
+            checkout.checkout_test_copy(self.h.repo, expected=self.receipt, environ=self.env)
+        self.assertEqual(self.h.git("rev-parse", "HEAD").decode(), self.main)
+
+    def test_missing_history_wrong_parent_or_different_complete_diff_are_refused(self):
+        for key in ("TEST_CORRECTION", "TEST_PARENT", "TEST_PATCH_SHA256", "TEST_TREE"):
+            original = self.pins[key]
+            self.pins[key] = "0" * len(original)
+            with self.subTest(key=key):
+                self.refused()
+            self.pins[key] = original
+
+    def test_every_review_input_and_validation_output_identity_is_enforced(self):
+        original = self.pins["TEST_BLOBS"]
+        for number in range(len(original)):
+            for column in range(1, 5):
+                rows = [list(row) for row in original]
+                rows[number][column] = "0" * 40
+                self.pins["TEST_BLOBS"] = tuple(tuple(row) for row in rows)
+                with self.subTest(path=original[number][0], identity=column):
+                    self.refused()
+        self.pins["TEST_BLOBS"] = original
+
+    def test_current_main_test_drift_missing_path_and_mode_changes_are_refused(self):
+        path = TEST_PATHS[0]
+        target = self.h.repo / path
+        reviewed = target.read_text()
+        for scenario in ("drift", "missing", "mode"):
+            if scenario == "missing":
+                target.unlink()
+            else:
+                self.h.write(path, "unreviewed date\n" if scenario == "drift" else reviewed)
+                if scenario == "mode":
+                    target.chmod(0o755)
+            self.env["GITHUB_SHA"] = self.h.commit()
+            with self.subTest(scenario=scenario):
+                self.refused()
+            self.h.write(path, reviewed)
+            target.chmod(0o644)
+            self.env["GITHUB_SHA"] = self.h.commit()
+
+    def test_test_copy_requires_actions_and_clean_canonical_workspace_too(self):
+        for key, original in tuple(self.env.items()):
+            self.env[key] = "wrong"
+            with self.subTest(context=key):
+                self.refused()
+            self.env[key] = original
+        self.h.write("README.md", "private local work\n")
+        self.refused()
+        self.assertEqual((self.h.repo / "README.md").read_bytes(), b"private local work\n")
+
+    def test_real_policy_pins_the_reviewed_diff_and_excludes_unrelated_hr_tests(self):
+        self.assertEqual(checkout.TEST_SOURCE,
+                         ("1d17cac4b4399b68f25dae38515a38fae9d3bd74",
+                          "2d4d9889d9711343e746e9479dce923b9ff098fb",
+                          "1a21e7c1419bf429fcaadb0e7719c129fd4dad3b"))
+        self.assertEqual(checkout.TEST_CORRECTION, "ffd422c0248b1cd8c7ae3feaa3c8c50797bd02d2")
+        self.assertEqual(checkout.TEST_PARENT, "0ded664a05a5f6861c3155bbaafb562d57f76ad2")
+        self.assertEqual(checkout.TEST_PATCH_SHA256,
+                         "5f2118d9b41a8b7c24dcab82b5bc7d5a37f05073d6f9997a49a78b83420ae290")
+        self.assertEqual(checkout.TEST_TREE, "bd298cf321a39a8a921640198b06b3e4fdabf71e")
+        self.assertEqual(tuple(row[0] for row in checkout.TEST_BLOBS), TEST_PATHS)
+        self.assertEqual(checkout.TEST_BLOBS[2][1:],
+                         ("496709e01ccdb4acd45ce5246e913b9534a015b9",
+                          "e62755755146e0cbb30d1d39a9455e10cf4a9d8d",
+                          "a37853aab4d5c053dcdfca52ac59b77e9df1caf7",
+                          "8a3e4ca478e14de653a88113654d399e9f93138f"))
 
 
 if __name__ == "__main__":
