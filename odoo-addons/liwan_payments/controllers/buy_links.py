@@ -20,7 +20,10 @@ from odoo.addons.liwan_payments.models.access_service import (
     LINKS_MANAGE,
     SETTINGS_MANAGE,
 )
-from odoo.addons.liwan_payments.models.buy_link import BuyLinkConflict
+from odoo.addons.liwan_payments.models.buy_link import (
+    BuyLinkConflict,
+    SellerNotReady,
+)
 from odoo.addons.liwan_payments.models.buy_verification import BuyVerificationRefused
 from odoo.addons.liwan_payments.models.order_service import (
     InvoicingRefused,
@@ -33,6 +36,9 @@ from odoo.addons.liwan_payments.serializers.buy_link import (
     dump_buy_link,
     parse_buy_link,
 )
+
+# The refusals about how the tenant is set up: their texts are for staff, and no entry of a buyer would change them.
+SETUP_REFUSALS = (InvoicingRefused, NoGateway, NotInvoiceable, SellerNotReady)
 
 
 def no_store(method):
@@ -47,12 +53,12 @@ def no_store(method):
 
 
 def answers_buyer(method):
-    """Answer a buyer that the link is unavailable where staff would read why the order cannot be invoiced."""
+    """Answer a buyer that the link is unavailable where staff would read what the tenant has to set up."""
     @functools.wraps(method)
     def wrapped(*args, **kwargs):
         try:
             return method(*args, **kwargs)
-        except InvoicingRefused as error:
+        except SETUP_REFUSALS as error:
             raise request.env['liwan.payments.buy.link']._liwan_unavailable() from error
     return wrapped
 
@@ -196,5 +202,5 @@ class BuyLinksController(http.Controller):
             return result
         except BuyLinkConflict as error:
             raise ApiError(409, 'conflict', str(error), details={'reason': error.reason}) from error
-        except (NoGateway, NotInvoiceable, NotPayable, OrderHeld) as error:
+        except (NotPayable, OrderHeld) as error:
             raise ApiError(422, 'payment_unavailable', str(error)) from error

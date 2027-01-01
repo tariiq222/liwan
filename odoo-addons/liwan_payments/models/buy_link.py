@@ -41,6 +41,10 @@ class BuyLinkConflict(UserError):
         self.reason = reason
 
 
+class SellerNotReady(ValidationError):
+    """The tenant is not set up to take the payment of a link. Its text tells staff what to set up, so no public route answers it."""
+
+
 class LiwanOSPaymentsBuyLink(models.Model):
     """A seller-issued, company-scoped invitation to buy one server-priced service.
 
@@ -134,14 +138,16 @@ class LiwanOSPaymentsBuyLink(models.Model):
 
     def _liwan_eligible(self, partner=None, quote=None):
         """Refuse what this link may not sell, to ``partner`` when the buyer is known. ``quote`` is the one being confirmed: once it
-        has its order, confirming it again answers that order, paid or not, and makes none, so no invoicing is asked about."""
+        has its order, confirming it again answers that order, paid or not, and neither makes one nor takes a payment, so nothing is
+        asked about the tenant's setup."""
         self.ensure_one()
         product = self.product_id
         customer = partner or self.partner_id
-        self._liwan_commercial_ready()
         confirmed = quote and quote.order_id and customer in (quote.partner_id, self.env['res.partner'])
-        if not confirmed and not self._liwan_existing_order(customer):
-            self.env['liwan.payments.service']._liwan_require_order_invoicing(self.company_id, customer)
+        if not confirmed:
+            self._liwan_commercial_ready()
+            if not self._liwan_existing_order(customer):
+                self.env['liwan.payments.service']._liwan_require_order_invoicing(self.company_id, customer)
         if not self.env['liwan.payments.service']._liwan_buy_product_eligible(self.company_id, product) or product.default_code != self.product_code:
             raise self._liwan_unavailable()
         if not self.partner_id and not self._liwan_public_product(product):
@@ -165,7 +171,7 @@ class LiwanOSPaymentsBuyLink(models.Model):
         if not providers or (invoices_when_paid and not self.env['account.journal'].search_count([
             ('company_id', '=', company.id), ('type', '=', 'sale'),
         ], limit=1)):
-            raise ValidationError(self.env._('Set up invoicing and a live payment gateway before issuing buy links.'))
+            raise SellerNotReady(self.env._('Set up invoicing and a live payment gateway before issuing buy links.'))
 
     @api.model
     def _liwan_public_product(self, product):

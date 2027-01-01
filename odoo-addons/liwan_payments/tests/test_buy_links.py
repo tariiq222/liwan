@@ -28,6 +28,7 @@ from odoo.addons.liwan_payments.models.order_service import InvoicingRefused
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 REFUSED_REASON = 'tax_setup'
+SETUP_TEXT = 'Set up invoicing and a live payment gateway before issuing buy links.'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -264,6 +265,65 @@ class TestBuyLinks(LiwanOrderCase):
         self.patch(type(self.env['liwan.payments.buy.verification']), '_liwan_proof', lambda _service, _link, _token: SimpleNamespace(partner_id=other))
         self.assert_generic(self.step('order', **purchase, quote_token=quote['quote_token']))
         self.assertEqual(self.env['sale.order'].search_count([]), orders)
+
+    def test_a_tenant_that_can_take_no_payment_any_more_closes_an_opened_link_without_saying_why(self):
+        """The gateway switched off, or the only sales journal archived while orders are invoiced when paid, after the link opened."""
+        quote, unused = self.quote(), self.quote()
+        purchase = {'buyer_token': 'buyer', 'quantity': 1}
+        path = self.order(quote)['path']
+        self.pay(self.Quotes.search([('link_id', '=', self.link.id), ('order_id', '!=', False)]).order_id, 115.0)
+        self.assertEqual(self.step('preview').status_code, 200)
+        self.env['ir.config_parameter'].set_param('sale.automatic_invoice', 'True')
+        orders = self.env['sale.order'].search_count([])
+        gateways = self.env['payment.provider'].search([('company_id', '=', self.env.company.id), ('state', '!=', 'disabled')])
+        journals = self.env['account.journal'].search([('company_id', '=', self.env.company.id), ('type', '=', 'sale')])
+        for closed, switch_off, switch_on in (
+            ('gateway', lambda: gateways.write({'state': 'disabled'}), lambda: self.paymob.write({'state': 'enabled', 'is_published': True})),
+            ('journal', lambda: journals.write({'active': False}), lambda: journals.write({'active': True})),
+        ):
+            switch_off()
+            for action, body in (
+                ('preview', {}), ('challenge', {'email': 'payer@example.test'}), ('verify', {'challenge_id': 'c', 'code': '000000'}),
+                ('quote', purchase), ('order', {**purchase, 'quote_token': unused['quote_token']}),
+            ):
+                with self.subTest(closed=closed, action=action):
+                    self.assert_generic(self.step(action, **body))
+            with self.subTest(closed=closed, action='paid purchase confirmed again'):
+                again = self.step('order', **purchase, quote_token=quote['quote_token'])
+                self.assertEqual((again.status_code, again.json()), (200, {'path': path}))
+            switch_on()
+            self.assertEqual(self.step('preview').status_code, 200)
+        self.assertEqual(self.env['sale.order'].search_count([]), orders)
+
+    def test_an_order_no_gateway_or_journal_can_take_is_refused_as_generically(self):
+        purchase = {'buyer_token': 'buyer', 'quantity': 1, 'quote_token': self.quote()['quote_token']}
+        orders = self.env['sale.order'].search_count([])
+        for model, method, answer in (
+            ('liwan.payments.payer', '_liwan_options', []), ('sale.order', '_liwan_payment_recordable', False),
+        ):
+            with self.subTest(method=method), patch.object(self.registry[model], method, lambda *_args, answer=answer, **_kwargs: answer):
+                self.assert_generic(self.step('order', **purchase))
+        self.assertEqual(self.env['sale.order'].search_count([]), orders)
+        self.assertEqual(self.step('order', **purchase).status_code, 200)
+
+    def test_staff_who_issue_a_link_read_what_to_set_up(self):
+        self.patch(type(self.env['liwan.payments.service']), '_liwan_buy_product', lambda _service, _template_id: self.service)
+        self.env['payment.provider'].search([('company_id', '=', self.env.company.id)]).write({'state': 'disabled'})
+        self.login_admin()
+        answer = self.api('POST', '/api/v1/payments/buy-links', json={
+            'product_id': self.service.product_tmpl_id.id, 'customer_id': None, 'min_quantity': 1, 'max_quantity': 3,
+            'expires_at': (fields.Datetime.now() + timedelta(days=1)).isoformat() + 'Z',
+        })
+        self.assertEqual((answer.status_code, answer.json()), (422, {'code': 'invalid', 'message': SETUP_TEXT}))
+
+    def test_a_refusal_the_buyer_can_act_on_says_what_to_change(self):
+        for action, body, message in (
+            ('verify', {'challenge_id': 'c', 'code': '000000'}, 'The verification code is invalid or has expired.'),
+            ('quote', {'buyer_token': 'buyer', 'quantity': 9}, "The quantity is outside this link's limits."),
+        ):
+            with self.subTest(action=action):
+                answer = self.step(action, **body)
+                self.assertEqual((answer.status_code, answer.json()), (422, {'code': 'invalid', 'message': message}))
 
     def test_export_classifies_credentials_without_removing_business_records(self):
         technical = self.env['liwan.tenant.export.hooks']._liwan_export_technical_models()
