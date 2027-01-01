@@ -1,4 +1,5 @@
 """Offline activation authority/runtime checks; no daemon, registry or network."""
+import contextlib
 import copy
 import hashlib
 import importlib
@@ -73,9 +74,27 @@ class ActivationTests(unittest.TestCase):
         self.operator_write('assets-proof.json', json.dumps(self.report).encode())
         self.save_attestation()
         self.commands = []
+        caddy = self.layout.operator / 'Caddyfile'
+        caddy.write_bytes(b'approved scoped caddy')
+        caddy.chmod(0o644)
+        self.policy = {'schemaVersion': 1, 'host': self.tenant['host'], 'subnet': '172.29.80.0/24',
+            'gateway': '172.29.80.1/32', 'caddyFile': str(caddy), 'caddySha256': hashlib.sha256(caddy.read_bytes()).hexdigest(),
+            'artifacts': {}, 'originalGenerationSha256': 'a'*64, 'unaffectedSha256': 'b'*64}
+        policy = self.layout.operator / 'origin-policy.json'
+        policy.write_text(json.dumps(self.policy))
+        policy.chmod(0o600)
+        from deploy.release import web_prepare
+        source = self.layout.path('/opt/liwan/releases/' + self.activate.web_staging.load_source()['baseCommit'] + '/deploy/stack/Caddyfile')
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b'synthetic trusted source')
+        renderer = patch.object(web_prepare, 'render_caddyfile', side_effect=lambda value: b'approved scoped caddy' if value == b'synthetic trusted source' else b'refused')
+        renderer.start()
+        self.addCleanup(renderer.stop)
 
     def operator_write(self, name, raw):
-        path = self.layout.operator / name
+        folder = self.layout.operator / 'prepared' / str(self.delivery['runId'])
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / name
         path.write_bytes(raw)
         path.chmod(0o600)
 
@@ -106,6 +125,19 @@ class ActivationTests(unittest.TestCase):
         authority = self.authority()
         authority('before')
         authority('after')
+
+    def test_attestation_cannot_replace_independent_approved_network(self):
+        self.policy['subnet']='172.29.81.0/24'
+        self.policy['gateway']='172.29.81.1/32'
+        policy = self.layout.operator / 'origin-policy.json'
+        policy.write_text(json.dumps(self.policy))
+        with self.assertRaises(ReleaseError):
+            self.authority()('before')
+
+    def test_changed_scoped_caddy_policy_refuses_before_selection(self):
+        (self.layout.operator/'Caddyfile').write_bytes(b'unapproved caddy policy')
+        with self.assertRaises(ReleaseError):
+            self.authority()('before')
 
     def test_extra_service_fields_or_environment_are_rejected(self):
         for role, key, value in [('web', 'mem_limit', '128m'), ('guard', 'restart', 'always'),
@@ -278,6 +310,31 @@ class ActivationTests(unittest.TestCase):
                 self.activate._activation_job(self.layout)
         with patch.object(self.activate.web_staging._HostProbes, 'run', return_value=str(os.getpid())):
             self.activate._activation_job(self.layout)
+
+    def test_cli_verifies_then_prepares_and_selects_under_held_guard(self):
+        from deploy.release import web_prepare
+        events = []
+        @contextlib.contextmanager
+        def held():
+            events.append('lock')
+            yield self.guard
+            events.append('unlock')
+        def verify():
+            events.append('verify')
+            return self.delivery
+        def prepare(guard, *, deadline):
+            self.assertIs(guard,self.guard)
+            self.assertEqual(events,['lock','verify'])
+            events.append('prepare')
+            return self.switch()
+        output = io.StringIO()
+        with patch.object(self.activate, '_installed_controller'), patch.object(self.activate, '_activation_job'), \
+                patch.object(self.activate.web_staging,'staging_guard',held), patch.object(self.guard,'verify',verify), \
+                patch.object(web_prepare,'prepare_and_activate',prepare), patch('sys.stdout',output):
+            self.assertEqual(self.activate.main(['activate']),0)
+        self.assertEqual(events,['lock','verify','prepare','unlock'])
+        self.assertEqual(self.selector.readlink(),self.runtime/'candidate.sock')
+        self.assertEqual(output.getvalue(),'web_activate: activated\n')
 
     def test_cli_activation_outside_its_systemd_job_never_touches_selector(self):
         output = io.StringIO()

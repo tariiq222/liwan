@@ -389,9 +389,23 @@ selector on 2027-01-01. This is an operator procedure. It records no live deploy
   established sessions and a failed forward check. Use the original target for the initial
   registration. Keep the internal candidate on loopback only and preserve the original
   proxy's client address checks. Never reuse a shared Docker alias on an external network.
-- The operator owns `/etc/liwan-release/staging-web`. Alongside the existing permit and
-  public key, prepare the following root-only 0600 evidence. Changes during verification
-  invalidate the observation. Keep this material on the host and out of logs and CI.
+- The operator owns `/etc/liwan-release/staging-web` (root, 0700). Install the separate
+  encrypted reader and bind `selected.sock` to `/run/liwan-staging-web/original.sock`.
+  On a proven fresh installation only, provision `web-preparation.json` beside
+  `web-staging.json` in the pool state, root-only 0600. Its initial schemaVersion is 1,
+  lastAttemptedRunId is 0 and deliverySha256 is 64 zeroes. A missing ledger after use is
+  a recovery incident. Verify the pinned SHA and unit definitions before enabling the entry.
+- Set `origin-policy.json` in the operator directory to 0600. Bind the exact internal host,
+  dedicated unused private subnet and gateway, incumbent generation and unaffected app
+  digests, and managed route/vhost hashes and identities. Install only the non-secret
+  `Caddyfile` as 0644 inside this protected directory for the proxy's unprivileged user.
+  Its bytes and digest must match the [release 30 transformation](../../deploy/release/web_slot_policy.py).
+  Verify the gateway peer and real client address with the actual proxy before any live use.
+- The authenticated job stores a new root-only evidence bundle under
+  `prepared/<signed-run-id>` in this directory after preparation. Keep that bundle and
+  `/var/lib/liwan-release/staging-web/attempts/<signed-run-id>` while serving or draining.
+  A previous unresolved attempt blocks a new one. Never supply or replace evidence from
+  the hook, and keep operator material out of logs and CI.
 
   | Evidence | Independent observation |
   | --- | --- |
