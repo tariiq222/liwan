@@ -7,13 +7,19 @@ import { saveErrorMessage } from '@/utils/formFeedback'
 // An agent whose working time HR owns: HR's week, read-only, and the change asked of HR. A request is sent on its own,
 // outside the Save of the panel that shows it; the panel keeps what is typed and guards it. A caller's request stays
 // here, to read and withdraw, once HR no longer owns the person.
-const props = defineProps<{ userId: number; source: InboxAgentShiftSource; disabled?: boolean }>()
+const props = defineProps<{
+  userId: number
+  source: InboxAgentShiftSource
+  disabled?: boolean
+  /** Forgets what was typed once it is sent. A callback and not an event: the card may be closed before the answer. */
+  sent: () => void
+}>()
 /** What is typed, kept by the panel so that closing the person loses nothing. */
 const draft = defineModel<ShiftRequestDraft>('draft', { required: true })
 const { t } = useI18n()
 const hydrated = useHydrated()
 const writable = useHrAgentShiftsWritable()
-const raise = useRaiseInboxShiftRequest(() => props.userId)
+const raise = useRaiseInboxShiftRequest(() => props.userId, props.sent)
 const withdraw = useWithdrawInboxShiftRequest(() => props.userId)
 
 /** The server numbers the weekdays from Monday. */
@@ -30,7 +36,7 @@ const from = field('from')
 const to = field('to')
 const note = field('note')
 const sendable = computed(() => !!from.value && !!note.value.trim() && (!to.value || to.value >= from.value))
-/** A request that waits for HR leaves nothing to type: what was typed has been sent. */
+/** A request that waits for HR hides the form, so text typed before it was known is dropped with it. */
 watch(pending, (waiting) => { if (waiting && shiftRequestTyped(draft.value)) draft.value = emptyShiftRequest() }, { immediate: true })
 
 const failure = computed(() => {

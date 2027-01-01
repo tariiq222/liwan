@@ -45,18 +45,22 @@ export function useInboxAgentShiftSource(userId: MaybeRefOrGetter<number | null>
 }
 
 /** A write on the agent's request: the answer is their latest request; a refusal reads the source again. */
-function useShiftRequestMutation<Variables>(userId: MaybeRefOrGetter<number>, send: (base: string, variables: Variables) => Promise<InboxShiftRequest>) {
+function useShiftRequestMutation<Variables>(userId: MaybeRefOrGetter<number>, send: (base: string, variables: Variables) => Promise<InboxShiftRequest>, onDone?: () => void) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (variables: Variables) => send(`/api/v1/inbox/agents/${toValue(userId)}/shift-requests`, variables),
-    onSuccess: request => qc.setQueryData<InboxAgentShiftSource>(shiftSourceKey(toValue(userId)), source => source && { ...source, request }),
+    onSuccess: (request) => {
+      qc.setQueryData<InboxAgentShiftSource>(shiftSourceKey(toValue(userId)), source => source && { ...source, request })
+      onDone?.()
+    },
     onError: () => qc.invalidateQueries({ queryKey: shiftSourceKey(toValue(userId)) }),
   })
 }
 
-export function useRaiseInboxShiftRequest(userId: MaybeRefOrGetter<number>) {
+/** `onSent` runs once the request is stored, also after the card that sent it is gone. */
+export function useRaiseInboxShiftRequest(userId: MaybeRefOrGetter<number>, onSent: () => void) {
   const { $api } = useApi()
-  return useShiftRequestMutation(userId, (base, body: InboxShiftRequestCreate) => $api(base, { method: 'POST', body, schema: InboxShiftRequestSchema }))
+  return useShiftRequestMutation(userId, (base, body: InboxShiftRequestCreate) => $api(base, { method: 'POST', body, schema: InboxShiftRequestSchema }), onSent)
 }
 
 export function useWithdrawInboxShiftRequest(userId: MaybeRefOrGetter<number>) {

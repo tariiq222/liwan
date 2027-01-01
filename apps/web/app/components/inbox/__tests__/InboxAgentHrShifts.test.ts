@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { findNodes } from '@liwan/ui/test/helpers/hostRenderer'
 import { ApiError } from '../../../composables/useApi'
-import { MANAGE, hrSource, mountBoard, shiftRequest, texts, type BoardOptions, type Screen } from '../board/__tests__/boardHarness'
+import { MANAGE, hrSource, mountBoard, settle, shiftRequest, texts, type BoardOptions, type Screen } from '../board/__tests__/boardHarness'
 
 // The card of an agent whose working time HR owns, opened where the board opens a person's hours.
 const HR = ['hr.enabled', 'hr.shifts']
@@ -154,6 +154,19 @@ describe.each([
     expect(screen.byId('question')).toBeUndefined()
   })
 
+  it('is nothing to lose once sent, even when the person is closed before the answer', async () => {
+    const screen = await typed()
+    await screen.set('inbox-shift-request-from', '2026-11-08')
+    const press = (id: string) => (screen.byId(id)!.props.onClick as () => unknown)()
+    press('inbox-shift-request-send')
+    press(`inbox-team-member-${userId}`)
+    await settle()
+    expect(screen.writes()).toHaveLength(1)
+    await screen.click('inbox-board-panel-close')
+    expect(screen.byId('question')).toBeUndefined()
+    expect(screen.query()).toEqual({})
+  })
+
   it('is nothing to lose once sent', async () => {
     const screen = await typed()
     await screen.set('inbox-shift-request-from', '2026-11-08')
@@ -161,6 +174,13 @@ describe.each([
     await screen.click('inbox-board-panel-close')
     expect(screen.byId('question')).toBeUndefined()
     expect(screen.query()).toEqual({})
+  })
+})
+
+describe('a named member whose list is not there yet, with member hours off', () => {
+  it('shows the loading error of the people with a retry', async () => {
+    const screen = await mountBoard({ path: '/inbox/rules?member=12', rules: [], capabilities: MANAGE, extra: HR, refuse: path => path === '/agents' })
+    expect(screen.byId('page-state-error')).toBeDefined()
   })
 })
 

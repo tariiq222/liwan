@@ -31,18 +31,21 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 
 const opened = ref<number | null>(null)
+function forgetRequest(userId: number) {
+  const { [userId]: _sent, ...rest } = requests.value
+  requests.value = rest
+}
+
 /** The person the address names, once they are listed; opened once, so closing them holds. */
 const route = useRoute()
-const named = computed(() => {
-  const id = parsePositiveId(route.query.member)
-  return props.members?.some(member => member.id === id) ? id : null
-})
+const namedId = computed(() => parsePositiveId(route.query.member))
+const named = computed(() => (props.members?.some(member => member.id === namedId.value) ? namedId.value : null))
 watch(named, (userId) => { if (userId !== null) opened.value = userId }, { immediate: true })
 
 const hrOwns = useHrOwnsAgentShifts()
 const ownership = useInboxShiftOwnership(hrOwns)
-/** With the switch off only the named person is listed, for what HR has of them. */
-const listsPeople = computed(() => enabled.value || (hrOwns.value && named.value !== null))
+/** With the switch off only the named person is listed, for what HR has of them; until the people are known, so is the wait for them. */
+const listsPeople = computed(() => enabled.value || (hrOwns.value && namedId.value !== null && (!props.members || named.value !== null)))
 const listed = computed(() => (enabled.value ? props.members : props.members?.filter(member => member.id === named.value)))
 const source = useInboxAgentShiftSource(opened, hrOwns)
 const managed = computed(() => (hrOwns.value && source.data.value?.managed_by === 'hr' ? source.data.value : null))
@@ -111,6 +114,7 @@ const cannotReply = computed(() => (failed.value.error.value as { status?: numbe
               :source="fromHr"
               :draft="requests[member.id] ?? emptyShiftRequest()"
               :disabled="props.disabled"
+              :sent="() => forgetRequest(member.id)"
               @update:draft="requests = { ...requests, [member.id]: $event }"
             />
             <template v-if="!managed">
