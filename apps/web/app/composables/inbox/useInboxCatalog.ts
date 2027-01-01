@@ -15,6 +15,7 @@ import {
   type InboxChannelCommercePatch,
 } from '@liwan/contracts'
 import { hasFeature } from '../../modules/registry'
+import { useInboxModuleOpen } from './inboxFeatures'
 
 // Catalogs, their items, a channel's commerce settings and the message product picker. Every key starts with 'inbox', so the
 // bus handler's invalidation of ['inbox'] refreshes them with the rest of the inbox.
@@ -34,6 +35,8 @@ export function useInboxCatalogEnabled() {
   const { me } = useMe()
   return computed(() => hasFeature(me.value, CATALOG_FEATURE))
 }
+/** Whether the catalog module is on, so that products may be chosen for a message or a cart for a rule. */
+export const useInboxCatalogOpen = () => useInboxModuleOpen(CATALOG_FEATURE)
 
 export function useInboxCatalogs(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()

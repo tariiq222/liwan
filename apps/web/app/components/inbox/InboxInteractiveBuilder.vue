@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import InboxFlowBubble from '@/components/inbox/InboxFlowBubble.vue'
 import type { InboxChannelKind } from '@liwan/contracts'
-import { useInboxFlowsEnabled } from '@/composables/inbox/inboxFeatures'
+import { useInboxFlowsOpen } from '@/composables/inbox/inboxFeatures'
 import { useInboxFlow } from '@/composables/inbox/useInboxFlows'
 import { interactiveLimits, interactiveRowCount, interactiveTypes, type InteractiveDraft } from '@/composables/inbox/inboxInteractive'
 
@@ -13,10 +13,11 @@ const draft = defineModel<InteractiveDraft>({ required: true })
 const props = withDefaults(defineProps<{ channelId?: number | null; kind?: InboxChannelKind; formsAvailable?: boolean; twilio?: boolean }>(), { kind: 'whatsapp' })
 const { t, locale } = useI18n()
 const hydrated = useHydrated()
-const flowsOn = useInboxFlowsEnabled()
+const flowsOpen = useInboxFlowsOpen()
 const tiktok = computed(() => props.kind === 'tiktok')
 const limits = computed(() => interactiveLimits(props.kind, props.twilio, draft.value.type))
-const types = computed(() => interactiveTypes(props.kind).filter(value => value !== 'flow' || (flowsOn.value && props.formsAvailable !== false)))
+// A stored form stays what it is while the forms module is off; nothing else becomes one.
+const types = computed(() => interactiveTypes(props.kind).filter(value => value !== 'flow' || (props.formsAvailable !== false && (flowsOpen.value || draft.value.type === 'flow'))))
 const typeItems = computed(() => types.value.map(value => ({ value, label: t(`inbox.composer.interactive.types.${value}`) })))
 // A stored draft of another kind cannot remain selected on a channel that does not carry it.
 watch(types, (available) => { if (!available.includes(draft.value.type)) draft.value.type = 'buttons' }, { immediate: true })
@@ -102,7 +103,8 @@ function removeRow(section: number, row: number) {
 
     <template v-else-if="draft.type === 'flow'">
       <UFormField :label="t('inbox.composer.interactive.flow')" :description="t('inbox.composer.interactive.flowHint')" required>
-        <InboxFlowPicker v-model="draft.flowId" :channel-id="props.channelId ?? null" :disabled="!hydrated" />
+        <InboxFlowPicker v-if="flowsOpen" v-model="draft.flowId" :channel-id="props.channelId ?? null" :disabled="!hydrated" />
+        <p v-else class="text-xs text-error" role="status" data-testid="inbox-interactive-flow-unavailable">{{ t('errors.codes.feature_not_included') }}</p>
       </UFormField>
       <UFormField :label="t('inbox.composer.interactive.flowCta')" :hint="counter(draft.flowCta, limits.flowCta)" :description="props.twilio ? undefined : t('inbox.composer.interactive.flowCtaHint')" required>
         <UInput v-model="draft.flowCta" class="w-full" :maxlength="limits.flowCta" :readonly="props.twilio" :disabled="!hydrated" data-testid="inbox-interactive-flow-cta" />

@@ -95,7 +95,9 @@ class TestChannelAutomationApi(AutomationCase):
     def test_the_channel_lookup_lists_references_only(self):
         body = self.get(f'{BASE}/automation/channels').json()
         self.assertEqual(body['total'], len(body['items']))
-        self.assertIn({'id': self.channel.id, 'name': self.channel.name, 'kind': self.channel.kind, 'state': self.channel.state}, body['items'])
+        self.assertIn({
+            'id': self.channel.id, 'company_id': self.env.company.id, 'name': self.channel.name, 'kind': self.channel.kind, 'state': self.channel.state,
+        }, body['items'])
 
     def test_teams_tags_and_agents_can_be_listed_for_the_rule_forms(self):
         for path in ('teams', 'tags', 'agents'):
@@ -169,3 +171,14 @@ class TestChannelAutomationCompanyScope(AutomationCase):
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(self.child_channel._liwan_auto_message('away').company_id, self.child)
         self.assertError(self.get(f'{BASE}/channels/{self.channel.id}/automation'), 404, 'not_found')
+
+    def test_every_channel_reference_names_its_company(self):
+        self.env['liwan.access.assignment'].create({
+            'user_id': self.child_manager.id, 'company_id': self.env.company.id,
+            'role_id': self.env.ref('liwan_inbox.role_inbox_manager').id,
+        })
+        self.login(self.child_manager)
+        for path in ('channels', 'channels/work', 'automation/channels'):
+            with self.subTest(path=path):
+                companies = {row['id']: row['company_id'] for row in self.get(f'{BASE}/{path}').json()['items']}
+                self.assertEqual(companies, {self.channel.id: self.env.company.id, self.child_channel.id: self.child.id})

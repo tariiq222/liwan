@@ -15,7 +15,7 @@ import { useInboxTeams } from '@/composables/inbox/useInboxSettings'
 import { isWhatsAppChannel } from '@/composables/inbox/inboxChannelKind'
 import { inboxAgentOptionName } from '@/composables/inbox/inboxAgents'
 import { inboxContactName } from '@/composables/inbox/inboxContactName'
-import { useInboxFlowsEnabled, useInboxTeamEnabled, useInboxTeamWritable, useInboxWritable } from '@/composables/inbox/inboxFeatures'
+import { useInboxFlowsEnabled, useInboxTeamOpen, useInboxWritable } from '@/composables/inbox/inboxFeatures'
 import { CONVERSATION_STATES, PRIORITIES } from '@/composables/inbox/inboxPresentation'
 
 // The contact and the conversation controls. Assignment and team need the assign capability (`can_assign`), the
@@ -28,8 +28,7 @@ const { me } = useMe()
 const { can } = useAccess()
 const campaignsOn = useInboxCampaignsEnabled()
 const flowsOn = useInboxFlowsEnabled()
-const teamReadable = useInboxTeamEnabled()
-const teamWritable = useInboxTeamWritable()
+const teamsOpen = useInboxTeamOpen()
 const writable = useInboxWritable()
 // The server takes a marketing write from whoever may reply or manages campaigns.
 const canWriteMarketing = computed(() => writable.value && (props.conversation.can_reply || can('inbox.campaigns.manage')))
@@ -148,12 +147,12 @@ function saveContact() {
             />
           </div>
         </UFormField>
-        <UFormField v-if="teamReadable || props.conversation.team" :label="t('inbox.panel.team')">
+        <UFormField v-if="teamsOpen" :label="t('inbox.panel.team')">
           <USelect
             :model-value="props.conversation.team ? String(props.conversation.team.id) : NONE"
             :items="teamItems"
             class="w-full"
-            :disabled="lockedAssign || !teamWritable"
+            :disabled="lockedAssign"
             data-testid="inbox-contact-team"
             @update:model-value="save({ team_id: $event === NONE ? null : Number($event) })"
           />

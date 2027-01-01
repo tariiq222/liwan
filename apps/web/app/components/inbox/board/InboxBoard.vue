@@ -35,7 +35,8 @@ const router = useRouter()
 const { me } = useMe()
 const { can: canReach } = useAccess()
 
-const { features, can } = useInboxBoardGate()
+const gate = useInboxBoardGate()
+const { features, can } = gate
 /** Why this account may not change who sees a conversation. Read here and not in the panels: a route loads only the messages its static imports ask for. */
 const { reason: supportReason } = useApprovalSettingsLock()
 const say = (title: string) => (error: unknown) => {
@@ -45,7 +46,7 @@ const say = (title: string) => (error: unknown) => {
 /* What the board is drawn from. */
 const readsRules = computed(() => can('inbox.automation.manage') && inboxModuleOpen(features, 'inbox.automation'))
 const readsTeams = computed(() => inboxModuleOpen(features, 'inbox.team'))
-const channels = useInboxBoardChannels({ features, can })
+const channels = useInboxBoardChannels(gate)
 const rules = useInboxRules(readsRules)
 const teams = useInboxTeams(readsTeams)
 const layout = useInboxBoardLayout(say(t('inboxBoard.moveFailed')))
@@ -69,11 +70,10 @@ const firstChannel = ref<number | null>(null)
 watch(() => channelOf(firstChannel.value)?.id ?? channels.data.value?.[0]?.id ?? null, (id) => { firstChannel.value = id }, { immediate: true, flush: 'sync' })
 const channel = computed(() => channelOf(parsePositiveId(route.query.channel)) ?? channelOf(firstChannel.value) ?? null)
 const context = computed<InboxBoardContext>(() => ({
-  t, features, can,
+  ...gate, t,
   channel: channel.value,
   teams: teams.data.value?.items ?? [],
   rules: rules.data.value?.items ?? [],
-  companyId: me.value?.company.id,
   demo: me.value?.platform?.is_demo === true,
   draftAfter: draftAfterOf(route.query),
 }))
@@ -175,7 +175,7 @@ async function arrange() {
 
 async function connect(from: string, to: string) {
   if (reordering.value) return
-  // Every rule of the company, the ones the picked channel hides included.
+  // Every rule the server lists, the ones the board hides included: it takes the whole order.
   const next = () => connectOrder(context.value.rules.map(({ id }) => id), ruleIdOfUnit(from) ?? 'hours', ruleIdOfUnit(to) ?? 'distribution')
   if (!next() || !await dropDraft()) return
   const order = next()
@@ -190,7 +190,7 @@ function addRule({ from }: { from: string }) {
 /* Trying a message: the steps it passes stay lit until the rules change or the reader is done. */
 const tried = ref<InboxRuleTestResult | null>(null)
 const tester = computed(() => readsRules.value && canReach('inbox.automation.manage'))
-const highlighted = computed(() => tried.value && testHighlights(tried.value, context.value.rules))
+const highlighted = computed(() => tried.value && testHighlights(tried.value, context.value.rules, readsTeams.value))
 watch(() => rules.data.value, () => { tried.value = null })
 
 async function pickChannel(id: number) {
@@ -255,7 +255,7 @@ async function pickChannel(id: number) {
         </template>
       </template>
       <template v-if="tester" #bar>
-        <InboxBoardTester v-model:result="tried" :channel-id="channel?.id ?? null" />
+        <InboxBoardTester v-model:result="tried" :channel="channel" />
       </template>
     </SharedFlowBoard>
   </div>

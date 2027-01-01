@@ -5,7 +5,7 @@ import InboxChannelOffNotice from '@/components/inbox/InboxChannelOffNotice.vue'
 import InboxTemplatePicker from '@/components/inbox/InboxTemplatePicker.vue'
 import { ApiError } from '@/composables/useApi'
 import { useInboxCannedReplies, useInboxTyping, useSendInboxNote, useSendInboxReply, useUploadInboxFile } from '@/composables/inbox/useInbox'
-import { useInboxChannelKindOff, useInboxChannelRefusal } from '@/composables/inbox/inboxFeatures'
+import { useInboxChannelKindOff, useInboxChannelRefusal, useInboxFlowsOpen } from '@/composables/inbox/inboxFeatures'
 import { TWILIO_TEXT_MAX } from '@/composables/inbox/inboxAutomation'
 import { INBOX_CAPTION_MAX, inboxAcceptsCaption, inboxFileSize, inboxUploadAccept, inboxUploadProblem } from '@/composables/inbox/inboxAttachments'
 import { channelCarriesTemplates, inboxComposerActions } from '@/composables/inbox/inboxComposerKind'
@@ -25,7 +25,7 @@ import { cannedSuggestions, replyWindowOpen, replyWindowRemaining, windowClosedD
 // replies; typing tells the customer's phone the agent is writing.
 // The kind decides what a reply may carry (D3): TikTok takes a text, one image of up to 3 MB without a caption and a
 // button card, and has no template, location, product, list or link, so those controls are not offered there.
-// `commerceReady`: the conversation's channel has a catalog, so products can be sent from it.
+// `commerceReady`: the catalog module is on and the conversation's channel has a catalog, so products can be sent from it.
 // A kind whose module is off sends nothing: a notice stands in for the reply and only the internal note is written.
 const props = defineProps<{ conversation: InboxConversationDetail; replyTo?: { id: number; preview: string } | null; commerceReady?: boolean }>()
 const emit = defineEmits<{ 'update:replyTo': [target: { id: number; preview: string } | null] }>()
@@ -44,6 +44,8 @@ const tiktok = computed(() => kind.value === 'tiktok')
 // TikTok takes images only, and limits them to some country pairs: where it refuses, the attachment control is off.
 const imageBlocked = computed(() => tiktok.value && !props.conversation.image_send_capable)
 const actions = computed(() => inboxComposerActions(kind.value, { commerceReady: !!props.commerceReady, twilio: twilio.value, hasMeta: props.conversation.channel.has_meta }))
+const flowsOpen = useInboxFlowsOpen()
+const formsAvailable = computed(() => flowsOpen.value && (!twilio.value || props.conversation.channel.has_meta === true))
 const channelOff = useInboxChannelKindOff(() => kind.value)
 const channelRefused = useInboxChannelRefusal(() => kind.value)
 const chosenMode = ref<'reply' | 'note'>('reply')
@@ -536,7 +538,7 @@ async function submit() {
         </div>
         <div class="liwan-thin-scroll max-h-[min(44svh,22rem)] overflow-y-auto px-3 py-2.5" data-testid="inbox-panel-body">
           <InboxLocationForm v-if="panel === 'location'" v-model="location" />
-          <InboxInteractiveBuilder v-else-if="panel === 'interactive'" v-model="interactive" :channel-id="props.conversation.channel.id" :kind="kind" :twilio="twilio" :forms-available="!twilio || props.conversation.channel.has_meta === true" />
+          <InboxInteractiveBuilder v-else-if="panel === 'interactive'" v-model="interactive" :channel-id="props.conversation.channel.id" :kind="kind" :twilio="twilio" :forms-available="formsAvailable" />
           <InboxCommerceContentEditor v-else-if="panel === 'products'" v-model="commerce" :twilio="twilio" :source="{ conversationId: props.conversation.id }" />
         </div>
       </div>

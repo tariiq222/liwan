@@ -31,12 +31,11 @@ const listedTeam = computed(() => teams.data.value?.items.find(({ id }) => id ==
 const reply = computed(() => (rule.value?.reply ? ruleReplyPreview(rule.value.reply) : null))
 const actions = computed(() => {
   if (!rule.value) return []
-  const { team, assignee, tags, priority, resolve } = rule.value
+  const { assignee, tags, priority, resolve } = rule.value
   return [
     reply.value && t(`inboxBoard.rule.reply.${reply.value.kind}`),
-    // The corner names it already.
-    team && !showsTeam.value && t('inboxBoard.rule.actions.team', { name: team.name }),
-    assignee && t('inboxBoard.rule.actions.assignee', { name: assignee.name }),
+    // The team is in the corner. While the team module is off the rule moves and assigns nobody.
+    assignee && showsTeam.value && t('inboxBoard.rule.actions.assignee', { name: assignee.name }),
     ...tags.map(({ name }) => t('inboxBoard.rule.actions.tag', { name })),
     priority && t('inboxBoard.rule.actions.priority', { name: t(`inbox.priorities.${priority}`) }),
     resolve && t('inbox.automation.rules.resolveAction'),

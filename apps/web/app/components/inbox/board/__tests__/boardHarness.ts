@@ -105,7 +105,7 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
   const server = {
     hours: structuredClone(HOURS),
     automation: { 1: structuredClone(AUTOMATION), 2: structuredClone(AUTOMATION) } as Record<number, InboxChannelAutomation>,
-    channels: [{ id: 1, name: 'WhatsApp', kind: 'whatsapp', team: null }, { id: 2, name: 'TikTok', kind: 'tiktok', team: null }] as Record<string, unknown>[],
+    channels: [{ id: 1, company_id: 1, name: 'WhatsApp', kind: 'whatsapp', team: null }, { id: 2, company_id: 1, name: 'TikTok', kind: 'tiktok', team: null }] as Record<string, unknown>[],
     teams: [{ id: 4, name: 'Reception', members: [{ id: 8, name: 'Sara' }, { id: 9, name: 'Omar' }], assignment_policy: null }] as InboxTeam[],
     teamHours: {} as Record<number, InboxWorkingHours | null>,
     settings: { ...SETTINGS },
