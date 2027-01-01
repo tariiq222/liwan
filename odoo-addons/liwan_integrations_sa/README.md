@@ -109,6 +109,8 @@ designed in `docs/superpowers/specs/2027-01-01-site-connection-foundation-design
 - `liwan.integration.site.component`: `site_id`, `component`, unique pair. A row means the component is on, and the rows
   are the only source of what the site's key may do, so switching one never changes the key value. Switching a
   component off keeps the values of its fields.
+- The tenant data export (`models/tenant_export.py`) has the websites, their switched-on components and the settings of
+  their keys (prefix, origins, limit, rotation), each by an explicit column list. No value, hash or secret key is in it.
 - `liwan.integration.key.usage`: one row per key, `last_used_at`, written at most once a minute. The key's
   `last_used_at` is computed from it.
 - `liwan.integration.key.bucket`: one row per key, budget (`requests` or `reads`) and minute (`request_count`), and for

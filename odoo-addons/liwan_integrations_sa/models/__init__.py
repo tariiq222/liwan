@@ -29,5 +29,6 @@ from . import (  # isort: skip
     res_company,
     secret,
     sender,
+    tenant_export,
     voice,
 )

@@ -245,4 +245,15 @@ COLUMNS = {
         'write_date',
         'write_uid',
     ),
+    'crm_site_forms': (
+        'id',
+        'company_id',
+        'create_date',
+        'create_uid',
+        'intake_id',
+        'name',
+        'site_id',
+        'write_date',
+        'write_uid',
+    ),
 }
