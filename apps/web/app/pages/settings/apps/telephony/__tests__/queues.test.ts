@@ -61,6 +61,9 @@ const SETTINGS: TelephonySettings = {
   abandonedThresholdSeconds: 5,
   agentStatusPolicy: 'both',
   agentAutoUnavailableMissedCalls: 3,
+  reportHandleTimeMode: 'talk_plus_wrap_up',
+  reportExportPolicy: 'manager',
+  monitorAgentNotice: 'none',
 }
 const OPTIONS: TelephonySettingsOptions = {
   enums: {
@@ -70,6 +73,9 @@ const OPTIONS: TelephonySettingsOptions = {
     recording: ['policy', 'never'],
     destinationType: ['extension', 'queue', 'announcement', 'external', 'hangup'],
     announcement: ['unavailable', 'try_later', 'closed'],
+    reportHandleTimeMode: ['talk', 'talk_plus_wrap_up'],
+    reportExportPolicy: ['manager', 'supervisor'],
+    monitorAgentNotice: ['none', 'indicator'],
   },
   defaults: { maxWaitSeconds: 600 },
   ranges: { queueRingSeconds: [5, 120] },
@@ -442,7 +448,7 @@ describe('the telephony queue settings card', () => {
     byTestId(screen.root, 'save').props.onClick()
     await screen.settle()
 
-    const { recordingPolicy: _policy, recordingAnnouncement: _announcement, recordingRetentionDays: _days, ...own } = SETTINGS
+    const { recordingPolicy: _policy, recordingAnnouncement: _announcement, recordingRetentionDays: _days, reportHandleTimeMode: _handle, reportExportPolicy: _export, monitorAgentNotice: _notice, ...own } = SETTINGS
     expect($api.mock.calls.find(call => call[1]?.method === 'PATCH')![1].body).toEqual({ ...own, agentStatusPolicy: 'supervisor', queueRingSeconds: 30 })
     screen.app.unmount()
   })

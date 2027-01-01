@@ -22,6 +22,7 @@ export const LINE_KIND_LABEL_KEY: Record<TelephonyLineKind, string> = {
   sip_trunk: 'telephony.settings.lineKindSipTrunk',
   analog_gateway: 'telephony.settings.lineKindAnalogGateway',
   mobile_gateway: 'telephony.settings.lineKindMobileGateway',
+  pbx_link: 'telephony.settings.lineKindPbxLink',
 }
 
 /** Drops one-time provisioning credentials before storing a line in the shared query cache. */
