@@ -19,6 +19,7 @@ INSURANCE_MODEL = 'liwan.hr.insurance.plan'
 INSURANCE_KIND = 'hr.insurance_plan_expiring'
 SHIFT_REQUEST_MODEL = 'liwan.hr.shift.request'
 SHIFT_REQUEST_KIND = 'hr.shift_change_requested'
+SHIFT_DECISION_KIND = 'hr.shift_request_decided'
 
 
 class LiwanHrNotificationTypes(models.AbstractModel):
@@ -32,7 +33,7 @@ class LiwanHrNotificationTypes(models.AbstractModel):
             {'kind': STEP_KIND, 'owner': 'liwan_hr', 'model': RUN_MODEL, 'feature_key': 'hr.onboarding'},
             {'kind': WARNING_KIND, 'owner': 'liwan_hr', 'model': WARNING_MODEL, 'feature_key': 'hr.warnings'},
             {'kind': INSURANCE_KIND, 'owner': 'liwan_hr', 'model': INSURANCE_MODEL, 'feature_key': 'hr.insurance'},
-            {'kind': SHIFT_REQUEST_KIND, 'owner': 'liwan_hr', 'model': SHIFT_REQUEST_MODEL, 'feature_key': 'hr.shifts'},
+            *({'kind': kind, 'owner': 'liwan_hr', 'model': SHIFT_REQUEST_MODEL, 'feature_key': 'hr.shifts'} for kind in (SHIFT_REQUEST_KIND, SHIFT_DECISION_KIND)),
         )
 
     @api.model
@@ -58,6 +59,8 @@ class LiwanHrNotificationTypes(models.AbstractModel):
         # A shift request row is anchored on the request: the caller's own record rules decide which requests they read.
         ShiftRequest = self.env[SHIFT_REQUEST_MODEL]
         shift_request_ids = ShiftRequest._search([]) if ShiftRequest.has_access('read') else []
+        # An outcome row is the requester's own: only requests they made, in the caller's record rules.
+        own_shift_request_ids = ShiftRequest._search([('requested_by_id', '=', self.env.uid)]) if ShiftRequest.has_access('read') else []
         return [
             *super()._liwan_notify_visible_domain(),
             [
@@ -89,6 +92,11 @@ class LiwanHrNotificationTypes(models.AbstractModel):
                 ('mail_message_id.liwan_notification_kind', '=', SHIFT_REQUEST_KIND),
                 ('mail_message_id.model', '=', SHIFT_REQUEST_MODEL),
                 ('mail_message_id.res_id', 'in', shift_request_ids),
+            ],
+            [
+                ('mail_message_id.liwan_notification_kind', '=', SHIFT_DECISION_KIND),
+                ('mail_message_id.model', '=', SHIFT_REQUEST_MODEL),
+                ('mail_message_id.res_id', 'in', own_shift_request_ids),
             ],
         ]
 
@@ -137,6 +145,18 @@ class LiwanHrNotificationTypes(models.AbstractModel):
                 'kind': SHIFT_REQUEST_KIND,
                 'request_id': message.res_id,
                 'title': self.env[SHIFT_REQUEST_MODEL].browse(message.res_id).employee_id.name,
+                'created_at': iso(message.date),
+                'is_read': bool(row.is_read),
+            }
+        if message.liwan_notification_kind == SHIFT_DECISION_KIND:
+            request = self.env[SHIFT_REQUEST_MODEL].browse(message.res_id)
+            return {
+                'id': row.id,
+                'kind': SHIFT_DECISION_KIND,
+                'request_id': message.res_id,
+                'title': message.subject or '',
+                'outcome': request.state,
+                'reason': request.rejection_reason or None,
                 'created_at': iso(message.date),
                 'is_read': bool(row.is_read),
             }

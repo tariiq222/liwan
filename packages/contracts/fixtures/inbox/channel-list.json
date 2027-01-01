@@ -39,6 +39,7 @@
       "state": "connected",
       "team": null,
       "tiktok_prompts_enabled": false,
+      "tiktok_pauses": [],
       "tiktok_questions_enabled": false,
       "tiktok_welcome_audit": null
     },
@@ -81,6 +82,7 @@
       "state": "connected",
       "team": null,
       "tiktok_prompts_enabled": false,
+      "tiktok_pauses": [],
       "tiktok_questions_enabled": false,
       "tiktok_welcome_audit": null
     },
@@ -125,6 +127,7 @@
       "state": "draft",
       "team": null,
       "tiktok_prompts_enabled": false,
+      "tiktok_pauses": [],
       "tiktok_questions_enabled": false,
       "tiktok_welcome_audit": null,
       "twilio_webhook_url": "https://liwan.test/api/v1/inbox/hooks/whatsapp"

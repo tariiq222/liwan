@@ -43,8 +43,8 @@ const render = (requests: unknown[]) => renderShared(resolve(import.meta.dirname
 
 describe('ShiftRequestTable', () => {
   it('each row shows its state label and links to /hr/shifts/requests/<id>', async () => {
-    const html = await render([row(4, 'pending'), row(5, 'applied'), row(6, 'rejected')])
-    for (const [id, state] of [[4, 'pending'], [5, 'applied'], [6, 'rejected']] as const) {
+    const html = await render([row(4, 'pending'), row(5, 'applied'), row(6, 'rejected'), row(7, 'withdrawn')])
+    for (const [id, state] of [[4, 'pending'], [5, 'applied'], [6, 'rejected'], [7, 'withdrawn']] as const) {
       expect(html).toContain(`href="/hr/shifts/requests/${id}"`)
       expect(html).toContain(`hrShifts.requests.state.${state}`)
     }

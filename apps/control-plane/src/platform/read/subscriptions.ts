@@ -1,8 +1,9 @@
 import type { Pool } from 'pg'
 import { DERIVED_LIMIT_KEYS, isModuleFeature } from '@liwan/commercial-contracts/server'
-import { PLATFORM_SUBSCRIPTION_MAX_RELEASES, platformSubscriptionStateInputSchema, platformSubscriptionStateSchema, platformUsageMetricKeySchema } from '@liwan/commercial-contracts/platform/read'
+import { PLATFORM_DELIVERY_REFUSALS, PLATFORM_SUBSCRIPTION_MAX_RELEASES, platformSubscriptionStateInputSchema, platformSubscriptionStateSchema, platformUsageMetricKeySchema } from '@liwan/commercial-contracts/platform/read'
 import { loadMapping } from '../../billing-source/mapping.js'
 import type { BillingSourceMapping } from '../../billing-source/mapping.js'
+import { lastDeliveryError } from '../../billing-source/releases.js'
 import { latestPublishedRelease } from '../../commercial/catalog-releases.js'
 import { CommercialHttpError } from '../../commercial/lifecycle.js'
 import type { PlatformRoute } from '../routes.js'
@@ -58,6 +59,13 @@ async function moduleCatalog(pool: Pool, applicationIds: ReadonlySet<string>) {
   }
 }
 
+/** Why the subscription is held. A failed delivery the workspace refused for a reason the team can settle says which one. */
+async function holdOf(pool: Pool, row: SubscriptionRow) {
+  if (!row.hold) return null
+  const code = row.hold === 'delivery_failed' && row.control_tenant_id ? await lastDeliveryError(pool, row.control_tenant_id) : null
+  return { reason: row.hold, refusal: PLATFORM_DELIVERY_REFUSALS.find(refusal => refusal === code) ?? null, held_since: instantOrNull(row.held_since) }
+}
+
 /** The latest fresh usage sample; an entry that is not a limit key with a number is left out. */
 async function usageOf(pool: Pool, tenantId: string) {
   const row = (await pool.query<{ observed_at: Date; metrics: Record<string, unknown> }>(
@@ -108,7 +116,7 @@ function subscriptionsState(sources: () => ReadSources): PlatformRoute<Record<st
       const lines = productLines(mapping, row.lines)
       return recordAnswer(platformSubscriptionStateSchema, {
         subscription_id: Number(row.subscription_id), revision: row.revision, status: row.status,
-        hold: row.hold ? { reason: row.hold, held_since: instantOrNull(row.held_since) } : null,
+        hold: await holdOf(pool, row),
         ...(row.control_tenant_id ? await deliveredOf(pool, row.control_tenant_id) : UNBOUND),
         mapping_available: mapping !== null,
         product_lines: lines,

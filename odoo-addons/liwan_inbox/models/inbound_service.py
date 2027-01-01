@@ -55,6 +55,7 @@ class LiwanInboxInbound(models.AbstractModel):
         automation = self.env['liwan.inbox.automation']
         if automation._liwan_record_csat(conversation, message):
             return conversation  # a survey answer neither reopens the conversation nor triggers the rules
+        self._liwan_join_team(conversation)
         self.env['liwan.inbox.conversation.cycle']._liwan_open_for(conversation, message.date)
         conversation.write({
             'unread': True,
@@ -133,6 +134,15 @@ class LiwanInboxInbound(models.AbstractModel):
             'company_id': channel.owner_company_id.id, 'channel_id': channel.id, 'contact_id': identity.contact_id.id,
             'identity_id': identity.id, 'team_id': channel._liwan_receiving_team().id,
         })
+
+    @api.model
+    def _liwan_join_team(self, conversation):
+        """Give a conversation that nobody holds the team a new one would get.
+
+        One received while the team module was off has no team; once teams act again it joins with the customer's next message.
+        """
+        if not conversation.assignee_id and not conversation.team_id:
+            conversation.team_id = conversation.channel_id._liwan_receiving_team()
 
     @api.model
     def _liwan_attach_media(self, channel, message, item):

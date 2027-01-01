@@ -45,7 +45,8 @@
       "draft": "Draft",
       "connected": "Connected",
       "error": "Error",
-      "disabled": "Disabled"
+      "disabled": "Disabled",
+      "moduleOff": "Module off"
     },
     "channelTabs": {
       "label": "Channel sections",
@@ -454,6 +455,7 @@
       "policy": {
         "title": "General policy",
         "hint": "Who sees conversations and when they are deleted.",
+        "unassignedNotice": "The teams module is off: a new conversation reaches an agent only after someone assigns it to them.",
         "visibilityLabel": "Who sees conversations",
         "visibilityDescription": "Anyone with the assign permission always sees every conversation.",
         "visibility": {
@@ -474,6 +476,7 @@
       "agents": {
         "title": "Agents",
         "hint": "Automatic distribution skips an agent who is unavailable, or outside their shift when shifts are on. Manual assignment is still allowed.",
+        "hintNoTeams": "The agents who may reply to conversations.",
         "empty": "No one can reply in the inbox yet.",
         "search": "Search agents by name",
         "noMatch": "No agent has that name.",
@@ -677,6 +680,7 @@
       "create": "New template",
       "createHint": "The template is sent to Meta for review when saved and cannot be used until it is approved.",
       "empty": "This channel has no templates. Create one or sync the templates from Meta.",
+      "emptyReadonly": "No templates are saved for this channel.",
       "reason": "Meta's reason",
       "saved": "Template saved and sent to Meta",
       "serverError": "Meta refused the template or it could not be saved",
@@ -2362,12 +2366,20 @@
         "notFinished": "Not finished"
       },
       "boardLink": "Welcome and questions",
-      "turnOff": {
+      "pauses": {
         "title": "Messages TikTok sends by itself",
-        "hint": "TikTok keeps sending these until you switch them off here. They can be switched on again only once TikTok is active for the workspace.",
-        "action": "Switch off",
-        "actionFor": "Switch off: {name}",
-        "done": "{name}: switched off at TikTok"
+        "description": "They stop with the TikTok module and come back when it is switched on again.",
+        "state": {
+          "stopping": "Stopping",
+          "stopped": "Stopped",
+          "restoring": "Restoring"
+        },
+        "hint": {
+          "stopping": "TikTok may keep sending it until it confirms the stop.",
+          "stopped": "TikTok is not sending it now. It comes back when the TikTok module is switched on again.",
+          "restoring": "It is sent again once TikTok confirms it is back on."
+        },
+        "failed": "The last attempt with TikTok failed"
       }
     },
     "tickets": {

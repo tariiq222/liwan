@@ -70,6 +70,8 @@ from . import (
     template,
     template_day,
     tenant_export,
+    tenant_profile,
+    tiktok_pause,
     tiktok_shortcut,
     tiktok_sync,
     tiktok_unbind,

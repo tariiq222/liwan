@@ -123,6 +123,7 @@ describe('shift change requests', () => {
     decided_by: null,
     decided_at: null,
     assignment_id: null,
+    can_withdraw: true,
     created_at: '2026-10-29T09:00:00Z',
   }
 
@@ -136,6 +137,14 @@ describe('shift change requests', () => {
     const decision = { decided_by: { id: 4, name: 'Reem' }, decided_at: '2026-10-30T09:00:00Z' }
     expect(HrShiftRequestSchema.parse({ ...PENDING, ...decision, state: 'applied', assignment_id: 9 }).assignment_id).toBe(9)
     expect(HrShiftRequestSchema.parse({ ...PENDING, ...decision, state: 'rejected', rejection_reason: 'لا يوجد بديل' }).state).toBe('rejected')
+  })
+
+  it('accepts a withdrawn request, which nobody decided', () => {
+    expect(HrShiftRequestSchema.parse({ ...PENDING, state: 'withdrawn', can_withdraw: false }).state).toBe('withdrawn')
+  })
+
+  it('requires the withdraw flag', () => {
+    expect(() => HrShiftRequestSchema.parse({ ...PENDING, can_withdraw: undefined })).toThrow()
   })
 
   it('rejects an unknown state and an extra key', () => {
