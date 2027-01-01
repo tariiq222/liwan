@@ -107,6 +107,30 @@ it('forwards the expected context in bound mode and never invents or accepts aut
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); vi.unstubAllEnvs() }
 })
 
+// Odoo counts wrong passwords by the visitor's address: the caller states it for the password step and for nothing else.
+it('forwards a caller\'s visitor address on the password step alone', async () => {
+  const token = 'synthetic-wire-token'.repeat(3)
+  const path = join(mkdtempSync(join(tmpdir(), 'liwan-address-')), 'registry.json')
+  writeFileSync(path, JSON.stringify({ schemaVersion: 1, snapshotRevision: 1, targets: [{ host: 'a.example.test', tenantId: 'a', database: 'db_a', filestore: 'db_a', registryRevision: 1, enabled: true }] }))
+  vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', token); vi.stubEnv('LIWAN_TENANT_REGISTRY_PATH', path)
+  const seen: (string | string[] | undefined)[] = []
+  const server = http.createServer((req, res) => { seen.push(req.headers['x-liwan-client-ip']); req.resume(); res.end('{}') })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  // The browser's own copy of the header is never read here.
+  const event = {
+    node: { req: Object.assign(new EventEmitter(), { headers: { host: 'a.example.test', 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1', 'x-liwan-client-ip': '198.51.100.7' } }), res: new EventEmitter() },
+  } as never
+  const send = (route: string, method: string, headers: Record<string, string>) => tenantTransport(event, base, route, { method, headers, body: method === 'POST' ? '{}' : undefined })
+  const stated = { 'x-liwan-client-ip': '203.0.113.9' }
+  try {
+    await send('/web/session/authenticate', 'POST', stated)
+    await send('/web/session/authenticate', 'POST', {})
+    for (const [route, method] of [['/web/session/authenticate', 'GET'], ['/web/session/destroy', 'POST'], ['/api/v1/auth/verify', 'POST'], ['/api/v1/me', 'GET']] as const) await send(route, method, stated)
+    expect(seen).toEqual(['203.0.113.9', undefined, undefined, undefined, undefined, undefined])
+  } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); vi.unstubAllEnvs() }
+})
+
 // Odoo's finance `idempotent` decorator reads this header; dropping it in bound mode silently disables duplicate protection.
 it('forwards the Idempotency-Key of a browser write to Odoo', async () => {
   const token = 'synthetic-wire-token'.repeat(3)
