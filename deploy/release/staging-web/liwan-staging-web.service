@@ -1,0 +1,36 @@
+[Unit]
+Description=Stock fixed internal staging web relay
+IgnoreOnIsolate=yes
+Requires=liwan-staging-web-original.socket liwan-staging-web-candidate.socket liwan-staging-web-recovery.socket
+After=liwan-staging-web-original.socket liwan-staging-web-candidate.socket liwan-staging-web-recovery.socket
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --connections-max=1024 /etc/liwan-release/staging-web/selected.sock
+Restart=no
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+PrivateDevices=yes
+PrivateTmp=yes
+PrivateNetwork=no
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+TasksMax=16
+MemoryMax=128M
+LimitNOFILE=4096
+TimeoutStartSec=15s
