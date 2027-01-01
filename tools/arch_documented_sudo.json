@@ -240,6 +240,11 @@
       "kind": "required",
       "reason": "liwan_hr withdrawal of a shift change request: `self.sudo()` in `_liwan_withdraw`, for the row lock, the re-read and the single `write({'state': 'withdrawn'})`. Blocked by `access_liwan_hr_shift_request_reader`, which gives `group_cap_hr_shifts_read` read only, and a write ACL for that group would open every column of every request of the company to all shift readers. It runs only after the vendor support refusal and after the caller is known to be `requested_by_id`; the one value written is a constant, and nothing read while elevated is returned. Also `_liwan_notify_requester` reads the requester through `self.with_user(requested_by_id).env.user`, which Odoo returns elevated: only the vendor support check and `partner_id` use it, because the decider cannot read an account homed in another company."
     },
+    "odoo-addons/liwan_hr_inbox/models/agent.py": {
+      "count": 1,
+      "kind": "required",
+      "reason": "liwan_hr_inbox reading of HR's roster for the inbox: `self.env['hr.employee.calendar'].sudo()` in `_liwan_hr_roster`, the one handle from which the `hr.employee` search and both roster reads (`_liwan_on_shift`, `_liwan_day_shifts`) run. Blocked by the `hr.employee` rows of liwan_hr/security/ir.model.access.csv, which only `group_cap_hr_employees_read`, `group_cap_hr_employees_manage` and `group_cap_hr_employees_archive` hold: the callers are an inbox agent or the inbound hook identity deciding who is available, an inbox settings manager reading an agent's week, and a requester whose outcome bell names the agent (`_liwan_hr_agent_user_ids`); none of them needs an HR right. Every read names one company and the users or employees asked about, the routes first require `inbox.settings.manage` in the working company, and only user ids, employee ids, yes or no, and times leave it; nothing is written through it."
+    },
     "odoo-addons/liwan_pmo/models/notification_types.py": {
       "count": 1,
       "kind": "temporary",
