@@ -168,6 +168,15 @@ describe('team fields while the team module is off', () => {
     expect(switched(await renderGated({ ...section, retained: ['inbox.team'] }, true))).toEqual([true])
   })
 
+  it('says nothing of automatic distribution to the agents while the module is off', async () => {
+    const hint = async (retained: string[]) => (await renderGated({
+      file: 'components/inbox/InboxAgentsSection.vue', retained,
+      data: { useInboxAgents: listed() }, hooks: { refDebounced: (source: unknown) => source },
+    }, true)).child('SharedRecordSection')[0]!.attrs.description
+    expect(await hint([])).toBe('inbox.settings.agents.hint')
+    expect(await hint(['inbox.team'])).toBe('inbox.settings.agents.hintNoTeams')
+  })
+
   it('asks for no team list', () => {
     vi.stubGlobal('useApi', () => ({ $api: vi.fn() }))
     vi.stubGlobal('computed', Vue.computed)
@@ -198,6 +207,7 @@ describe('team fields while the team module is off', () => {
         useInboxChannelAccounts: () => ({ data: Vue.ref(empty) }), useInboxTeamOpen,
         useInboxChannelKindWritable: () => Vue.ref(true),
         useInboxBoardGate: () => ({ features: () => true }), openChannels: () => [],
+        InboxChannelOffNotice: null, useInboxChannelKindOff: () => Vue.ref(false), useSsrQuerySeed: () => {},
         useInboxCatalogEnabled: () => Vue.ref(false), useInboxWhatsAppEnabled: () => Vue.ref(true), useInboxFlowsEnabled: () => Vue.ref(false),
       }, {})
       state.name = 'New name'
@@ -213,10 +223,10 @@ const totals = {
 }
 
 describe('reports while a module they draw from is off', () => {
-  const overviewPage = async (featuresOff: string[]) => {
+  const overviewPage = async (featuresOff: string[], retained: string[] = []) => {
     const asked: Array<{ team_id?: number }> = []
     const screen = await renderGated({
-      file: 'pages/inbox/reports/index.vue', featuresOff,
+      file: 'pages/inbox/reports/index.vue', featuresOff, retained,
       data: { useInboxReportBreakdown: empty },
       hooks: {
         useRoute: () => ({ query: { team_id: '3' }, path: '/inbox/reports' }),
@@ -239,6 +249,10 @@ describe('reports while a module they draw from is off', () => {
   it('narrows, filters and charts by team only with the team module', async () => {
     expect(await overviewPage([])).toMatchObject({ teamId: 3, filter: [], charted: [] })
     expect(await overviewPage(['inbox.team'])).toMatchObject({ teamId: undefined, filter: undefined, charted: undefined })
+  })
+
+  it('offers no team filter or chart while the team module is kept for reading', async () => {
+    expect(await overviewPage([], ['inbox.team'])).toMatchObject({ teamId: undefined, filter: undefined, charted: undefined })
   })
 
   it('links template failures to the template report only with WhatsApp', async () => {

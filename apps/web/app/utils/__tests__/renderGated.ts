@@ -23,7 +23,7 @@ const UI = resolve(APP, '../../../packages/ui/app')
 /** Composables that put data hooks together: compiled like a component, so that their hooks answer from the fixture too. */
 const COMPOSED = ['useInboxBoardAutomation']
 const sources = {
-  ...import.meta.glob(['../../composables/**/*.ts', '../*.ts', '../../modules/registry.ts', '../../modules/inbox/companyHours.ts', '../../components/**/*.ts']),
+  ...import.meta.glob(['../../composables/**/*.ts', '../*.ts', '../../modules/registry.ts', '../../modules/inbox/companyHours.ts', '../../lib/vueQuerySsr.ts', '../../components/**/*.ts']),
   ...import.meta.glob('../../../../../packages/ui/app/utils/*.ts'),
 }
 const utils = import.meta.glob(['../*.ts', '../../../../../packages/ui/app/utils/*.ts'], { eager: true })

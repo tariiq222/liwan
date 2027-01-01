@@ -17,7 +17,6 @@ export const useInboxWritable = () => useInboxFeature('inbox.enabled', true)
 
 export const useInboxWhatsAppEnabled = () => useInboxFeature('inbox.whatsapp')
 export const useInboxTikTokEnabled = () => useInboxFeature('inbox.tiktok')
-export const useInboxTeamEnabled = () => useInboxFeature('inbox.team')
 export const useInboxWhatsAppWritable = () => useInboxFeature('inbox.whatsapp', true)
 export const useInboxTikTokWritable = () => useInboxFeature('inbox.tiktok', true)
 export const useInboxTeamWritable = () => useInboxFeature('inbox.team', true)
