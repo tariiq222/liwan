@@ -17,10 +17,15 @@ on:
         description: Run all thirteen stages instead of the ones the change can affect
         type: boolean
         default: false
+      staging_web:
+        description: Full CI for the pinned web candidate only (requires full/main; verify main/release separately)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+# Pinned-web rehearsals have their own suffix and cannot cancel ordinary main evidence.
 # Draft events have their own group: a late draft event must not cancel a ready run.
 # A newer push to a ready PR cancels its older ready run, and a newer push to main cancels the older main run. A
 # stretch of quick merges can therefore leave main with no completed push run; that is accepted to free runners:
@@ -30,7 +35,7 @@ permissions:
 # group, so no push cancels it. Each merge-queue entry has its own gh-readonly-queue ref, so its run is never
 # cancelled by another entry.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '-draft' || '' }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '-draft' || '' }}${{ inputs.staging_web && '-staging-web' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 # The Postgres service container is ephemeral and reachable only from its own job, so these are throwaway values.
@@ -47,8 +52,9 @@ env:
 
 jobs:
   scope:
-    # A draft is still being shaped: its pushes run no stage until it is marked ready.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # A draft runs no stage. A pinned-web rehearsal must be a full manual run of protected main.
+    # Invalid rehearsal inputs skip scope; the always-running aggregate fails closed before source work.
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (!inputs.staging_web || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.full)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -61,8 +67,15 @@ jobs:
       odoo-modules: ${{ steps.select.outputs.odoo-modules }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
+        with: &checkout-full-history
+          ref: ${{ inputs.staging_web && github.sha || '' }}
           fetch-depth: 0
+          fetch-tags: ${{ inputs.staging_web }}
+          persist-credentials: ${{ !inputs.staging_web }}
+      - &prepare-staging-web-source
+        name: Prepare the pinned staging web source
+        if: inputs.staging_web
+        run: python3 -B -m deploy.ci.lib.web_checkout
       - name: Select the stages
         id: select
         env:
@@ -160,8 +173,8 @@ jobs:
       CI_BASE_REF: ${{ needs.scope.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
+        with: *checkout-full-history
+      - *prepare-staging-web-source
       - name: Select the static checks
         id: profile
         if: github.event_name == 'pull_request'
@@ -247,6 +260,12 @@ jobs:
           --health-retries 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: &checkout-default-depth
+          ref: ${{ inputs.staging_web && github.sha || '' }}
+          fetch-depth: ${{ inputs.staging_web && '0' || '1' }}
+          fetch-tags: ${{ inputs.staging_web }}
+          persist-credentials: ${{ !inputs.staging_web }}
+      - *prepare-staging-web-source
       - uses: ./.github/actions/setup
         with:
           node: 'false'
@@ -285,6 +304,8 @@ jobs:
       LIWAN_MAILPIT_API_PORT: "8025"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *checkout-default-depth
+      - *prepare-staging-web-source
       - uses: ./.github/actions/setup
         with:
           # The backup live test installs psycopg2; the runner's system Python refuses pip installs.
@@ -302,6 +323,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *checkout-default-depth
+      - *prepare-staging-web-source
       - uses: ./.github/actions/setup
         with:
           npm-ci: 'false'
@@ -338,6 +361,10 @@ jobs:
           --health-retries 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *checkout-default-depth
+      - name: Prepare the pinned staging web test copy
+        if: inputs.staging_web
+        run: python3 -B -m deploy.ci.lib.web_checkout --test-copy
       - uses: ./.github/actions/setup
         with:
           node: 'false'
@@ -383,6 +410,10 @@ jobs:
           --health-retries 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *checkout-default-depth
+      - name: Prepare the pinned staging web test copy
+        if: inputs.staging_web
+        run: python3 -B -m deploy.ci.lib.web_checkout --test-copy
       - uses: ./.github/actions/setup
         with:
           node: 'false'
@@ -419,6 +450,8 @@ jobs:
           --health-retries 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *checkout-default-depth
+      - *prepare-staging-web-source
       - uses: ./.github/actions/setup
         with:
           node: 'false'
@@ -451,8 +484,8 @@ jobs:
           --health-retries 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
+        with: *checkout-full-history
+      - *prepare-staging-web-source
       - uses: ./.github/actions/setup
         with:
           node: 'false'
@@ -485,6 +518,8 @@ jobs:
           --health-retries 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *checkout-default-depth
+      - *prepare-staging-web-source
       # deploy.backup resolves the tenant registry via deploy/shared/backup-binding.mjs,
       # which imports apps/web/server/utils/tenantRegistry.ts and needs Node from .nvmrc for TS type stripping.
       - uses: ./.github/actions/setup
@@ -538,6 +573,10 @@ jobs:
           --health-retries 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *checkout-default-depth
+      - name: Prepare the pinned staging web test copy
+        if: inputs.staging_web
+        run: python3 -B -m deploy.ci.lib.web_checkout --test-copy
       - uses: ./.github/actions/setup
         with:
           node: 'false'
@@ -561,6 +600,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *checkout-default-depth
+      - *prepare-staging-web-source
       - uses: ./.github/actions/setup
         with:
           node: 'false'
@@ -597,6 +638,8 @@ jobs:
           --health-retries 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *checkout-default-depth
+      - *prepare-staging-web-source
       - run: deploy/ci/image.sh
         env:
           LIWAN_SBOM_DIR: ${{ github.workspace }}/sbom
@@ -627,6 +670,10 @@ jobs:
       matrix: ${{ fromJSON(needs.scope.outputs.matrices)['e2e-mock'] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *checkout-default-depth
+      - name: Prepare the pinned staging web test copy
+        if: inputs.staging_web
+        run: python3 -B -m deploy.ci.lib.web_checkout --test-copy
       - uses: ./.github/actions/setup
         with:
           playwright: 'true'
@@ -671,6 +718,8 @@ jobs:
           --health-retries 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *checkout-default-depth
+      - *prepare-staging-web-source
       - uses: ./.github/actions/setup
         with:
           playwright: 'true'
@@ -704,6 +753,8 @@ jobs:
       matrix: ${{ fromJSON(needs.scope.outputs.matrices)['rtl-stories'] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *checkout-default-depth
+      - *prepare-staging-web-source
       - uses: ./.github/actions/setup
         with:
           playwright: 'true'
@@ -715,8 +766,9 @@ jobs:
           extra: ${{ matrix.shard }}/${{ matrix.total }}
 
   ci-result:
-    # A draft passes its own aggregate, named ci-draft so it can never publish the required ci-result check.
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'ci-draft' || 'ci-result' }}
+    # Drafts and pinned-web rehearsals have distinct verdicts; neither supplies the required ci-result.
+    # A rehearsal deliberately blocks main release evidence until a newer ordinary full run passes.
+    name: ${{ inputs.staging_web && 'staging-web-result' || github.event_name == 'pull_request' && github.event.pull_request.draft && 'ci-draft' || 'ci-result' }}
     if: always()
     needs: [scope, static, ai-service, control-plane, vendor-admin, odoo, odoo-app-standalone, odoo-bridge, upgrade, restore-drill, contract-fixtures-record, contract-fixtures, image, e2e-mock, e2e-odoo, rtl-stories]
     runs-on: ubuntu-24.04

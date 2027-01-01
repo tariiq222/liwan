@@ -82,8 +82,8 @@ def _reject_default_schedule_mutation(schedule):
         )
 
 
-def assignable_schedule(schedule_id):
-    """The schedule an assignment points at: current-company and not auto-generated."""
+def assignable_schedule(schedule_id, refusal_code='invalid'):
+    """The schedule an assignment points at: current-company, active and not auto-generated, else a 422 ``refusal_code``."""
     schedule = request.env['resource.calendar'].search([
         ('id', '=', schedule_id),
         ('company_id', '=', request.env.company.id),
@@ -91,7 +91,7 @@ def assignable_schedule(schedule_id):
     ], limit=1)
     if not schedule:
         raise ApiError(
-            422, 'invalid', 'schedule_id is not an available work schedule', field='schedule_id',
+            422, refusal_code, 'schedule_id is not an available work schedule', field='schedule_id',
         )
     return schedule
 

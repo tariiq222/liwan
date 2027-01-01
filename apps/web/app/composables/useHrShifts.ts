@@ -20,6 +20,7 @@ import {
   type HrShiftScheduleCreate,
   type HrShiftSchedulePatch,
 } from '@liwan/contracts'
+import { fetchAllPages } from '../utils/pagedList'
 
 export type { HrShiftAssignment, HrShiftSchedule, HrShiftWeek }
 
@@ -101,6 +102,27 @@ export function useHrShiftSchedules(params: MaybeRefOrGetter<HrShiftScheduleList
       query: hrShiftScheduleQuery(toValue(params)),
       schema: HrShiftScheduleListSchema,
     }),
+  })
+}
+
+const SCHEDULE_OPTIONS_PAGE_SIZE = 200
+
+/** Every active schedule: the schedules API has no search, so a searchable picker reads all its pages. */
+export function fetchActiveHrShiftSchedules($api: ReturnType<typeof useApi>['$api'], signal?: AbortSignal) {
+  return fetchAllPages(offset => $api('/api/v1/hr/shifts/schedules', {
+    query: { limit: SCHEDULE_OPTIONS_PAGE_SIZE, offset },
+    schema: HrShiftScheduleListSchema,
+    signal,
+  }), signal)
+}
+
+export function useAllHrShiftSchedules() {
+  const { $api } = useApi()
+  const { can } = useAccess()
+  return useQuery({
+    queryKey: [...hrShiftKeys.all, 'schedules', 'every-active'],
+    enabled: computed(() => can('hr.shifts.read')),
+    queryFn: ({ signal }) => fetchActiveHrShiftSchedules($api, signal),
   })
 }
 

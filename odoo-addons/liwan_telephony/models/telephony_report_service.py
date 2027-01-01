@@ -38,10 +38,13 @@ def _add(metrics, call, observed_wait_ids):
         metrics['recordingsAvailable'] += 1
 
 
-def _finish(metrics):
+def _finish(metrics, wrap_up_seconds):
+    handle_seconds = metrics['talkSeconds'] + metrics['talkCount'] * wrap_up_seconds
     return {**metrics,
             'averageWaitSeconds': round(metrics['waitSeconds'] / metrics['waitCount'], 2) if metrics['waitCount'] else None,
-            'averageTalkSeconds': round(metrics['talkSeconds'] / metrics['talkCount'], 2) if metrics['talkCount'] else None}
+            'averageTalkSeconds': round(metrics['talkSeconds'] / metrics['talkCount'], 2) if metrics['talkCount'] else None,
+            'handleSeconds': handle_seconds,
+            'averageHandleSeconds': round(handle_seconds / metrics['talkCount'], 2) if metrics['talkCount'] else None}
 
 
 class LiwanOSTelephonyReportService(models.AbstractModel):
@@ -91,15 +94,27 @@ class LiwanOSTelephonyReportService(models.AbstractModel):
         return True
 
     @api.model
+    def _liwan_missed_offers(self, start_utc, end_utc, queue_id=None, user_id=None):
+        """``{user id: missed queue offers}`` of the current company, as far as the reader may see them."""
+        domain = [('company_id', '=', self.env.company.id), ('user_id', '!=', False),
+                  ('occurred_at', '>=', start_utc), ('occurred_at', '<', end_utc)]
+        if queue_id:
+            domain.append(('queue_id', '=', queue_id))
+        if user_id:
+            domain.append(('user_id', '=', user_id))
+        groups = self.env['liwan.telephony.queue.offer']._read_group(domain, ['user_id'], ['__count'])
+        return {user.id: count for user, count in groups}
+
+    @api.model
     def _liwan_report(self, start, end, zone_name, queue_id=None, user_id=None, max_calls=MAX_REPORT_CALLS):
         self._liwan_check_access()
         env = self.env
         zone = ZoneInfo(zone_name)
-        date_domain = [('started_at', operator, datetime.combine(day, time.min, tzinfo=zone)
-                        .astimezone(timezone.utc).replace(tzinfo=None))
-                       for day, operator in ((start, '>='), (end + timedelta(days=1), '<'))]
+        start_utc, end_utc = (datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+                              for day in (start, end + timedelta(days=1)))
         domain = [('company_id', '=', env.company.id), ('queue_id', '!=', False),
-                  ('state', 'in', TERMINAL_STATES), ('ended_at', '!=', False), *date_domain]
+                  ('state', 'in', TERMINAL_STATES), ('ended_at', '!=', False),
+                  ('started_at', '>=', start_utc), ('started_at', '<', end_utc)]
         if queue_id:
             domain.append(('queue_id', '=', queue_id))
         if user_id:
@@ -112,21 +127,35 @@ class LiwanOSTelephonyReportService(models.AbstractModel):
         recording_access = self._liwan_can_listen()
         summary = _metrics(recording_access)
         queues, agents, dates = {}, {}, {}
-        zone = ZoneInfo(zone_name)
+
+        def agent_row(agent):
+            return agents.setdefault(agent.id or 0, {
+                'agent': {'id': agent.id, 'name': agent.display_name} if agent else None, **_metrics(recording_access),
+            })
+
         for call in calls:
             queue_key = call.queue_id.id
             agent = call.user_id if not call.anonymised_at else env['res.users']
-            agent_key = agent.id or 0
             day = call.started_at.replace(tzinfo=timezone.utc).astimezone(zone).date().isoformat()
             queue = queues.setdefault(queue_key, {'queue': {'id': queue_key, 'name': call.queue_id.display_name}, **_metrics(recording_access)})
-            employee = agents.setdefault(agent_key, {'agent': {'id': agent.id, 'name': agent.display_name} if agent else None, **_metrics(recording_access)})
+            employee = agent_row(agent)
             date_row = dates.setdefault(day, {'date': day, **_metrics(recording_access)})
             for metrics in (summary, queue, employee, date_row):
                 _add(metrics, call, observed_wait_ids)
+        missed = self._liwan_missed_offers(start_utc, end_utc, queue_id, user_id)
+        for user in env['res.users'].browse(missed):
+            agent_row(user)
+        settings = env['liwan.telephony.settings']._liwan_current()
+        wrap_up = settings.queue_wrap_up_seconds if settings.report_handle_time_mode == 'talk_plus_wrap_up' else 0
+
+        def agent_result(key):
+            row = _finish(agents[key], wrap_up)
+            return {**row, 'missed': missed.get(key, 0), 'offered': row['answered'] + missed.get(key, 0)}
+
         return {
             'from': start.isoformat(), 'to': end.isoformat(), 'timeZone': zone_name,
-            'summary': _finish(summary),
-            'byQueue': [_finish(queues[key]) for key in sorted(queues)],
-            'byAgent': [_finish(agents[key]) for key in sorted(agents)],
-            'byDate': [_finish(dates[key]) for key in sorted(dates)],
+            'summary': _finish(summary, wrap_up),
+            'byQueue': [_finish(queues[key], wrap_up) for key in sorted(queues)],
+            'byAgent': [agent_result(key) for key in sorted(agents)],
+            'byDate': [_finish(dates[key], wrap_up) for key in sorted(dates)],
         }

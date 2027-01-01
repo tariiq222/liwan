@@ -36,8 +36,8 @@ const DEFAULT_BUDGET_PER_MINUTE = 300
 const BUDGET_PER_MINUTE = readBoundedInteger(process.env, { name: 'NUXT_SESSION_BUDGET_PER_MINUTE', fallback: DEFAULT_BUDGET_PER_MINUTE, min: DEFAULT_BUDGET_PER_MINUTE, max: 60_000 })
 if (BUDGET_PER_MINUTE !== DEFAULT_BUDGET_PER_MINUTE) console.warn(`[session-admission] per-session request budget raised to ${BUDGET_PER_MINUTE} a minute (default ${DEFAULT_BUDGET_PER_MINUTE})`)
 const budget = createKeyedBudget({ capacity: BUDGET_PER_MINUTE, refillPerSecond: BUDGET_PER_MINUTE / 60, maxKeys: MAX_VERIFIED })
-// A probe costs Odoo a request before anything proves the caller signed in: a sealed cookie passes the guard for up to an
-// hour (24 on a demo) after its session ended, and the dedicated edge passes any value. So probes are charged to the client
+// A probe costs Odoo a request before anything proves the caller signed in: a sealed cookie passes the guard for up to eight
+// hours without use and seven days with it (24 hours on a demo) after its session ended, and the dedicated edge passes any value. So probes are charged to the client
 // address, whatever cookies, tenants or paths it presents. An office behind one address re-checks each session once per TTL: the refill carries about 135 sessions, the burst a web restart.
 const checkBudget = createKeyedBudget({ capacity: 60, refillPerSecond: 3, maxKeys: 4_096 })
 const BUDGET_RETRY_SECONDS = 1
@@ -111,8 +111,8 @@ function readRefusal(response: http.IncomingMessage): Promise<NamedRefusal | fal
 // deploy/shared/guard.mjs seals up to 256 of that alphabet and opens only `payload.signature` of it.
 const SESSION_ID = /^[\w-]{1,256}$/
 const SEALED_SESSION = /^[\w-]+\.[\w-]+$/
-const ENVELOPE_VERSION = 1
-const ENVELOPE_FIELDS = 6
+const ENVELOPE_VERSION = 2
+const ENVELOPE_FIELDS = 7
 const MAX_SESSION_LENGTH = 1024
 
 /** The request's session, only when every parser behind this one reads the same: a single pair, spelled plainly. The raw
@@ -126,7 +126,7 @@ function readSession(event: H3Event): string | undefined {
 }
 
 /** The Odoo session id a cookie value names, or undefined for a value this deployment does not issue. The guard of a shared
- * deployment seals a new envelope whenever Odoo sets the cookie again, so the envelope's text does not identify the session.
+ * deployment seals a new envelope whenever Odoo sets the cookie again and when it renews a session in use, so the envelope's text does not identify the session.
  * The signature is not checked here: the guard in front of this server opened this exact text on this same request, or
  * refused the request. No hop opens an envelope outside a shared deployment, so there the id inside one would only be the
  * caller's claim and could borrow another session's verified entry: only a raw id counts. The mode is the
@@ -137,7 +137,7 @@ function sessionId(session: string): string | undefined {
   try {
     const fields: unknown = JSON.parse(Buffer.from(session.split('.')[0]!, 'base64url').toString())
     if (!Array.isArray(fields) || fields.length !== ENVELOPE_FIELDS || fields[0] !== ENVELOPE_VERSION) return undefined
-    const id: unknown = fields[5]
+    const id: unknown = fields[6]
     return typeof id === 'string' && SESSION_ID.test(id) ? id : undefined
   } catch { return undefined }
 }

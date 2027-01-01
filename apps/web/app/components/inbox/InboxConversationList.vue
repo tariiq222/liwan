@@ -4,7 +4,7 @@ import { useDebounceFn } from '@vueuse/core'
 import { avatarProps } from '@liwan/ui/app/utils/avatarTone'
 import EmptyState from '@liwan/ui/app/components/shared/feedback/EmptyState.vue'
 import { useInboxAgents, useInboxConversations } from '@/composables/inbox/useInbox'
-import { useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
+import { useInboxTeamOpen, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 import { CHANNEL_KIND_ICON, channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
 import { useInboxChannelWork, useInboxTeams } from '@/composables/inbox/useInboxSettings'
 import { CONVERSATION_STATES, CONVERSATION_STATE_TONE, CSAT_SCORES, CSAT_TONE, DEFAULT_CONVERSATION_STATE, PRIORITIES, INBOX_PRIORITY_TONE, inboxAbsoluteTime, inboxFileKindKey, inboxListTime, inboxWaitingTime } from '@/composables/inbox/inboxPresentation'
@@ -22,6 +22,7 @@ const hydrated = useHydrated()
 const { can } = useAccess()
 const whatsApp = useInboxWhatsAppEnabled()
 const { data, isLoading, isError, isPlaceholderData, error, refetch } = useInboxConversations(() => props.routeState)
+const teamsOpen = useInboxTeamOpen()
 const teams = useInboxTeams()
 const items = computed(() => data.value?.items ?? [])
 const total = computed(() => data.value?.total ?? 0)
@@ -89,7 +90,7 @@ const sortItems = computed(() => [
   { value: 'recent', label: t('inbox.list.sortRecent') },
   { value: 'waiting', label: t('inbox.list.sortWaiting') },
 ])
-const showTeams = computed(() => (teams.data.value?.items.length ?? 0) > 0)
+const showTeams = computed(() => teamsOpen.value && (teams.data.value?.items.length ?? 0) > 0)
 
 function update(patch: Partial<InboxListRoute>) {
   emit('update:routeState', { ...props.routeState, ...patch, offset: 0 })

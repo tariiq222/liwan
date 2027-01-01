@@ -61,7 +61,8 @@ const rows = computed<Row[]>(() => {
   const result: Row[] = []
   let day = ''
   for (const item of items.value) {
-    const key = inboxDayKey(item.created_at)
+    // The viewer's day is known only in the browser: the server render and the first client render draw no separator.
+    const key = hydrated.value ? inboxDayKey(item.created_at) : ''
     if (key !== day) {
       day = key
       result.push({ kind: 'day', key })
@@ -293,7 +294,7 @@ const deliveryLabel = (item: InboxMessage) => t(`inbox.delivery.${item.delivery_
             <div v-if="row.item.direction === 'out' && row.item.delivery_state === 'failed'" class="flex flex-wrap items-center gap-2 text-xs text-error" role="alert">
               <span>{{ row.item.unconfirmed ? t('inbox.providerError.uncertain') : row.item.error ? providerText(row.item.error, row.item.error_code) : t('inbox.thread.failed') }}</span>
               <UButton
-                v-if="props.canReply && kindWritable"
+                v-if="props.canReply && kindWritable && !row.item.campaign"
                 type="button"
                 size="xs"
                 color="error"

@@ -6,6 +6,8 @@ import * as Vue from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../../composables/useApi'
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
+import { useInboxTeamOpen } from '../../../composables/inbox/inboxFeatures'
+import { identity } from '../../../utils/__tests__/renderGated'
 
 const policyFile = new URL('../InboxPolicyCard.vue', import.meta.url).pathname
 const campaignFile = new URL('../campaigns/InboxCampaignSettingsCard.vue', import.meta.url).pathname
@@ -32,8 +34,10 @@ function mountCard<Settings>(filename: string, props: CardProps<Settings>, bindi
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-settings-card' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const mutateAsync = vi.fn()
+  vi.stubGlobal('computed', Vue.computed)
+  vi.stubGlobal('useMe', () => ({ me: Vue.ref(bindings.me ?? identity(true)) }))
   const all = {
-    _defineComponent: Vue.defineComponent, computed: Vue.computed, ApiError, useSettingsForm,
+    _defineComponent: Vue.defineComponent, computed: Vue.computed, ApiError, useSettingsForm, useInboxTeamOpen,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
     useApprovalSettingsLock: () => ({ locked: Vue.ref(supportLocked), reason: Vue.ref(supportLocked ? 'LOCKED' : undefined) }),
     useUpdateInboxSettings: () => ({ mutateAsync }), useUpdateInboxCampaignSettings: () => ({ mutateAsync }),
@@ -44,7 +48,7 @@ function mountCard<Settings>(filename: string, props: CardProps<Settings>, bindi
   const card = component.setup(Vue.reactive({ canEdit: true, reloadSettings: vi.fn(), ...props }), { expose: () => {}, emit: () => {} })
   return { card, mutateAsync }
 }
-const mountPolicy = (props: CardProps<InboxSettings>, supportLocked = false) => mountCard(policyFile, props, { supportLocked })
+const mountPolicy = (props: CardProps<InboxSettings>, supportLocked = false, me = identity(true)) => mountCard(policyFile, props, { supportLocked, me })
 const mountCampaigns = (props: CardProps<InboxCampaignSettings>) => mountCard(campaignFile, props, {})
 
 beforeEach(() => { vi.stubGlobal('useI18n', () => ({ t: (key: string) => key })) })
@@ -107,6 +111,50 @@ describe('InboxPolicyCard', () => {
     await card.reload()
     expect(card.state.value.conflict).toBe(false)
     expect(card.draft.value.retention_months).toBe(60)
+  })
+
+  describe('while the team module is off', () => {
+    const TEAM_OFF = identity(true, undefined, [], ['inbox.team'])
+    const offered = (card: { policyItems: Vue.Ref<{ value: string }[]> }) => card.policyItems.value.map(({ value }) => value)
+
+    it('offers no team visibility, and shows a stored one as what it does now: everyone', () => {
+      const { card } = mountPolicy({ settings: policy() }, false, TEAM_OFF)
+      expect(offered(card)).toEqual(['assigned_only', 'all'])
+      expect(card.visibility.value).toBe('all')
+      expect(card.state.value.dirty).toBe(false)
+      expect(mountPolicy({ settings: policy({ visibility_policy: 'assigned_only' }) }, false, TEAM_OFF).card.visibility.value).toBe('assigned_only')
+    })
+
+    it('leaves the stored value out of a save of another field', async () => {
+      const { card, mutateAsync } = mountPolicy({ settings: policy() }, false, TEAM_OFF)
+      mutateAsync.mockResolvedValue(policy({ retention_months: 12 }))
+      card.draft.value.retention_months = 12
+      await card.save()
+      expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({ retention_months: 12, report_retention_months: 36 })
+      expect(card.state.value.dirty).toBe(false)
+    })
+
+    it('sends another choice, and going back to the shown one is no change', async () => {
+      const { card, mutateAsync } = mountPolicy({ settings: policy() }, false, TEAM_OFF)
+      card.visibility.value = 'assigned_only'
+      expect(card.visibility.value).toBe('assigned_only')
+      card.visibility.value = 'all'
+      expect(card.state.value.dirty).toBe(false)
+      card.visibility.value = 'assigned_only'
+      mutateAsync.mockResolvedValue(policy({ visibility_policy: 'assigned_only' }))
+      await card.save()
+      expect(mutateAsync).toHaveBeenCalledExactlyOnceWith(own({ visibility_policy: 'assigned_only' }))
+      // Where no team is stored, everyone is a choice like any other.
+      const other = mountPolicy({ settings: policy({ visibility_policy: 'assigned_only' }) }, false, TEAM_OFF).card
+      other.visibility.value = 'all'
+      expect([other.draft.value.visibility_policy, other.state.value.dirty]).toEqual(['all', true])
+    })
+
+    it('keeps the team visibility, disabled, on a tenant that can only read', () => {
+      const { card } = mountPolicy({ settings: policy(), canEdit: false }, false, identity(false))
+      expect(offered(card)).toEqual(['assigned_only', 'team', 'all'])
+      expect([card.visibility.value, card.locked.value]).toEqual(['team', true])
+    })
   })
 
   it('disables every field for a viewer', () => {

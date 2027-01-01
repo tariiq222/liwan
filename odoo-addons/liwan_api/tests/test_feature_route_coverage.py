@@ -22,8 +22,9 @@ BASE_PATH_PREFIXES = (
 # These platform readers remain available when application features close.
 PLATFORM_READ_CAPABILITIES = {
     '/api/v1/settings/storage': ('settings.company.manage',),
-    '/api/v1/platform/features': ('settings.company.read',),
 }
+# Gated in its body by the capabilities installed addons register, so no key is declared (test_platform_features).
+REGISTERED_READER_PATH = '/api/v1/platform/features'
 # Mixed-owner writes keep controller-level resource checks instead of a
 # single feature key. Reads still declare keys.
 NOTIFICATION_WRITE_ENDPOINTS = frozenset({
@@ -69,6 +70,10 @@ class TestFeatureRouteCoverage(TransactionCase):
                 if str(item) in BASE_PATHS or any(str(item).startswith(prefix) for prefix in BASE_PATH_PREFIXES):
                     continue
                 if str(item) in NOTIFICATION_WRITE_ENDPOINTS:
+                    continue
+                if str(item) == REGISTERED_READER_PATH:
+                    self.assertEqual(set(methods), {'GET'}, item)
+                    self.assertTrue(routing.get('readonly'), item)
                     continue
                 if str(item) in PLATFORM_READ_CAPABILITIES:
                     self.assertEqual(set(methods), {'GET'}, item)

@@ -71,6 +71,7 @@ class LiwanTelephonyLine(models.Model):
     provider_port = fields.Integer(default=DEFAULT_PROVIDER_PORT, required=True)
     auth_username = fields.Char()
     number_ids = fields.One2many('liwan.telephony.line.number', 'line_id')
+    remote_range_ids = fields.One2many('liwan.telephony.line.remote.range', 'line_id')
     outbound_format = fields.Char(help='The digits the provider wants before every dialled number, for example 9665.')
     caller_id = fields.Char(help='The number shown to the called party.')
     max_concurrent = fields.Integer(default=DEFAULT_MAX_CONCURRENT, required=True)

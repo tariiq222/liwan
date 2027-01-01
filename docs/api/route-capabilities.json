@@ -7816,11 +7816,9 @@
     "GET /api/v1/platform/features": {
       "addon": "liwan_api",
       "auth": "user",
-      "capability_keys": [
-        "settings.company.read"
-      ],
-      "capability_match": "all",
-      "capability_source": "decorator",
+      "capability_keys": [],
+      "capability_match": "any",
+      "capability_source": "body",
       "feature_keys": [],
       "handler": "platform_features",
       "no_capability_reason": null
@@ -17146,8 +17144,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "inbox.enabled",
-        "inbox.tiktok"
+        "inbox.enabled"
       ],
       "handler": "enable_shortcuts",
       "no_capability_reason": null

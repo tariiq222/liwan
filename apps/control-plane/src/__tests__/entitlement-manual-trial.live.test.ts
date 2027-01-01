@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
-import type { Principal } from '@liwan/commercial-contracts'
+import { riyadhDate, type Principal } from '@liwan/commercial-contracts'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import type { Config } from '../config.js'
 import { transaction } from '../db.js'
@@ -449,10 +449,12 @@ suite('a manual grant that replaces billing during a trial (requires CONTROL_TES
   })
 
   it('turns automatic renewal by saved card off with its own audit row, so no card-expiry warning follows', async () => {
+    // Riyadh is already in January while UTC is still in December. Both cards expire 30 days after this scan.
+    const noticeNow = new Date('2026-12-31T21:47:00Z')
+    const [expYear, expMonth] = riyadhDate(noticeNow).split('-').map(Number)
     const withCard = async (w: Workspace) => {
       const card = await seedPaymentMethod(pool, w.customer, `tok_${randomUUID()}`)
-      const today = new Date()
-      await pool.query('UPDATE payment_methods SET exp_month=$2,exp_year=$3 WHERE id=$1', [card, today.getUTCMonth() + 1, today.getUTCFullYear()])
+      await pool.query('UPDATE payment_methods SET exp_month=$2,exp_year=$3 WHERE id=$1', [card, expMonth, expYear])
       await pool.query('UPDATE subscriptions SET auto_renew_enabled=true,auto_renew_consent_at=now(),revision=revision+1 WHERE id=$1', [w.subscription])
       return card
     }
@@ -477,7 +479,7 @@ suite('a manual grant that replaces billing during a trial (requires CONTROL_TES
     try {
       await solo.query('BEGIN')
       await solo.query('UPDATE subscriptions SET renewal_at=NULL,revision=revision+1 WHERE renewal_at IS NOT NULL AND id<>ALL($1::uuid[])', [created])
-      await queueScheduledBillingNotices(solo, new Date())
+      await queueScheduledBillingNotices(solo, noticeNow)
       const warned = async (id: string) => (await solo.query("SELECT 1 FROM commercial_outbox WHERE kind='billing.notice' AND aggregate_id=$1 AND payload->>'type'='card_expiring'", [id])).rowCount
       expect(await warned(fed.subscription)).toBe(1)
       expect(await warned(w.subscription)).toBe(0)

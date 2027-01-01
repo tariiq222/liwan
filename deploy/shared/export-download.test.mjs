@@ -286,8 +286,8 @@ test('shared: a disabled or republished tenant loses its download, a neighbour a
     assert.equal(await reply.ended, 'cut', JSON.stringify(change))
   }
   f.publish(tenants)
-  // Sealed an hour ago but for one second: admitted now, expired while the file still moves.
-  const ageing = sessionCodec(keys, 'first', () => Math.floor(Date.now() / 1000) - 3599 + 1).seal('raw_sid', tenants[0])
+  // Sealed eight hours ago but for two seconds: admitted now, expired while the file still moves.
+  const ageing = sessionCodec(keys, 'first', () => Math.floor(Date.now() / 1000) - 8 * 60 * 60 + 2).seal('raw_sid', tenants[0])
   const long = await f.open(DOWNLOAD, { headers: { cookie: `__Host-session_id=${ageing}` }, signedIn: false })
   assert.equal(long.status, 200)
   await wait(2200)

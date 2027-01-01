@@ -105,7 +105,7 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
   const server = {
     hours: structuredClone(HOURS),
     automation: { 1: structuredClone(AUTOMATION), 2: structuredClone(AUTOMATION) } as Record<number, InboxChannelAutomation>,
-    channels: [{ id: 1, name: 'WhatsApp', kind: 'whatsapp', team: null }, { id: 2, name: 'TikTok', kind: 'tiktok', team: null }] as Record<string, unknown>[],
+    channels: [{ id: 1, company_id: 1, name: 'WhatsApp', kind: 'whatsapp', team: null }, { id: 2, company_id: 1, name: 'TikTok', kind: 'tiktok', team: null }] as Record<string, unknown>[],
     teams: [{ id: 4, name: 'Reception', members: [{ id: 8, name: 'Sara' }, { id: 9, name: 'Omar' }], assignment_policy: null }] as InboxTeam[],
     teamHours: {} as Record<number, InboxWorkingHours | null>,
     settings: { ...SETTINGS },
@@ -256,7 +256,7 @@ export interface BoardOptions {
 
 export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE, writable = true, demo = false, support = false, off = [], retained = [], extra = [], rules = [rule(1), rule(2), rule(3, 2)], refuse, prepare, parts }: BoardOptions = {}) {
   const features = [...FEATURES, ...extra].filter(feature => !off.includes(feature))
-  me.value = { capabilities, company: { id: 1, name: 'Root' }, platform: { readable_features: features, writable_features: writable ? features.filter(feature => !retained.includes(feature)) : [], is_demo: demo }, can_change_approval_settings: !support }
+  me.value = { capabilities, company: { id: 1, name: 'Root' }, entitlements: Object.fromEntries(features.map(feature => [feature, !retained.includes(feature)])), platform: { readable_features: features, writable_features: writable ? features.filter(feature => !retained.includes(feature)) : [], is_demo: demo }, can_change_approval_settings: !support }
   const { server, requests } = serve(rules, refuse)
   prepare?.(server)
 

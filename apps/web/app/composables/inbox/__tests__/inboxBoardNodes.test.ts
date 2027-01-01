@@ -27,9 +27,10 @@ interface Tenant { off?: readonly string[]; writable?: boolean; capabilities?: r
 function context({ off = [], writable = true, capabilities = MANAGE, ...rest }: Tenant & Partial<InboxBoardContext> = {}): InboxBoardContext {
   return {
     t: (key, values) => (values ? `${key} ${JSON.stringify(values)}` : key),
-    features: (key, write = false) => FEATURES.includes(key) && !off.includes(key) && (writable || !write),
+    // The policy keeps what the tenant holds; only writing follows the lifecycle.
+    features: (key, level = false) => FEATURES.includes(key) && !off.includes(key) && (writable || level !== true),
     can: capability => capabilities.includes(capability),
-    channel: WHATSAPP, teams: [{ id: 4 }], rules: [rule(1), rule(2)], companyId: 1, demo: false, draftAfter: undefined,
+    channel: WHATSAPP, teams: [{ id: 4 }], rules: [rule(1), rule(2)], ownCompany: companyId => companyId === 1, demo: false, draftAfter: undefined,
     ...rest,
   }
 }
@@ -106,7 +107,7 @@ describe('the units of the message journey', () => {
 
   it('drops a module kept for reading only on a tenant that can otherwise write', () => {
     const base = context()
-    const units = boardUnits({ ...base, features: (key, write) => base.features(key, write) && !(write && key === 'inbox.automation') })
+    const units = boardUnits({ ...base, features: (key, level) => base.features(key, level) && !(level === true && key === 'inbox.automation') })
     expect(ids(units)).toEqual(['start', 'opportunity', 'hours', 'distribution', 'general', 'autoclose'])
   })
 
@@ -135,10 +136,9 @@ describe('the units of the message journey', () => {
     expect(find(draw(), 'hours').lockedStops).toEqual([])
   })
 
-  it('keeps the rule group of a branch in place, and only that one', () => {
-    const units = draw({ rules: [rule(1), rule(2, { company_id: 2 })] })
-    expect(find(units, 'rule-1').fixed).toBe(false)
-    expect(find(units, 'rule-2')).toMatchObject({ state: 'open', fixed: true, port: true, target: true })
+  it('draws the rules of the working company only, whichever channel a branch rule is for', () => {
+    const units = draw({ rules: [rule(1), rule(2, { company_id: 2 }), rule(3, { company_id: 2, channel: { id: 1, name: 'Support' } })] })
+    expect(ids(units).filter(id => id.startsWith('rule'))).toEqual(['rule-1'])
   })
 
   it('draws one locked title for the rules a user may not read, between the hours and the distribution', () => {
@@ -227,6 +227,7 @@ describe('links to a step', () => {
   it.each([
     ['a rule that does not exist', { node: 'rule-999.when' }, {}],
     ['a rule of another channel', { node: 'rule-1.when' }, { rules: [rule(1, { channel: { id: 2, name: 'Shop' } })] }],
+    ['a rule of a branch', { node: 'rule-1.when' }, { rules: [rule(1, { company_id: 2 })] }],
     ['a team while teams are off', { node: 'team-4' }, { off: ['inbox.team'] }],
     ['a team that does not exist', { node: 'team-5' }, {}],
     ['a new team without the right to add one', { node: 'team-new' }, { capabilities: ['inbox.automation.manage'] }],

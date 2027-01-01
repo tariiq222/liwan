@@ -55,7 +55,7 @@ export function inboxAbsoluteTime(value: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 }
 
-/** The calendar day a message belongs to, for the day separators of the thread. */
+/** The viewer's local calendar day of a message (`YYYY-MM-DD`), for the day separators of the thread. */
 export function inboxDayKey(value: string): string {
-  return value.slice(0, 10)
+  return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value))
 }

@@ -1,9 +1,16 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import importlib.util
+from pathlib import Path
+
 from odoo.tests import tagged
 
 from .automation_common import BASE, AutomationCase, hours
+from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_inbox.models.campaign_constants import START_KEYWORD
+from odoo.addons.liwan_inbox.models.constants import AUTOMATION_FEATURE
 from odoo.addons.liwan_inbox.models.presets import PRESETS
+
+MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.38.0' / 'post-mark-applied-preset-automation.py'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -79,6 +86,55 @@ class TestAutomationPresets(AutomationCase):
         self.assertFalse(self.rules())
         self.assertFalse(self.reload(self.channel)._liwan_auto_message('welcome'))
         self.assertTrue(self.env['liwan.inbox.team'].search([('name', '=', 'الشحن')]))
+
+    def test_a_sector_writes_no_automation_while_the_module_is_off(self):
+        set_probe_feature(self, key=AUTOMATION_FEATURE, enabled=False, retained=True)
+        self.apply('store')
+        self.assertFalse(self.rules())
+        channel = self.reload(self.channel)
+        self.assertFalse(channel._liwan_auto_message('welcome') or channel._liwan_auto_message('away'))
+        self.assertTrue(self.env['liwan.inbox.team'].search([('name', '=', 'الشحن')]))
+
+    def test_the_automation_of_an_applied_sector_is_created_once_automation_is_on(self):
+        set_probe_feature(self, key=AUTOMATION_FEATURE, enabled=False, retained=True)
+        self.apply('store')
+        set_probe_feature(self, key=AUTOMATION_FEATURE, enabled=True)
+        tags = self.env['liwan.inbox.tag'].search([])
+        tags[0].name = 'Renamed by the company'
+        self.apply('store', self.custom_user('preset_settings_only', 'inbox.settings.manage'))
+        self.assertFalse(self.rules())  # this user may not write automation either
+        self.apply('store')
+        wanted = PRESETS['store']['automation']
+        self.assertEqual(set(self.rules().mapped('name')), {spec['name'] for spec in wanted['rules']})
+        channel = self.reload(self.channel)
+        self.assertEqual(channel._liwan_auto_message('welcome').body, wanted['welcome']['body'])
+        self.assertEqual(channel._liwan_auto_message('away').body, wanted['away']['body'])
+        self.assertEqual(self.env['liwan.inbox.tag'].search([]), tags)
+        # What the company then deletes stays deleted.
+        deleted = self.rules()[0].name
+        self.rules()[0].unlink()
+        channel._liwan_set_auto_message('away', None)
+        self.apply('store')
+        self.assertNotIn(deleted, self.rules().mapped('name'))
+        self.assertFalse(self.reload(self.channel)._liwan_auto_message('away'))
+
+    def test_the_upgrade_brings_back_no_automation_of_an_earlier_application(self):
+        self.apply('clinic')
+        applied = self.settings.applied_preset_ids
+        self.rules().unlink()
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE liwan_inbox_applied_preset SET automation_created = NULL WHERE id = %s', [applied.id])
+        later = self.env['liwan.inbox.applied.preset'].create({'settings_id': self.settings.id, 'key': 'store'})
+        self.env.flush_all()
+        spec = importlib.util.spec_from_file_location('mark_applied_presets', MIGRATION)
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        for _run in range(2):
+            migration.migrate(self.env.cr, '19.0.1.37.0')
+        self.env.invalidate_all()
+        self.assertEqual((applied.automation_created, later.automation_created), (True, False))
+        self.apply('clinic')
+        self.assertFalse(self.rules())
 
     def test_the_hours_reply_and_the_menu_reply_follow_the_working_hours(self):
         self.env['liwan.inbox.working.hours']._liwan_write(self.settings, hours([

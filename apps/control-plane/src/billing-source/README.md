@@ -429,7 +429,12 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
   `activateManually(pool, { subscriptionId, actor, reason, validUntil })` overrides a `suspended` status until
   `validUntil`, a later `founding`/`active` snapshot (`superseded`) or `revokeActivation`; it never overrides `ended`.
   Both kinds are rows of `billing_source_activations`. There is no manual-only mode.
-- Releases are authored only while the seam status is `active`. Leaving it revokes the unapplied release.
+- Releases are authored only while the seam status is `active`. Leaving it revokes the unapplied release,
+  unless its job may have reached the tenant (section 6, step 6).
+- A suspension can wait for a running delivery. That job is no longer withdrawn, and the status is not pushed to Odoo while
+  a reconfigure job of the tenant runs (`sharedRuntimeBusy`): until it ends, at most the 30 minutes of the effect's timer
+  (`shared/odoo-adapter.ts`), the workspace keeps its access. The seam status itself changes at once.
+- Once the seam status is `ended`, `recoverDeliveries` closes every open delivery job of the workspace (section 6).
 
 ## 6. Releases, the sink, retries and the flow back
 
@@ -441,27 +446,33 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
    hold of section 16 instead.
 2. `state.source <> 'billing_source'`: `hold='other_source'`, stop. No seam write and no write-back. A founded workspace that
    is not active yet stops here too (section 16).
-3. The lifecycle step of section 5. Not `active` afterwards: `revokeUnapplied`, stop.
+3. The lifecycle step of section 5. Not `active` afterwards: `retireUnapplied`, stop.
 4. `mapLines`: an unmapped code stops here (section 4).
 5. `compileRelease`: a `CommercialError` (unknown app, dependency, users cap, missing platform limit, a refused
    choice of modules or limit) sets `hold='compile_refused'` with its code in the issue, stop.
 6. Decide the delivery from the compiled digest:
-   - it is the digest of the tenant's applied release (of this source): revoke any unapplied release, fail its queued
-     jobs, clear the hold, stop;
+   - it is the digest of the tenant's applied release (of this source): `retireUnapplied` revokes any unapplied release and
+     fails its queued jobs; clear the hold, stop. A release whose job may have reached the tenant (it runs, it stopped in
+     `needs_intervention`, or it is queued again after an attempt that may have written) is not revoked: hold as in step 7,
+     stop. What the subscription says now is delivered by the evaluation after that job landed or `recoverDeliveries`
+     closed it. A job that may have written and fails its three retries does neither: the hold stays for the operator;
    - an authorized unapplied release has it and its job is `queued` or `running`: `hold='delivery_in_flight'`, stop;
      its job is in `needs_intervention`: `hold='delivery_failed'`, stop (`recoverDeliveries` owns it);
    - anything else needs a fresh revision: a first release, a changed digest, a revoked release, or a job that ended
      `failed`. The same release is never queued twice, because `enqueueReconfigureJob` answers a dead job as a replay
      of its business key (`shared/job-store.ts:73-79`).
-7. `closeRefusedJobs(tenant)`. A non-AI reconfigure job of the tenant that is `running` or in `needs_intervention`:
-   hold as above, stop. The tenant accepts a job only from the revision it runs (`subscription_effect.py` refuses
+7. `closeRefusedJobs(tenant)`. A non-AI reconfigure job of the tenant that may have reached it (as in step 6): hold
+   `delivery_failed` when it stopped, `delivery_in_flight` otherwise, stop. The tenant accepts a job only from the revision it runs (`subscription_effect.py` refuses
    `stale_target`), so one release is in flight at a time. When the fresh revision repeats the digest of the newest
    unapplied release (a retry, not a change) it waits 5, 15, then 60 minutes after that release's `created_at`, by the
    count of unapplied releases since the last applied one; from the fourth on, hourly with issue `delivery_failed`.
 8. `authorRelease`: `revokeUnapplied` (`authorized=false`), fail their `queued` jobs, `insertRelease` with a fresh `id`
    and a fresh `revision_id` (the job key is tenant plus target revision, and A to B to A must deliver three times),
    `bumpCoverageRevision`, `enqueueReleaseDelivery` with `previous_revision_id` = the seam's applied revision, the live
-   AI keys (`deliveredEntitlement`), `trial_ends_at: null` and `commercial_valid_until: null`.
+   AI keys (`deliveredEntitlement`), `trial_ends_at: null`, `commercial_valid_until: null` and
+   `accept_application_excess: true`: an application's limit below its use is applied, and the tenant refuses only new
+   additions. Users, storage and branches are still refused (`downgrade_below_usage`). The repair of a restored workspace of
+   this source carries it too (`shared/subscription-reconcile.ts`); billing's and the team's deliveries never do.
 
 `billingSourceReleaseSink`:
 
@@ -469,16 +480,23 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
 | --- | --- |
 | `lock` | `SELECT 1 FROM billing_source_subscriptions WHERE control_tenant_id=$1 FOR SHARE`: the source's row before the seam's rows |
 | `verifyTarget` | ordinary delivery targets the newest authorized release; an isolated restore targets the exact applied release, checked by `assertReleaseAuthority`, even when another release is pending. A tenant without this source's bound subscription is refused with `order_not_released` |
-| `applied` | own transaction: the subscription row `FOR UPDATE` first, then `markApplied` (release, state), then `reportDelivery('delivered', workspaceUrl = https://<binding host>)`, resolve `delivery_failed`, clear the hold |
+| `applied` | own transaction: the subscription row `FOR UPDATE` first, then `markApplied` (release, state), then `reportDelivery('delivered', workspaceUrl = https://<binding host>)`, resolve `delivery_failed`, clear the hold when the release was authored for the stored revision (`delivery_attempts_key`), and ask for the next evaluation (`evaluated_at=NULL`). After a change the hold stays until that evaluation |
 | `started`, `failed`, `retryQueued`, `retryAbandoned` | nothing to record: the job row and its journal are the record, and `recoverDeliveries` reads them (the engine calls the two retry hooks for `trial-end` jobs only) |
 | `verifyPredecessors` | not implemented: this source issues none |
 | `requeueUnstarted` | as billing's, joined on authorized unapplied `entitlement_releases` of this source |
 
 Retries, `recoverDeliveries(pool, now)`, run by the runner on each tick. It takes jobs in `needs_intervention` whose
-release is an authorized unapplied release of this source (`FOR UPDATE SKIP LOCKED`, the job row only):
+release is of this source (`FOR UPDATE SKIP LOCKED`, the job row only), applied or not: the engine can stop after the sink
+recorded the release and before the job is `verified`, and the same operation then replays its receipt. The job of a revoked release
+that may have written cannot run again: it is reported at once, as after the third retry.
 
-- The job refused before any write (`journal.may_have_written=false` and `error_code` in `PRE_WRITE_REFUSALS`): close it
-  as `failed`. It no longer blocks the tenant and step 6 authors a fresh revision under the backoff of step 7.
+- The workspace has ended: close the job as `failed`, whatever its journal says, also when it is queued, was reported or its
+  release is applied. The engine refuses it (`tenant_ended`), and an open job defers the deletion (`no_shared_job`).
+  Its `delivery_failed` issue is resolved.
+- The job refused before any write (`journal.may_have_written=false` and `error_code` in `PRE_WRITE_REFUSALS`), or refused
+  with `downgrade_below_usage` whatever an earlier attempt wrote (the effect raises it only after it observed the revision
+  before, so the target is not applied; `stale_target` proves no such thing) and at once, also after it was reported: close it as `failed`. It no longer
+  blocks the tenant and step 6 authors a fresh revision under the backoff of step 7.
 - Otherwise the same job is queued again (same `operation_id`: the tenant effect observes first and returns the
   existing receipt). The schedule uses `shared_jobs.recovery_attempts` and `recovery_at` (`schema_044`), as
   `commercial-recovery.ts` does for `trial-end` jobs: 5, 15, 60 minutes.
@@ -738,7 +756,8 @@ Live tests use `CONTROL_TEST_DATABASE_URL` like `events/__tests__/receiver.live.
 | Limit removed from an application | with a stored line of the application whose `limits` name the key, the release route answers 409 `catalog_limit_removed` with `affected_count` and creates no release, and `catalog-sync` fails with the version published and no release; once no line sets it, or the subscription ended, it is created. Without a mapping a stored line that sets the key answers 409 `billing_source_mapping_missing` (`publication-gate.live.test.ts`) |
 | One source per tenant | for each of the three sources: a release insert, an authorization or a status write by another writer raises `entitlement_source_refused`; a switch to `billing`, without the writer `switch`, or of an `ended` tenant is refused; `switchSource` writes its row; `handOver` refuses a tenant with a paid order or a manual suspension |
 | Skips other sources | after a switch to `manual`: events are stored with `hold='other_source'`, no seam write, no write-back sent, no retry of its jobs |
-| Delivery retry | after five refused releases the source authors no more until the revision, the mapping or the compiled entitlement changes, except one release a day (24 hours after the newest); a failing delivery is queued again at 5, 15, 60 minutes; `failed` is written back only after the third and only without an applied release; a pre-write refusal ends `failed` and a fresh revision follows; a job that ended `failed` is never replayed |
+| Delivery retry | after five refused releases the source authors no more until the revision, the mapping or the compiled entitlement changes, except one release a day (24 hours after the newest); a failing delivery is queued again at 5, 15, 60 minutes; `failed` is written back only after the third and only without an applied release; a pre-write refusal ends `failed` and a fresh revision follows, a revoked release's job included; a job that ended `failed` is never replayed |
+| Change during a delivery | a limit cleared, an application switched off then on, or a suspension while the job runs: the release is not revoked, it lands, and the next evaluation delivers what the subscription says; the same for a job that stopped after it may have written and for its queued retry; a job nobody started is withdrawn at once (`delivery-overlap.live.test.ts`) |
 | Restore source authority | matching applied state becomes ready; older backups are repaired from the applied release, including while a real writer queues/cancels a replacement. Wrong-source, missing authority, ended state or mismatched/unknown suspension subtype stays isolated; concurrent manual grants do not invert publication locks |
 | Write-back | `applied` queues `delivered` with the workspace URL; `{ applied: false }` re-stamps a delivery row; a failing instance leaves the row due with a class; the reconfigure job verifies with the instance down |
 | Manual activation | overrides `suspended`; the row has actor and reason; it lapses at `valid_until` through the gate |
@@ -800,11 +819,11 @@ export function sourceOf(client: Queryable, tenantId: string): Promise<TenantSou
 export function declareWriter(client: Queryable, writer: TenantSource | 'switch'): Promise<void>
 export function switchSource(client: PoolClient, input: { tenantId: string; to: Exclude<TenantSource, 'billing'>; actor: string; reason: string }): Promise<void>
 export function insertRelease(client: Queryable, release: { id: string; tenantId: string; source: ReleaseSource; revisionId: string; entitlement: ReleaseEntitlement }): Promise<void>
-export function revokeUnapplied(client: Queryable, tenantId: string, source: ReleaseSource): Promise<string[]>
+export function revokeUnapplied(client: Queryable, tenantId: string, source: ReleaseSource, keep?: readonly string[]): Promise<string[]>
 export function newestRelease(client: Queryable, tenantId: string, source: ReleaseSource): Promise<Release | undefined>
 export function appliedRevision(client: Queryable, tenantId: string): Promise<string | null>
 export function writeSourceStatus(client: Queryable, source: TenantSource, tenantId: string, wanted: { status: 'active' } | { status: 'suspended'; reason: 'non_payment' } | { status: 'ended' }): Promise<boolean>
-export function enqueueReleaseDelivery(client: PoolClient, input: { tenantId: string; releaseId: string; revisionId: string; previousRevisionId: string | null; entitlement: ReleaseEntitlement; binding: Record<string, any>; coverageRevision: number }): Promise<{ id: string; state: string; replay: boolean }>
+export function enqueueReleaseDelivery(client: PoolClient, input: { tenantId: string; releaseId: string; revisionId: string; previousRevisionId: string | null; entitlement: ReleaseEntitlement; binding: Record<string, any>; coverageRevision: number; acceptApplicationExcess?: true }): Promise<{ id: string; state: string; replay: boolean }>
 ```
 
 ## 14. Assumed defaults
@@ -900,8 +919,8 @@ After the reservation:
   over has no founded onboarding, so none is queued.
 - `founding_skipped` names what the workspace was founded without: the values and the logo left out here (subject `subscription:<id>`), and after
   the first delivery what Odoo left out (`subscription:<id>:odoo`), an issue of its own so that the team is alerted. Neither closes by itself.
-- A permanent failure is not retried by itself. The operator recovers the job, or the subscription is ended in Liwan and a new one opened; the
-  chosen address is then lost.
+- A permanent failure is not retried by itself. The operator recovers the job when its effect is present. Otherwise the operator cleans it up
+  (step 5 of "Admission, handover and closure"), the subscription is ended in Liwan and a new one opened; the chosen address is then lost.
 
 Erasing. The deletion of a workspace calls `eraseSnapshot`, which replaces the snapshot's personal values with Liwan's own mask, and the
 chosen address, and sets `erased_at`. `applySnapshot` masks whatever arrives for such a row before it compares or stores it, so the next pull
@@ -929,10 +948,19 @@ Stopping a pending operator retry request changes that request alone; it does no
 4. For closure, publish denial, verify the disabled route and obtain the matching stopped receipt. Verify denial again
    before sending the receipt to the source. Without both proofs, keep the hold even after 72 hours. Record a refund
    already performed outside the system independently of permission to request another payment.
-5. Escalate a surviving per-destination `.pending` writer record or an older runtime gate to the operator. Preserve the
-   database, filestore, journal, gate and admission records. Inspect the worker, effect units, database sessions and
-   delegated container commands. Merely waiting out the lease or stopping the client cannot establish that writing ended.
-   Do not remove the records to make a retry pass.
+5. Escalate a surviving per-destination `.pending` writer record or an older runtime gate to the operator. Inspect the worker, effect
+   units, database sessions and delegated container commands. Merely waiting out the lease or stopping the client cannot establish that
+   writing ended. Do not remove the records by hand. The operator's one tool for them is
+   [`operation-retry --clean-up`](../../../../deploy/control-plane/OPERATIONS.md#clean-up-a-failed-provision), which refuses while a writer
+   is live and removes the failed attempt's database, filestore and records together. It keeps the admission and the stopped receipt.
+   A founded job is cleaned and closed, never queued again (owner decision 2027-01-01): with the `.pending` record gone the closure of
+   step 4 finishes by itself. The team then ends the subscription in Liwan and opens a new one. The chosen address is lost.
+6. Once the execution is `closed` and the clean-up of its attempt ended `cleaned`, in either order, the worker retires the route
+   (`retireCleanedRoutes` in `src/shared/job-recovery.ts`, one pass for every cleaned setup): `enabled=false, retired=true`. Its database is
+   gone, and only a retired target leaves the list that releases and scheduled backups capture. An enabled route, an active onboarding or a job
+   that was queued again is refused. The `cleaned` outcome of an attempt is final: a later `operation-retry` answers `shared_job_cleaned`.
+   Retiring is final too. It does not touch the address: its `workspace_slugs` row stays `active` and the host stays reserved, so the address is a
+   tombstone and a new subscription that asks for it is held with `workspace_slug_unavailable`.
 
 An exact later status can prove the source had already confirmed before the deadline even when both immediate replies
 were lost. If the route was disabled in the meantime, the worker records `confirmed_held` and an audit event under

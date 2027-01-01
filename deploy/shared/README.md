@@ -57,7 +57,8 @@ do not merely forward it. Strip forwarding headers, do not trust client proxy IP
 Guard itself rejects DB/session/forwarding selection headers. The edge writes the visitor
 address, `X-Liwan-Client-Ip`, on every request and refuses a client's copy. The guard refuses
 (403) any value that is not one plain IP address and any `X_Liwan_*` spelling, and passes the
-address to Nuxt on every tenant route. Odoo gets it on `/api/v1/integration/*` alone. The common
+address to Nuxt on every tenant route. Odoo gets it on two calls of the trusted hop alone:
+`/api/v1/integration/*` and the exact `POST /web/session/authenticate`. The common
 host keeps it on its lookup, contact, demo and payment-return calls and drops it elsewhere. A
 request without it is served, except on those calls and on the integration namespace. TLS is terminated at
 edge; private HTTP hops are assumed protected. Cookies always Secure in shared.
@@ -503,7 +504,8 @@ paying tenant:
 
 What differs from a tenant host:
 
-- the session envelope and its cookie live 24 hours instead of one, and so does the device cookie (one day instead of 30);
+- the session envelope and its cookie live 24 hours, with neither the renewal nor the seven-day limit of a tenant's, and the device
+  cookie lives one day instead of 30;
 - `/demo/enter` and `POST /api/commercial/demo/enter` work over a stale session cookie, like `/login`, and the call may write the
   device cookie. `enter` and `quote` carry the visitor address and take at most 8 KiB. Nuxt answers 404 for them, and for the pages
   `/demo/enter` and `/demo/quote`, on any host that is not a demo workspace;
@@ -578,10 +580,33 @@ attempt's id after a failed backup or restore, removes those directories, and on
 ## Session and route contract
 
 Cookie name `session_id` replaces raw SID. Value is base64url(JSON array
-`[1,kid,tenantId,registryRevision,exp,sid]`) + '.' + HMAC-SHA256 base64url. HMAC gives
-integrity NOT confidentiality: SID remains decodable. One-hour bounded expiry (24 hours on a demo host),
-constant-time MAC verification, 2048-character envelope limit. Key rotation: retain
-old verification key for <=1 hour (24 hours while demos run); removal revokes old sessions. Changing tenant
+`[2,kid,tenantId,registryRevision,startedAt,exp,sid]`) + '.' + HMAC-SHA256 base64url. HMAC gives
+integrity NOT confidentiality: SID remains decodable. Constant-time MAC verification, 2048-character
+envelope limit; any other shape or version is refused.
+
+Lifetime (owner decision 2026-12-31): 8 hours without use and 7 days from the sign-in, one value for every tenant and no
+setting (`SESSION_IDLE_TTL` and `SESSION_ABSOLUTE_TTL` in `guard.mjs`). `startedAt` is the sign-in time and `exp` never passes
+`startedAt` + 7 days. A session id Odoo rotates is sealed with the same `startedAt`. Only the web server's own
+`POST /web/session/authenticate` starts the 7 days again, also when the browser still holds an envelope that opens: Odoo gets that old
+session, to replace it, and its `startedAt` ends with it. The cookie's Max-Age is what the envelope has left, so the browser
+drops both together and the next call answers 401; an expired envelope sent anyway keeps the 403. A demo host has its own 24 hours.
+A page that polls counts as use.
+
+Renewal: a browser's admitted request with less than half of the 8 hours left is answered with a new envelope of the same session.
+Three replies carry none:
+
+- one that sets or clears the session itself;
+- one a shared cache may store: any `Cache-Control` without `private` or `no-store`. A reply without the header gets
+  `Cache-Control: private` together with the renewal;
+- a late one, whose session Odoo replaced (rotation, new sign-in) or ended (sign-out) while it was on its way. It would put the old
+  session back over the new one. The guard remembers such a session id for 15 minutes, longer than any request that held it, and at
+  most 10,000 of them, the oldest leaving first.
+
+That memory is the guard process's own. It is complete because the stack runs one guard, which sees the browser's hop and the web
+server's hop to Odoo alike; a second guard process for the same tenants would need a shared one. A restart empties it.
+
+Key rotation: retain the old verification key for 8 hours (24 while demos run). Every envelope is sealed with the active key, so by
+then the ones of the old key have expired and sessions in use have moved. Removing it earlier revokes sessions. Changing tenant
 revision invalidates its envelopes only. Raw legacy shared sessions fail closed and
 require a cookie-clear/relogin; there is no silent migration.
 
@@ -600,6 +625,12 @@ The browser holds `__Host-session_id` and `__Host-liwan_device`; the guard renam
 behind it. Any other pair whose name is one of `session_id`, `liwan_device` or their `__Host-` forms once every character
 outside `A-Z a-z 0-9 _ -` is ignored (`session_id =x`, a no-break space, quotes, a tab) is dropped, and never counts
 as a second session. Letter case is not folded: neither werkzeug nor Nuxt's parser reads `Session_ID` as the session.
+
+The device pair passes a hop only as exactly one well-formed pair, and only on the calls that read it: sign-in (the browser's
+`POST /api/auth/login` and the trusted `POST /web/session/authenticate`) and remembering or forgetting a device. Any other call, two
+pairs or a malformed one reach the hop without it, and the call goes on as from an unknown device. A rejected envelope on the login
+call is cleared and the device pair stays. Only the device routes, the code check and demo entry may set the cookie: a sign-in
+reply never does.
 
 The dedicated edge applies the same names and the same header pattern (`x-liwan-*`, also spelled `X_Liwan_*`) but has no
 envelope: the pair holds Odoo's raw id, and Odoo authenticates it. It has no seal rule either: it hands on whatever
@@ -647,7 +678,7 @@ limit. Both guards therefore send it to Odoo's evented port (`LIWAN_GUARD_WS_URL
   generation cuts the download, so a release waits at most that long for its lease.
 - **Signing out or losing the role does not stop a download that is running.** Both are decided by Odoo when the download starts and
   hold for that one file; the next request, a resumed range included, is refused. The guard cannot ask again: it knows the session
-  only as its envelope, which expires after an hour while a large file may take longer. To stop a running download, disable
+  only as its envelope, which may expire while a large file is still moving. To stop a running download, disable
   the tenant or put it in maintenance.
 - **A cut connection never looks complete**, and the browser may resume with `Range` and `If-Range`.
 - **Refusals are the guard's own JSON** (`code`, `message`, `no-store`): Odoo's 401, 403, 404, 412, 416 and 429 keep their status, and

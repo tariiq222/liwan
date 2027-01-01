@@ -29,9 +29,9 @@ const sources = {
 const utils = import.meta.glob(['../*.ts', '../../../../../packages/ui/app/utils/*.ts'], { eager: true })
 
 // The feature hooks run for real: they are part of what decides whether a control is offered.
-const REAL_HOOKS = /^useInbox(?:Writable|Feature|AnyKindWritable|(?:WhatsApp|TikTok|Team|Flows|Automation|Catalog|Campaigns|ChannelKind)(?:Enabled|Writable)|ModuleOff|ChannelKindOff|ChannelRefusal|BoardDraft|BoardSettle|BoardGate)$/
+const REAL_HOOKS = /^useInbox(?:Writable|Feature|AnyKindWritable|(?:WhatsApp|TikTok|Team|Flows|Automation|Catalog|Campaigns|ChannelKind)(?:Enabled|Writable|Open)|Module(?:Off|Open)|ChannelKindOff|ChannelRefusal|BoardDraft|BoardSettle|BoardGate)$/
 // Slots that take no row or item, so a marker can draw them.
-const SLOTS = ['default', 'filters', 'actions', 'action', 'emptyAction', 'add', 'before', 'footer', 'header', 'thread', 'composer', 'list', 'info', 'empty', 'bar']
+const SLOTS = ['default', 'filters', 'actions', 'action', 'emptyAction', 'add', 'before', 'footer', 'header', 'thread', 'composer', 'list', 'info', 'empty', 'bar', 'aside', 'content']
 
 const FEATURES = [
   'inbox.enabled', 'inbox.whatsapp', 'inbox.tiktok', 'inbox.team', 'inbox.campaigns', 'inbox.flows', 'inbox.automation', 'inbox.catalog', 'inbox.reports',
@@ -50,6 +50,8 @@ export const identity = (
   const features = FEATURES.filter(feature => !featuresOff.includes(feature))
   return {
     id: 1, tz: 'Asia/Riyadh', capabilities: [...capabilities], company: { id: 1, name: 'Company' },
+    // The tenant's policy, as `/me` carries it: a feature switched off but kept for reading is not in it.
+    entitlements: Object.fromEntries(features.map(feature => [feature, !retained.includes(feature)])),
     platform: { readable_features: features, writable_features: writable ? features.filter(feature => !retained.includes(feature)) : [] },
   }
 }

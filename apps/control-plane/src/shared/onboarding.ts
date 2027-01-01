@@ -46,6 +46,12 @@ export async function resolveProvisionTarget(client:PoolClient,controlTenantId:s
     AND tenant_slug=$4 AND database_name=$5 AND stage IN ('queued','verifying','needs_intervention') FOR SHARE`,[controlTenantId,job.requestId,payloadDigest(job),target.tenantId,target.database])
   return row.rowCount?{...target,enabled:true}:target
 }
+/** Queues the same provision job again, in the caller's transaction, which holds the job and proved that no attempt left anything on the host.
+ * The journal goes back to `prepared` with its sequence, and the immutable event history stays as it is. */
+export async function requeueProvision(client:PoolClient,jobId:string){
+  await client.query("UPDATE shared_jobs SET state='queued',lease_until=NULL,journal=CASE WHEN journal IS NULL THEN NULL ELSE jsonb_set(journal,'{stage}','\"prepared\"') END WHERE id=$1",[jobId])
+  await client.query("UPDATE shared_onboardings SET stage='queued',error_code=NULL,recheck_after=NULL WHERE job_id=$1 AND stage<>'active'",[jobId])
+}
 /** The address of a workspace whose buyer chose none. It comes from the request, so a retry asks for the same one. */
 export const generatedWorkspaceSlug=(requestId:string)=>`w${requestId.replaceAll('-','').slice(0,12)}`
 export type OnboardingReservation={tenantId:string;host:string;replay:boolean}

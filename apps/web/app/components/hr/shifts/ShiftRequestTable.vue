@@ -3,6 +3,7 @@ import type { TableColumn } from '@nuxt/ui'
 import type { HrShiftRequest } from '@/composables/useHrShiftRequests'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import { hrShiftRequestTone } from '@/utils/hrShiftRequestTone'
+import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 
 // The shift change requests of /hr/shifts/requests. A row opens the request's own page, where it is decided.
 const props = defineProps<{
@@ -22,6 +23,8 @@ const columns = computed<TableColumn<HrShiftRequest>[]>(() => [
   { accessorKey: 'date_start', header: t('hrShifts.requests.period') },
   { accessorKey: 'note', header: t('hrShifts.requests.note') },
   { accessorKey: 'state', header: t('hrShifts.columns.state') },
+  { accessorKey: 'decided_by', header: t('hrShifts.requests.decidedBy') },
+  { accessorKey: 'decided_at', header: t('hrShifts.requests.decidedAt') },
 ])
 
 function requestTo(request: HrShiftRequest) {
@@ -58,10 +61,14 @@ function requestTo(request: HrShiftRequest) {
     <template #state-cell="{ row }">
       <SharedStatusBadge size="sm" :tone="hrShiftRequestTone(row.original.state)" :label="t(`hrShifts.requests.state.${row.original.state}`)" />
     </template>
+    <template #decided_by-cell="{ row }">{{ row.original.decided_by?.name ?? '—' }}</template>
+    <template #decided_at-cell="{ row }"><span class="tabular-nums">{{ formatDateTime(row.original.decided_at) || '—' }}</span></template>
     <template #mobile-row="{ row }">
       <p class="font-semibold text-highlighted">{{ row.employee.name }}</p>
       <p class="mt-1 line-clamp-2 text-sm">{{ row.note }}</p>
       <bdi class="block text-xs text-muted tabular-nums">{{ period(row) }}</bdi>
+      <p v-if="row.decided_by" class="mt-1 text-xs text-muted">{{ t('hrShifts.requests.decidedBy') }}: {{ row.decided_by.name }}</p>
+      <p v-if="row.decided_at" class="text-xs text-muted tabular-nums">{{ t('hrShifts.requests.decidedAt') }}: {{ formatDateTime(row.decided_at) }}</p>
       <div class="mt-2">
         <SharedStatusBadge size="sm" :tone="hrShiftRequestTone(row.state)" :label="t(`hrShifts.requests.state.${row.state}`)" />
       </div>

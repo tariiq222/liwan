@@ -5,26 +5,29 @@
   "contest_note": null,
   "contested_at": null,
   "corrective_action": "Arrive on time",
-  "date_issued": "2026-11-01",
+  "date_issued": "2026-12-31",
   "employee": {
     "id": 2,
-    "name": "Warn Report"
+    "name": "Warn Other"
   },
   "id": 1,
   "issued_at": "2026-01-01T00:00:00Z",
   "issued_by": {
     "id": 4,
-    "name": "warn_mgr"
+    "name": "warn_visitor"
   },
   "reason": "Late three times",
-  "revision": 2,
-  "state": "issued",
+  "revision": 3,
+  "state": "withdrawn",
   "type": {
     "id": 3,
     "name": "إنذار كتابي",
     "severity": 20
   },
-  "withdraw_reason": null,
-  "withdrawn_at": null,
-  "withdrawn_by": null
+  "withdraw_reason": "Mistake",
+  "withdrawn_at": "2026-01-01T00:00:00Z",
+  "withdrawn_by": {
+    "id": 4,
+    "name": "warn_visitor"
+  }
 }

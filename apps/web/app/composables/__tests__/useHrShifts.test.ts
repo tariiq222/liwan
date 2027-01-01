@@ -5,6 +5,7 @@ import {
   HR_SHIFTS_PAGE_SIZE,
   hrShiftAssignmentQuery,
   hrShiftKeys,
+  fetchActiveHrShiftSchedules,
   hrShiftScheduleQuery,
   useHrShiftSettings,
   usePatchHrShiftSettings,
@@ -166,4 +167,18 @@ describe('shift settings read capability', () => {
     scope.stop()
   })
 
+})
+
+describe('fetchActiveHrShiftSchedules', () => {
+  it('reads every page of the active schedules', async () => {
+    const rows = Array.from({ length: 250 }, (_, index) => ({ id: index + 1 }))
+    const asked: unknown[] = []
+    const $api = async (path: string, { query }: { query: { limit: number; offset: number } }) => {
+      asked.push([path, query])
+      return { items: rows.slice(query.offset, query.offset + query.limit), total: rows.length }
+    }
+    const result = await fetchActiveHrShiftSchedules($api as never)
+    expect(result.items).toHaveLength(250)
+    expect(asked).toEqual([0, 200].map(offset => ['/api/v1/hr/shifts/schedules', { limit: 200, offset }]))
+  })
 })

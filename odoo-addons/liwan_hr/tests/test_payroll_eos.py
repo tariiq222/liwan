@@ -55,6 +55,8 @@ class TestPayrollEos(PayrollCase):
             'role_id': cls.env.ref('liwan_hr.role_hr_manager').id, 'company_id': cls.env.company.id,
         }])
         cls.resigned = cls.env.ref('hr.departure_resigned')
+        # Keep the rehire version in the future so stock hr retains the departed version as current.
+        cls.future_contract_start = date(max(DEPARTURE.year, date.today().year) + 1, 1, 1)
         cls.leaver = cls.make_employee(cls, 'Eos Leaver', start=date(2023, 12, 1))
         cls.set_compensation(
             cls, cls.leaver, 8000, 2000, 500, iban=LEAVER_IBAN, gosi_registration_date=date(2020, 1, 1),
@@ -323,8 +325,8 @@ class TestPayrollEos(PayrollCase):
     def test_estimate_ignores_contract_after_requested_departure(self):
         self.leaver.version_id.contract_date_end = DEPARTURE
         self.env['hr.version'].create({
-            'employee_id': self.leaver.id, 'date_version': date(2027, 1, 1),
-            'contract_date_start': date(2027, 1, 1),
+            'employee_id': self.leaver.id, 'date_version': self.future_contract_start,
+            'contract_date_start': self.future_contract_start,
         })
         res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
         self.assertEqual(res.status_code, 200, res.text)
@@ -334,8 +336,8 @@ class TestPayrollEos(PayrollCase):
     def test_settlement_ignores_contract_after_departure(self):
         self.leaver.version_id.contract_date_end = DEPARTURE
         self.env['hr.version'].create({
-            'employee_id': self.leaver.id, 'date_version': date(2027, 1, 1),
-            'contract_date_start': date(2027, 1, 1),
+            'employee_id': self.leaver.id, 'date_version': self.future_contract_start,
+            'contract_date_start': self.future_contract_start,
         })
         res = self._put_settlement(self.officer, self.leaver, {'case': 'resignation', 'open_deductions': 300})
         self.assertEqual(res.status_code, 200, res.text)

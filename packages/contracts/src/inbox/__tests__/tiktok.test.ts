@@ -42,6 +42,7 @@ const TIKTOK_CONNECTION = {
 
 const TIKTOK_CHANNEL = {
   id: 4,
+  company_id: 1,
   name: 'TikTok shop',
   kind: 'tiktok',
   state: 'connected',

@@ -281,8 +281,11 @@ class LiwanInboxChannel(models.Model):
                 INVALID, self.env._('A channel with conversations cannot be deleted; disable it instead.'),
                 details={'reason': 'inbox_channel_has_conversations'},
             )
-        self.env['liwan.entitlement.service']._liwan_claim_channels(-len(self))
-        return super().unlink()
+        freed = len(self)
+        result = super().unlink()
+        # Last: the claim locks the tenant profile, and a TikTok channel calls TikTok while it is deleted.
+        self.env['liwan.entitlement.service']._liwan_claim_channels(-freed)
+        return result
 
     # The module of a channel kind. Both answers follow the current policy, never the retained-read list: a module that was
     # switched off closes its channels in both directions, while a tenant that is only unpaid or expired still has it.
@@ -298,6 +301,11 @@ class LiwanInboxChannel(models.Model):
         """403 `feature_not_included` unless the tenant has the module of the channel `kind`."""
         self.env['liwan.entitlement.service'].require_read(CHANNEL_FEATURES[kind], retained=False)
 
+    def _liwan_receiving_team(self):
+        """The team a new conversation of the channel joins; none in one shared box."""
+        self.ensure_one()
+        return self.team_id if self.env['liwan.entitlement.service']._liwan_inbox_teams_act() else self.team_id.browse()
+
     def _liwan_is_twilio(self):
         self.ensure_one()
         return self.kind == 'whatsapp' and self.connection_id.provider == 'twilio'
@@ -311,12 +319,14 @@ class LiwanInboxChannel(models.Model):
             raise errors.ProviderError(self.env._('The Twilio connection has no auth token.'), False)
         return access
 
-    def _liwan_connection_access(self, connection, use):
+    def _liwan_connection_access(self, connection, use, closing=False):
         # The only source of provider credentials: every Meta, TikTok and Twilio call and media fetch starts here.
+        # A `closing` call only stops what the provider does by itself, so it stays possible while the module is off.
         self.env['liwan.entitlement.service']._liwan_require_external_comms()
-        self._liwan_require_kind(self.kind)
+        if not closing:
+            self._liwan_require_kind(self.kind)
         try:
-            return connection._liwan_access(use)
+            return connection._liwan_access(use, closing=closing)
         except integration_errors.ProviderError as error:
             raise errors.ProviderError(str(error), error.retryable, error.code) from error
 
@@ -333,11 +343,11 @@ class LiwanInboxChannel(models.Model):
             connection.state == 'connected' if self._liwan_is_twilio() else connection.state != 'disabled'
         ))
 
-    def _liwan_credentials(self):
+    def _liwan_credentials(self, closing=False):
         """Credentials for direct Meta or TikTok, or the verified Meta management link of a Twilio channel."""
         self.ensure_one()
         if self.kind == 'tiktok':
-            access = self._liwan_connection_access(self.connection_id, CHANNEL_USES['tiktok'])
+            access = self._liwan_connection_access(self.connection_id, CHANNEL_USES['tiktok'], closing)
             return tiktok.Credentials(access['external_id'], access['access_token'])
         if self._liwan_is_twilio() and not self._liwan_has_meta():
             raise UserError(self.env._('This action needs a verified Meta management connection for the WhatsApp number.'))

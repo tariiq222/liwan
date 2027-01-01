@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { INBOX_PRIORITY_TONE, inboxDayKey, inboxFileKindKey, inboxListTime, inboxWaitingTime } from '../inboxPresentation'
 
 describe('inbox presentation', () => {
+  afterEach(() => { vi.unstubAllEnvs() })
+
   it('shows the clock for today and the date for an earlier day', () => {
     const now = new Date('2026-10-28T12:00:00Z')
     expect(inboxListTime('2026-10-28T09:30:00Z', 'en', now)).toMatch(/:/)
@@ -23,8 +25,10 @@ describe('inbox presentation', () => {
     expect(inboxWaitingTime('2026-10-28T12:05:00Z', 'en', now)).not.toMatch(/-/)
   })
 
-  it('groups messages by the calendar day of their timestamp', () => {
-    expect(inboxDayKey('2026-10-28T23:59:59Z')).toBe('2026-10-28')
+  it('groups messages by the calendar day the viewer is on, not the UTC day', () => {
+    vi.stubEnv('TZ', 'Asia/Riyadh')
+    expect(inboxDayKey('2026-10-30T20:59:59Z')).toBe('2026-10-30')
+    expect(inboxDayKey('2026-10-30T22:30:00Z')).toBe('2026-10-31')
   })
 })
 

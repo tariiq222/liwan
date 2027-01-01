@@ -1,11 +1,11 @@
 import { RECOVERABLE_OPERATIONS } from '@liwan/commercial-contracts'
 
-/** UI availability only. The control API and the shared worker enforce the grant, the operation and the observed effect again. */
+/** UI availability only: a request that is waiting, or the final outcome of a clean-up, leaves nothing to ask for. The control API and the shared worker enforce the grant, the operation and the observed effect again. */
 export function canRecoverJob(operation: { source?: string; type: string; status: string; recovery?: { state: string } | null } | null | undefined,
   can: (capability: 'vendor.operations.run') => boolean): boolean {
   return operation?.source === 'shared' && operation.status === 'needs_intervention'
     && (RECOVERABLE_OPERATIONS as readonly string[]).includes(operation.type)
-    && operation.recovery?.state !== 'pending' && can('vendor.operations.run')
+    && !['pending', 'cleaned'].includes(operation.recovery?.state ?? '') && can('vendor.operations.run')
 }
 
 /** The recovery request outcomes that carry their own sentence: the observed effect belongs to another operation, so nothing was completed. */

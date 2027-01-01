@@ -7,8 +7,8 @@ from odoo.addons.liwan_hr.rules import LiwanHrRule
 
 SHIFTS_MANAGE = 'hr.shifts.manage'
 DECIDED_CODE = 'shift_request_decided'
-FORBIDDEN_CODE = 'forbidden'
-INVALID_CODE = 'invalid'
+OWN_DECISION_CODE = 'shift_request_own_decision'
+EMPLOYEE_UNAVAILABLE_CODE = 'shift_request_employee_unavailable'
 
 
 class LiwanHrShiftRequest(models.Model):
@@ -95,7 +95,7 @@ class LiwanHrShiftRequest(models.Model):
         self._liwan_lock_pending()
         employee = self.employee_id
         if not employee.active:
-            raise LiwanHrRule(INVALID_CODE, 'the employee of the request is archived', field='employee_id')
+            raise LiwanHrRule(EMPLOYEE_UNAVAILABLE_CODE, 'the employee of the request is archived', field='employee_id')
         assignment = self.env['hr.employee.calendar']._liwan_plan(employee, schedule, self.date_start, self.date_end)
         self._liwan_close({'state': 'applied', 'assignment_id': assignment.id})
 
@@ -118,7 +118,7 @@ class LiwanHrShiftRequest(models.Model):
         if self.state != 'pending':
             raise LiwanHrRule(DECIDED_CODE, 'the shift request is already decided', status=409)
         if self.env.user in (self.requested_by_id, self.employee_id.user_id):
-            raise LiwanHrRule(FORBIDDEN_CODE, 'another shift manager decides this request', status=403)
+            raise LiwanHrRule(OWN_DECISION_CODE, 'another shift manager decides this request', status=403)
 
     def _liwan_close(self, vals):
         self.write({**vals, 'decided_by_id': self.env.uid, 'decided_at': fields.Datetime.now()})

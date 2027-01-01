@@ -6,11 +6,13 @@ import { createBodyAdmission, createFairQueue, createResponseAdmission, HEAVY_CR
 import { INTEGRATION_API_NAMESPACE } from './integrationNamespace'
 import { BEARER_KEY, isServiceAuthorizedRequest } from './serviceAuthorization'
 import { tenantUpstreamHeaders } from './tenantRequest'
+import { CLIENT_ADDRESS_HEADER } from './clientAddress'
 import { canonicalApiPath } from './apiPath'
 import { uiLocaleHeaders } from './uiLocale'
 import { HEAVY_TIMEOUT, UPSTREAM_TIMEOUT } from './upstreamDeadlines'
 
 const SUPPORT_ENTRY_PATH = '/api/v1/auth/support/enter'
+const SIGN_IN_PATH = '/web/session/authenticate'
 const isSupportEntryPath = (path: string) => canonicalApiPath(path).split('?')[0] === SUPPORT_ENTRY_PATH
 
 const MAX_REQUEST = 16 * 1024 * 1024
@@ -369,11 +371,16 @@ export async function tenantTransport(event: H3Event, configuredUpstream: string
       const value = getHeader(event, name)
       if (value) headers[name] = value
     }
-    // The caller's address is what integrationUpstreamHeaders computed from the edge, never the browser's own X-Forwarded-*.
+    // The caller's address is what visitorUpstreamHeaders computed from the edge, never the browser's own X-Forwarded-*.
     for (const name of ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-liwan-client-ip']) {
       const value = options.headers?.[name]
       if (value) headers[name] = value
     }
+  }
+  // Odoo counts wrong passwords by the visitor's address: the password step states it, as visitorUpstreamHeaders read it from the edge.
+  if (path === SIGN_IN_PATH && options.method === 'POST') {
+    const address = options.headers?.[CLIENT_ADDRESS_HEADER]
+    if (address) headers[CLIENT_ADDRESS_HEADER] = address
   }
   // Forward a caller-sanitized user-agent (e.g. from authStep so Odoo's sign-in notice names the browser)
   // on browser requests only, never on service-authorized server calls.

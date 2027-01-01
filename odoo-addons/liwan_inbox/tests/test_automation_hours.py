@@ -230,6 +230,27 @@ class TestWorkingHoursCompanyScope(AutomationCase):
         for method, body in (('GET', None), ('PUT', {'working_hours': None})):
             self.assertError(self.api(method, path, body), 404, 'not_found')
 
+    def test_a_grant_in_a_branch_never_opens_the_settings_of_the_working_company(self):
+        settings = '/api/v1/settings/inbox'
+        calls = (
+            ('GET', f'{BASE}/working-hours', None), ('PUT', f'{BASE}/working-hours', hours([SUNDAY])),
+            ('GET', settings, None), ('PATCH', settings, {'auto_close_hours': 48}),
+            ('GET', f'{settings}/presets/store', None), ('POST', f'{settings}/presets/store', None),
+        )
+        self.login(self.child_manager)
+        for method, path, body in calls:
+            with self.subTest(method=method, path=path):
+                self.assertError(self.api(method, path, body), 403, 'forbidden')
+        # Control: the same user works on the branch's own settings once the session is in the branch.
+        self.child_manager.company_id = self.child
+        self.login(self.child_manager)
+        for method, path, body in calls:
+            with self.subTest(method=method, path=path, session='branch'):
+                answer = self.api(method, path, body)
+                self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertEqual(self.env['liwan.inbox.settings']._get_for_company(self.child).auto_close_hours, 48)
+        self.assertNotEqual(self.reload(self.settings).auto_close_hours, 48)
+
     def test_the_child_manager_keeps_the_child_hours_apart_from_the_parent(self):
         self.login(self.child_manager)
         path = f'{BASE}/teams/{self.child_team.id}/working-hours'

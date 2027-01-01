@@ -10,7 +10,7 @@ import { foundingDigest } from '../shared/founding-payload.js'
 import { requireJobRequestAuthority } from '../shared/job-store.js'
 import { requestSharedJobRecovery } from '../shared/job-recovery.js'
 import type { SharedFencedAdapter } from '../shared/job-worker.js'
-import { requireOnboardingAuthority, resolveProvisionTarget } from '../shared/onboarding.js'
+import { requeueProvision, requireOnboardingAuthority, resolveProvisionTarget } from '../shared/onboarding.js'
 import { bindJob, businessKey, payloadDigest, reconcileSharedJob } from '../shared/provisioning.js'
 import type { RegistryActor } from '../shared/registry-store.js'
 import { FOUNDING_RETRY_CLOCK_SKEW_MS, FOUNDING_RETRY_READ_MAX_AGE_MS, SourceError, type FoundingRetryEligibility, type SourceClient } from './client.js'
@@ -192,9 +192,7 @@ export async function retryFounding(pool: Pool, config: Config, input: Request &
     if (!Number.isSafeInteger(fence) || fence < 0 || fence >= Number.MAX_SAFE_INTEGER) throw new Error('shared_fence_invalid')
     if (!input.dryRun) {
       await client.query("UPDATE billing_source_founding_retries SET state='approved',retry_before=$2,completed_at=clock_timestamp() WHERE job_id=$1", [current.row.id, eligibility.retry_before])
-      // A never-started intervention can be prepared again; the same sequence and immutable event history remain intact.
-      await client.query("UPDATE shared_jobs SET state='queued',lease_until=NULL,journal=CASE WHEN journal IS NULL THEN NULL ELSE jsonb_set(journal,'{stage}','\"prepared\"') END WHERE id=$1", [current.row.id])
-      await client.query("UPDATE shared_onboardings SET stage='queued',error_code=NULL,recheck_after=NULL WHERE job_id=$1 AND stage<>'active'", [current.row.id])
+      await requeueProvision(client, current.row.id)
       await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
         [randomUUID(), 'shared-worker', 'subscription.billing_source_founding_retry_approved', current.row.id, input.reason.trim(), { subscription_id: input.subscriptionId, source_revision: eligibility.revision, original_fence: fence, operator: input.operator }])
     }

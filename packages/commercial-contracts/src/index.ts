@@ -58,7 +58,7 @@ export type Abandonment = z.infer<typeof abandonmentSchema>
 /** Operations whose stuck shared job is reconciled by observation when recovered; a `reconfigure` job has its own receipt protocol (shared/job-recovery.ts). */
 export const RECOVERABLE_OPERATIONS = ['provision', 'backup', 'restore'] as const
 export const recoverySchema = z.strictObject({
-  state: z.enum(['pending', 'verified', 'still_needs_intervention', 'failed']), error: z.string().nullable(), requested_at: z.iso.datetime(),
+  state: z.enum(['pending', 'verified', 'still_needs_intervention', 'failed', 'requeued', 'cleaned']), error: z.string().nullable(), requested_at: z.iso.datetime(),
 })
 export type Recovery = z.infer<typeof recoverySchema>
 

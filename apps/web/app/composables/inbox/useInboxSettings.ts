@@ -35,7 +35,7 @@ import { fileToBase64 } from '../../utils/attachmentFile'
 import { fetchAllPages } from '../../utils/pagedList'
 import { inboxKeys } from './useInbox'
 import { inboxAutomationKeys } from './useInboxAutomation'
-import { useInboxTeamEnabled } from './inboxFeatures'
+import { useInboxTeamOpen } from './inboxFeatures'
 
 // Same 'inbox' root as the staff keys, so the bus invalidation of ['inbox'] refreshes the settings too.
 export const inboxSettingsKeys = {
@@ -92,13 +92,13 @@ export function useApplyInboxPreset() {
   })
 }
 
-/** The teams belong to the team module: while it is off the server refuses the list, so it is not asked for. */
+/** The teams belong to the team module: while it is off no screen shows one, so the list is not asked for. */
 export function useInboxTeams(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
-  const teamOn = useInboxTeamEnabled()
+  const teamsOpen = useInboxTeamOpen()
   return useQuery({
     queryKey: inboxSettingsKeys.teams,
-    enabled: computed(() => teamOn.value && toValue(enabled)),
+    enabled: computed(() => teamsOpen.value && toValue(enabled)),
     retry: false,
     // Every page: a picker needs them all, and so does telling who is in no team.
     queryFn: () => fetchAllPages(offset => $api('/api/v1/inbox/teams', { query: { limit: 200, offset }, schema: InboxTeamListSchema })),

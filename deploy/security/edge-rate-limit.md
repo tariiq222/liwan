@@ -118,10 +118,12 @@ sign-in logo, the auth routes or sign-out. Odoo opens a session for anonymous ca
 the request carried a cookie that passes its check, or is the web server's own `POST /web/session/authenticate`. The
 only requests without a cookie that are answered with one are `POST /api/auth/login` with the right password and, by
 design, demo entry (`POST /api/commercial/demo/enter`), which its one-time link and the demo admission bound. A sealed
-cookie keeps passing the guard until it expires (an hour, 24 hours on a demo), even after its Odoo session ended. The
+cookie keeps passing the guard until it expires (eight hours without use and, renewed by use, seven days after the sign-in;
+24 hours on a demo), even after its Odoo session ended. The
 web server still has to ask Odoo whether that session is signed in, and what bounds those questions is the check budget
 of the client address in the web server, described below. Odoo may set the cookie again on such a request (the bus
-handshake always does), and the guard seals that one too, for a new hour.
+handshake always does), and the guard seals that one too, for a new eight hours
+within the same seven days.
 
 The numbers come from measurement M1 (2026-12-25/26, a real browser on eleven staff pages, one account with many roles, no
 incoming live traffic):
@@ -250,24 +252,23 @@ that sends an internal routing header (`X-Liwan-Client-Ip`, `x-odoo-*`). Client 
 corporate TLS-inspection proxies add them, so refusing would lock those users out). The edge writes the client address in
 `X-Liwan-Client-Ip` on every request to the guard, for tenant and restore hosts alike, after it has refused a client's own copy. The
 guard passes it to the web server on every tenant request, and on the common host only on the routes that take an address. The web
-server keys the session check budget above on it, in memory, and never logs it. Odoo receives it for the integration API
-(`/api/v1/integration/*`) only: the guard forwards it to Nuxt and from there to Odoo on the trusted hop, together with the bearer key
-(one single-valued `Authorization` header of a plain bearer shape) and never a cookie; any other
-`/api/v1/*` path still loses `Authorization` and gives Odoo no address. A request whose raw target names the namespace
-but is not exactly `/api/v1/integration/<more>` (other case, encoded or doubled slash or dot, `.` or `..` segment,
-backslash, `#`, control character) is refused with 403 and forwards nothing. Sign-in and the guard's own address
-aside, nothing in Odoo keys a limit that tells clients apart by that address; the one exception is the integration API's
-per-client limit, which reads `X-Liwan-Client-Ip`. Guessing of one account is limited in the tenant database
-(`liwan.login.throttle`, `odoo-addons/liwan_api/models/login_throttle.py`): a growing delay per account and origin (the
-remembered device, else the address Odoo sees), which a burst of parallel attempts can outrun, and a cap of 50 failed
-attempts per account per clock hour across all origins, taken before the password is checked, which closes the account
-until the hour ends. A remembered device of the account is exempt from that cap, not from the delay. Known limit: behind
-the guard the address is the guard's and sign-in forwards no `liwan_device` cookie, so today there is one origin per
-account, anyone's wrong guesses can delay the holder, and the device exemption has no effect. The per-address budget
-lives only at this edge, which sees the real client. Only Caddy may publish ports; do not
-trust a browser-supplied private header. Clients behind the same NAT legitimately share one IP budget. An additional
-proxy in front of the edge requires the trust configuration below; otherwise its socket address becomes the common budget
-key.
+server keys the session check budget above on it, in memory, and never logs it. Odoo receives it on two calls of the trusted hop
+only. One is the password step of a sign-in, exactly `POST /web/session/authenticate`, together with the session pair and the
+remembered device's `liwan_device` pair. The other is the integration API (`/api/v1/integration/*`): the guard forwards it to
+Nuxt and from there to Odoo, together with the bearer key (one single-valued `Authorization` header of a plain bearer shape) and
+never a cookie; any other `/api/v1/*` path still loses `Authorization` and gives Odoo no address. A request whose raw target
+names the namespace but is not exactly `/api/v1/integration/<more>` (other case, encoded or doubled slash or dot, `.` or `..`
+segment, backslash, `#`, control character) is refused with 403 and forwards nothing. Two limits in Odoo tell clients apart by
+`X-Liwan-Client-Ip`: the integration API's per-client limit and the sign-in delay below. Guessing of one account is limited in
+the tenant database (`liwan.login.throttle`, `odoo-addons/liwan_api/models/login_throttle.py`): a growing delay per account and
+origin (the remembered device, else the address in that header, an IPv6 one by its `/64`), which a burst of parallel attempts
+can outrun, and a cap of 50 failed attempts per account per clock hour across all origins, taken before the password is checked,
+which closes the account until the hour ends. A remembered device of the account is exempt from that cap, not from the delay.
+Wrong guesses from one address therefore delay neither the holder at another address nor the holder's remembered device. A
+sign-in that arrives without the header counts against the guard's own address, one origin for all such clients. The per-address
+request budget lives only at this edge. Only Caddy may publish ports; do not trust a browser-supplied private header. Clients
+behind the same NAT legitimately share one IP budget. An additional proxy in front of the edge requires the trust configuration
+below; otherwise its socket address becomes the common budget key.
 
 ## Shared edge behind an outer edge
 
@@ -306,7 +307,7 @@ What follows from it:
   to the guard, as the trusted edge's own are. The 403 stays for `X-Liwan-*` internal headers, and the edge names the client to the guard only through `X-Liwan-Client-Ip`, on every request.
 - If Cloudflare proxying is ever turned on in front of the edge, the edge rewrites the peer from `CF-Connecting-IP` for
   Cloudflare addresses only; the chain stays safe.
-- Odoo behind the guard still sees the guard's address (`proxy_mode=False`), as before.
+- Odoo behind the guard still sees the guard's address as the peer (`proxy_mode=False`), as before.
 
 `deploy/test_edge_rate_limit.py` runs the real Caddy in a container for these cases: the default trusts nothing; a
 client-sent `X-Forwarded-For` (one or several values, with and without trusted hops) never changes `{client_ip}`

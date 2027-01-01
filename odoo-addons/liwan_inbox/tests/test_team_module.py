@@ -2,6 +2,7 @@
 """The team module (`inbox.team`): what closes and what stays while it is off, and the company hours it shares."""
 from datetime import timedelta
 from unittest.mock import patch
+from urllib.parse import quote
 
 from odoo import fields
 from odoo.exceptions import AccessError
@@ -9,10 +10,16 @@ from odoo.tests import tagged
 
 from .automation_common import BASE, RULE_BODY, all_day, hours
 from .test_agent_availability import AgentCase
+from .test_visibility import conversation_notices
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_inbox.models.automation import (
+    NOTE_PRIORITY,
+    NOTE_PRIORITY_LABELS,
+)
 from odoo.addons.liwan_inbox.models.constants import (
     AUTOMATION_FEATURE,
     CAMPAIGNS_FEATURE,
+    INBOX_FEATURE,
     TEAM_FEATURE,
 )
 from odoo.addons.liwan_inbox.models.presets import PRESETS
@@ -98,7 +105,7 @@ class TestInboxTeamModule(AgentCase):
         conversation = self.make_conversation(team_id=self.team.id)
         self.channel.team_id = self.team
         rule = self.make_rule(match_kind='any', team_id=self.team.id)
-        self.switch(TEAM_FEATURE, enabled=False)
+        self.switch(TEAM_FEATURE, enabled=False, retained=True)
         self.login(self.manager)
         patches = {
             'conversation': lambda value: self.patch_conversation(conversation, {'team_id': value}),
@@ -120,6 +127,24 @@ class TestInboxTeamModule(AgentCase):
         self.assertEqual(self.api('POST', f'{BASE}/channels', {**channel, 'team_id': None}).status_code, 200)
         self.assertEqual(self.api('POST', f'{BASE}/rules', RULE_BODY).status_code, 201)
 
+    def test_a_rule_names_an_assignee_only_with_the_module(self):
+        rule = self.make_rule(match_kind='any', assignee_id=self.agent.id)
+        self.switch(TEAM_FEATURE, enabled=False, retained=True)
+        self.login(self.manager)
+
+        def change(value):
+            return self.api('PATCH', f'{BASE}/rules/{rule.id}', {'assignee_id': value})
+
+        self.assertNeedsTeam(change(self.agent2.id))
+        self.assertNeedsTeam(self.api('POST', f'{BASE}/rules', {**RULE_BODY, 'assignee_id': self.agent.id}))
+        for value in (self.agent.id, None):
+            accepted = change(value)
+            self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertNeedsTeam(change(self.agent.id))
+        # Assigning a conversation by hand is not part of the module.
+        assigned = self.patch_conversation(self.make_conversation(), {'assignee_id': self.agent.id})
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+
     # assignment and availability
 
     def test_auto_assignment_runs_without_automation(self):
@@ -139,10 +164,36 @@ class TestInboxTeamModule(AgentCase):
         self.switch(TEAM_FEATURE, enabled=False)
         self.assertFalse(self.new_conversation(1).assignee_id)
 
-    def test_a_rule_keeps_its_team_action_while_the_module_is_off(self):
-        self.make_rule(match_kind='any', reply=None, team_id=self.team.id)
-        self.switch(TEAM_FEATURE, enabled=False)
-        self.assertEqual(self.new_conversation(1).team_id, self.team)
+    def test_a_rule_neither_assigns_nor_moves_while_the_module_is_off(self):
+        self.team.member_ids = self.agent
+        rule = self.make_rule(match_kind='any', reply=None, team_id=self.team.id, assignee_id=self.agent.id, priority='high')
+        moving = self.make_rule(match_kind='any', reply=None, team_id=self.team.id, sequence=1, stop=False)
+        self.switch(TEAM_FEATURE, enabled=False, retained=True)
+        conversation = self.new_conversation(1)
+        self.assertEqual((conversation.team_id.id, conversation.assignee_id.id, conversation.priority), (False, False, 'high'))
+        self.assertEqual(self.notes(conversation), [NOTE_PRIORITY % (rule.name, NOTE_PRIORITY_LABELS['high'])])
+        # A person assigned by hand stays, although the rule names a team that person is not in.
+        conversation.assignee_id = self.agent2
+        self.new_conversation(1)
+        self.assertEqual((conversation.team_id.id, conversation.assignee_id), (False, self.agent2))
+        # The stored actions are kept and act again when the module returns.
+        self.assertEqual((rule.team_id, rule.assignee_id, moving.team_id), (self.team, self.agent, self.team))
+        self.switch(TEAM_FEATURE, enabled=True)
+        returned = self.new_conversation(2)
+        self.assertEqual((returned.team_id, returned.assignee_id), (self.team, self.agent))
+
+    def test_the_hours_of_a_team_apply_only_with_the_module(self):
+        self.set_company_hours(self.open_hours_now())
+        self.env['liwan.inbox.working.hours']._liwan_write(self.team, self.closed_hours_now())
+        self.channel.team_id = self.team
+        self.set_text('away', 'We are closed')
+        now, engine = fields.Datetime.now(), self.env['liwan.inbox.automation']
+        self.assertEqual((self.settings._liwan_is_open(now, self.team), engine._liwan_dry_run(self.channel, 'Hi', None, now)[:2]), (False, (False, 'away')))
+        self.switch(TEAM_FEATURE, enabled=False, retained=True)
+        self.assertEqual((self.settings._liwan_is_open(now, self.team), engine._liwan_dry_run(self.channel, 'Hi', None, now)[:2]), (True, (True, None)))
+        stored = self.make_conversation(team_id=self.team.id)
+        engine._liwan_run(stored, stored.message_ids)
+        self.assertFalse(self.automated(stored))
 
     def test_every_agent_is_available_while_team_is_off(self):
         self.settings.agent_shifts_enabled = True
@@ -174,19 +225,92 @@ class TestInboxTeamModule(AgentCase):
 
     # visibility
 
-    def test_the_module_off_keeps_a_team_conversation_hidden_from_non_members(self):
+    def seen_by(self, user, conversation, attachment):
+        """Where `user` meets the conversation: every read route, the realtime audience and the bell of a first-reply alert."""
+        self.login(user)
+        base, message = f'{BASE}/conversations/{conversation.id}', conversation.message_ids[0]
+        listed = self.get(f'{BASE}/conversations?limit=200&q={quote(conversation.contact_id.name)}').json()
+        counts = self.get(f'{BASE}/conversations/counts')
+        self.assertEqual(counts.status_code, 200, counts.text)
+        self.env.cr.flush()
+        self.env.cr.execute('DELETE FROM bus_bus')
+        conversation._liwan_notify_bus()
+        self.env.cr.flush()
+        return {
+            'list': conversation.id in [row['id'] for row in listed['items']],
+            'counted': bool(self.env['liwan.inbox.conversation'].with_user(user)._liwan_count_visible([('id', '=', conversation.id)])),
+            'detail': self.get(base).status_code == 200,
+            'messages': self.get(f'{base}/messages').status_code == 200,
+            'attachment': self.get(f'{BASE}/messages/{message.id}/attachments/{attachment.id}/download').status_code == 200,
+            'realtime': user.partner_id.id in [partner for partner, _payload in conversation_notices(self.env)],
+            'alert': user in conversation._liwan_alert_recipients(),
+        }
+
+    def with_attachment(self, conversation):
+        return conversation, self.env['ir.attachment'].create({
+            'name': 'photo.txt', 'raw': b'bytes', 'mimetype': 'text/plain',
+            'res_model': 'liwan.inbox.message', 'res_id': conversation.message_ids[0].id,
+        })
+
+    def assertSeen(self, user, held, everywhere):
+        seen = self.seen_by(user, *held)
+        self.assertEqual(seen, dict.fromkeys(seen, everywhere), user.login)
+
+    def test_the_module_off_makes_one_shared_box(self):
         self.settings.visibility_policy = 'team'
-        stored = self.make_conversation(team_id=self.team.id)
         self.channel.team_id = self.team
-        self.switch(TEAM_FEATURE, enabled=False)
-        received = self.new_conversation(1)
-        self.assertEqual(received.team_id, self.team)
-        for conversation in (stored, received):
-            path = f'{BASE}/conversations/{conversation.id}'
-            self.login(self.agent2)
-            self.assertError(self.get(path), 404, 'not_found')
-            self.login(self.agent)
-            self.assertEqual(self.get(path).status_code, 200)
+        stored = self.with_attachment(self.make_conversation(team_id=self.team.id))
+        self.assertSeen(self.agent2, stored, False)
+        self.assertSeen(self.agent, stored, True)
+        self.switch(TEAM_FEATURE, enabled=False, retained=True)
+        received = self.with_attachment(self.new_conversation(1))
+        self.assertFalse(received[0].team_id)
+        for held in (stored, received):
+            for user in (self.agent, self.agent2):
+                self.assertSeen(user, held, True)
+        # Nothing stored is lost: the teams take effect again when the module returns.
+        self.assertEqual((stored[0].team_id, self.channel.team_id, self.reload(self.settings).visibility_policy), (self.team, self.team, 'team'))
+        self.switch(TEAM_FEATURE, enabled=True)
+        self.assertSeen(self.agent2, stored, False)
+        self.assertEqual(self.new_conversation(2).team_id, self.team)
+
+    def test_the_whole_inbox_off_widens_nothing(self):
+        """Switching the application off closes the team module with it, while the history stays readable."""
+        self.settings.visibility_policy = 'team'
+        self.channel.team_id = self.team
+        self.set_company_hours(self.open_hours_now())
+        self.env['liwan.inbox.working.hours']._liwan_write(self.team, self.closed_hours_now())
+        stored = self.with_attachment(self.make_conversation(team_id=self.team.id))
+        self.switch(INBOX_FEATURE, enabled=False, retained=True)
+        entitlement = self.env['liwan.entitlement.service']
+        self.assertEqual((entitlement._liwan_feature_included(TEAM_FEATURE), entitlement._liwan_feature_read(INBOX_FEATURE)), (False, True))
+        self.assertSeen(self.agent2, stored, False)
+        self.login(self.agent)
+        self.assertEqual(self.get(f'{BASE}/conversations/{stored[0].id}').status_code, 200)
+        self.assertEqual(self.channel._liwan_receiving_team(), self.team)
+        self.assertFalse(self.settings._liwan_is_open(fields.Datetime.now(), self.team))
+
+    def test_assigned_only_still_hides_with_the_module_off(self):
+        self.settings.visibility_policy = 'assigned_only'
+        held = self.with_attachment(self.make_conversation(team_id=self.team.id, assignee_id=self.agent.id))
+        self.switch(TEAM_FEATURE, enabled=False, retained=True)
+        self.assertSeen(self.agent2, held, False)
+        self.assertSeen(self.agent, held, True)
+
+    def test_an_unpaid_or_expired_tenant_keeps_its_teams(self):
+        self.settings.visibility_policy = 'team'
+        self.channel.team_id = self.team
+        stored = self.with_attachment(self.make_conversation(team_id=self.team.id))
+        profile = self.env.ref('liwan_platform.tenant_profile').sudo().with_context(**{OPERATOR_CONTEXT: True})
+        for number, state in enumerate((
+            {'status': 'suspended', 'suspension_reason': 'non_payment'},
+            {'status': 'active', 'suspension_reason': False, 'valid_until': fields.Date.today() - timedelta(days=2)},
+        ), start=1):
+            with self.subTest(state=state['status']):
+                profile.write(state)
+                self.assertFalse(self.env['liwan.entitlement.service']._liwan_feature_write(TEAM_FEATURE))
+                self.assertSeen(self.agent2, stored, False)
+                self.assertEqual(self.new_conversation(number).team_id, self.team)
 
     # presets
 

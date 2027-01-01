@@ -58,6 +58,8 @@ export const sharedReconfigureJobSchema = z.strictObject({
     post_trial_modules: sharedPolicySchema.shape.modules.optional(),
     post_trial_digest: digest.optional(),
     excess_settle: z.literal(true).optional(),
+    // The billing source's deliveries: an application's limit may be below its use. Users, storage and branches are still refused.
+    accept_application_excess: z.literal(true).optional(),
     recoverable_predecessors: z.array(z.strictObject({ revision_id: z.uuid(), digest })).min(1)
       .refine(values => new Set(values.map(value => `${value.revision_id}:${value.digest}`)).size === values.length).optional(),
     // Set only by the control plane's AI push: the job changes nothing but the derived AI keys of the already applied

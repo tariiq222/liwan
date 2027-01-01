@@ -3,7 +3,7 @@ import type { InboxChannelWork } from '@liwan/contracts'
 import { channelCanManageMeta } from '@/composables/inbox/inboxChannelConnection'
 import { CHANNEL_KIND_ICON, channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
 import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
-import { useInboxAnyKindWritable, useInboxFlowsEnabled, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
+import { useInboxAnyKindWritable, useInboxFlowsEnabled, useInboxTeamOpen, useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 import { CHANNEL_STATE_TONE } from '@/composables/inbox/inboxPresentation'
 import { openChannels } from '@/composables/inbox/useInboxBoardChannels'
 import { useInboxChannels, useInboxChannelWork } from '@/composables/inbox/useInboxSettings'
@@ -15,14 +15,15 @@ import { useInboxChannels, useInboxChannelWork } from '@/composables/inbox/useIn
 // may work on and the entry to their own section, never the channel page, its secrets or its connect buttons.
 const { t } = useI18n()
 const hydrated = useHydrated()
-const { features } = useInboxBoardGate()
-/** The auto-reply board, where a channel's automatic messages are, offers no channel of an off kind. */
-const onBoard = (channel: InboxChannelWork) => openChannels(features, [channel]).length > 0
+const gate = useInboxBoardGate()
+/** The auto-reply board, where a channel's automatic messages are, offers no channel of an off kind or of a branch. */
+const onBoard = (channel: InboxChannelWork) => openChannels(gate, [channel]).length > 0
 const { can, canView } = useAccess()
 const administers = computed(() => canView('inbox.channels.manage'))
 const whatsappOn = useInboxWhatsAppEnabled()
 const flowsOn = useInboxFlowsEnabled()
 const connectable = useInboxAnyKindWritable()
+const teamsOpen = useInboxTeamOpen()
 const admin = useInboxChannels(computed(() => administers.value))
 const work = useInboxChannelWork(computed(() => !administers.value))
 // A reference row is offered only when the viewer can do one of its actions; a templates manager never sees a TikTok
@@ -62,7 +63,7 @@ const refetch = () => (administers.value ? admin.refetch() : work.refetch())
               <bdi v-if="channel.kind === 'tiktok' && channel.connection.label" dir="ltr">@{{ channel.connection.label }}</bdi>
               <bdi v-else-if="channel.phone_number_id" dir="ltr">{{ channel.phone_number_id }}</bdi>
               <template v-if="channel.kind === 'whatsapp'"> · {{ t(`integrations.provider.${channel.connection.provider}`) }}</template>
-              <template v-if="channel.team"> · {{ channel.team.name }}</template>
+              <template v-if="teamsOpen && channel.team"> · {{ channel.team.name }}</template>
             </span>
           </span>
         </span>
@@ -77,7 +78,7 @@ const refetch = () => (administers.value ? admin.refetch() : work.refetch())
           <span class="min-w-0">
             <span class="block truncate text-sm font-medium text-highlighted">{{ channel.name }}</span>
             <span class="block truncate text-xs text-muted">
-              {{ t(channelKindLabelKey(channel.kind)) }}<template v-if="channel.team"> · {{ channel.team.name }}</template>
+              {{ t(channelKindLabelKey(channel.kind)) }}<template v-if="teamsOpen && channel.team"> · {{ channel.team.name }}</template>
             </span>
           </span>
         </span>

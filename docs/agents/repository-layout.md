@@ -257,10 +257,10 @@ Unmerged branches and local lanes are not tracked here; check live state with
   and its read gate) and `liwan_notify`, and on no other application. It owns the call record
   `liwan.telephony.call` (one row per Asterisk `linkedid` across the tenant, `unique(linkedid)`, because one pbx serves the tenant; the state and
   the recording state only move one way and a final value is final), extensions, lines and their numbers, the
-  recording-listening audit, the machine event route `POST /api/v1/telephony/events` (`auth='telephony_events'`, HMAC
+  recording-listening audit, the live-monitoring audit, the missed queue offers, the machine event route `POST /api/v1/telephony/events` (`auth='telephony_events'`, HMAC
   signed, idempotent on `event_id`) with its event user and its `tools/route_gate_allowlist.json` entry, and the
   `/api/v1/telephony/{calls,lookup,session,extensions,lines,settings}` routes. It owns `telephony.enabled`,
-  `telephony.recording`, `telephony.queues`, `telephony.ivr` and the `telephony.extensions` limit, the `telephony.*`
+  `telephony.recording`, `telephony.queues`, `telephony.ivr`, `telephony.monitoring` and the `telephony.extensions` limit, the `telephony.*`
   capabilities, their groups and roles, the record rules, and the database's one recording settings row
   `liwan.telephony.settings` (`_liwan_scope = 'tenant'`: any company reads it with `telephony.use`, only a
   `telephony.manage` holder whose session works in the root company writes it) that it pushes to the agent after the
@@ -389,7 +389,11 @@ Unmerged branches and local lanes are not tracked here; check live state with
   `selling` and `full`) plus per-tenant modules: `inbox.whatsapp` (with templates), `inbox.tiktok`, `inbox.team`
   (teams, availability and shifts, automatic distribution), `inbox.automation`, `inbox.campaigns`,
   `inbox.catalog`, `inbox.flows` and `inbox.reports`. Company answering hours are base data, open with automation,
-  campaigns or team. A channel kind whose module is off neither receives nor sends; its history stays readable.
+  campaigns or team. A channel kind whose module is off neither receives nor sends; its history stays readable, and what
+  TikTok sends by itself can still be switched off. While `inbox.enabled` is on and `inbox.team` is off the inbox is one
+  shared box (owner decision 2026-12-31): the `team` visibility hides nothing, new conversations join no team and rules
+  neither assign nor move; stored team links are kept and act again when the module returns. `assigned_only` is not part of
+  the module.
 - `odoo-addons/liwan_inventory` (Inventory, `/api/v1/inventory`, rank 4) depends on the foundation `liwan_api`,
   the shared service `liwan_products` and stock `stock`/`sale_stock` (delivery of a sale is switched off by default).
   It owns the inventory application over stock's engine: warehouses, locations (archive/restore), stock on hand,

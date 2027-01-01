@@ -90,6 +90,8 @@ def expected_keys(path, methods):
         return all_of(ROOT, AUTO, TEAM)
     if path.endswith('/sending/refresh'):
         return all_of(ROOT, 'inbox.whatsapp', CAMP)
+    if path.endswith('/tiktok/shortcuts/enable'):
+        return all_of(ROOT)  # switching off works without the module; the handler requires it to switch on
     if path.endswith('/checkout'):
         return all_of(ROOT, 'inbox.catalog', 'payments.enabled')
     module = None
