@@ -13,6 +13,7 @@ from odoo.exceptions import UserError
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_api.models.client_address import client_address
 from odoo.addons.liwan_crm.models.crm_lead_intake import TURNSTILE_USE
 from odoo.addons.liwan_crm.models.crm_lead_intake_bucket import (
     INTAKE,
@@ -36,10 +37,7 @@ from odoo.addons.liwan_integrations_sa.models.errors import (
     IntegrationRateLimited,
     IntegrationRefused,
 )
-from odoo.addons.liwan_integrations_sa.models.ir_http import (
-    client_address,
-    once_per_request,
-)
+from odoo.addons.liwan_integrations_sa.models.ir_http import once_per_request
 from odoo.addons.liwan_integrations_sa.providers.errors import ProviderError
 
 _logger = logging.getLogger(__name__)
@@ -92,7 +90,7 @@ def _human_verdict(key, token):
     except UserError:
         return False
     try:
-        answer = turnstile.verify(secret, token, client_address())
+        answer = turnstile.verify(secret, token, client_address(request.httprequest))
         hosts = {urlsplit(origin).hostname for origin in key.allowed_origins or ()}
         return bool(answer['success']) and answer['hostname'] in hosts
     except ProviderError:

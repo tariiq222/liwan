@@ -5,7 +5,7 @@ import { loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import ar from '../../../../i18n/locales/ar/telephony.json'
 import en from '../../../../i18n/locales/en/telephony.json'
 
-const metrics = { total: 3, answered: 2, abandoned: 1, other: 0, waitSeconds: 15, waitCount: 3, averageWaitSeconds: 5, talkSeconds: 40, talkCount: 1, averageTalkSeconds: 40, recordingsAvailable: null }
+const metrics = { total: 3, answered: 2, abandoned: 1, other: 0, waitSeconds: 15, waitCount: 3, averageWaitSeconds: 5, talkSeconds: 40, talkCount: 1, averageTalkSeconds: 40, handleSeconds: 50, averageHandleSeconds: 50, recordingsAvailable: null }
 const tableFile = resolve(import.meta.dirname, '../../../components/telephony/TelephonyQueueReportTable.vue')
 const table = Vue.defineComponent({
   props: ['rows', 'columns', 'caption'],

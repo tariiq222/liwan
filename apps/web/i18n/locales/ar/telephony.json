@@ -98,6 +98,7 @@
       "lineKindAnalogGatewayHint": "جهاز بوابة في موقع الشركة يسجّل في ليوان لربط خطوط الهاتف الأرضي.",
       "lineKindMobileGateway": "بوابة شريحة جوال (GSM)",
       "lineKindMobileGatewayHint": "جهاز بوابة في موقع الشركة يسجّل في ليوان لربط شرائح الجوال.",
+      "lineKindPbxLink": "ربط بسنترال",
       "lineKindExistingPbx": "ربط سنترال قائم (PBX)",
       "lineKindExistingPbxHint": "ربط سنترال خارجي قائم لدى الشركة مع ليوان.",
       "lineKindExistingPbxSoon": "قريبًا — غير متاح للاختيار حاليًا.",

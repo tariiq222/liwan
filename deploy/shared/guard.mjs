@@ -14,7 +14,7 @@ import { applyDocumentHeaders } from './securityHeaders.mjs'
 
 // The visitor's address. It is trusted because the edge derives it from the connection and writes it on every request (deploy/stack/Caddyfile):
 // a client's own copy is refused there, and here anything but one plain address is. The web server gets it on every hop, to key its budgets
-// and to sign it for the control plane; Odoo gets it on the integration namespace alone, and the common host on the routes that take one.
+// and to sign it for the control plane; Odoo gets it on the integration namespace and the trusted hop's sign-in alone, and the common host on the routes that take one.
 const CLIENT_ADDRESS_HEADER = 'x-liwan-client-ip'
 /** One plain IP address. Node joins repeated header lines with a comma, so two copies never pass; an IPv6 zone is free text of any length. */
 const isVisitorAddress = value => typeof value === 'string' && isIP(value) !== 0 && !value.includes('%')
@@ -542,8 +542,10 @@ export function requestPlan(req, registry, token, codec) {
   const devicePath = internal ? '/api/v1/auth/device' : '/api/auth/device'
   const forgetPath = internal ? '/api/v1/me/devices' : devicePath
   const verifyPath = internal ? '/api/v1/auth/verify' : '/api/auth/verify'
-  const readDevice = exact && ((method === 'POST' && url.pathname === devicePath)
-    || (method === 'DELETE' && url.pathname === forgetPath))
+  const signIn = internal && method === 'POST' && req.url === SIGN_IN_ROUTE
+  // Both hops of a sign-in carry the remembered device: Odoo counts a holder's wrong passwords apart from everyone else's by it.
+  const readDevice = signIn || (exact && ((method === 'POST' && (url.pathname === devicePath || (!internal && url.pathname === '/api/auth/login')))
+    || (method === 'DELETE' && url.pathname === forgetPath)))
   // The one-time link into a demo workspace signs in on both hops at once, so its answer carries the device cookie too.
   const writeDevice = exact && method === 'POST' && ([devicePath, verifyPath].includes(url.pathname) || (demo && !internal && url.pathname === demoEnterApi))
   const device = readDevice ? devicePair(cookies) : null
@@ -563,8 +565,8 @@ export function requestPlan(req, registry, token, codec) {
     headers[SUPPORT_ENTRY_HEADER] = 'server-to-server'
   }
   headers.host = odoo ? tenant.database : host
-  // Validated above. Of the hops to Odoo only the integration namespace reads it, for its per-client limit.
-  if ((!odoo || integration) && req.headers[CLIENT_ADDRESS_HEADER] !== undefined) headers[CLIENT_ADDRESS_HEADER] = req.headers[CLIENT_ADDRESS_HEADER]
+  // Validated above. Of the hops to Odoo only two read it: the integration namespace for its per-client limit, the sign-in for its failure counter.
+  if ((!odoo || integration || signIn) && req.headers[CLIENT_ADDRESS_HEADER] !== undefined) headers[CLIENT_ADDRESS_HEADER] = req.headers[CLIENT_ADDRESS_HEADER]
   if (!odoo) {
     headers['x-liwan-proxy-token'] = token
     headers['x-liwan-tenant-revision'] = String(tenant.registryRevision)
@@ -572,7 +574,6 @@ export function requestPlan(req, registry, token, codec) {
   const signedIn = Boolean(session)
   // Odoo answers any request with a session of its own, an anonymous one too. Only a request that already held a session, or the
   // trusted hop's sign-in or successful support exchange on its exact target, gets it sealed.
-  const signIn = internal && method === 'POST' && req.url === SIGN_IN_ROUTE
   const sealSession = signedIn || supportInternal || signIn
   const signOut = odoo && url.pathname === SIGN_OUT_ROUTE
   return { tenant, demo, internal, odoo, websocket, download: isExportDownloadRequest(req.url), session, signedIn, sealSession, signIn, signOut, headers, path: url.pathname + url.search, clearSession, writeDevice, supportEntry }

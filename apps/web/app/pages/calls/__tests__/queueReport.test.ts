@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { reportCompanyContext, reportCsv, reportFilters } from '../../../components/telephony/queueReport'
 import { canReachPath } from '../../../utils/accessPolicy'
 
-const metrics = { total: 2, answered: 1, abandoned: 1, other: 0, waitSeconds: 10, waitCount: 2, averageWaitSeconds: 5, talkSeconds: 40, talkCount: 1, averageTalkSeconds: 40, recordingsAvailable: null }
+const metrics = { total: 2, answered: 1, abandoned: 1, other: 0, waitSeconds: 10, waitCount: 2, averageWaitSeconds: 5, talkSeconds: 40, talkCount: 1, averageTalkSeconds: 40, handleSeconds: 50, averageHandleSeconds: 50, recordingsAvailable: null }
 
 describe('queue report filters and export', () => {
   it('defaults to this month and preserves dates and positive filters from direct links', () => {
