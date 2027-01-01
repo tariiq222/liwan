@@ -237,7 +237,10 @@ function clearFilters() {
             />
           </template>
           <template #actions>
-            <SharedColumnPicker :choices="columnChoices" @toggle="setVisible" />
+            <!-- Below md the table draws its mobile row, which has no columns to choose. -->
+            <div class="hidden md:block" data-testid="hr-directory-columns">
+              <SharedColumnPicker :choices="columnChoices" @toggle="setVisible" />
+            </div>
           </template>
           <template #active>
             <div v-if="hasActiveFilters" class="flex flex-wrap items-center gap-2">

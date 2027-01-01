@@ -146,6 +146,10 @@ describe('the directory optional columns', () => {
     expect(offered.filter(column => column.locked).map(column => column.id)).toEqual(['name', 'manage'])
   })
 
+  it('hides the picker below md, where the mobile row replaces the columns', async () => {
+    expect(await render(READER)).toContain('class="hidden md:block" data-testid="hr-directory-columns"')
+  })
+
   it('shows a manager the chosen columns with the row values and the no-value dash', async () => {
     storedColumns = ALL_ON
     const html = await render(MANAGER)
