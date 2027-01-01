@@ -1,7 +1,8 @@
 # Site connection: foundation design
 
 Status: Approved by the owner on 2027-01-01, including the site-key exception to 'scopes fixed at create' (5.3)
-and the compatibility obligation for website routes (5.4.7). The Turnstile move (section 9.5, the first of two PRs) is implemented; the rest is not implemented.
+and the compatibility obligation for website routes (5.4.7). The foundation is implemented in two PRs: the Turnstile move (section 9.5), then the site foundation.
+The later projects listed here (components of other applications, the SDK and the guide) are not implemented.
 
 Extends `docs/superpowers/specs/2026-12-21-integration-keys-and-events-contract.md` (decisions F and G).
 Path class: sensitive (authorization, public browser access, tenant isolation).

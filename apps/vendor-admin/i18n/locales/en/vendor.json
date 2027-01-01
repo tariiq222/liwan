@@ -1476,6 +1476,7 @@
         "subscriptions_enabled": "Subscriptions",
         "healthcare_enabled": "Healthcare",
         "integrations_enabled": "Saudi integrations",
+        "integrations_sites": "Websites",
         "meetings_enabled": "Meetings",
         "payments_buy_links": "Product purchase links",
         "payments_enabled": "Own payment gateway connection",
