@@ -11,6 +11,9 @@ import { useApi } from './useApi'
 /** Arabic/Persian keyboards and pasted bidi marks produce the same ASCII code sent to the server. */
 export const normalizeBuyCode = (code: string) => normalizeDigits(code).replace(/[\s\u200e\u200f\u061c\u2066-\u2069]/g, '')
 
+/** The reason of a live link that sells nothing now. The server never tells the buyer why, and no detail of theirs would change it. */
+const LINK_UNAVAILABLE = 'buy_link_unavailable'
+
 /** The bearer, proof and quote live only in this mounted view. No SSR payload, browser storage or query cache. */
 export function createBuyLinkFlow(token: MaybeRefOrGetter<unknown>, api: ReturnType<typeof useApi>['$api']) {
   const preview = shallowRef<BuyLinkPreview | null>(null)
@@ -28,6 +31,11 @@ export function createBuyLinkFlow(token: MaybeRefOrGetter<unknown>, api: ReturnT
   let controller = new AbortController()
   const accessToken = () => BuyLinkTokenSchema.safeParse({ access_token: toValue(token) })
   const validQuantity = computed(() => !!preview.value && Number.isSafeInteger(quantity.value) && quantity.value >= preview.value.min_quantity && quantity.value <= preview.value.max_quantity)
+  const unavailable = computed(() => {
+    const failure = error.value as { status?: number; details?: { reason?: unknown } } | null
+    // The first read sends nothing the buyer entered, so any 422 of it is about the link.
+    return failure?.status === 422 && (!preview.value || failure.details?.reason === LINK_UNAVAILABLE)
+  })
   watch(quantity, () => { quote.value = null; priceChanged.value = false }, { flush: 'sync' })
 
   function resetBuyer() {
@@ -122,7 +130,7 @@ export function createBuyLinkFlow(token: MaybeRefOrGetter<unknown>, api: ReturnT
     })
     return path
   }
-  return { preview, quote, error, quantity, challengeId, resendAt, verified, busy, loading, priceChanged, validQuantity, load, challenge, verify, requestQuote, confirm, cancel, resetBuyer }
+  return { preview, quote, error, unavailable, quantity, challengeId, resendAt, verified, busy, loading, priceChanged, validQuantity, load, challenge, verify, requestQuote, confirm, cancel, resetBuyer }
 }
 
 export function useBuyLink(token: MaybeRefOrGetter<unknown>) {

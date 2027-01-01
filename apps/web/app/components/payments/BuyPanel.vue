@@ -6,7 +6,7 @@ import { formatPayAmount, formatPayDateTime, isInvalidLink } from '@/composables
 const props = defineProps<{ token: unknown }>()
 const { t, locale } = useI18n()
 const hydrated = useHydrated()
-const { preview, quote, quantity, verified, challengeId, resendAt, busy, loading, error, priceChanged, validQuantity, load, challenge, verify, requestQuote, confirm: confirmPurchase, cancel, resetBuyer } = useBuyLink(() => props.token)
+const { preview, quote, quantity, verified, challengeId, resendAt, busy, loading, error, unavailable, priceChanged, validQuantity, load, challenge, verify, requestQuote, confirm: confirmPurchase, cancel, resetBuyer } = useBuyLink(() => props.token)
 const email = ref('')
 const code = ref('')
 const normalizedCode = computed(() => normalizeBuyCode(code.value))
@@ -18,8 +18,6 @@ const locked = computed(() => !hydrated.value || busy.value)
 const emailValid = computed(() => BuyLinkChallengeRequestSchema.safeParse({ access_token: props.token, email: email.value.trim() }).success)
 const resendSeconds = computed(() => Math.max(0, Math.ceil((resendAt.value - now.value) / 1000)))
 const invalid = computed(() => !preview.value && (!error.value || isInvalidLink(error.value)))
-// A live link that sells nothing now: the server never tells the buyer why, and no detail of theirs would change it.
-const unavailable = computed(() => !preview.value && (error.value as { status?: number } | null)?.status === 422)
 function changeBuyer() { resetBuyer(); email.value = ''; code.value = '' }
 async function proceed() {
   const path = await confirmPurchase()

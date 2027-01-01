@@ -10,7 +10,7 @@ const input = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) =
 async function render(state: Record<string, unknown>, hydrated = true) {
   const defaults = {
     preview: { product_name: 'خدمة', customer_bound: true, min_quantity: 1, max_quantity: 8, expires_at: '2027-01-01T10:00:00Z' },
-    quote: null, quantity: 1, verified: false, challengeId: null, resendAt: 0, loading: false, busy: false, error: null, priceChanged: false, validQuantity: true,
+    quote: null, quantity: 1, verified: false, challengeId: null, resendAt: 0, loading: false, busy: false, error: null, unavailable: false, priceChanged: false, validQuantity: true,
   }
   const flow = Object.fromEntries(Object.entries({ ...defaults, ...state }).map(([key, value]) => [key, Vue.ref(value)]))
   return renderShared(resolve(import.meta.dirname, '../BuyPanel.vue'), { token: 'landing-secret-1234567890' }, {}, {
@@ -49,12 +49,14 @@ it('shows expired or disabled links as unusable with no verification controls', 
   expect(html).toContain('payments.pay.states.invalidLink.title')
   expect(html).not.toContain('type="email"')
 })
-it('says a live link sells nothing now, without a retry or verification controls', async () => {
-  const html = await render({ preview: null, error: { status: 422 } })
+it.each([
+  ['on opening', { preview: null }],
+  ['after the email', { challengeId: 'challenge-secret' }],
+  ['on confirming', { verified: true, quote: { product_name: 'خدمة', quantity: 1, total: 115, currency: 'SAR', quote_token: 'quote-secret' } }],
+])('says %s that the link sells nothing now, and offers no retry or step', async (_, state) => {
+  const html = await render({ ...state, unavailable: true, error: { status: 422 } })
   expect(html).toContain('payments.buy.unavailable')
-  expect(html).not.toContain('payments.buy.failed')
-  expect(html).not.toContain('payments.pay.retry')
-  expect(html).not.toContain('type="email"')
+  for (const absent of ['payments.buy.failed', 'payments.pay.retry', 'type="email"', 'one-time-code', 'payments.buy.confirm']) expect(html).not.toContain(absent)
 })
 it('keeps the steps of an opened link when the server refuses an entry', async () => {
   const html = await render({ challengeId: 'challenge-secret', error: { status: 422 } })

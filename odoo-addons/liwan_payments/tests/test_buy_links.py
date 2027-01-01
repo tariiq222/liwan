@@ -171,30 +171,42 @@ class TestBuyLinks(LiwanOrderCase):
         self.link._liwan_commercial_ready()
         self.assertIn('/pay/order/', self.order(self.quote())['path'])
 
+    def refuse_orders(self, asked_with_buyer=False):
+        """Refuse new orders from now on, or only once the buyer is known."""
+        def refuse(_service, _company, partner):
+            if partner or not asked_with_buyer:
+                raise InvoicingRefused(REFUSED_REASON, 'no tax invoicing')
+        self.patch(type(self.env['liwan.payments.service']), '_liwan_require_order_invoicing', refuse)
+
+    def step(self, action, **body):
+        return self.api('POST', f'/api/v1/public/payments/buy-links/{action}', json={'access_token': self.token, **body})
+
+    def assert_generic(self, answer):
+        """The whole answer a buyer gets: nothing in it tells the reason, which only staff read."""
+        self.assertEqual((answer.status_code, answer.json()), (422, {
+            'code': 'invalid', 'message': 'This product is not available for purchase.', 'details': {'reason': 'buy_link_unavailable'},
+        }))
+
     def test_a_company_that_cannot_invoice_an_order_sells_through_no_link(self):
         """What an addon refuses in ``_liwan_require_order_invoicing`` closes the link and every new order, before anything is made.
-        Staff read the reason; a buyer reads that the product is unavailable, on every step."""
+        Staff read the reason; a buyer reads that the product is unavailable, on every step, also of a link opened before."""
         quote = self.quote()
-        before = self.env['sale.order'].search_count([])
-
-        def refuse(_service, company, _partner):
-            raise InvoicingRefused(REFUSED_REASON, f'{company.name} has no tax invoicing')
-        self.patch(type(self.env['liwan.payments.service']), '_liwan_require_order_invoicing', refuse)
+        self.assertEqual(self.step('preview').status_code, 200)
+        counted = ('sale.order', 'liwan.payments.buy.quote', 'liwan.payments.buy.verification')
+        before = [self.env[model].search_count([]) for model in counted]
+        self.refuse_orders()
         for sell in (self.link._liwan_eligible, self.online_order, lambda: self.order(quote)):
             with self.assertRaises(InvoicingRefused) as caught:
                 sell()
             self.assertEqual(caught.exception.details, {'reason': REFUSED_REASON})
+        purchase = {'buyer_token': 'buyer', 'quantity': 1}
         for action, body in (
             ('preview', {}), ('challenge', {'email': 'payer@example.test'}), ('verify', {'challenge_id': 'c', 'code': '000000'}),
-            ('quote', {'buyer_token': 'buyer', 'quantity': 1}),
-            ('order', {'buyer_token': 'buyer', 'quantity': 1, 'quote_token': quote['quote_token']}),
+            ('quote', purchase), ('order', {**purchase, 'quote_token': quote['quote_token']}),
         ):
             with self.subTest(action=action):
-                answer = self.api('POST', f'/api/v1/public/payments/buy-links/{action}', json={'access_token': self.token, **body})
-                self.assertEqual((answer.status_code, answer.json()), (422, {
-                    'code': 'invalid', 'message': 'This product is not available for purchase.',
-                }))
-        self.assertEqual(self.env['sale.order'].search_count([]), before)
+                self.assert_generic(self.step(action, **body))
+        self.assertEqual([self.env[model].search_count([]) for model in counted], before)
 
     def test_the_known_buyer_is_the_one_whose_order_must_be_invoiceable(self):
         asked = []
@@ -207,36 +219,6 @@ class TestBuyLinks(LiwanOrderCase):
         self.link.partner_id = self.customer
         self.link._liwan_eligible()
         self.assertEqual(asked, [self.env['res.partner'], self.customer, self.customer])
-
-    def refuse_orders(self, asked_with_buyer=False):
-        """Refuse new orders from now on, or only once the buyer is known."""
-        def refuse(_service, _company, partner):
-            if partner or not asked_with_buyer:
-                raise InvoicingRefused(REFUSED_REASON, 'no tax invoicing')
-        self.patch(type(self.env['liwan.payments.service']), '_liwan_require_order_invoicing', refuse)
-
-    def step(self, action, **body):
-        return self.api('POST', f'/api/v1/public/payments/buy-links/{action}', json={'access_token': self.token, **body})
-
-    def assert_generic(self, answer):
-        self.assertEqual((answer.status_code, answer.json()), (422, {
-            'code': 'invalid', 'message': 'This product is not available for purchase.',
-        }))
-
-    def test_every_later_step_of_an_opened_link_is_refused_as_generically(self):
-        quote = self.quote()
-        purchase = {'buyer_token': 'buyer', 'quantity': 1}
-        self.assertEqual(self.step('preview').status_code, 200)
-        counted = ('sale.order', 'liwan.payments.buy.quote', 'liwan.payments.buy.verification')
-        before = [self.env[model].search_count([]) for model in counted]
-        self.refuse_orders()
-        for action, body in (
-            ('challenge', {'email': 'payer@example.test'}), ('verify', {'challenge_id': 'c', 'code': '000000'}),
-            ('quote', purchase), ('order', {**purchase, 'quote_token': quote['quote_token']}),
-        ):
-            with self.subTest(action=action):
-                self.assert_generic(self.step(action, **body))
-        self.assertEqual([self.env[model].search_count([]) for model in counted], before)
 
     def test_a_refusal_of_the_known_buyer_alone_is_as_generic(self):
         quote = self.quote()
@@ -259,6 +241,29 @@ class TestBuyLinks(LiwanOrderCase):
             self.link._liwan_eligible(other)
         self.Quotes.search([('link_id', '=', self.link.id)]).order_id.liwan_payment_deadline = fields.Datetime.now() - timedelta(minutes=1)
         self.assert_generic(self.step('preview'))
+
+    def test_a_paid_purchase_confirmed_again_answers_its_order_and_sells_nothing_new(self):
+        quote, unused = self.quote(), self.quote()
+        purchase = {'buyer_token': 'buyer', 'quantity': 1}
+        path = self.order(quote)['path']
+        order = self.Quotes.search([('link_id', '=', self.link.id), ('order_id', '!=', False)]).order_id
+        self.pay(order, 115.0)
+        self.assertEqual(order.state, 'sale')
+        orders = self.env['sale.order'].search_count([])
+        self.refuse_orders()
+        again = self.step('order', **purchase, quote_token=quote['quote_token'])
+        self.assertEqual((again.status_code, again.json()), (200, {'path': path}))
+        for action, body in (
+            ('preview', {}), ('quote', purchase), ('order', {**purchase, 'quote_token': unused['quote_token']}),
+            ('order', {**purchase, 'quote_token': 'x' * 43}),
+        ):
+            with self.subTest(action=action):
+                self.assert_generic(self.step(action, **body))
+        other = self.env['res.partner'].create({'name': 'Other buyer'})
+        self.patch(type(self.Link), '_liwan_buyer_eligible', lambda _link, _partner: True)
+        self.patch(type(self.env['liwan.payments.buy.verification']), '_liwan_proof', lambda _service, _link, _token: SimpleNamespace(partner_id=other))
+        self.assert_generic(self.step('order', **purchase, quote_token=quote['quote_token']))
+        self.assertEqual(self.env['sale.order'].search_count([]), orders)
 
     def test_export_classifies_credentials_without_removing_business_records(self):
         technical = self.env['liwan.tenant.export.hooks']._liwan_export_technical_models()

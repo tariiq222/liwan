@@ -19,9 +19,12 @@ from .access_service import LINKS_MANAGE, SETTINGS_MANAGE
 from .buy_product_policy import public_product
 from .order_service import OPEN_STATES
 from .payment_provider import test_checkout_allowed
+from odoo.addons.liwan_api.controllers.common import ApiError
 
 MAX_QUANTITY = 1_000_000
 QUOTE_TTL = timedelta(minutes=10)
+# ``details.reason`` a buyer's page reads of a link that sells nothing now.
+LINK_UNAVAILABLE = 'buy_link_unavailable'
 
 
 def token_digest(token):
@@ -115,7 +118,7 @@ class LiwanOSPaymentsBuyLink(models.Model):
         return links.create(values), '/pay/buy/' + token
 
     @api.model
-    def _liwan_open(self, token):
+    def _liwan_open(self, token, quote_token=None):
         missing = MissingError(self.env._('Record does not exist'))
         if not valid_token(token):
             raise missing
@@ -126,15 +129,18 @@ class LiwanOSPaymentsBuyLink(models.Model):
             raise missing
         link = link.with_company(link.company_id).with_context(allowed_company_ids=[link.company_id.id])
         link._liwan_require_active()
-        link._liwan_eligible()
+        link._liwan_eligible(quote=link._liwan_quote_of(quote_token))
         return link
 
-    def _liwan_eligible(self, partner=None):
+    def _liwan_eligible(self, partner=None, quote=None):
+        """Refuse what this link may not sell, to ``partner`` when the buyer is known. ``quote`` is the one being confirmed: once it
+        has its order, confirming it again answers that order, paid or not, and makes none, so no invoicing is asked about."""
         self.ensure_one()
         product = self.product_id
         customer = partner or self.partner_id
         self._liwan_commercial_ready()
-        if not self._liwan_existing_order(customer):
+        confirmed = quote and quote.order_id and customer in (quote.partner_id, self.env['res.partner'])
+        if not confirmed and not self._liwan_existing_order(customer):
             self.env['liwan.payments.service']._liwan_require_order_invoicing(self.company_id, customer)
         if not self.env['liwan.payments.service']._liwan_buy_product_eligible(self.company_id, product) or product.default_code != self.product_code:
             raise self._liwan_unavailable()
@@ -145,8 +151,9 @@ class LiwanOSPaymentsBuyLink(models.Model):
 
     @api.model
     def _liwan_unavailable(self):
-        """The refusal of a link that sells nothing now, which tells a buyer no more than that."""
-        return ValidationError(self.env._('This product is not available for purchase.'))
+        """The refusal of a link that sells nothing now, which tells a buyer no more than that. ``details.reason`` is for the buyer's
+        page: nothing the buyer enters would change it."""
+        return ApiError(422, 'invalid', self.env._('This product is not available for purchase.'), details={'reason': LINK_UNAVAILABLE})
 
     def _liwan_commercial_ready(self):
         company = self.company_id
@@ -188,7 +195,7 @@ class LiwanOSPaymentsBuyLink(models.Model):
         self.purchase_revision += 1
         self._liwan_require_active()
 
-    def _liwan_proof(self, buyer_token):
+    def _liwan_proof(self, buyer_token, quote=None):
         self.ensure_one()
         verification = self.env['liwan.payments.buy.verification']
         proof = verification._liwan_proof(self, buyer_token)
@@ -199,7 +206,7 @@ class LiwanOSPaymentsBuyLink(models.Model):
         proof.partner_id.invalidate_recordset()
         # Customer erasure/archival and recipient changes serialize on the same party.
         proof = verification._liwan_proof(self, buyer_token)
-        self._liwan_eligible(proof.partner_id)
+        self._liwan_eligible(proof.partner_id, quote)
         return proof
 
     def _liwan_quantity(self, quantity):
@@ -296,17 +303,21 @@ class LiwanOSPaymentsBuyLink(models.Model):
         if not consteq(terms, self._liwan_terms(order)):
             raise BuyLinkConflict(self.env._('The price changed; confirm the new price.'), 'price_changed')
 
+    def _liwan_quote_of(self, quote_token):
+        """The quote of this link that ``quote_token`` names, or none."""
+        quotes = self.env['liwan.payments.buy.quote']
+        if not valid_token(quote_token):
+            return quotes
+        digest = token_digest(quote_token)
+        quote = quotes.search([('link_id', '=', self.id), ('token_digest', '=', digest)], limit=1)
+        return quote if quote and consteq(quote.token_digest, digest) else quotes
+
     def _liwan_order(self, buyer_token, quote_token, quantity):
         self._liwan_take()
-        proof = self._liwan_proof(buyer_token)
+        quote = self._liwan_quote_of(quote_token)
+        proof = self._liwan_proof(buyer_token, quote)
         self._liwan_quantity(quantity)
-        if not valid_token(quote_token):
-            raise MissingError(self.env._('Record does not exist'))
-        digest = token_digest(quote_token)
-        quote = self.env['liwan.payments.buy.quote'].search([
-            ('link_id', '=', self.id), ('partner_id', '=', proof.partner_id.id), ('token_digest', '=', digest),
-        ], limit=1)
-        if not quote or not consteq(quote.token_digest, digest) or quote.quantity != quantity:
+        if not quote or quote.partner_id != proof.partner_id or quote.quantity != quantity:
             raise MissingError(self.env._('Record does not exist'))
         try:
             with self.env.cr.savepoint():

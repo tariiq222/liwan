@@ -59,7 +59,7 @@ def answers_buyer(method):
 
 def public_link(payload, fields):
     reject_unknown_fields(payload, {'access_token'} | fields)
-    return request.env['liwan.payments.buy.link']._liwan_open(payload.get('access_token'))
+    return request.env['liwan.payments.buy.link']._liwan_open(payload.get('access_token'), payload.get('quote_token'))
 
 
 class BuyLinksController(http.Controller):

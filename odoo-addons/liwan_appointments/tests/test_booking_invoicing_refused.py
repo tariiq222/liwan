@@ -81,6 +81,15 @@ class TestBookingInvoicingRefused(RefusedBookingCase):
         self.refused = True
         self.assertEqual(self.api('POST', path).status_code, 200, 'an order that exists keeps its pay link')
 
+    def test_a_booking_scheduled_before_its_type_took_payment_keeps_its_link(self):
+        self.authenticate('appointments_booker', 'appointments_booker_pass_123')
+        scheduled = self.book(self.booking_type)
+        self.booking_type.with_user(self.manager)._liwan_set_payment(online_payment='full', price=115.0)
+        self.assertTrue(scheduled.start)
+        self.assertFalse(scheduled.sudo().sale_order_line_id)
+        answer = self.api('POST', f'{BOOKINGS}/{scheduled.id}/invitation')
+        self.assertEqual((answer.status_code, answer.json()), (200, {'path': scheduled.get_portal_url()}))
+
     def test_the_invited_customer_reads_that_it_is_not_offered(self):
         path, token = f'{PUBLIC_BOOKINGS}/{self.invitation.id}', self.invitation.access_token
         slots = self.api('GET', f'{path}/slots?access_token={token}&{self.window()}')

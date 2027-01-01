@@ -543,7 +543,7 @@ class TestTaxInvoicingGate(FinanceReceiptCase):
         purchase = {'access_token': token, 'buyer_token': 'buyer', 'quantity': 1}
         riyals = self.api('POST', prefix + 'quote', json=purchase)
         self.assertEqual((riyals.status_code, riyals.json()), (422, {
-            'code': 'invalid', 'message': 'This product is not available for purchase.',
+            'code': 'invalid', 'message': 'This product is not available for purchase.', 'details': {'reason': 'buy_link_unavailable'},
         }))
         self.pay_in_dollars(self.company)
         quote = self.api('POST', prefix + 'quote', json=purchase)
@@ -561,7 +561,7 @@ class TestTaxInvoicingGate(FinanceReceiptCase):
                 with self.subTest(finance=finance, action=action):
                     answer = self.api('POST', prefix + action, json=body)
                     self.assertEqual((answer.status_code, answer.json()), (422, {
-                        'code': 'invalid', 'message': 'This product is not available for purchase.',
+                        'code': 'invalid', 'message': 'This product is not available for purchase.', 'details': {'reason': 'buy_link_unavailable'},
                     }))
         self.assert_no_new_order()
         set_probe_feature(self, 'finance.enabled', True)
