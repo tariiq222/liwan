@@ -1,0 +1,14 @@
+[Unit]
+Description=Fixed internal staging web listener
+IgnoreOnIsolate=yes
+
+[Socket]
+ListenStream=/run/liwan-staging-web/recovery.sock
+Accept=no
+Service=liwan-staging-web-recovery.service
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=no
+Backlog=256

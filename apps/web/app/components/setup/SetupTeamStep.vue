@@ -34,13 +34,13 @@ const assignableRoles = computed(() => (rolesQuery.data.value?.items ?? [])
   .filter(role => role.active && role.assignable)
   .map(role => ({
     value: role.id,
+    key: role.key,
     label: locale.value.startsWith('ar') ? role.name.ar : (role.name.en || role.name.ar),
   })))
 
+// A new colleague starts as an employee; without that role the inviter chooses one.
 watch(assignableRoles, (items) => {
-  if (selectedRoleId.value === undefined && items.length > 0) {
-    selectedRoleId.value = items[0]!.value
-  }
+  selectedRoleId.value ??= items.find(role => role.key === 'employee')?.value
 }, { immediate: true })
 
 const emailInvalid = computed(() => email.value.trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value.trim()))

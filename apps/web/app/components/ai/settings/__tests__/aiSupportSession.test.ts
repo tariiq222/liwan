@@ -29,6 +29,7 @@ function load(file: string, mayDecide: boolean, notes: AiCompanyNote[], writable
     vue: Vue,
     '@liwan/contracts': contracts,
     '@liwan/ui/app/utils/formatDate': { formatDate: (value: string) => value },
+    '@/composables/useAdminRoles': { useAdminRoleDetails: () => ({ data: Vue.ref(undefined) }) },
     '@/composables/useApi': { ApiError: class extends Error {} },
     '@/utils/formFeedback': { saveErrorMessage: () => '' },
     '@/composables/settings/useApprovalSettingsLock': { useApprovalSettingsLock: () => ({ locked: Vue.ref(false), reason: Vue.ref(undefined) }) },

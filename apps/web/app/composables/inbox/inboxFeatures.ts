@@ -1,5 +1,5 @@
 import type { InboxChannelKind } from '@liwan/contracts'
-import { hasFeature, moduleOpen } from '../../modules/registry'
+import { hasFeature, moduleOpen, type FeatureAccess } from '../../modules/registry'
 import { ApiError } from '../useApi'
 import { CHANNEL_KIND_FEATURE } from './inboxChannelKind'
 
@@ -33,6 +33,17 @@ export function useInboxModuleOpen(feature: string) {
 export const useInboxFlowsOpen = () => useInboxModuleOpen('inbox.flows')
 /** While it is off the inbox is one shared box: what still names a team has no effect, so no screen shows it. */
 export const useInboxTeamOpen = () => useInboxModuleOpen('inbox.team')
+
+/**
+ * One shared box: the policy has the inbox without its team module. Automatic distribution then picks among all staff.
+ * The server decides it by the policy, never by the lifecycle, so a read-only tenant is in it too.
+ */
+export const isSharedBox = (features: FeatureAccess) => features('inbox.enabled', 'included') && !features('inbox.team', 'included')
+
+export function useInboxSharedBox() {
+  const { me } = useMe()
+  return computed(() => isSharedBox((key, level) => hasFeature(me.value, key, level)))
+}
 
 /** Whether the tenant may still send on a channel of this kind; false while the kind is not known. */
 export function useInboxChannelKindWritable(kind: () => InboxChannelKind | undefined) {

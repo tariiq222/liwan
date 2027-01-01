@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { UserBranchAccess } from '@liwan/contracts'
 import BranchRoleAssignments from '@/components/access/branches/BranchRoleAssignments.vue'
+import { branchPickerRoles } from '@/components/access/branches/branchRoles'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import { useUpdateUserBranchAccess } from '@/composables/useBranchAccess'
 
@@ -22,7 +23,7 @@ const locked = computed(() => !hydrated.value || state.value.saving || state.val
 
 <template>
   <SharedSettingsCard id="branch-delegation" v-bind="state" :title="t('access.branches.delegation')" :description="t('access.branches.delegationHint')" :can-edit="true" @save="save" @revert="revert" @reload="reload">
-    <BranchRoleAssignments v-model="draft.branches" :roles="access.roles" :disabled="locked" />
+    <BranchRoleAssignments v-model="draft.branches" :roles="branchPickerRoles(access.roles, access.branches)" :disabled="locked" />
     <UAlert v-if="state.dirty" color="warning" variant="subtle" :title="t('access.branches.roleWarning')" />
   </SharedSettingsCard>
 </template>

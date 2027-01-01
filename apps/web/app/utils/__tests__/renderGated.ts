@@ -29,7 +29,7 @@ const sources = {
 const utils = import.meta.glob(['../*.ts', '../../../../../packages/ui/app/utils/*.ts'], { eager: true })
 
 // The feature hooks run for real: they are part of what decides whether a control is offered.
-const REAL_HOOKS = /^useInbox(?:Writable|Feature|AnyKindWritable|(?:WhatsApp|TikTok|Team|Flows|Automation|Catalog|Campaigns|ChannelKind)(?:Enabled|Writable|Open)|Module(?:Off|Open)|ChannelKindOff|ChannelRefusal|BoardDraft|BoardSettle|BoardGate)$/
+const REAL_HOOKS = /^useInbox(?:Writable|Feature|AnyKindWritable|(?:WhatsApp|TikTok|Team|Flows|Automation|Catalog|Campaigns|ChannelKind)(?:Enabled|Writable|Open)|Module(?:Off|Open)|ChannelKindOff|ChannelRefusal|SharedBox|BoardDraft|BoardSettle|BoardGate)$/
 // Slots that take no row or item, so a marker can draw them.
 const SLOTS = ['default', 'filters', 'actions', 'action', 'emptyAction', 'add', 'before', 'footer', 'header', 'thread', 'composer', 'list', 'info', 'empty', 'bar', 'aside', 'content']
 
@@ -115,7 +115,7 @@ export async function renderGated(gated: GatedCase, writable: boolean) {
     hasFeature, navigateTo: async () => {},
   }
   // The real feature hooks read these as Nuxt auto-imports.
-  vi.stubGlobal('useMe', shared.useMe)
+  vi.stubGlobal('useMe', gated.hooks?.useMe ?? shared.useMe)
   vi.stubGlobal('useI18n', shared.useI18n)
   vi.stubGlobal('useToast', shared.useToast)
   vi.stubGlobal('computed', Vue.computed)

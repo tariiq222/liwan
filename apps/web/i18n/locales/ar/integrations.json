@@ -36,8 +36,8 @@
       "unifonic": {
         "messaging": "الرسائل النصية عبر Unifonic"
       },
-      "crm": {
-        "turnstile": "إدارة العملاء: التحقق من نموذج الموقع"
+      "turnstile": {
+        "human_check": "التحقق البشري لنماذج الموقع"
       }
     },
     "auth": {

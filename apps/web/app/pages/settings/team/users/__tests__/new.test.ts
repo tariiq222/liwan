@@ -7,6 +7,7 @@ import * as Vue from 'vue'
 import { ExistingAccountDetailsSchema } from '@liwan/contracts'
 import { describe, expect, it, vi } from 'vitest'
 import { setupSfc, mutation } from '../../../../../components/access/__tests__/sfcSetup'
+import { heldRoleOptions, heldRoles } from '../../../../../components/access/memberRoles'
 
 class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public field?: string, public details?: Record<string, unknown>) {
@@ -23,6 +24,10 @@ function mountUsersNew(over: {
   grantEmployee?: () => Promise<unknown>
   employeeId?: string
   bridgeAvailable?: boolean
+  catalog?: unknown[]
+  rolePermissions?: string[]
+  catalogError?: Error
+  stopped?: Vue.Ref<unknown>
 } = {}) {
   const modal = {
     next: vi.fn(),
@@ -31,6 +36,7 @@ function mountUsersNew(over: {
     jumpToStep: vi.fn(),
     reset: vi.fn(),
   }
+  const refetchCatalog = vi.fn()
   const grant = vi.fn(over.grant ?? (async () => ({ id: 5, login: 'noura@example.com' })))
   const grantEmployee = vi.fn(over.grantEmployee ?? (async () => ({ id: 6, login: 'emp@example.com' })))
   const { state } = setupSfc(pagePath, {}, {
@@ -39,6 +45,8 @@ function mountUsersNew(over: {
     ExistingAccountConfirm: {},
     EmployeeAccountPicker: {},
     RoleCheckboxes: {},
+    heldRoleOptions,
+    heldRoles,
     owningListBack: () => '/settings/team/users',
     accessErrorMessage: (cause: ApiError) => `mapped:${cause.code}`,
     membershipErrorMessage: (cause: ApiError) => `mapped:${cause.code}`,
@@ -50,9 +58,9 @@ function mountUsersNew(over: {
     useRecordListPaths: () => Vue.ref(['/settings/team/users']),
     useEmployeeAccountBridge: () => ({ available: Vue.ref(over.bridgeAvailable ?? true) }),
     useAdminRoles: () => ({ ...idle(), data: Vue.ref({ items: [{ id: 4, name: { ar: 'موظف', en: 'Employee' }, active: true, assignable: true }] }) }),
-    useAdminPermissionCatalog: idle,
-    useAdminRoleDetails: idle,
-    useAdminUser: idle,
+    useAdminPermissionCatalog: () => ({ ...idle(), data: Vue.ref(over.catalog && { items: over.catalog }), error: Vue.ref(over.catalogError ?? null), refetch: refetchCatalog }),
+    useAdminRoleDetails: () => ({ ...idle(), data: Vue.ref(over.rolePermissions && [{ id: 4, permissions: over.rolePermissions }]) }),
+    useAdminUser: () => ({ ...idle(), data: over.stopped ?? Vue.ref(undefined) }),
     useAdminUserSeats: () => ({ data: Vue.ref({ used: 2, limit: 10, read_only: 0 }) }),
     useGrantAdminAccount: () => mutation(grant),
     useGrantEmployeeAccount: () => mutation(grantEmployee),
@@ -61,7 +69,7 @@ function mountUsersNew(over: {
     useAddMembership: () => mutation(vi.fn(async () => ({ id: 21, name: 'نورة' }))),
   })
   state.modalRef.value = modal
-  return { state, modal, grant, grantEmployee }
+  return { state, modal, grant, grantEmployee, refetchCatalog }
 }
 
 async function renderPage(state: Record<string, unknown>): Promise<string> {
@@ -184,5 +192,56 @@ describe('/settings/team/users/new stepped flow', () => {
     expect(state.step.value).toBe('account')
     expect(state.nameError.value).toBe('settings.teamUsers.nameRequired')
     expect(state.loginError.value).toBe('access.users.loginInvalid')
+  })
+})
+
+const taskCatalog = [{ key: 'tasks.tasks.read', label: { ar: 'قراءة المهام', en: 'Read tasks' } }]
+
+describe('the resulting capabilities', () => {
+  it('name the permissions of closed applications as such', () => {
+    const { state } = mountUsersNew({ catalog: taskCatalog, rolePermissions: ['tasks.tasks.read', 'hr.employees.read'] })
+    expect(state.selectedCapabilities.value).toEqual(['Read tasks', 'access.roles.closedPermission'])
+  })
+
+  it('say so when the catalog cannot be read, and read it again', async () => {
+    const failure = new Error('down')
+    const { state, refetchCatalog } = mountUsersNew({ catalogError: failure, rolePermissions: ['tasks.tasks.read'] })
+    expect(state.capabilitiesError.value).toBeNull()
+    state.selectedRoleIds.value = [4]
+    expect(state.selectedCapabilities.value).toEqual([])
+    expect(state.capabilitiesError.value).toBe(failure)
+    state.retryCapabilities()
+    expect(refetchCatalog).toHaveBeenCalledTimes(1)
+    state.step.value = 'roles'
+    expect(await renderPage(state)).toContain('access.users.resultingCapabilities')
+  })
+})
+
+describe('a stopped account that comes back', () => {
+  const account = (id: number, ...roles: number[]) => ({
+    id, version: `v${id}`, assignments: roles.map(roleId => ({ role: { id: roleId, name: { ar: `r${roleId}`, en: `r${roleId}` }, type: 'built_in' } })),
+  })
+
+  it('shows every role it holds, a closed one marked and clearable', async () => {
+    const stopped = Vue.ref<unknown>()
+    const { state } = mountUsersNew({ stopped })
+    stopped.value = account(30, 4, 7)
+    await Vue.nextTick()
+    expect(state.selectedRoleIds.value).toEqual([4, 7])
+    expect(state.availableRoles.value).toMatchObject([{ id: 4 }, { id: 7, warning: 'access.roles.closedApplication', disabled: false }])
+  })
+
+  it('takes its roles along when another person is chosen, and keeps what the administrator added', async () => {
+    const stopped = Vue.ref<unknown>(undefined)
+    const { state } = mountUsersNew({ stopped })
+    stopped.value = account(30, 7)
+    await Vue.nextTick()
+    stopped.value = account(31, 8)
+    await Vue.nextTick()
+    expect(state.selectedRoleIds.value).toEqual([8])
+    state.selectedRoleIds.value = [8, 4]
+    stopped.value = undefined
+    await Vue.nextTick()
+    expect(state.selectedRoleIds.value).toEqual([4])
   })
 })

@@ -50,12 +50,10 @@ for example `website`), `team_name`, `user_name`, `tags`, `human_check_available
 
 ### Keys and the Turnstile connection
 
-The key scope `crm.leads.create` (browser-safe, bound to an intake) and the provider `turnstile` are registered through
-`liwan.integration.registry` (`models/integration_registry.py`). Keys are made with the routes of `liwan_integrations_sa`
-(`/api/v1/integrations/keys`). The Turnstile site key is the account id of the connection, the secret key its one secret
-(encrypted, write-only); the connection test asks Cloudflare whether the secret is accepted (`providers/turnstile.py`,
-`models/integration_connection.py`). Nothing of Turnstile is in the repository or the environment. One connected Turnstile
-connection per company is expected: when there are several, the lowest id is used.
+The key scope `crm.leads.create` (browser-safe, bound to an intake) is registered through `liwan.integration.registry`
+(`models/integration_registry.py`). Keys are made with the routes of `liwan_integrations_sa` (`/api/v1/integrations/keys`).
+The Turnstile provider, its connection test and its use `turnstile.human_check` belong to `liwan_integrations_sa`. One
+connected Turnstile connection per company is expected: when there are several, the intake uses the lowest id.
 
 ### The lead route
 
@@ -98,17 +96,17 @@ The order is the abuse defence:
 5. Visitor text is data: it is stored as text, escaped when it goes into an html field or message, and the export neutralises a leading
    `= + - @ | tab CR` in every exported text cell (`liwan_api/serializers/csv_export.py`).
 
-The route runs as the machine identity (`group_integration_key`) and uses no `sudo()`. Its rows and rules, all in this addon:
+The route runs as the machine identity (`group_integration_key`) and uses no `sudo()`. Its rows and rules in this addon:
 `crm.lead` read, write and create (no unlink) with the global visibility rules narrowed for this identity to the OPEN leads of
 the request's company, plus reading only the closed ones an intake created or matched, and no lead of an erased customer
 (`security/crm_rules.xml`), so dedup matches and merges without elevation and never reaches another company's lead; read, create and write on
 `liwan.crm.lead.reference` of the request's company; read on `crm.lead.intake`, `crm.tag`, `liwan.crm.settings`, `crm.stage` (the start stage); read on
-`liwan.integration.connection` and `liwan.integration.secret` limited by a group rule to the connected Turnstile connection of the
-company and its secrets (`security/crm_settings_rules.xml`); read on `res.partner` limited by a group rule to its own partner (the
-author of a merge note), `res.company`, `crm.team`, `utm.source` and `mail.message.subtype`; read and create on `mail.message`. The
+`res.partner` limited by a group rule to its own partner (the author of a merge note, `security/crm_settings_rules.xml`),
+`res.company`, `crm.team`, `utm.source` and `mail.message.subtype`; read and create on `mail.message`. The
 note of a merged submission is posted as a `notification` message, because Odoo refuses an internal comment to a share user. Nothing
-else of CRM: no `res.users`, no rotation, no notification rows. A CRM settings reader also holds a read row on the connections (the
-settings page needs the Turnstile site key), as the inbox groups do; secrets stay with integrations managers.
+else of CRM: no `res.users`, no rotation, no notification rows. Its read of the connected
+Turnstile connection and of that connection's secrets comes from `liwan_integrations_sa`. A CRM settings reader also holds a
+read row on the connections (the settings page needs the Turnstile site key), as the inbox groups do; secrets stay with integrations managers.
 
 ### The lead reference route
 
