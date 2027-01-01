@@ -8,15 +8,16 @@ workflow is on `main`.
 
 [areas.json](areas.json) owns the scope. Every area runs every day:
 
-- new company onboarding up to first sign-in, access and isolation, and the shared shell;
+- individual stages of company onboarding and sign-in, access and isolation, and the shared shell;
 - every application included free by `deploy/catalog/solutions/platform_v5.json` (tasks, internal chat, meetings,
   documents, operations, the assistant, the Saudi integrations status page, the tenant's payment gateway connection);
 - customer messages (Inbox), CRM and Inbox to CRM, which are separately enabled applications, not free ones.
 
 Deterministic suites, with no model: the Odoo tests of the in-scope modules, their bridges and shared services
 (`python3 -B tools/daily_qa.py modules`), the mock browser specs, the real-Odoo journeys, web unit tests, story tests,
-control plane, vendor console and assistant service tests. The suites run whole; results outside the areas are listed
-apart.
+control plane, vendor console, Liwan team console and assistant service tests. Workspace setup uses Odoo and Docker
+test doubles. CRM-140 and CRM-141 use real scratch Odoo to link seeded conversations to opportunities and verify
+the links after reload. Results outside the areas are listed separately.
 
 Exploration, in a browser against scratch Odoo:
 
@@ -50,14 +51,18 @@ The job summary is in Arabic; the `daily-qa-report` artifact adds `coverage.md` 
 - A confirmed failure is a failed deterministic test (browser tests after one retry), a suite that failed without naming
   a test, or an exploratory case that hit a server or page error twice (a checked-in case: any failure twice). A model's
   unmet expectation is only listed for review.
-- Each new confirmed failure opens one issue labelled `qa-daily` (at most ten per run), matched by fingerprint against
-  the open ones. Close an issue when fixed; a later recurrence opens a new one.
+- Each confirmed public failure gets one issue with Arabic reproduction steps, under the existing labels `bug`,
+  `priority:P2`, `area:quality` and `state:triage`; the run creates no label. At most ten new issues open per run. The
+  rest are listed as not yet filed and kept in the history backlog, so a later run files them even if they do not recur.
+- The summary links the issues opened now and those already open. Reruns match a hidden fingerprint in open issues
+  written by the workflow, whatever their labels. Close an issue when fixed; a later recurrence opens a new one.
 
 ## Public repository
 
-Issue bodies are a fixed template with test identifiers, no messages or model text. A failure that looks like access,
-sign-in or isolation (a keyword match, so not a guarantee) opens no issue and is only counted: check the run and open a
-private security advisory. Job logs and the one-day result artifacts are public, as for ordinary CI. Screenshots are
+Issue bodies and the summary's failure lines are a fixed template over validated code identifiers (test file, Odoo test
+method, register ID, page path): no browser or unit test title, exception, message or model text. A failure that looks
+like access, sign-in or isolation (a keyword match, so not a guarantee) opens no issue, stays out of the backlog and is
+only counted: check the run and open a private security advisory. Job logs and the one-day result artifacts are public, as for ordinary CI. Screenshots are
 kept only for confirmed exploratory failures outside sign-in, access and limited-account cases, on synthetic data.
 
 ## Limits
@@ -65,8 +70,9 @@ kept only for confirmed exploratory failures outside sign-in, access and limited
 - The workflow cannot prove the plan behind a token, nor stop paid overage the account allows. Keep extra usage disabled
   in the Claude account; a response that reports overage is discarded and fails the run.
 - Not exercised: provisioning a real new company end to end, the invitation and workspace-finder pages on real Odoo,
-  external providers (WhatsApp, TikTok, payment gateways, SMS), a real model inside the product, branch accounts in the
-  browser, the agentic `e2e/tests` (they need a model API), upgrade, restore and image stages.
+  setting the new administrator’s password in tenant Odoo, that administrator’s first login, live email delivery,
+  receiving a message from a provider, external providers (WhatsApp, TikTok, payment gateways, SMS), a real model inside the product, branch accounts in the
+  browser, the separate `e2e/tests` suite, upgrade, restore and image stages.
 - GitHub may start a schedule late, and disables schedules of a repository with no activity for 60 days.
 - Duplicate control remembers past cases and proposals in the Actions cache; if GitHub evicts it, they can repeat.
 - Proposals are compared with earlier proposals, not by meaning with the register rows.

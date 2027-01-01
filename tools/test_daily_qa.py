@@ -3,7 +3,9 @@
 import json
 import os
 import re
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -215,7 +217,42 @@ ODOO_LOG = """\
 """
 
 
+def finding(mark, **changes):
+    return {'fingerprint': mark * 16, 'area': 'crm', 'kind': 'odoo', 'sensitive': False,
+            'evidence': {'file': 'odoo-addons/liwan_crm/tests/test_leads.py', 'test': 'TestLeads.test_limit',
+                         'scenarios': ['CRM-01']}, **changes}
+
+
+class FakeGh:
+    """`gh issue list` and `gh issue create` over an in-memory repository."""
+
+    def __init__(self, open_issues=(), fail_after=None):
+        self.calls, self.fail_after = [], fail_after
+        self.issues = [self.issue(f'<!-- qa-daily:{mark * 16} -->', number, author)
+                       for number, (mark, author) in enumerate(open_issues, 1)]
+
+    def issue(self, body, number, author='app/github-actions'):
+        return {'body': body, 'url': f'https://github.test/issues/{number}', 'author': {'login': author}}
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        if args[:2] == ('issue', 'list'):
+            return json.dumps(self.issues)
+        if self.fail_after is not None and sum(call[:2] == ('issue', 'create') for call in self.calls) > self.fail_after:
+            raise subprocess.CalledProcessError(1, 'gh')
+        self.issues.append(self.issue(args[args.index('--body') + 1], len(self.issues) + 1))
+        return self.issues[-1]['url'] + '\n'
+
+
 class ReportTest(unittest.TestCase):
+    def test_team_console_and_platform_center_evidence(self):
+        self.assertTrue(daily_qa_report.valid('file', 'vendor/web-layer/test/example.test.ts'))
+        stage = {'kind': 'odoo', 'source': 'odoo-1'}
+        test = {'module': 'liwan_platform_center', 'file': 'test_platform_subject.py', 'name': 'TestSubject.test_read'}
+        self.assertEqual(daily_qa_report.area_of(stage, test, AREAS, {}), 'onboarding')
+        evidence = daily_qa_report.test_evidence(stage, test, set(), ROOT)
+        self.assertEqual(evidence['file'], 'vendor/odoo-addons/liwan_platform_center/tests/test_platform_subject.py')
+
     def result(self, source, kind, tests=(), outcome='success'):
         return {'source': source, 'kind': kind, 'outcome': outcome, 'tests': list(tests)}
 
@@ -236,9 +273,9 @@ class ReportTest(unittest.TestCase):
 
     def test_a_security_looking_failure_is_counted_but_never_published_as_an_issue(self):
         built = self.build([self.result('odoo-1', 'odoo', daily_qa_report.odoo_tests([ODOO_LOG]), 'failure')], ['odoo-1'])
-        by_ident = {finding['ident']: finding for finding in built['findings']}
-        secret = next(f for ident, f in by_ident.items() if 'test_other_user' in ident)
-        self.assertTrue(secret['sensitive'])
+        by_test = {finding['evidence']['test']: finding for finding in built['findings']}
+        self.assertTrue(by_test['TestAccess.test_other_user']['sensitive'])
+        self.assertEqual([f['evidence']['test'] for f in built['publish']], ['TestLeads.test_limit'])
         self.assertNotIn('test_other_user', built['summary'])
         self.assertIn('test_limit', built['summary'])
         self.assertTrue(built['failed'])
@@ -278,18 +315,73 @@ class ReportTest(unittest.TestCase):
         built = self.build([self.result('control-plane', 'vitest', outcome='failure')], ['control-plane'])
         self.assertEqual([(f['kind'], f['area'], f['sensitive']) for f in built['findings']], [('stage', 'onboarding', False)])
 
-    def test_one_issue_per_new_fingerprint(self):
-        findings = [{'fingerprint': mark * 16, 'area': 'crm', 'kind': 'odoo', 'ident': 'liwan_crm test_x', 'sensitive': False}
-                    for mark in ('a', 'b')]
-        findings.append({**findings[0], 'fingerprint': 'c' * 16, 'sensitive': True})
-        calls = []
+    def test_titles_and_exception_text_are_never_published(self):
+        title = 'crm save hunter2 mail owner@example.test'
+        built = self.build([self.result('web-1', 'playwright', [
+            {'file': 'apps/web/e2e/crm.spec.ts', 'name': 'boundary TypeError: hunter2 at /Users/x', 'status': 'fail'},
+            {'file': 'apps/web/e2e/hunter2.spec.ts', 'name': title, 'status': 'fail'}], 'failure')], ['web-1'])
+        published = [daily_qa_report.issue_of(f, {}, 'https://example.test/run') for f in built['publish']]
+        self.assertEqual(len(published), 2)
+        for text in (json.dumps(published), json.dumps(built['publish']), built['summary'], json.dumps(built['history'])):
+            self.assertNotIn('hunter2', text)
+            self.assertNotIn('owner', text)
 
-        def gh(*args):
-            calls.append(args)
-            return json.dumps([{'body': f'<!-- qa-daily:{"a" * 16} -->'}]) if args[:2] == ('issue', 'list') else ''
+    def test_an_unpublishable_or_sensitive_finding_never_reaches_gh(self):
+        bad = [finding('a', sensitive=True), finding('b', evidence={'test': 'free text'}),
+               finding('c', evidence={'title': 'x'})]
+        gh = FakeGh()
+        daily_qa_report.file_issues(bad, 'https://example.test/run', {}, gh)
+        self.assertEqual(gh.calls, [])
 
-        self.assertEqual(daily_qa_report.file_issues(findings, 'https://example.test/run', {'crm': 'CRM'}, gh), ['b' * 16])
-        self.assertEqual(sum(call[:2] == ('issue', 'create') for call in calls), 1)
+    def test_issues_use_existing_labels_and_carry_arabic_reproduction(self):
+        gh = FakeGh()
+        daily_qa_report.file_issues([finding('a')], 'https://example.test/run', {'crm': 'CRM'}, gh)
+        self.assertFalse([call for call in gh.calls if call[0] == 'label' or '--force' in call])
+        create = gh.calls[-1]
+        labels = [create[i + 1] for i, part in enumerate(create) if part == '--label']
+        self.assertEqual(labels, ['bug', 'priority:P2', 'area:quality', 'state:triage'])
+        body = create[create.index('--body') + 1]
+        for text in ('**خطوات الظهور**', 'npm run test:odoo -- --addons liwan_crm', 'https://example.test/run', 'CRM-01'):
+            self.assertIn(text, body)
+
+    def test_open_issues_are_not_repeated_and_only_the_workflow_marker_counts(self):
+        gh = FakeGh(open_issues=[('a', 'app/github-actions'), ('b', 'someone')])
+        filed = daily_qa_report.file_issues([finding('a'), finding('b')], 'u', {}, gh)
+        self.assertEqual([f['fingerprint'][0] for f, _url in filed['existing']], ['a'])
+        self.assertEqual([f['fingerprint'][0] for f, _url in filed['created']], ['b'])
+        self.assertNotIn('--label', next(call for call in gh.calls if call[1] == 'list'))
+        again = daily_qa_report.file_issues([finding('a'), finding('b')], 'u', {}, gh)
+        self.assertEqual((len(again['created']), len(again['existing'])), (0, 2))
+
+    def test_failures_over_the_limit_are_reported_and_filed_by_the_next_run(self):
+        findings = [finding(mark) for mark in '0123456789ab']
+        gh = FakeGh()
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        history = folder / 'history.json'
+        daily_qa.write_json(history, {'cases': [], 'backlog': findings})
+        (folder / 'summary.md').write_text('report\n', encoding='utf-8')
+        filed = daily_qa_report.file_issues(findings, 'u', {}, gh)
+        with mock.patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': str(folder / 'step.md')}), mock.patch('builtins.print'):
+            daily_qa_report.record_filing(filed, {}, folder / 'findings.json', history)
+        backlog = json.loads(history.read_text(encoding='utf-8'))['backlog']
+        self.assertEqual([f['fingerprint'][0] for f in backlog], ['a', 'b'])
+        for name in ('summary.md', 'step.md'):
+            text = (folder / name).read_text(encoding='utf-8')
+            self.assertIn('https://github.test/issues/10', text)
+            self.assertIn('لم تُفتح بعد', text)
+        # The next run keeps them even though they did not fail again.
+        built = daily_qa_report.build_report([], [], {'evidence': {'success': True}}, daily_qa.load_history(history), 2,
+                                             backlog=backlog)
+        self.assertEqual(built['findings'], [])
+        self.assertEqual(len(daily_qa_report.file_issues(built['publish'], 'u', {}, gh)['created']), 2)
+
+    def test_a_gh_failure_keeps_the_rest_unfiled(self):
+        gh = FakeGh(fail_after=1)
+        with mock.patch('sys.stderr'):
+            filed = daily_qa_report.file_issues([finding('a'), finding('b'), finding('c')], 'u', {}, gh)
+        self.assertTrue(filed['failed'])
+        self.assertEqual((len(filed['created']), len(filed['unfiled'])), (1, 2))
 
 
 class WorkflowTest(unittest.TestCase):

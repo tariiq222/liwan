@@ -18,6 +18,8 @@ SEEDED_ACCOUNTS = {
     # The daily QA exploration signs in as these two.
     'crm_manager': ('e2e_crm_manager', 'liwan-e2e-crm_manager-2026'),
     'inbox_manager': ('e2e_inbox_manager', 'liwan-e2e-inbox_manager-2026'),
+    # Holds both applications' rights: the conversation-to-opportunity journey (inbox-opportunity.spec.ts).
+    'inbox_crm_agent': ('e2e_inbox_crm_agent', 'liwan-e2e-inbox_crm_agent-2026'),
 }
 # Accounts only the acceptance fixture needs, each one a combination no business persona holds.
 EXTRA_ACCOUNTS = {

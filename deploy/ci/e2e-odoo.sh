@@ -111,6 +111,7 @@ REAL_ODOO_SPECS=(
   e2e/board.spec.ts
   e2e/hr-leave.spec.ts
   e2e/hr-people-access.spec.ts
+  e2e/inbox-opportunity.spec.ts
   e2e/notifications.spec.ts
   e2e/project-admin.spec.ts
   e2e/projects-phase2.spec.ts

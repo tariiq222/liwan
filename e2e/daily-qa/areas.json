@@ -7,14 +7,16 @@
       "kind": "platform",
       "modules": ["liwan_platform", "liwan_api"],
       "registers": [{"file": "saas.md"}, {"file": "platform.md", "section": "^Sign-in"}, {"file": "journeys.md", "match": "(?i)new customer"}],
-      "tests": "(^|/)(login|totp|auth-|account-invitations|tasmim6-invite|tasmim6-login|find-?[Ww]orkspace|setup|invit|commercial|onboard|signup)|^apps/(control-plane|vendor-admin)/",
+      "tests": "(^|/)(login|totp|auth-|account-invitations|tasmim6-invite|tasmim6-login|find-?[Ww]orkspace|setup|invit|commercial|onboard|signup)|^apps/(control-plane|vendor-admin)/|^vendor/web-layer/",
       "titles": "login form|two-step",
-      "sources": ["control-plane", "vendor-admin"],
+      "sources": ["control-plane", "vendor-admin", "team-console", "workspace-effects"],
       "pages": ["/login", "/forgot-password", "/setup"],
       "locales": ["setup", "common"],
       "accounts": ["anonymous", "admin"],
       "blocked": [
-        "التجهيز الفعلي لشركة جديدة (عامل التجهيز وقاعدة العميل) من تسجيل الفريق إلى رابط الدعوة ثم أول دخول لا يعمل على مشغّل GitHub؛ المتاح اختبارات لأجزائه فقط",
+        "التجهيز الفعلي لمساحة شركة جديدة (Docker وعامل التجهيز وقاعدة العميل) لا يعمل على مشغّل GitHub؛ اختبارات التجهيز تستخدم Odoo وDocker بديلين",
+        "ضبط كلمة مرور المدير بعد قبول الدعوة لا يُنفَّذ داخل Odoo حقيقي، ورسالة الدعوة تصل إلى Mailpit المحلي فقط لا إلى بريد حقيقي",
+        "أول دخول لمدير الشركة الجديدة برمز التحقق بعد التفعيل لا يُنفَّذ، ولا توجد رحلة متصلة من تسجيل الفريق إلى ذلك الدخول",
         "صفحتا قبول الدعوة والبحث عن مساحة العمل معطّلتان في بيئة Odoo التجريبية؛ تغطيهما اختبارات المتصفح على الخادم الوهمي فقط"
       ]
     },
@@ -173,8 +175,8 @@
       "sources": [],
       "pages": ["/inbox", "/crm"],
       "locales": ["inbox", "crm", "common"],
-      "accounts": ["inbox_manager", "crm_manager"],
-      "blocked": ["رحلة حية من رسالة عميل واردة إلى فرصة في المتصفح: تحتاج قناة مزوّد، وبيئة الاختبار بلا محادثات واردة"]
+      "accounts": ["inbox_manager", "inbox_crm_agent", "crm_manager"],
+      "blocked": ["استقبال رسالة من المزوّد نفسه لا يُختبر: رحلة المحادثة والفرصة تبدأ من محادثة مزروعة في قاعدة الاختبار"]
     },
     {
       "id": "inbox",

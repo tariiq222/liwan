@@ -3,10 +3,11 @@
 
     python3 -B tools/daily_qa_report.py collect SOURCE KIND --outcome success [--input DIR|FILE] --out DIR
     python3 -B tools/daily_qa_report.py report --results DIR --expect a,b --discovery FILE --history FILE --out DIR
-    python3 -B tools/daily_qa_report.py issues --findings FILE --run-url URL
+    python3 -B tools/daily_qa_report.py issues --findings FILE --run-url URL [--history FILE]
 
 The repository is public: results keep test identifiers and outcomes only (no messages, logs or traces), a failure that
-touches access or isolation never becomes an issue, and an issue body is a fixed template with no model text.
+touches access or isolation never becomes an issue, and what is published is a fixed template over validated code
+identifiers: never a test title, exception or model text. Failures over the per-run limit stay in the history backlog.
 """
 # ruff: noqa: T201 -- command-line evidence
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import argparse
 import collections
 import json
+import os
 import re
 import subprocess
 import sys
@@ -40,7 +42,21 @@ except ModuleNotFoundError:  # imported as tools.daily_qa_report
         write_json,
     )
 
-LABEL = 'qa-daily'
+# Existing repository labels only; this tool never creates one.
+LABELS = ('bug', 'priority:P2', 'area:quality', 'state:triage')
+# Only the workflow's own issues may mark a failure as filed: anyone can paste a marker into a public issue.
+ISSUE_AUTHORS = ('app/github-actions', 'github-actions')
+KINDS = ('odoo', 'playwright', 'vitest', 'explore', 'stage', 'discovery')
+TEST_PATH = r'(?:apps|packages|odoo-addons|vendor/web-layer|vendor/odoo-addons)/[A-Za-z0-9_./\[\]-]+\.(?:py|ts|mjs|js)'
+EVIDENCE = {
+    'file': re.compile(TEST_PATH),
+    'test': re.compile(r'[A-Za-z_]\w*\.[A-Za-z_]\w*'),
+    'source': re.compile(r'[a-z][a-z0-9-]*'),
+    'reason': re.compile(r'[a-z][a-z0-9_]*'),
+    'path': re.compile(r'/[a-z0-9/-]*'),
+    'account': re.compile(r'[a-z_]+'),
+    'scenario': re.compile(r'[A-Z]{2,}-\d+[a-z]?'),
+}
 MARKER = re.compile(r'<!-- qa-daily:([0-9a-f]{16}) -->')
 MAX_NEW_ISSUES = 10
 HISTORY_LIMIT = 3000
@@ -101,7 +117,7 @@ def vitest_tests(report: dict, root: Path = ROOT) -> list[dict]:
     tests = []
     for suite in report.get('testResults', []):
         name = suite.get('name', '')
-        file = re.sub(r'^.*?(?=(?:apps|packages)/)', '', name) if name else ''
+        file = re.sub(r'^.*?(?=(?:apps|packages|vendor/web-layer)/)', '', name) if name else ''
         if name.startswith(str(root)):
             file = Path(name).relative_to(root).as_posix()
         results = suite.get('assertionResults', [])
@@ -130,6 +146,8 @@ def collect(source: str, kind: str, outcome: str, path: Path | None) -> dict:
 
 def area_of(result: dict, test: dict, areas: list[dict], modules: dict[str, str]) -> str:
     if result['kind'] == 'odoo':
+        if test.get('module') == 'liwan_platform_center':
+            return 'onboarding'
         return modules.get(test.get('module'), OTHER)
     for area in areas:
         if result['source'] in area['sources']:
@@ -146,33 +164,66 @@ def identifier(value: str) -> str:
     return ' '.join(SAFE_IDENT.sub(' ', value).split())[:160]
 
 
-def findings_of(results: list[dict], areas: list[dict], modules: dict[str, str]) -> list[dict]:
+def valid(field: str, value) -> bool:
+    return isinstance(value, str) and EVIDENCE[field].fullmatch(value) is not None
+
+
+def test_evidence(result: dict, test: dict, scenarios: set[str], root: Path) -> dict:
+    """The publishable part of a failed test. Titles are free text, so only code identifiers and repository paths pass."""
+    if result['kind'] == 'odoo':
+        module = test.get('module')
+        base = 'vendor/odoo-addons' if (root / 'vendor/odoo-addons' / str(module)).is_dir() else 'odoo-addons'
+        file = f'{base}/{module}/tests/{test["file"]}'
+        found = {'file': file, 'test': test['name']}
+    else:
+        found = {'file': test['file']} if (root / test['file']).is_file() else {}
+    found = {key: value for key, value in found.items() if valid(key, value)}
+    if valid('source', result['source']):
+        found['source'] = result['source']
+    if cited := sorted(scenarios & set(re.findall(r'\b[A-Z]{2,}-\d+[a-z]?\b', test['name']))):
+        found['scenarios'] = cited
+    return found
+
+
+def findings_of(results: list[dict], areas: list[dict], modules: dict[str, str], scenarios: set[str],
+                root: Path = ROOT) -> list[dict]:
     """One finding per confirmed failure: a deterministic test that failed (browser tests after a retry), an explored
     case that failed twice on a server or page error, or a stage that failed with no test to name."""
     found: dict[str, dict] = {}
+    pages = {area['id']: area['pages'] for area in areas}
 
-    def add(area, kind, ident, sensitive=False):
+    def add(area, kind, ident, evidence, sensitive=False):
         ident = identifier(ident)
         mark = fingerprint(kind, ident)
-        found[mark] = {'fingerprint': mark, 'area': area, 'kind': kind, 'ident': ident,
+        found[mark] = {'fingerprint': mark, 'area': area, 'kind': kind, 'evidence': evidence,
                        # A stage finding names the suite only, so it says nothing about what failed.
                        'sensitive': kind != 'stage' and (sensitive or area in SENSITIVE_AREAS or bool(SENSITIVE.search(ident)))}
 
     for result in results:
         if result['kind'] == 'explore':
             for case in result['tests']:
-                if case['status'] == 'fail':
-                    add(case['area'], 'explore', f'{case["reason"]} {case["path"]}',
-                        case['account'] in LOW_PRIVILEGE)
+                if case['status'] != 'fail':
+                    continue
+                evidence = {key: case[key] for key in ('reason', 'account') if valid(key, case.get(key))}
+                if case['path'] in pages.get(case['area'], ()):
+                    evidence['path'] = case['path']
+                add(case['area'], 'explore', f'{case["reason"]} {case["path"]}', evidence, case['account'] in LOW_PRIVILEGE)
             continue
         failed = [test for test in result['tests'] if test['status'] == 'fail']
         for test in failed:
             add(area_of(result, test, areas, modules), result['kind'],
-                f'{test.get("module", "")} {test["file"]}::{test["name"]}')
+                f'{test.get("module", "")} {test["file"]}::{test["name"]}', test_evidence(result, test, scenarios, root))
         if result['outcome'] != 'success' and not failed:
             owner = next((area['id'] for area in areas if result['source'] in area['sources']), OTHER)
-            add(owner, 'stage', result['source'])
+            add(owner, 'stage', result['source'],
+                {'source': result['source']} if valid('source', result['source']) else {})
     return list(found.values())
+
+
+def describe(finding: dict) -> str:
+    evidence = finding['evidence']
+    parts = [evidence.get(key) for key in ('file', 'test', 'source', 'reason', 'path')]
+    return ' '.join(part for part in parts if part) or finding['fingerprint']
 
 
 def executed_index(results: list[dict]) -> dict[str, set]:
@@ -244,7 +295,7 @@ def table(header: list[str], rows: list[list]) -> str:
 
 
 def build_report(results: list[dict], expected: list[str], discovery: dict, history: dict, run: int,
-                 root: Path = ROOT) -> dict:
+                 root: Path = ROOT, backlog: list[dict] = ()) -> dict:
     areas = load_manifest(root)['areas']
     modules = module_areas(root)
     rows, outside = register_rows(root)
@@ -252,11 +303,11 @@ def build_report(results: list[dict], expected: list[str], discovery: dict, hist
     missing = [source for source in expected if source not in by_source]
     broken = {result['source'] for result in results if result['outcome'] != 'success'}
     evidence = discovery.get('evidence') or {'reason': 'job_did_not_report', 'success': False}
-    findings = findings_of(results, areas, modules)
+    findings = findings_of(results, areas, modules, {row['id'] for row in rows}, root)
     if not evidence.get('success'):
         reason = identifier(str(evidence.get('reason')))
         findings.append({'fingerprint': fingerprint('discovery', reason), 'area': OTHER, 'kind': 'discovery',
-                         'ident': reason, 'sensitive': False})
+                         'evidence': {'reason': reason} if valid('reason', reason) else {}, 'sensitive': False})
 
     explored_cases = [case for result in results if result['kind'] == 'explore' for case in result['tests']]
     explored = {case['requirement'] for case in explored_cases if case['status'] == 'pass' and case.get('requirement')}
@@ -337,11 +388,11 @@ def build_report(results: list[dict], expected: list[str], discovery: dict, hist
     summary.append('## الإخفاقات المؤكدة')
     names = {area['id']: area['name'] for area in areas}
     public = [f for f in findings if not f['sensitive']]
-    hidden = collections.Counter(f['area'] for f in findings if f['sensitive'])
-    summary.append('\n'.join(f'- {names.get(f["area"], "خارج الأولويات")}: `{f["ident"]}`' for f in public) or 'لا يوجد ما يُنشر.')
-    for area_id, count in sorted(hidden.items()):
-        summary.append(f'- {names.get(area_id, "خارج الأولويات")}: {count} إخفاق قد يمس الصلاحيات أو العزل. '
-                       'لا يُفتح له Issue عام؛ راجعه وافتح Security Advisory خاصًا.')
+    hidden = sum(f['sensitive'] for f in findings)
+    summary.append('\n'.join(f'- {names.get(f["area"], "خارج الأولويات")}: `{describe(f)}`' for f in public) or 'لا يوجد ما يُنشر.')
+    if hidden:
+        summary.append(f'- {hidden} إخفاق قد يمس الأمان. لا يُنشر له تفصيل ولا Issue؛ '
+                       'راجع التشغيل وافتح Security Advisory خاصًا.')
     if missing or broken:
         summary.append('## مصادر لم تكتمل\n' + '\n'.join(
             f'- `{source}`: {"لم تُنتج نتائج" if source in missing else "انتهت بفشل"}' for source in sorted({*missing, *broken})))
@@ -366,18 +417,64 @@ def build_report(results: list[dict], expected: list[str], discovery: dict, hist
     # Every row the model was shown moves to the back of the queue, so the next run asks about the following ones.
     offered = discovery.get('offered', []) if evidence.get('success') else []
     asked = {**history['asked'], **dict.fromkeys(offered, run)}
+    # Failures waiting for an issue go first, so a later run never starves them.
+    waiting = {f['fingerprint']: {**f, 'carried': True} for f in backlog}
+    waiting.update({f['fingerprint']: f for f in public})
     return {
+        'publish': list(waiting.values()),
         'summary': '\n\n'.join(summary) + '\n', 'coverage': '\n\n'.join(coverage) + '\n', 'findings': findings,
-        'history': {'cases': marks[-HISTORY_LIMIT:], 'proposals': marks_proposals[-HISTORY_LIMIT:], 'asked': asked},
+        'history': {'cases': marks[-HISTORY_LIMIT:], 'proposals': marks_proposals[-HISTORY_LIMIT:], 'asked': asked,
+                    'backlog': list(waiting.values())},
         'failed': bool(findings or missing or broken),
     }
 
 
+def publishable(finding: dict) -> bool:
+    """The findings file and the cached backlog are checked again right before anything becomes public."""
+    evidence = finding.get('evidence')
+    if finding.get('sensitive') is not False or finding.get('kind') not in KINDS or not isinstance(evidence, dict) \
+            or not re.fullmatch(r'[0-9a-f]{16}', str(finding.get('fingerprint'))):
+        return False
+    return all(all(valid('scenario', item) for item in value) if key == 'scenarios'
+               else key in EVIDENCE and valid(key, value) for key, value in evidence.items())
+
+
+def reproduction(finding: dict) -> list[str]:
+    kind, evidence = finding['kind'], finding['evidence']
+    file, source = evidence.get('file'), evidence.get('source')
+    if kind == 'odoo' and file:
+        return [f'شغّل `npm run test:odoo -- --addons {file.split("/")[-3]}` على قاعدة مؤقتة.',
+                f'راجع `{evidence.get("test", "setUpClass")}` في `{file}`.']
+    if kind in ('playwright', 'vitest') and file:
+        runner = 'Playwright' if kind == 'playwright' else 'Vitest'
+        return [f'شغّل ملف الاختبار `{file}` بإعداد {runner} الخاص بمرحلة `{source}` في `.github/workflows/daily-qa.yml`.',
+                'اعرف اسم الاختبار الفاشل من سجل المرحلة في رابط التشغيل أدناه.']
+    if kind == 'explore' and evidence.get('path'):
+        return [f'جهّز بيئة Odoo التجريبية وادخل بالحساب التجريبي من نوع `{evidence.get("account")}`.',
+                f'افتح `{evidence["path"]}` وراقب استجابات الخادم وأخطاء الصفحة (`{evidence.get("reason")}`).']
+    if kind == 'discovery':
+        return ['شغّل `daily-qa` يدويًا وراجع مهمة `discover`.']
+    return ['افتح رابط التشغيل أدناه.', f'راجع المرحلة `{source or finding["fingerprint"]}` التي انتهت بفشل.']
+
+
 def issue_of(finding: dict, names: dict[str, str], run_url: str) -> tuple[str, str]:
-    area = names.get(finding['area'], 'خارج الأولويات')
-    title = f'[QA يومي] {area}: إخفاق مؤكد {finding["fingerprint"][:8]}'
-    body = (f'إخفاق مؤكد في الفحص اليومي على بيانات تجريبية.\n\n- المجال: {area}\n- المصدر: `{finding["kind"]}`\n'
-            f'- المعرّف: `{finding["ident"]}`\n- التشغيل: {run_url}\n\n<!-- qa-daily:{finding["fingerprint"]} -->')
+    evidence = finding['evidence']
+    app = names.get(finding['area'], 'الجودة')
+    reference = finding['fingerprint'][:8]
+    where = evidence.get('file') or evidence.get('path') or evidence.get('source')
+    title = f'[{app}] إخفاق مؤكد في الفحص اليومي ({reference})'
+    steps = '\n'.join(f'{number}. {step}' for number, step in enumerate(reproduction(finding), 1))
+    seen = ('رُصد في تشغيل سابق وبقي ينتظر فتح Issue؛ رابط التشغيل أدناه هو تشغيل الفتح لا تشغيل الرصد.'
+            if finding.get('carried') else 'رُصد في التشغيل المرتبط أدناه.')
+    body = '\n\n'.join([
+        f'**المشكلة**\nإخفاق مؤكد من النوع `{finding["kind"]}` على بيانات تجريبية. {seen}',
+        f'**خطوات الظهور**\n{steps}',
+        '**المتوقع**\nينتهي الاختبار أو الصفحة بلا فشل.',
+        f'**موضعها في الكود**\n`{where}`' if where else '**موضعها في الكود**\nغير محدد.',
+        f'**السيناريوهات**\n{"، ".join(evidence.get("scenarios", [])) or "لم يذكر الاختبار معرف سيناريو."}',
+        f'**الدليل**\n`{describe(finding)}`\nالتشغيل: {run_url}\nلا تُنشر رسائل الخطأ ولا عناوين الاختبارات.',
+        f'<!-- qa-daily:{finding["fingerprint"]} -->',
+    ])
     return title, body
 
 
@@ -385,21 +482,65 @@ def gh(*args: str) -> str:
     return subprocess.run(['gh', *args], capture_output=True, text=True, check=True).stdout
 
 
-def file_issues(findings: list[dict], run_url: str, names: dict[str, str], run_gh=gh) -> list[str]:
-    """Open an issue for each new public finding; one already open with the same fingerprint is left alone."""
-    public = [f for f in findings if not f['sensitive'] and re.fullmatch(r'[0-9a-f]{16}', f['fingerprint'])
-              and f['ident'] == identifier(f['ident']) and f['kind'] in ('odoo', 'playwright', 'vitest', 'explore', 'stage', 'discovery')]
+def file_issues(findings: list[dict], run_url: str, names: dict[str, str], run_gh=gh) -> dict:
+    """Open an issue for each public finding that has no open one, up to the limit; everything else stays unfiled."""
+    public = list({f['fingerprint']: f for f in findings if publishable(f)}.values())
+    filed = {'created': [], 'existing': [], 'unfiled': [], 'failed': False}
     if not public:
-        return []
-    existing = json.loads(run_gh('issue', 'list', '--label', LABEL, '--state', 'open', '--limit', '500', '--json', 'body'))
-    known = {mark for issue in existing for mark in MARKER.findall(issue.get('body') or '')}
-    fresh = [f for f in public if f['fingerprint'] not in known][:MAX_NEW_ISSUES]
-    if fresh:
-        run_gh('label', 'create', LABEL, '--force', '--color', 'D93F0B', '--description', 'Daily QA confirmed failure')
-    for finding in fresh:
-        title, body = issue_of(finding, names, run_url)
-        run_gh('issue', 'create', '--title', title, '--label', LABEL, '--body', body)
-    return [f['fingerprint'] for f in fresh]
+        return filed
+    try:
+        # Every open issue, not one label: triage may relabel an issue and it still counts.
+        listed = json.loads(run_gh('issue', 'list', '--state', 'open', '--limit', '5000', '--json', 'body,url,author'))
+        known = {mark: issue['url'] for issue in listed if (issue.get('author') or {}).get('login') in ISSUE_AUTHORS
+                 for mark in MARKER.findall(issue.get('body') or '')}
+        for finding in public:
+            if url := known.get(finding['fingerprint']):
+                filed['existing'].append((finding, url))
+                continue
+            if len(filed['created']) >= MAX_NEW_ISSUES:
+                continue
+            title, body = issue_of(finding, names, run_url)
+            labels = [part for label in LABELS for part in ('--label', label)]
+            url = run_gh('issue', 'create', '--title', title, *labels, '--body', body).strip()
+            filed['created'].append((finding, url))
+    except subprocess.CalledProcessError as error:
+        # gh's own output is not repeated in a public log.
+        print(f'gh failed with status {error.returncode}', file=sys.stderr)
+        filed['failed'] = True
+    done = {finding['fingerprint'] for finding, _url in filed['created'] + filed['existing']}
+    filed['unfiled'] = [finding for finding in public if finding['fingerprint'] not in done]
+    return filed
+
+
+def filing_summary(filed: dict, names: dict[str, str]) -> str:
+    def line(finding, url=None):
+        text = f'- {names.get(finding["area"], "خارج الأولويات")}: `{describe(finding)}`'
+        return f'{text} {url}' if url else text
+
+    parts = ['## متابعة الإخفاقات في Issues']
+    if filed['failed']:
+        parts.append('تعذّر إكمال فتح الـ Issues عبر `gh`.')
+    for key, label in (('created', 'فُتحت الآن'), ('existing', 'مفتوحة من قبل')):
+        if filed[key]:
+            parts.append(f'### {label} ({len(filed[key])})\n' + '\n'.join(line(*item) for item in filed[key]))
+    if filed['unfiled']:
+        parts.append(f'### لم تُفتح بعد، محفوظة للتشغيل القادم ({len(filed["unfiled"])})\n'
+                     + '\n'.join(map(line, filed['unfiled'])))
+    return '\n\n'.join(parts) + '\n'
+
+
+def record_filing(filed: dict, names: dict[str, str], findings_path: Path, history_path: Path) -> None:
+    if history_path.is_file():
+        write_json(history_path, {**read_optional(history_path), 'backlog': filed['unfiled']})
+    text = filing_summary(filed, names)
+    report = findings_path.parent / 'summary.md'
+    targets = [report] if report.is_file() else []
+    if step_summary := os.environ.get('GITHUB_STEP_SUMMARY'):
+        targets.append(Path(step_summary))
+    for target in targets:
+        with target.open('a', encoding='utf-8') as stream:
+            stream.write('\n' + text)
+    print(text)
 
 
 def read_optional(path: Path) -> dict:
@@ -425,21 +566,23 @@ def main(argv=None) -> int:
     filing = commands.add_parser('issues')
     filing.add_argument('--findings', type=Path, required=True)
     filing.add_argument('--run-url', required=True)
+    filing.add_argument('--history', type=Path, default=Path('qa-history/history.json'))
     args = parser.parse_args(argv)
     if args.command == 'collect':
         write_json(args.out / f'{args.source}.json', collect(args.source, args.kind, args.outcome, args.input))
         return 0
     if args.command == 'issues':
         names = {area['id']: area['name'] for area in load_manifest()['areas']}
-        created = file_issues(json.loads(args.findings.read_text(encoding='utf-8')), args.run_url, names)
-        print(f'opened {len(created)} issues')
-        return 0
+        filed = file_issues(json.loads(args.findings.read_text(encoding='utf-8')), args.run_url, names)
+        record_filing(filed, names, args.findings, args.history)
+        return 1 if filed['failed'] else 0
     results = [json.loads(path.read_text(encoding='utf-8')) for path in sorted(args.results.rglob('*.json'))]
-    built = build_report(results, args.expect.split(','), read_optional(args.discovery), load_history(args.history), args.run)
+    built = build_report(results, args.expect.split(','), read_optional(args.discovery), load_history(args.history), args.run,
+                         backlog=read_optional(args.history).get('backlog', []))
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / 'summary.md').write_text(built['summary'], encoding='utf-8')
     (args.out / 'coverage.md').write_text(built['coverage'], encoding='utf-8')
-    write_json(args.out / 'findings.json', [finding for finding in built['findings'] if not finding['sensitive']])
+    write_json(args.out / 'findings.json', built['publish'])
     write_json(args.history, built['history'])
     return 1 if built['failed'] else 0
 

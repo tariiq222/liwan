@@ -274,6 +274,25 @@ jobs:
           export LIWAN_TEST_REPORT_DIR="$RUNNER_TEMP/reports"
           mkdir -p "$LIWAN_TEST_REPORT_DIR"
           deploy/ci/control-plane.sh
+      # The Liwan team's side of a managed registration: its console layer, then the guarded effects that build the
+      # workspace and set the first administrator's password (Odoo and Docker are doubles there).
+      - name: Team console tests
+        id: team
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          npm -w apps/web run postinstall
+          npm -w vendor/web-layer run test -- --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/team-reports/team-console.json"
+      - name: Workspace setup effect tests
+        id: effects
+        if: ${{ !cancelled() }}
+        run: >-
+          python3 -B -m unittest
+          tools/shared_saas_lifecycle/test_effect_gate.py
+          tools/shared_saas_lifecycle/test_odoo_effect.py
+          tools/shared_saas_lifecycle/test_subscription_effect.py
+          tools/shared_saas_lifecycle/test_founding_execution_host.py
+          tools/shared_saas_lifecycle/test_admin_password_effect.py
       - name: Vendor console tests
         id: vendor
         if: ${{ !cancelled() }}
@@ -286,6 +305,10 @@ jobs:
             --outcome "${{ steps.control.outcome }}" --input "$RUNNER_TEMP/reports" --out "$RUNNER_TEMP/qa"
           python3 -B tools/daily_qa_report.py collect vendor-admin stage \
             --outcome "${{ steps.vendor.outcome }}" --out "$RUNNER_TEMP/qa"
+          python3 -B tools/daily_qa_report.py collect team-console vitest \
+            --outcome "${{ steps.team.outcome }}" --input "$RUNNER_TEMP/team-reports" --out "$RUNNER_TEMP/qa"
+          python3 -B tools/daily_qa_report.py collect workspace-effects stage \
+            --outcome "${{ steps.effects.outcome }}" --out "$RUNNER_TEMP/qa"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -447,7 +470,7 @@ jobs:
           odoo="$(jq -r 'map("odoo-\(.)") | join(",")' <<< "$SHARDS")"
           status=0
           python3 -B tools/daily_qa_report.py report --results "$RUNNER_TEMP/results" \
-            --expect "$odoo,web-1,web-2,web-3,web-unit,rtl-1,rtl-2,control-plane,vendor-admin,ai-service,journeys,explore" \
+            --expect "$odoo,web-1,web-2,web-3,web-unit,rtl-1,rtl-2,control-plane,vendor-admin,team-console,workspace-effects,ai-service,journeys,explore" \
             --discovery "$RUNNER_TEMP/discovery/discovery.json" --history qa-history/history.json \
             --run "$GITHUB_RUN_NUMBER" --out "$RUNNER_TEMP/report" || status=$?
           cat "$RUNNER_TEMP/report/summary.md" >> "$GITHUB_STEP_SUMMARY"
