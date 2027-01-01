@@ -27,7 +27,8 @@ interface Tenant { off?: readonly string[]; writable?: boolean; capabilities?: r
 function context({ off = [], writable = true, capabilities = MANAGE, ...rest }: Tenant & Partial<InboxBoardContext> = {}): InboxBoardContext {
   return {
     t: (key, values) => (values ? `${key} ${JSON.stringify(values)}` : key),
-    features: (key, write = false) => FEATURES.includes(key) && !off.includes(key) && (writable || !write),
+    // The policy keeps what the tenant holds; only writing follows the lifecycle.
+    features: (key, level = false) => FEATURES.includes(key) && !off.includes(key) && (writable || level !== true),
     can: capability => capabilities.includes(capability),
     channel: WHATSAPP, teams: [{ id: 4 }], rules: [rule(1), rule(2)], ownCompany: companyId => companyId === 1, demo: false, draftAfter: undefined,
     ...rest,
@@ -106,7 +107,7 @@ describe('the units of the message journey', () => {
 
   it('drops a module kept for reading only on a tenant that can otherwise write', () => {
     const base = context()
-    const units = boardUnits({ ...base, features: (key, write) => base.features(key, write) && !(write && key === 'inbox.automation') })
+    const units = boardUnits({ ...base, features: (key, level) => base.features(key, level) && !(level === true && key === 'inbox.automation') })
     expect(ids(units)).toEqual(['start', 'opportunity', 'hours', 'distribution', 'general', 'autoclose'])
   })
 

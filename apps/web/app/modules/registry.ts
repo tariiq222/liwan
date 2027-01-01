@@ -198,23 +198,34 @@ export function pathIsWrite(path: string): boolean {
   return settingsPartForPath(path) !== null && !pathOpensReadOnly(path)
 }
 
-export function hasFeature(identity: TenantIdentity, key: string | null, write = false): boolean {
+/** A level a feature is asked at: readable, writable (`true`), or `included` in the tenant's policy whatever its lifecycle. */
+export type FeatureLevel = boolean | 'included'
+export type FeatureAccess = (key: string, level?: FeatureLevel) => boolean
+
+export function hasFeature(identity: TenantIdentity, key: string | null, level: FeatureLevel = false): boolean {
   if (!key) return true
   if (!featureGateActive(identity)) return true
+  if (level === 'included') return identity?.entitlements?.[key] === true
   const platform = identity?.platform
   if (platform) {
-    const list = write ? platform.writable_features : platform.readable_features
+    const list = level ? platform.writable_features : platform.readable_features
     return list.includes(key)
   }
   return identity?.entitlements?.[key] === true
 }
 
+/** Modules whose effect the server takes from the policy alone: switched off, an unpaid or expired tenant loses them too. */
+const POLICY_DECIDED_MODULES: ReadonlySet<string> = new Set(['inbox.team'])
+
 /**
  * Whether a module of an application is on. One switched off stays readable, so it is told apart by the write level; a
- * tenant that may write nothing of the application keeps its modules as they are.
+ * tenant that may write nothing of the application keeps its modules as they are. A policy-decided module is off only
+ * while the policy has the application without it.
  */
-export function moduleOpen(features: (key: string, write?: boolean) => boolean, key: string, application: string | null): boolean {
-  return features(key) && (features(key, true) || (application !== null && !features(application, true)))
+export function moduleOpen(features: FeatureAccess, key: string, application: string | null): boolean {
+  if (!features(key)) return false
+  const level = POLICY_DECIDED_MODULES.has(key) ? 'included' : true
+  return features(key, level) || (application !== null && !features(application, level))
 }
 
 /**
