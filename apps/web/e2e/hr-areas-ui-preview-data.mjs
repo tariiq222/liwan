@@ -73,7 +73,9 @@ const shiftWeek = (employee, weekStart) => ({
     }
   }),
 })
-const weekStartParam = url => url.searchParams.get('week_start') || today
+const isWeekStart = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') && !Number.isNaN(Date.parse(value)) && shiftDay(value, 0) === value
+const invalidField = (field, message) => ({ status: 422, body: { code: 'invalid', message, field } })
+const badWeekStart = invalidField('week_start', 'تاريخ بداية الأسبوع غير صالح.')
 function shiftsData(route, url) {
   // The current mock company's calendar and signed-in user's timezone are Asia/Riyadh.
   // Match the server's unsaved default policy, including its company-local calendar day.
@@ -95,12 +97,14 @@ function shiftsData(route, url) {
       && (!schedule || row.schedule.id === schedule) && (!day || onDate(row, day))), url)
   }
   if (route === '/api/v1/hr/shifts/roster') {
-    const weekStart = weekStartParam(url)
+    const weekStart = url.searchParams.get('week_start') || today
+    if (!isWeekStart(weekStart)) return { refusal: badWeekStart }
     const { items, total } = page(shiftEmployees, url)
     return { week_start: weekStart, items: items.map(employee => shiftWeek(employee, weekStart)), total }
   }
   if (route === '/api/v1/hr/shifts/me/week') {
-    const weekStart = weekStartParam(url)
+    const weekStart = url.searchParams.get('week_start') || today
+    if (!isWeekStart(weekStart)) return { refusal: badWeekStart }
     return { week_start: weekStart, ...shiftWeek(SARA, weekStart) }
   }
   if (route === '/api/v1/hr/shifts/requests') return page(shiftRequests, url)
@@ -131,8 +135,10 @@ export function hrShiftRosterPreviewWrite(method, route, body) {
   if (method !== 'POST' || route !== '/api/v1/hr/shifts/roster/week') return undefined
   const employee = shiftEmployees.find(row => row.id === body.employee_id)
   const schedule = schedules.find(row => row.id === body.schedule_id && row.active)
-  if (!employee) return { status: 404, body: { code: 'not_found', message: 'الموظف غير موجود.' } }
-  if (!schedule) return { status: 422, body: { code: 'invalid', message: 'اختر جدول عمل فعّالًا.', field: 'schedule_id' } }
+  if (!isWeekStart(body.week_start)) return badWeekStart
+  if (!employee) return invalidField('employee_id', 'اختر موظفًا.')
+  if (!schedule) return invalidField('schedule_id', 'اختر جدول عمل فعّالًا.')
+  if (employee.id === SARA.id) return { status: 403, body: { code: 'forbidden', message: 'لا تخطط وردياتك بنفسك.' } }
   const date_start = body.week_start
   const date_end = shiftDay(date_start, 6)
   const meeting = shiftAssignments.filter(row => row.employee.id === employee.id
