@@ -267,6 +267,60 @@ concurrency, deadlines, cross-tenant/identity/asset refusals, changed activity/e
 This is synthetic lab evidence; independent full-build/Odoo, operational bootstrap and per-environment acceptance remain
 separate gates.
 
+## Independent staging web source
+
+The controller on protected main owns `deploy/ci/staging-web-source.json`. Change the reviewed
+base and merge pins only through review. The [manual check](../../docs/testing.md#what-each-event-runs)
+reconstructs the exact tree in each disposable runner before the selected source executes. Its local
+commit is a deterministic checkout vehicle with the accepted base as parent. GitHub retains the
+controller SHA for the workflow and no remote branch is created for the composed tree.
+
+Four [test jobs](../../docs/testing.md#what-each-event-runs) also materialize a disposable
+test commit whose parent is that canonical checkout. The only delta is the complete date-test
+correction from merged PR #1653 applied to the original meetings calendar, finance closing and
+payroll settlement tests. The original HR test lacks later features on main, so copying whole
+files from main would introduce unrelated tests. The helper pins both sets of blobs, their
+modes, the complete patch digest and the resulting Git tree. It checks every file on disk.
+The test jobs report the extra commit and tree under `testCopy`. Their `checkoutCommit` always
+identifies the canonical parent. There is no input for an operator-supplied patch. A change to
+the source, the reviewed tests or any pin requires fresh review and verification.
+
+The image job, fixture comparison and publisher always consume the canonical checkout.
+The signer binds the controller commit that selects this fixed test policy, the original
+source identity and both complete CI results. Never build from a test job's workspace.
+
+Check the [two separate verdicts](../../docs/agents/integration-rules.md#independent-staging-web-checks-owner-decision-2027-01-01)
+before building for delivery. The check cannot push images, sign a release or wake OpenShip.
+The lab commands remain private, and `run` retains its maintenance boundary.
+
+### Signed web image and host verification
+
+`staging-web-publish.yml` is separate from the whole-release publisher. For each accepted
+manual run, the two native runners repeat the controller and candidate checks, retain an
+alias of the selected shared customer web image during the smoke and security checks, and
+verify immutable image identities in the existing private `liwan-web` package. The image
+check builds ancillary images locally. Only the web images and the document carrier are
+eligible for upload. An architecture mismatch, failed scan or missing proof blocks delivery.
+
+The signing step binds both digest references, both CI receipts, source and lockfile,
+controller SHA, publisher run and opaque audience to a dedicated Ed25519 signature.
+The envelope has a 900-second lifetime measured from issuance. The private
+`liwan-release:staging-web-<run-id>` carrier holds `/staging-web.json`. The receiver
+reads the file from a container that it never starts, then removes the container. It checks
+the latest first-attempt publisher on the current GitHub main branch, private registry
+identity, the pinned public key and the host's independently established permit. A replay,
+tag change, missing condition or ambiguous response refuses. Public GitHub API reads can be
+rate limited. A receiver refusal must be investigated before issuing a new approval.
+
+The dedicated staging controller exposes two operator checks under the existing release locks.
+Run them only on the [prepared host](../../docs/operations/environment-bringup.md#internal-staging-web-job)
+using the reviewed controller installed at its exact SHA. The fixed `preflight` argument checks
+local authority, live status, trials and capacity. The fixed `verify` argument additionally
+requires current signed delivery evidence. Neither command switches the serving route,
+claims a deployment or consumes the operator permit. A hook acknowledgement records a job
+request only. Verify the serving route, returned web generation and independent rollback
+readiness before reporting deployment. Never attach a hook to a lab command.
+
 ## Who builds and how each environment starts
 
 GitHub is the only system for source, CI, image build and release. The GitHub Actions workflow

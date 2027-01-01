@@ -3,7 +3,10 @@ import { test, expect, type Page } from '@playwright/test'
 // Runs against the isolated synthetic stack (MODULE_UI_PREVIEW=1): sales-mock-routes.mjs keeps state, reset before each
 // test. `mock_caps=sales_subscriptions` adds the Subscriptions rights the terms need; under `mock_subscription=live` the
 // customer already has a live subscription.
-test.skip(process.env.E2E_PROJECT_POPUPS !== '1', 'the sales checks run on the isolated mock stack (npm run e2e:mock)')
+test.skip(process.env.E2E_PROJECT_POPUPS !== '1', 'the sales checks run on the isolated mock stack (deploy/ci/e2e-mock.sh)')
+
+// Exercise the browser's UTC calendar independently of the company's Riyadh day.
+test.use({ timezoneId: 'UTC' })
 
 const LIVE_REASON = 'لهذا العميل اشتراك قائم أصلًا'
 const TERMS = { cycle: 'monthly', founding_ends_on: '2099-01-01', admin_name: 'سارة القحطاني', admin_login: 'sara@nakheel.sa' }
@@ -33,6 +36,8 @@ async function fillTerms(page: Page) {
   const day = page.getByTestId('sales-subscription-founding-ends-input')
   await expect(day).toBeEnabled()
   await day.click()
+  // Riyadh may already be in the next month, disabling every date in the browser's current month.
+  await page.getByRole('button', { name: 'الشهر المقبل', exact: true }).click()
   await page.locator('[data-reka-calendar-cell-trigger]:not([data-disabled]):not([data-outside-view])').last().click()
   await page.getByTestId('sales-subscription-admin-name-input').fill(TERMS.admin_name)
   await page.getByTestId('sales-subscription-admin-login-input').fill(TERMS.admin_login)

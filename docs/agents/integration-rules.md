@@ -357,6 +357,37 @@ change does not modify GitHub settings or prove the live rules match this policy
 Report mismatches and obtain any required settings authorization; do not add a
 required context whose producer no longer exists or bypass a stale gate.
 
+### Independent staging web checks (owner decision 2027-01-01)
+
+The first web release is limited to a reviewed presentation change on the served 30 base for one
+verified internal staging tenant. The existing whole-release tag ladder, production, other tenants,
+demos and restores retain their current behavior. The web delivery needs a separate signed image,
+a dedicated OpenShip job, tenant-specific permission and verified reversal before routing. No
+maintenance approval follows from a web release.
+
+For the same protected main commit, run the [pinned web check](../testing.md#what-each-event-runs)
+and then a fresh ordinary full main check. Both attempts must pass completely. The pinned check uses
+a different tree, so its `staging-web-result` cannot satisfy the ordinary `ci-result` requirement.
+As the latest dispatch it deliberately blocks whole-release evidence until a newer complete ordinary
+run succeeds. Never relabel a check, launch the full-stack tag to deliver a web change, or substitute
+a lab receipt. See [the source check](../../deploy/release/README.md#independent-staging-web-source)
+for the operational boundary.
+
+The owner approved a separate [test copy](../../deploy/release/README.md#independent-staging-web-source)
+on 2027-01-01 to correct the three calendar-dependent tests from release 30. Only the four
+specified test jobs may use it. The protected controller pins the complete reviewed correction
+and the expected test tree. The approved source, image build and signed receipt stay unchanged.
+A missing or different correction blocks the check. All jobs and both complete verdicts remain required.
+
+The independent image publisher is a separate manual action on protected `main`, after
+the two check runs above, in that order, on the same controller SHA. Neither run grants
+permission to launch. A full-release tag, a pull request, a scheduled job and a push to
+`main` cannot launch this workflow. The authorizing operator supplies the reviewed controller
+SHA and the exact tree from the pinned source receipt. Only the [dedicated staging job](../operations/environment-bringup.md#internal-staging-web-job)
+may consume its signal. Keep the previous web generation available until every old connection,
+asset and session can safely finish. Never substitute the maintenance driver or a different
+tenant when verification, isolation or recovery is uncertain.
+
 ## Release numbers
 
 Publishing a `release/19.0.X.Y.Z` tag requires explicit owner authorization. Under the

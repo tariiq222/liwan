@@ -60,7 +60,9 @@ STATIC_ONLY_TOOLS = (
 STATIC_ONLY_DEPLOY = (
     'deploy/test_*.py', 'deploy/ci/contract-fixtures.sh', 'deploy/ci/main-alert.sh', 'deploy/ci/publish.sh', 'deploy/ci/static.sh',
     'deploy/ci/lib/ci_gate.py', 'deploy/ci/lib/docs-static.sh', 'deploy/ci/lib/release_manifest.py',
-    'deploy/ci/lib/web_candidate.py', 'deploy/ci/lib/web_qualification.py',
+    'deploy/ci/lib/web_candidate.py', 'deploy/ci/lib/web_qualification.py', 'deploy/ci/lib/web_publish.py',
+    # The checkout/source run outside unit tests only on full staging-web dispatches, never PR/queue pass reuse.
+    'deploy/ci/lib/web_checkout.py', 'deploy/ci/lib/web_evidence.py', 'deploy/ci/staging-web-source.json',
     'deploy/.env.example', 'deploy/branding.example.json', 'deploy/check_isolated.py', 'deploy/control-plane-outage/*', 'deploy/db/*',
     'deploy/demo/*', 'deploy/edge_recover.py', 'deploy/host_checks.py', 'deploy/idle_stop.py', 'deploy/loadtest/*',
     'deploy/recovery_bundle.py', 'deploy/rpo_rto_drill.py', 'deploy/seed_branding.py', 'deploy/seed_first_admin.py',
