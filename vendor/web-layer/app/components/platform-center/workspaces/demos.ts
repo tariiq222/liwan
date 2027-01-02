@@ -5,7 +5,8 @@ import { platformCenterErrorKey } from '../../../utils/platformCenter'
 
 export type DemoActionMode = 'extend' | 'drop' | 'cooldown'
 export type DemoActionInput = PlatformDemoExtendInput | PlatformDemoDropInput
-export type DemoSelection = { demo: PlatformDemo; mode: DemoActionMode }
+export type DemoSelection = { demo: PlatformDemo; mode: DemoActionMode; page: number }
+export type DemoOutcome = PlatformDemoAction['outcome'] | 'cooldown_already_clear'
 
 export const demoLeadTo = (id: number | null, allowed: boolean) => allowed && id !== null ? `/crm/opportunities/${id}` : null
 
@@ -24,11 +25,12 @@ const sameRow = (a: PlatformDemo, b: PlatformDemo) =>
 const isConflict = (cause: unknown) => (cause as { statusCode?: number } | null)?.statusCode === 409
 
 /**
- * Keeps a confirmation bound to the exact row and the actor who opened it, across pagination and refresh.
- * `actor` names the signed-in person and company, and is null when they may not act.
+ * Keeps a confirmation bound to the exact row, page and actor who opened it. Leaving the page discards it quietly; a row
+ * that changed on the same page refuses it. `actor` names the signed-in person and company, and is null when they may not
+ * act. `busy` covers the call and the list refresh that follows it.
  */
 export function useDemoActions(options: {
-  items: Ref<PlatformDemo[]>; actor: Ref<string | null>; hydrated: Ref<boolean>
+  items: Ref<PlatformDemo[]>; page: Ref<number>; actor: Ref<string | null>; hydrated: Ref<boolean>
   send: (slug: string, action: 'extend' | 'drop', input: DemoActionInput) => Promise<PlatformDemoAction>
   refresh: () => Promise<unknown>; now: () => number
 }) {
@@ -38,7 +40,9 @@ export function useDemoActions(options: {
   const hours = ref(1)
   const busy = ref(false)
   const failureKey = ref<string>()
-  const outcome = ref<PlatformDemoAction['outcome']>()
+  const outcome = ref<DemoOutcome>()
+  // Moves on every actor change, so an answer that arrives late is never told to someone else.
+  let actorEpoch = 0
 
   const current = () => {
     const selected = selection.value
@@ -58,7 +62,7 @@ export function useDemoActions(options: {
     discard()
     failureKey.value = undefined
     outcome.value = undefined
-    selection.value = { demo: { ...demo }, mode }
+    selection.value = { demo: { ...demo }, mode, page: options.page.value }
   }
   const input = computed<DemoActionInput | null>(() => {
     const selected = selection.value
@@ -71,48 +75,60 @@ export function useDemoActions(options: {
   })
   const canSubmit = computed(() => !busy.value && options.hydrated.value && options.actor.value !== null && !!input.value && current())
 
-  async function refreshList() {
-    try { await options.refresh() } catch (cause) { failureKey.value = platformCenterErrorKey(cause) }
+  async function holdBusy(work: () => Promise<void>) {
+    busy.value = true
+    try { await work() } finally { busy.value = false }
   }
-  async function refuseStale() {
+  async function refreshList(actedAs: number) {
+    if (actedAs !== actorEpoch) return
+    try { await options.refresh() } catch (cause) {
+      if (actedAs === actorEpoch) failureKey.value = platformCenterErrorKey(cause)
+    }
+  }
+  async function refuseStale(actedAs: number) {
     discard()
     failureKey.value = 'platformCenterWorkspaces.demos.errors.conflict'
-    await refreshList()
+    await refreshList(actedAs)
   }
+  watch(options.page, discard, { flush: 'sync' })
   watch(options.items, () => {
-    if (selection.value && !busy.value && !current()) void refuseStale()
+    const selected = selection.value
+    if (!selected || busy.value) return
+    // The list of another page arrives before the page watcher runs; that is leaving the page, not a changed row.
+    if (selected.page !== options.page.value) discard()
+    else if (!current()) void holdBusy(() => refuseStale(actorEpoch))
   }, { flush: 'sync', deep: true })
   watch(options.actor, () => {
+    actorEpoch += 1
     discard()
     failureKey.value = undefined
     outcome.value = undefined
   }, { flush: 'sync' })
 
-  async function submit() {
-    const selected = selection.value
-    if (busy.value || !selected) return
-    if (!current()) return refuseStale()
-    const body = input.value
-    if (!canSubmit.value || !body) return
-    busy.value = true
+  async function send(selected: DemoSelection, body: DemoActionInput) {
+    const actedAs = actorEpoch
     failureKey.value = undefined
     outcome.value = undefined
     try {
       const result = await options.send(selected.demo.slug, selected.mode === 'extend' ? 'extend' : 'drop', body)
       if (result.slug !== selected.demo.slug) throw new Error('Mismatched demo response')
-      busy.value = false
-      // A confirmation discarded while the call ran belongs to another actor, who is told nothing about it.
-      if (selection.value === selected) {
-        outcome.value = result.outcome
-        discard()
-      }
-      await refreshList()
+      if (actedAs !== actorEpoch) return
+      outcome.value = selected.mode === 'cooldown' && result.outcome === 'already_ended' ? 'cooldown_already_clear' : result.outcome
+      discard()
+      await refreshList(actedAs)
     } catch (cause) {
-      busy.value = false
-      if (selection.value !== selected) return
-      if (isConflict(cause)) await refuseStale()
+      if (actedAs !== actorEpoch) return
+      if (isConflict(cause)) await refuseStale(actedAs)
       else failureKey.value = platformCenterErrorKey(cause)
     }
+  }
+  async function submit() {
+    const selected = selection.value
+    if (busy.value || !selected) return
+    if (!current()) return holdBusy(() => refuseStale(actorEpoch))
+    const body = input.value
+    if (!canSubmit.value || !body) return
+    await holdBusy(() => send(selected, body))
   }
   return { selection, reason, confirmSlug, hours, busy, failureKey, outcome, canSubmit, open, close, submit }
 }

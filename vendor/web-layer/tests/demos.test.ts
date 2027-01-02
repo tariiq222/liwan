@@ -5,6 +5,7 @@ import * as Vue from 'vue'
 import { compileScript, parse } from 'vue/compiler-sfc'
 import { renderToString } from 'vue/server-renderer'
 import ts from 'typescript'
+import type { PlatformDemoAction } from '@liwan/commercial-contracts/platform'
 import type { PlatformDemo } from '@liwan/commercial-contracts/platform/read'
 import * as demoContracts from '@liwan/commercial-contracts/platform/read'
 import * as demos from '../app/components/platform-center/workspaces/demos'
@@ -46,11 +47,14 @@ describe('demo row helpers', () => {
 describe('demo actions', () => {
   function actions(clock: () => number = now) {
     const items = Vue.ref([demo])
+    const page = Vue.ref(1)
     const actor = Vue.ref<string | null>(ACTOR)
-    const send = vi.fn(async (..._args: unknown[]) => ({ slug: demo.slug, outcome: 'extended' as const, expires_at: demo.expires_at }))
+    // Like the list read, which swaps its rows on a page change before the composable's own page watcher runs.
+    Vue.watch(page, () => { items.value = [] }, { flush: 'sync' })
+    const send = vi.fn(async (..._args: unknown[]): Promise<PlatformDemoAction> => ({ slug: demo.slug, outcome: 'extended', expires_at: demo.expires_at }))
     const refresh = vi.fn(async () => {})
-    const model = demos.useDemoActions({ items, actor, hydrated: Vue.ref(true), send, refresh, now: clock })
-    return { items, actor, send, refresh, model }
+    const model = demos.useDemoActions({ items, page, actor, hydrated: Vue.ref(true), send, refresh, now: clock })
+    return { items, page, actor, send, refresh, model }
   }
 
   it('sends nothing for a reader who may not act', async () => {
@@ -140,6 +144,7 @@ describe('demo actions', () => {
     items.value = [demo]
     await model.submit()
     expect(send).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(model.busy.value).toBe(false))
     items.value = [{ ...demo, state: 'dropped' }]
     model.open(items.value[0]!, 'cooldown')
     model.reason.value = 'Allow a new demo'
@@ -150,7 +155,7 @@ describe('demo actions', () => {
 
   it('posts the observed expiry once, blocks a second submission and refreshes after success', async () => {
     const { model, send, refresh } = actions()
-    let resolve!: (value: { slug: string; outcome: 'extended'; expires_at: string }) => void
+    let resolve!: (value: PlatformDemoAction) => void
     send.mockImplementationOnce(() => new Promise(done => { resolve = done }))
     model.open(demo, 'extend')
     model.reason.value = 'Time for another session'
@@ -190,15 +195,115 @@ describe('demo actions', () => {
     expect(model.failureKey.value).toBe('platformCenter.errors.generic')
   })
 
+  const deferred = <T>() => {
+    let resolve!: (value: T) => void
+    let reject!: (cause: unknown) => void
+    const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+    return { promise, resolve, reject }
+  }
+  const success: PlatformDemoAction = { slug: demo.slug, outcome: 'extended', expires_at: demo.expires_at }
+  function confirm(model: ReturnType<typeof actions>['model']) {
+    model.open(demo, 'extend')
+    model.reason.value = 'More time requested'
+  }
+
+  it('discards the confirmation quietly when the demo page changes', () => {
+    const { model, page, refresh } = actions()
+    confirm(model)
+    page.value = 2
+    expect(model.selection.value).toBeNull()
+    expect(model.reason.value).toBe('')
+    expect(model.failureKey.value).toBeUndefined()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('still tells the same actor the result after a page change during the call', async () => {
+    const { model, page, send } = actions()
+    const call = deferred<PlatformDemoAction>()
+    send.mockReturnValueOnce(call.promise)
+    confirm(model)
+    const pending = model.submit()
+    page.value = 2
+    call.resolve(success)
+    await pending
+    expect(model.outcome.value).toBe('extended')
+    expect(model.busy.value).toBe(false)
+  })
+
+  it.each(['success', 'conflict', 'changed row'])('stays busy through the refresh after a %s', async path => {
+    const { model, items, send, refresh } = actions()
+    const reload = deferred<void>()
+    refresh.mockReturnValueOnce(reload.promise)
+    if (path === 'conflict') send.mockRejectedValueOnce({ statusCode: 409 })
+    confirm(model)
+    if (path === 'changed row') items.value = [{ ...demo, extended_count: 1 }]
+    const pending = path === 'changed row' ? undefined : model.submit()
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce())
+    expect(model.busy.value).toBe(true)
+    model.open(demo, 'drop')
+    expect(model.selection.value).toBeNull()
+    reload.resolve()
+    await pending
+    await vi.waitFor(() => expect(model.busy.value).toBe(false))
+    model.open(demo, 'drop')
+    expect(model.selection.value).not.toBeNull()
+  })
+
+  it.each(['success', 'conflict'])('tells a changed actor nothing of a late %s and lets them act', async answer => {
+    const { model, actor, send, refresh } = actions()
+    const call = deferred<PlatformDemoAction>()
+    send.mockReturnValueOnce(call.promise)
+    confirm(model)
+    const pending = model.submit()
+    actor.value = '43:1'
+    if (answer === 'success') call.resolve(success)
+    else call.reject({ statusCode: 409 })
+    await pending
+    expect(model.outcome.value).toBeUndefined()
+    expect(model.failureKey.value).toBeUndefined()
+    expect(refresh).not.toHaveBeenCalled()
+    confirm(model)
+    await model.submit()
+    expect(model.outcome.value).toBe('extended')
+  })
+
+  it.each(['success', 'conflict'])('hides a late refresh error after a %s from a changed actor', async answer => {
+    const { model, actor, send, refresh } = actions()
+    const reload = deferred<void>()
+    refresh.mockReturnValueOnce(reload.promise)
+    if (answer === 'conflict') send.mockRejectedValueOnce({ statusCode: 409 })
+    confirm(model)
+    const pending = model.submit()
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce())
+    actor.value = '43:1'
+    reload.reject(new Error('Network unavailable'))
+    await pending
+    expect(model.failureKey.value).toBeUndefined()
+    expect(model.outcome.value).toBeUndefined()
+    expect(model.busy.value).toBe(false)
+  })
+
+  it.each([['cooldown', 'cooldown_already_clear'], ['drop', 'already_ended']] as const)('words an already_ended answer to %s as %s', async (mode, expected) => {
+    const { model, items, send } = actions()
+    items.value = [{ ...demo, state: mode === 'cooldown' ? 'dropped' : 'active' }]
+    send.mockResolvedValueOnce({ ...success, outcome: 'already_ended' })
+    model.open(items.value[0]!, mode)
+    model.reason.value = 'Visitor has finished'
+    model.confirmSlug.value = demo.slug
+    await model.submit()
+    expect(model.outcome.value).toBe(expected)
+  })
+
   it.each(['ar', 'en'] as const)('has %s words for capacity, actions, outcomes and errors', locale => {
     const tree = messages(locale)
     const keys = ['empty', 'capacity', 'disabled', 'remaining', 'ended', 'extend', 'drop', 'cooldown', 'reason', 'hours', 'confirmSlug', 'errors.conflict',
       ...['extend', 'drop', 'cooldown'].flatMap(mode => [`confirm.${mode}`, `hints.${mode}`]),
-      ...['extended', 'dropped', 'cooldown_cleared', 'already_ended'].map(outcome => `outcomes.${outcome}`)]
+      ...['extended', 'dropped', 'cooldown_cleared', 'cooldown_already_clear', 'already_ended'].map(outcome => `outcomes.${outcome}`)]
     for (const key of keys) expect(at(tree, `demos.${key}`), `${locale}: ${key}`).toEqual(expect.any(String))
   })
 })
 
+type SameDraft = (to: { query: Record<string, string> }, from: { query: Record<string, string> }) => boolean
 type RenderOptions = { manage?: boolean; crm?: boolean; readOnly?: boolean; tenantReadOnly?: boolean; leadId?: number | null; page?: number; capacity?: { used: number; limit: number | null } }
 
 /** Compiles and renders the real demo component; only the network, session and shared UI boundaries are substituted. */
@@ -217,7 +322,7 @@ async function renderDemos(locale: 'ar' | 'en', options: RenderOptions = {}) {
   vi.stubGlobal('useRoute', () => ({ query: { demoPage: String(options.page ?? 1), q: 'preserved' } }))
   vi.stubGlobal('useRouter', () => ({ replace: vi.fn() }))
   vi.stubGlobal('useHydrated', () => Vue.ref(true))
-  vi.stubGlobal('listPageNumber', (value: string) => Number(value))
+  vi.stubGlobal('listPageNumber', (value: string | undefined) => Number(value ?? 1))
   vi.stubGlobal('useAccess', () => ({ can: (key: string) => key === 'crm.leads.read' ? options.crm === true : key === 'platform_center.operations.manage' && options.manage === true }))
   vi.stubGlobal('useMe', () => ({ me: Vue.ref({ id: 42, company: { id: 1 }, read_only: options.readOnly ?? false, platform: { read_only: options.tenantReadOnly ?? false } }) }))
   const requested: unknown[] = []
@@ -234,12 +339,15 @@ async function renderDemos(locale: 'ar' | 'en', options: RenderOptions = {}) {
   new Function('require', 'exports', js)((id: string) => id === 'vue' ? Vue : modules[id.split('/').at(-1)!] ?? {}, exports)
   const app = Vue.createSSRApp({ render: () => Vue.h('div', { dir: locale === 'ar' ? 'rtl' : 'ltr' }, [Vue.h(exports.default!)]) })
   const slot = { setup: (_: unknown, { slots }: Vue.SetupContext) => () => Vue.h('div', slots.default?.()) }
-  for (const name of ['SharedRecordSection', 'SharedPageState', 'SharedUnsavedChanges', 'SharedInlineConfirm', 'UAlert', 'UFormField', 'UTextarea', 'UInput']) app.component(name, slot)
+  let sameDraft: SameDraft | undefined
+  app.component('SharedUnsavedChanges', { props: ['sameDraft'], setup: props => { sameDraft = props.sameDraft as SameDraft; return () => null } })
+  for (const name of ['SharedRecordSection', 'SharedPageState', 'SharedInlineConfirm', 'UAlert', 'UFormField', 'UTextarea', 'UInput']) app.component(name, slot)
   app.component('UButton', { setup: (_: unknown, { slots }: Vue.SetupContext) => () => Vue.h('button', slots.default?.()) })
   app.component('SharedPagination', { props: ['page', 'pages'], setup: props => () => Vue.h('nav', { 'data-page': props.page, 'data-pages': props.pages }) })
   app.component('SharedStatusBadge', { props: ['label'], setup: props => () => Vue.h('span', props.label) })
   app.component('NuxtLink', { props: ['to'], setup: (props, { slots }) => () => Vue.h('a', { href: props.to }, slots.default?.()) })
-  return { html: await renderToString(app), requested }
+  const html = await renderToString(app)
+  return { html, requested, sameDraft: sameDraft! }
 }
 
 describe('the demo screen', () => {
@@ -264,6 +372,12 @@ describe('the demo screen', () => {
 
   it.each([{ crm: false }, { crm: true, leadId: null }])('hides the CRM link for %j', async options => {
     expect((await renderDemos('en', options)).html).not.toContain('href="/crm/')
+  })
+
+  it('abandons the draft only for another demo page', async () => {
+    const { sameDraft } = await renderDemos('en', { manage: true })
+    expect(sameDraft({ query: { demoPage: '2', q: 'a' } }, { query: { demoPage: '2', q: 'b' } })).toBe(true)
+    expect(sameDraft({ query: { demoPage: '2' } }, { query: {} })).toBe(false)
   })
 
   it('says new demos are disabled and counts the slots of all pages', async () => {

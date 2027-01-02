@@ -19,7 +19,7 @@ const tabs = computed(() => [
   <SharedListPage :title="t('platformCenter.nav.audit')">
     <SharedForbiddenState v-if="!allowed" />
     <template v-else>
-      <SharedRouteTabs :items="tabs" :aria-label="t('platformCenterAudit.tabs.label')" />
+      <SharedRouteTabs :items="tabs" :ariaLabel="t('platformCenterAudit.tabs.label')" />
       <PlatformCalls v-if="calls" />
       <AuditEvents v-else />
     </template>

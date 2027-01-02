@@ -12,7 +12,10 @@ const router = useRouter()
 const hydrated = useHydrated()
 const { can } = useAccess()
 const { me } = useMe()
-const page = computed(() => Math.min(listPageNumber(route.query.demoPage), PLATFORM_READ_MAX_PAGE))
+const pageOf = (query: typeof route.query) => Math.min(listPageNumber(query.demoPage), PLATFORM_READ_MAX_PAGE)
+const page = computed(() => pageOf(route.query))
+// Only another demo page abandons the draft; the other queries of this screen keep it.
+const sameDraft = (to: { query: typeof route.query }, from: { query: typeof route.query }) => pageOf(to.query) === pageOf(from.query)
 const { data, error, status, refresh } = usePlatformCenterApi('/demos', platformDemoListSchema, { query: () => ({ page: page.value }) })
 const items = computed(() => data.value?.items ?? [])
 const pages = computed(() => Math.ceil((data.value?.total ?? 0) / PLATFORM_READ_PAGE_SIZE))
@@ -30,7 +33,7 @@ onMounted(() => { timer = setInterval(() => { clock.value = Date.now() }, 60_000
 onUnmounted(() => { clearInterval(timer) })
 // The tick redraws the rows; a check between two ticks still reads the present time.
 const now = () => Math.max(clock.value, Date.now())
-const { selection, reason, confirmSlug, hours, busy, failureKey, outcome, canSubmit, open, close, submit } = useDemoActions({ items, actor, hydrated, send: usePlatformCenterDemoAction(), refresh, now })
+const { selection, reason, confirmSlug, hours, busy, failureKey, outcome, canSubmit, open, close, submit } = useDemoActions({ items, page, actor, hydrated, send: usePlatformCenterDemoAction(), refresh, now })
 function setPage(next: number) {
   if (hydrated.value && !busy.value) void router.replace({ query: { ...route.query, demoPage: next > 1 ? String(next) : undefined } })
 }
@@ -38,7 +41,7 @@ function setPage(next: number) {
 
 <template>
   <SharedRecordSection variant="list" :title="t('platformCenterWorkspaces.demos.title')" data-testid="workspace-demos">
-    <SharedUnsavedChanges :dirty="Boolean(selection && reason.trim())" guard-route-updates />
+    <SharedUnsavedChanges :dirty="Boolean(selection && reason.trim())" guard-route-updates :same-draft="sameDraft" />
     <p v-if="data" class="px-(--liwan-card-pad) py-3 text-sm text-muted">
       {{ data.capacity.limit === null ? t('platformCenterWorkspaces.demos.disabled', { used: data.capacity.used }) : t('platformCenterWorkspaces.demos.capacity', { used: data.capacity.used, limit: data.capacity.limit }) }}
     </p>

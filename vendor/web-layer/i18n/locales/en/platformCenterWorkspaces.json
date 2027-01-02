@@ -71,6 +71,7 @@
       "outcomes": {
         "extended": "The demo was extended.",
         "dropped": "The demo ended. Data removal is handled by the worker.",
+        "cooldown_already_clear": "There was no waiting period to clear.",
         "cooldown_cleared": "The waiting period was cleared.",
         "already_ended": "The demo has already ended."
       }
