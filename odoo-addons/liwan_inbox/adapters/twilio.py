@@ -173,16 +173,29 @@ def parse_event(params, received_at):
     )
 
 
+def _refusal(access, error):
+    """`error`, a refused download, told apart from a refused account: a revoked token or a suspended account refuses every file."""
+    try:
+        client.probe(access['external_id'], access)
+    except integration_errors.ProviderError as refusal:
+        unknown = refusal.retryable or refusal.unconfirmed
+        return errors.ProviderError(str(refusal), retryable=unknown, code=refusal.code, unauthorized=not unknown)
+    return error
+
+
 def fetch_media(access, url, kind, declared_mimetype):
     # The REST API receives the account credentials. Twilio's secure CDN uses a time-limited URL.
     credentials = f'{access["external_id"]}:{access["auth_token"]}'.encode()
     headers = {'Authorization': 'Basic ' + base64.b64encode(credentials).decode()}
     limit = STICKER_MAX_BYTES if kind == 'sticker' else media_rules.limit_of(kind)
-    content, _content_type = media_download.download(
-        url, lambda host: host == API_HOST,
-        lambda host: headers if host == API_HOST else {}, client.TIMEOUT_SECONDS, 30,
-        min(PART_LIMIT, limit), redirect_allowed_host=lambda host: host == MEDIA_CDN,
-    )
+    try:
+        content, _content_type = media_download.download(
+            url, lambda host: host == API_HOST,
+            lambda host: headers if host == API_HOST else {}, client.TIMEOUT_SECONDS, 30,
+            min(PART_LIMIT, limit), redirect_allowed_host=lambda host: host == MEDIA_CDN,
+        )
+    except errors.ProviderError as error:
+        raise error if error.retryable else _refusal(access, error) from None
     detected = guess_mimetype(content)
     if kind == 'sticker' and detected == STICKER_MIMETYPE:
         return whatsapp.Media(content, STICKER_MIMETYPE)

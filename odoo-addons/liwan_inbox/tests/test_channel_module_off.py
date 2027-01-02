@@ -36,6 +36,7 @@ from odoo.addons.liwan_inbox.models.constants import (
     TIKTOK_FEATURE,
     WHATSAPP_FEATURE,
 )
+from odoo.addons.liwan_inbox.models.message_media_fetch import MediaRun
 from odoo.addons.liwan_integrations_sa.providers.twilio import signature
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
@@ -195,7 +196,7 @@ class TestChannelModuleInbound(ChannelModuleCase):
                 due = message.media_fetch_next_at
                 self.switch_off(key)
                 fetch_when_due(self.env, message)
-                message._liwan_fetch_media()  # switched off after the batch was read
+                message._liwan_fetch_media(MediaRun())  # switched off after the batch was read
                 self.assertEqual(
                     (provider.call_count, message.media_fetch_attempts, message.media_fetch_next_at, message.error), (0, 0, due, False),
                 )

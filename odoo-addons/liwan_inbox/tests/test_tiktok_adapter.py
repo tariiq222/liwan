@@ -303,6 +303,14 @@ class TestTikTokAdapter(BaseCase):
         self.assertTrue(get.call_args.kwargs['stream'], 'the body is streamed, never buffered whole')
         self.assertTrue(content.closed)
 
+    def test_fetch_media_may_be_repeated_after_a_transient_code_and_names_a_refused_token(self):
+        cases = [*((code, True, False) for code in tiktok.TRANSIENT_CODES), ('40105', False, True), ('40002', False, False)]
+        for code, retryable, unauthorized in cases:
+            with self.subTest(code=code), patch.object(requests, 'request', return_value=response({'code': int(code), 'message': 'no'})):
+                with self.assertRaises(errors.ProviderError) as caught:
+                    tiktok.fetch_media(CREDENTIALS, tt.CONVERSATION_ID, 'msg-image-1', 'media-image-1', 'IMAGE')
+                self.assertEqual((caught.exception.retryable, caught.exception.unauthorized), (retryable, unauthorized))
+
     def test_fetch_media_never_sends_the_token_to_an_untrusted_url(self):
         for url in (
             'http://cdn.tiktok.com/file/1',

@@ -53,6 +53,9 @@ CONVERSATION_PAGE = 100
 TRANSIENT_CODES = frozenset({
     '40016', '40100', '40133', '50000', '51001', '51002', '51004', '51041', '51043', '51065', '60001',
 })
+# The `code` of an answer that refuses the access token: 40105 is missing, incorrect or revoked (SleekFlow's guide above), 40102 is
+# expired (not verified at TikTok).
+AUTHORIZATION_CODES = frozenset({'40102', '40105'})
 ERROR_TEXT_LENGTH = 200
 # The message types of the webhook content (lowercase) and of the REST answers (uppercase), read as one.
 MESSAGE_KINDS = {
@@ -215,7 +218,7 @@ def fetch_media(credentials, conversation_id, message_id, media_id, media_type):
         'message_id': message_id,
         'media_id': media_id,
         'media_type': media_type,
-    }))
+    }), repeatable=True)
     url = _require_text(data, 'download_url')
     content, content_type = media_download.download(
         url, _media_host, {'Access-Token': credentials.access_token, 'x-user': credentials.access_token},
@@ -390,14 +393,18 @@ def _call(method, url, token=None, timeout=TIMEOUT_SECONDS, headers=None, sends_
         if sends_message and response.status_code >= 500:
             raise errors.ProviderError(_error_text(response), retryable=False, unconfirmed=True, code=_error_code(response))
         retryable = response.status_code == 429 or response.status_code >= 500
-        raise errors.ProviderError(_error_text(response), retryable=retryable, code=_error_code(response))
+        code = _error_code(response)
+        raise errors.ProviderError(
+            _error_text(response), retryable=retryable, code=code,
+            unauthorized=response.status_code == 401 or str(code) in AUTHORIZATION_CODES,
+        )
     return response
 
 
 def _answer(response, repeatable=False):
     """The `data` object of a TikTok answer; a `code` other than 0 is a permanent provider error.
 
-    A `repeatable` call sets a state, so making it twice is harmless: a transient code is retryable, and an answer that cannot
+    A `repeatable` call reads or sets a state, so making it twice is harmless: a transient code is retryable, and an answer that cannot
     be read leaves the outcome unconfirmed.
     """
     try:
@@ -411,7 +418,10 @@ def _answer(response, repeatable=False):
     if code not in (0, '0'):
         message = _text(payload.get('message'))[:ERROR_TEXT_LENGTH] or 'provider error'
         retryable = repeatable and str(code) in TRANSIENT_CODES
-        raise errors.ProviderError(message, retryable=retryable, code=code if isinstance(code, (int, str)) else None)
+        raise errors.ProviderError(
+            message, retryable=retryable, code=code if isinstance(code, (int, str)) else None,
+            unauthorized=str(code) in AUTHORIZATION_CODES,
+        )
     data = payload.get('data')
     if not isinstance(data, dict):
         message = 'malformed provider response'

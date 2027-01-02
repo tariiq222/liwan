@@ -37,7 +37,7 @@ MAX_ATTEMPTS = 5
 BACKOFF_MINUTES = (1, 2, 4, 8, 16)
 EVENT_BATCH = 200
 OUTBOX_BATCH = 100
-# The files one run fetches: a download can take a minute, and a run commits after each one.
+# The files one search of the media cron takes: a download can take a minute, and newer messages are looked for after each batch.
 MEDIA_BATCH = 20
 PROCESSED_EVENT_DAYS = 7
 # The most rows one maintenance pass deletes per query: a purge is bounded, and the next run continues where it stopped.
