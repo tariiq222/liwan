@@ -48,7 +48,7 @@ async function copy() {
   <SharedRecordSection v-if="form" id="snippet" variant="panel" :title="t('crm.settings.intakes.snippet.title')" :description="t('crm.settings.intakes.snippet.hint')" data-testid="crm-intake-snippet">
     <div class="grid gap-3 text-start">
       <UFormField v-if="forms.length > 1" :label="t('crm.settings.intakes.snippet.chooseForm')" name="site-form">
-        <USelect :model-value="formKey(form)" :items="formItems" class="w-full" data-testid="crm-intake-snippet-form" @update:model-value="value => { chosen = String(value) }" />
+        <USelect :model-value="formKey(form)" :items="formItems" :disabled="!hydrated" class="w-full" data-testid="crm-intake-snippet-form" @update:model-value="value => { chosen = String(value) }" />
       </UFormField>
       <UAlert v-if="!form.turnstileSiteKey" role="status" color="warning" variant="subtle" icon="i-lucide-shield-alert" :title="t('crm.settings.intakes.snippet.noSiteKey')" :description="t('crm.settings.intakes.snippet.noSiteKeyHint')" data-testid="crm-intake-snippet-no-site-key">
         <template #actions>

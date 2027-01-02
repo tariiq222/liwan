@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 import { renderGated, type GatedCase } from '../../../../utils/__tests__/renderGated'
 import { intakeSites, pausedIntakeSites, serverIntake, webFormIntake } from '../../../../../stories/crm/settings/crmIntakeFixtures'
 
@@ -36,6 +37,12 @@ describe('the websites card of an intake', () => {
 })
 
 describe('the snippet card of an intake', () => {
+  it('enables the website form selector only after hydration', async () => {
+    const drawHydrated = (hydrated: boolean) => draw('CrmIntakeSnippetCard', intakeSites, { hooks: { useHydrated: () => ref(hydrated) } })
+    expect((await drawHydrated(false)).control('crm-intake-snippet-form')[0]?.attrs.disabled).toBe(true)
+    expect((await drawHydrated(true)).control('crm-intake-snippet-form')[0]?.attrs.disabled).toBe(false)
+  })
+
   it('leaves out the forms that send nothing', async () => {
     expect((await draw('CrmIntakeSnippetCard', pausedIntakeSites)).child('SharedRecordSection')).toEqual([])
     expect((await draw('CrmIntakeSnippetCard', intakeSites)).control('crm-intake-snippet')).toHaveLength(1)
