@@ -52,7 +52,8 @@ message is refused before it reaches the scripted service unless a case signs fi
 A case qualifies when all of this holds:
 
 - it clicks, fills or presses, and ends on `see` or `path_is` for something other than the label it pressed or the page
-  it opened; no `goto` follows its first action, and in the browser that expectation must not be met already before it;
+  it opened. After the first action it cannot use `goto`, `back`, `new_tab`, `switch_tab` or `phone`. The browser
+  checks that the expectation was not already met before that action.
 - its register row is not `automated` or `covered`;
 - nothing about it is sensitive by the screening below, including the row's expected text;
 - no checked-in, permanent, pending or same-run case does the same thing. A behaviour is the account, the canonical steps

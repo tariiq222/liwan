@@ -60,6 +60,7 @@ EXPECTATIONS = ('see', 'not_see', 'path_is', 'rendered', 'fits')
 # What a case worth keeping does, and the positive observations it may end on.
 ACTIONS = ('click', 'double_click', 'fill', 'press')
 TERMINALS = ('see', 'path_is')
+CONTEXT_CHANGES = ('goto', 'back', 'new_tab', 'switch_tab', 'phone')
 # Doing one of these twice in a row is doing it once.
 REPEATABLE = ('goto', 'reload', 'phone')
 ROLES = ('button', 'link', 'tab', 'menuitem', 'checkbox', 'radio', 'switch', 'option', 'combobox')
@@ -278,7 +279,8 @@ A step with an extra or missing key discards the whole case.
 Make proposals actionable whenever possible, preferring requirements with automated false: give the proposal account
 and steps under the same rules as a case. A case or proposal worth keeping clicks, fills or presses and ends with see
 or path_is for an observable outcome of that action: see a name that no action step used, which the action makes
-appear, or path_is a page other than the last goto. No goto follows the first click, double_click, fill or press.
+appear, or path_is a page other than the last goto. After the first click, double_click, fill or press,
+do not change the observation context with {', '.join(CONTEXT_CHANGES)}.
 Opening a page and looking at it proves nothing. Leave account and steps out of a proposal the listed pages and names
 cannot express.
 
@@ -326,7 +328,9 @@ def meaningful(steps: list[dict]) -> bool:
     produced. Observing the label just pressed, or a page opened by address, proves nothing."""
     acted = [index for index, step in enumerate(steps) if step['do'] in ACTIONS]
     last = steps[-1]
-    if not acted or last['do'] not in TERMINALS or any(step['do'] == 'goto' for step in steps[acted[0]:]):
+    if not acted or last['do'] not in TERMINALS:
+        return False
+    if any(step['do'] in CONTEXT_CHANGES for step in steps[acted[0]:]):
         return False
     if last['do'] == 'see':
         return last['name'] not in {step.get('name') for step in steps if step['do'] in ACTIONS}

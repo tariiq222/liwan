@@ -196,6 +196,10 @@ class ProposalTest(unittest.TestCase):
         self.assertTrue(daily_qa.meaningful(appears))
         elsewhere = [GOTO, OPEN, {'do': 'goto', 'path': '/crm/settings'}, SEE]
         self.assertFalse(daily_qa.meaningful(elsewhere))
+        for operation in ('back', 'new_tab', 'switch_tab', 'phone'):
+            with self.subTest(operation=operation):
+                self.assertFalse(daily_qa.meaningful([GOTO, OPEN, {'do': operation}, SEE]))
+        self.assertTrue(daily_qa.meaningful([GOTO, {'do': 'phone'}, OPEN, SEE]))
         prose = self.proposal()
         del prose['steps'], prose['account']
         found = discovery(proposals=[prose])
