@@ -1,4 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import contextlib
+
+from psycopg2.errors import UniqueViolation
+
 from odoo import http
 from odoo.exceptions import MissingError
 from odoo.http import request
@@ -22,6 +26,7 @@ from odoo.addons.liwan_hr.serializers.hr_employee import (
 )
 
 MAX_LIMIT = 200
+EMPLOYEE_NUMBER_CONSTRAINT = 'hr_employee_barcode_uniq'
 
 
 def _can(capability, employee=None):
@@ -35,11 +40,16 @@ def _require(capability):
 
 
 def _dump(employee):
-    """Detail shape: the contract block needs management; the list shape never carries it."""
+    """Detail shape: the contract block needs management; the list shape never carries it.
+
+    A caller who manages the employee passes the ``hr.employee`` record, never the public one.
+    """
+    manages = _can('hr.employees.manage', employee)
     return dump_employee(
         employee,
         include_access=_can('hr.employees.access_status.read', employee),
-        include_contract=_can('hr.employees.manage', employee),
+        include_contract=manages,
+        managed=employee if manages else None,
     )
 
 
@@ -76,6 +86,32 @@ def _validate_employee_relations(vals, employee=None):
         related_record('hr.employee', vals['parent_id'], 'parent_id')
     if vals.get('country_id') and not request.env['res.country'].browse(vals['country_id']).exists():
         raise ApiError(422, 'invalid', 'nationality_id does not reference an existing country', field='nationality_id')
+
+
+def _employee_number_taken():
+    return ApiError(422, 'invalid', 'employee_number is already used by another employee', field='employee_number')
+
+
+def _validate_employee_number(vals, employee=None):
+    """Refuse a number another employee the caller can read holds, archived ones included."""
+    if not vals.get('barcode'):
+        return
+    holder = request.env['hr.employee'].with_context(active_test=False).search([
+        ('barcode', '=', vals['barcode']),
+    ], limit=1)
+    if holder and holder != employee:
+        raise _employee_number_taken()
+
+
+@contextlib.contextmanager
+def _unique_employee_number():
+    """Give the same answer for a holder the caller cannot read: an employee of another company or a concurrent write."""
+    try:
+        yield
+    except UniqueViolation as error:
+        if error.diag.constraint_name != EMPLOYEE_NUMBER_CONSTRAINT:
+            raise
+        raise _employee_number_taken() from error
 
 
 def _validate_contract_vals(vals, employee):
@@ -150,11 +186,18 @@ class HrEmployeeController(http.Controller):
         else:
             Employee = request.env['hr.employee.public']
         recs = Employee.search(domain, order='name, id', limit=limit, offset=offset)
+        # One recordset, so its private fields load in one read for the whole page.
+        managed = {
+            employee.id: employee for employee in request.env['hr.employee'].browse(
+                recs.filtered(lambda employee: _can('hr.employees.manage', employee)).ids,
+            )
+        }
         return {
             'items': [
                 dump_employee(
                     employee,
                     include_access=_can('hr.employees.access_status.read', employee),
+                    managed=managed.get(employee.id),
                 ) for employee in recs
             ],
             'total': Employee.search_count(domain),
@@ -185,7 +228,9 @@ class HrEmployeeController(http.Controller):
         _require('hr.employees.manage')
         vals = parse_employee_create(payload)
         _validate_employee_relations(vals)
-        employee = request.env['hr.employee']._liwan_create(vals)
+        _validate_employee_number(vals)
+        with _unique_employee_number():
+            employee = request.env['hr.employee']._liwan_create(vals)
         return request.make_json_response(
             _dump(employee),
             status=201,
@@ -204,7 +249,9 @@ class HrEmployeeController(http.Controller):
         vals = parse_employee_patch(payload)
         _validate_employee_relations(vals, employee)
         _validate_contract_vals(vals, employee)
-        employee._liwan_write(vals)
+        _validate_employee_number(vals, employee)
+        with _unique_employee_number():
+            employee._liwan_write(vals)
         return _dump(employee)
 
     @http.route('/api/v1/hr/employees/<int:employee_id>/archive', type='json2', auth='user', methods=['POST'], readonly=False)

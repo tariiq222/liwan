@@ -224,3 +224,84 @@ describe('EmployeeGeneralForm stepped mode', () => {
     expect(failState.fieldError('work_email')).toBe('البريد مستخدم')
   })
 })
+
+describe('EmployeeGeneralForm employee number', () => {
+  const saved = (employee_number: string | null) => ({
+    id: 7, name: 'Mona', work_email: '', work_phone: '', job_title: '', department: null, manager: null,
+    nationality: null, user_id: null, access: null, joined_on: null, employee_number,
+  })
+  function open(employee: unknown, mutate: (body: unknown) => Promise<unknown>) {
+    const props = Vue.reactive({ employee, departments: [], employees: [] })
+    const state = loadComponent({ mutate }).setup(props, { emit: () => {}, expose: () => {} }) as Record<string, any>
+    state.name.value = 'Mona'
+    return state
+  }
+
+  it('saves the trimmed number on create and leaves an empty one out', async () => {
+    const mutate = vi.fn(async (_body: unknown) => ({ id: 7 }))
+    const state = open(null, mutate)
+    await state.submit()
+    expect(mutate.mock.lastCall![0]).not.toHaveProperty('employee_number')
+    state.employeeNumber.value = ' E1001 '
+    await state.submit()
+    expect(mutate.mock.lastCall![0]).toHaveProperty('employee_number', 'E1001')
+  })
+
+  it('patches the number only when changed and clears it with null', async () => {
+    const mutate = vi.fn(async (_body: unknown) => ({ id: 7 }))
+    const state = open(saved('E1001'), mutate)
+    const patch = () => (mutate.mock.lastCall![0] as { patch: Record<string, unknown> }).patch
+    await state.submit()
+    expect(patch()).not.toHaveProperty('employee_number')
+    state.employeeNumber.value = 'E2002'
+    await state.submit()
+    expect(patch()).toHaveProperty('employee_number', 'E2002')
+    state.employeeNumber.value = '  '
+    await state.submit()
+    expect(patch()).toHaveProperty('employee_number', null)
+  })
+
+  it('refuses a badly formed number on the field before any request', async () => {
+    const mutate = vi.fn(async (_body: unknown) => ({ id: 7 }))
+    const state = open(null, mutate)
+    for (const number of ['ab-1', 'A'.repeat(19)]) {
+      state.employeeNumber.value = number
+      await Vue.nextTick()
+      await state.submit()
+      expect(state.fieldError('employee_number')).toBe('hr.employee.employeeNumberInvalid')
+      expect(state.validateStep('general')).toBe(false)
+    }
+    expect(mutate).not.toHaveBeenCalled()
+  })
+
+  it('puts a server refusal on the field and the general step in the form\'s own words', async () => {
+    const emitted: unknown[][] = []
+    const failing = loadComponent({ mutate: async () => { throw new ApiError(422, 'invalid', 'employee_number is already used by another employee', 'employee_number') } })
+    const props = Vue.reactive({ employee: null, departments: [], employees: [], activeStep: 'assignment' as const })
+    const state = failing.setup(props, { emit: (...event: unknown[]) => emitted.push(event), expose: () => {} }) as Record<string, any>
+    state.name.value = 'Mona'
+    state.employeeNumber.value = 'E1001'
+    await state.submit()
+    expect(emitted).toEqual([['error-step', 'general']])
+    expect(state.fieldError('employee_number')).toBe('hr.employee.employeeNumberTaken')
+    expect(state.errorMessage.value).toBe('hr.employee.employeeNumberTaken')
+  })
+
+  it('drops the taken refusal once the number is edited, and keeps other server errors', async () => {
+    const refusedOn = async (field: string) => {
+      const state = open(null, async () => { throw new ApiError(422, 'invalid', 'refused', field) })
+      state.employeeNumber.value = 'E1001'
+      await Vue.nextTick()
+      await state.submit()
+      expect(state.formError.value).toBeInstanceOf(ApiError)
+      state.employeeNumber.value = 'E1002'
+      await Vue.nextTick()
+      return state
+    }
+    const taken = await refusedOn('employee_number')
+    expect(taken.fieldError('employee_number')).toBeUndefined()
+    expect(taken.errorMessage.value).toBeUndefined()
+    const other = await refusedOn('work_email')
+    expect(other.fieldError('work_email')).toBe('refused')
+  })
+})
