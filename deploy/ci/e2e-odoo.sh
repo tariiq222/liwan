@@ -2,6 +2,7 @@
 # CI stage: the real-Odoo Playwright specs. Every release module is installed on a scratch database, tools/e2e_seed.py
 # and the acceptance fixture create the accounts and records through Odoo, then a production Nuxt build serves the UI
 # against that Odoo and the specs that write real data run in a browser. Deterministic: no model call, no API key.
+# With E2E_QA_PLAN (the daily QA run) it then explores that plan, with the scripted assistant on AI_MOCK_PORT.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT="$PWD"
@@ -17,7 +18,9 @@ SCRATCH_ROOT="$(mktemp -d)"
 mkdir -p "$SCRATCH_ROOT/data" "$SCRATCH_ROOT/logs"
 # A listener left on either port would take the traffic while our own server dies at start-up, and the stage
 # would report a failure from the previous run's process. Refuse it up front, naming the port.
-for port in "$ODOO_PORT" "$WEB_PORT"; do
+# The daily exploration alone visits the assistant's pages, against the scripted service of the mock stack.
+[ -z "${E2E_QA_PLAN:-}" ] || : "${AI_MOCK_PORT:?}"
+for port in "$ODOO_PORT" "$WEB_PORT" ${E2E_QA_PLAN:+"$AI_MOCK_PORT"}; do
   if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
     echo "e2e-odoo: port $port is already in use; stop that process before running this stage" >&2
     exit 2
@@ -25,20 +28,29 @@ for port in "$ODOO_PORT" "$WEB_PORT"; do
 done
 FIXTURE_DIR="$ROOT/.superpowers/real-odoo"
 mkdir -p "$FIXTURE_DIR"
+stop() {
+  [ -n "$1" ] || return 0
+  kill "$1" 2>/dev/null || true
+  for _ in $(seq 1 20); do kill -0 "$1" 2>/dev/null || break; sleep 0.5; done
+  kill -9 "$1" 2>/dev/null || true
+  wait "$1" 2>/dev/null || true
+}
 cleanup() {
   # Stop the servers first (Nuxt, then Odoo) so no connection holds the scratch database, then drop it.
-  for pid in "${WEB_PID:-}" "${ODOO_PID:-}"; do
-    if [ -n "$pid" ]; then
-      kill "$pid" 2>/dev/null || true
-      for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
-      kill -9 "$pid" 2>/dev/null || true
-      wait "$pid" 2>/dev/null || true
-    fi
-  done
+  for pid in "${WEB_PID:-}" "${ODOO_PID:-}" "${AI_MOCK_PID:-}"; do stop "$pid"; done
   dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --if-exists --force "$SCRATCH_DB" 2>/dev/null || true
   rm -rf "$SCRATCH_ROOT"; rm -f "$FIXTURE_DIR/fixtures.json"
 }
 trap cleanup EXIT
+# Returns rather than exits on failure, so a top-level call still reaches the ERR trap below.
+wait_for() {
+  for _ in $(seq 1 60); do
+    kill -0 "$1" || return 1
+    if curl -fs "$2" >/dev/null; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
 dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --if-exists "$SCRATCH_DB"
 export LIWAN_COMMERCIAL_CONFIG="$SCRATCH_ROOT/odoo-classification.json"
 python3 deploy/classification.py fixture --database "$SCRATCH_DB" --mode saas --output "$LIWAN_COMMERCIAL_CONFIG"
@@ -66,16 +78,16 @@ odoo -i "$(python3 -B tools/catalog_check.py --release-modules)" --without-demo=
 odoo_shell < tools/e2e_seed.py
 E2E_REAL_FIXTURE_OUTPUT="$FIXTURE_DIR/fixtures.json" odoo_shell < apps/web/e2e/fixtures/real-odoo-acceptance.py
 test -s "$FIXTURE_DIR/fixtures.json"
+# Odoo and the web server derive the usage recorder's credential from one root, made for this run only.
+if [ -n "${E2E_QA_PLAN:-}" ]; then
+  LIWAN_AI_USAGE_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+  export LIWAN_AI_USAGE_KEY
+fi
 # Started directly, not through odoo(): a backgrounded shell function would make $! the subshell, and the cleanup
 # would leave Odoo running on the port.
 "$ODOO_PYTHON" "$ODOO_ROOT/odoo-bin" -c "$SCRATCH_ROOT/odoo.conf" -d "$SCRATCH_DB" > "$SCRATCH_ROOT/logs/odoo-stdout.log" 2>&1 &
 ODOO_PID=$!
-for _ in $(seq 1 60); do
-  kill -0 "$ODOO_PID"
-  if curl -fs "http://127.0.0.1:$ODOO_PORT/web/health" >/dev/null; then break; fi
-  sleep 2
-done
-curl -fs "http://127.0.0.1:$ODOO_PORT/web/health" >/dev/null
+wait_for "$ODOO_PID" "http://127.0.0.1:$ODOO_PORT/web/health"
 npm -w apps/web run postinstall
 npx playwright install chromium
 cd apps/web
@@ -87,14 +99,12 @@ export NUXT_SESSION_BUDGET_PER_MINUTE=60000
 # the realtime journeys to the polling fallback. Odoo answers on the loopback interface for both names.
 export NUXT_PUBLIC_WS_URL="ws://localhost:$ODOO_PORT/websocket"
 NODE_OPTIONS=--max-old-space-size=4096 npx nuxt build
-PORT="$WEB_PORT" node .output/server/index.mjs > "$SCRATCH_ROOT/logs/nuxt.log" 2>&1 &
-WEB_PID=$!
-for _ in $(seq 1 60); do
-  kill -0 "$WEB_PID"
-  if curl -fs "http://localhost:$WEB_PORT/login" >/dev/null; then break; fi
-  sleep 2
-done
-curl -fs "http://localhost:$WEB_PORT/login" >/dev/null
+start_web() {
+  PORT="$WEB_PORT" node .output/server/index.mjs > "$SCRATCH_ROOT/logs/nuxt.log" 2>&1 &
+  WEB_PID=$!
+}
+start_web
+wait_for "$WEB_PID" "http://localhost:$WEB_PORT/login"
 export E2E_REAL_ODOO=1 E2E_BASE_URL="http://localhost:$WEB_PORT" E2E_REAL_FIXTURE="$FIXTURE_DIR/fixtures.json"
 # A spec joins REAL_ODOO_SPECS only after it passes on a scratch database. `grep -rl E2E_REAL_ODOO apps/web/e2e` lists
 # every guarded spec, and `tools/test_ci_scope.py` fails when one is in neither list, so a new spec cannot be forgotten.
@@ -111,6 +121,7 @@ REAL_ODOO_SPECS=(
   e2e/board.spec.ts
   e2e/hr-leave.spec.ts
   e2e/hr-people-access.spec.ts
+  e2e/inbox-opportunity.spec.ts
   e2e/notifications.spec.ts
   e2e/project-admin.spec.ts
   e2e/projects-phase2.spec.ts
@@ -123,4 +134,22 @@ EXCLUDED_REAL_ODOO_SPECS=(
 if [ "${#REAL_ODOO_SPECS[@]}" -eq 0 ]; then
   echo "e2e-odoo: REAL_ODOO_SPECS is empty; a green stage must run at least one journey" >&2; exit 2
 fi
-npx playwright test "${REAL_ODOO_SPECS[@]}"
+journeys=0
+npx playwright test "${REAL_ODOO_SPECS[@]}" || journeys=$?
+# The daily QA run (.github/workflows/daily-qa.yml) explores this same stack, also after a failed journey.
+if [ -n "${E2E_QA_PLAN:-}" ]; then
+  # The journeys above run without an assistant, as in ci. For the exploration the web server restarts with the
+  # scripted one: loopback only, no model, values made for this run.
+  stop "$WEB_PID"
+  node e2e/ai-service-mock.mjs > "$SCRATCH_ROOT/logs/ai-mock.log" 2>&1 &
+  AI_MOCK_PID=$!
+  wait_for "$AI_MOCK_PID" "http://127.0.0.1:$AI_MOCK_PORT/healthz"
+  NUXT_AI_SERVICE_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+  NUXT_AI_TOKEN_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+  export NUXT_AI_SERVICE_URL="http://127.0.0.1:$AI_MOCK_PORT" NUXT_AI_SERVICE_TOKEN NUXT_AI_TOKEN_KEY
+  start_web
+  wait_for "$WEB_PID" "http://localhost:$WEB_PORT/login"
+  npx playwright test -c playwright.qa.config.ts || journeys=1
+fi
+[ "$journeys" -eq 0 ] || dump_log
+exit "$journeys"
