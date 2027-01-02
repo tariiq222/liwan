@@ -134,7 +134,11 @@ The request belongs to `liwan_hr` (HR has no fitting request today, and a bridge
 `liwan.hr.shift.request` with company, employee, requester, start date, optional end date, required note, state
 `pending` / `applied` / `rejected` / `withdrawn`, decider, decision time, rejection reason and resulting assignment.
 
-- A request carries a start date, an optional end date and a required note; HR picks the schedule.
+- A request carries a start date, an optional end date and a required note; HR picks the schedule. Its dates, like those of a
+  new assignment, are from 1900-01-01 to 2999-12-31.
+- Vendor support raises no request (403 `support_cannot_decide`), since it could not withdraw one.
+- An employee has at most one pending request (409 `shift_request_pending`).
+- An applied request keeps the schedule HR picked, even after its assignment is deleted.
 - HR reads with `hr.shifts.read`, applies (choosing a schedule) or rejects (with a reason) with `hr.shifts.manage`.
   Applying uses the same code as creating an assignment, with the same overlap refusal. A decided request cannot be
   decided again. Nobody applies their own; vendor support decides nothing.
@@ -143,7 +147,10 @@ The request belongs to `liwan_hr` (HR has no fitting request today, and a bridge
 - Company `hr.shifts.manage` holders get a bell on a new request, but not the requester nor the employee concerned. The requester sees its state on the agent's row.
 - Applying or rejecting gives the requester a bell with the outcome and a rejection's reason (owner decision
   2027-01-01); vendor support gets none.
-- The requester needs `inbox.settings.manage` and sees only their own requests.
+- For a requester without `hr.shifts.read` the outcome bell is the inbox's and opens that person's hours on the
+  auto-reply board (`/inbox/rules?member=<user id>`); otherwise it is HR's bell.
+- The requester needs `inbox.settings.manage` and sees only their own requests. They still read and may withdraw their own
+  once HR no longer owns the person: an archived employee, or someone who no longer replies in the inbox.
 
 ## Four design checks
 

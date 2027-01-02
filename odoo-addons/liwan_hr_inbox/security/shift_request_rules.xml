@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- A group is held in every company at once: liwan_hr/models/ir_rule.py fences the reads of this model per company. -->
+    <record id="rule_liwan_hr_inbox_shift_request_requester" model="ir.rule">
+        <field name="name">liwan shift request: inbox settings managers see and raise their own</field>
+        <field name="model_id" ref="liwan_hr.model_liwan_hr_shift_request"/>
+        <field name="groups" eval="[Command.link(ref('liwan_inbox.group_cap_inbox_settings_manage'))]"/>
+        <field name="domain_force">[('requested_by_id', '=', user.id)]</field>
+    </record>
+</odoo>

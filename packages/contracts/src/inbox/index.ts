@@ -8,6 +8,7 @@ export * from './flows'
 export * from './catalog'
 export * from './tiktok'
 export * from './board'
+export * from './bridges'
 
 // Wire shapes of /api/v1/inbox and /api/v1/settings/inbox. Every schema mirrors one
 // serializer in odoo-addons/liwan_inbox/serializers exactly (strict objects).

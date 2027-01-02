@@ -2,7 +2,7 @@
 from datetime import date
 from unittest.mock import patch
 
-from psycopg2.errors import CheckViolation
+from psycopg2.errors import CheckViolation, ForeignKeyViolation, UniqueViolation
 
 from odoo.exceptions import ConcurrencyError, LockError, ValidationError
 from odoo.fields import Command
@@ -11,6 +11,8 @@ from odoo.tools import mute_logger
 
 from .common import LiwanHrCase, live_support_user, make_archivable, set_hr_feature
 from odoo.addons.liwan_api.tests.common import SWITCH
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_hr.rules import LiwanHrRule
 
 REQUEST = 'liwan.hr.shift.request'
 KIND = 'hr.shift_change_requested'
@@ -21,7 +23,7 @@ END = date(2026, 11, 30)
 MONDAY_ONLY = {'dayofweek': '0', 'day_period': 'morning', 'hour_from': 8, 'hour_to': 12, 'week_type': False}
 REQUEST_KEYS = {
     'id', 'employee', 'requested_by', 'date_start', 'date_end', 'note', 'state', 'rejection_reason', 'decided_by',
-    'decided_at', 'assignment_id', 'can_withdraw', 'created_at',
+    'decided_at', 'assignment_id', 'schedule', 'can_withdraw', 'created_at',
 }
 
 
@@ -66,17 +68,17 @@ class TestHrShiftRequests(LiwanHrCase):
             self.env, login='hr_request_reader', password='hr_request_reader_pass_123', name='Request Reader',
             groups='liwan_core.group_employee',
         )
-        role = self.env['liwan.access.role'].create({
-            'key': 'hr_request_reader', 'name_ar': 'hr_request_reader', 'name_en': 'hr_request_reader',
-            'type': 'custom', 'assignable': True,
-            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
-                ('key', 'in', ('hr.shifts.read', 'hr.employees.read')),
-            ]).ids)],
-        })
         self.env['liwan.access.service']._liwan_replace_assignments(user, [{
-            'role_id': role.id, 'company_id': self.company.id,
+            'role_id': self._role('hr_request_reader', 'hr.shifts.read', 'hr.employees.read').id,
+            'company_id': self.company.id,
         }])
         return user
+
+    def _role(self, key, *capabilities, company=None):
+        return self.env['liwan.access.role'].with_company(company or self.company).create({
+            'key': key, 'name_ar': key, 'name_en': key, 'type': 'custom', 'assignable': True,
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([('key', 'in', capabilities)]).ids)],
+        })
 
     def _homed_elsewhere(self, user):
         """``user`` with another home company, still a member of this one: the manager's own rules hide the account."""
@@ -89,11 +91,29 @@ class TestHrShiftRequests(LiwanHrCase):
     def _login(self, user):
         self.authenticate(user.login, f'{user.login}_pass_123')
 
-    def _submit(self, employee=None, user=None, company=None, date_end=END):
+    def _employee(self, name='Request Worker'):
+        """Another employee of the company: one employee has one pending request."""
+        return self.env['hr.employee'].create({'name': name, 'company_id': self.company.id})
+
+    def _submit(self, employee=None, user=None, company=None, date_start=START, date_end=END):
         """A pending request. No group creates one yet, so the requester's environment is elevated."""
         requests = self.env[REQUEST].with_user(user or self.requester).sudo().with_company(company or self.company)
-        request = requests._liwan_submit((employee or self.worker).id, START, date_end, 'Mornings only, please')
+        request = requests._liwan_submit((employee or self.worker).id, date_start, date_end, 'Mornings only, please')
         return request.with_env(self.env)
+
+    def _raised_by_support(self, support, employee=None):
+        """A pending request in the name of vendor support, which no submit takes: what guards its later steps is tested on it."""
+        return self.env[REQUEST].create({
+            'employee_id': (employee or self.worker).id, 'requested_by_id': support.id, 'date_start': START, 'note': 'Please',
+        })
+
+    def _refused_submit(self, error, employee=None, **values):
+        """The refusal of a submit, caught without ``assertRaises``, whose savepoint would undo what the submit left behind."""
+        try:
+            self._submit(employee, **values)
+        except error as refusal:
+            return refusal
+        return self.fail('the submit was accepted')
 
     def _apply(self, request, schedule=None):
         return self.api('POST', f'{ROUTE}/{request.id}/apply', {'schedule_id': (schedule or self.schedule).id})
@@ -103,6 +123,11 @@ class TestHrShiftRequests(LiwanHrCase):
 
     def _withdraw(self, request, body=None):
         return self.api('POST', f'{ROUTE}/{request.id}/withdraw', body or {})
+
+    def _request_messages(self, requests):
+        return self.env['mail.message'].search([
+            ('liwan_notification_kind', '=', KIND), ('model', '=', REQUEST), ('res_id', 'in', requests.ids),
+        ])
 
     def _outcome_messages(self, request):
         return self.env['mail.message'].search([
@@ -125,14 +150,75 @@ class TestHrShiftRequests(LiwanHrCase):
     def assert_pending(self, request):
         self.env.invalidate_all()
         self.assertEqual(request.state, 'pending')
-        self.assertFalse(request.decided_by_id or request.decided_at or request.assignment_id)
+        self.assertFalse(request.decided_by_id or request.decided_at or request.assignment_id or request.schedule_id)
+
+    def test_one_pending_request_per_employee(self):
+        reader = self._reader()
+        first = self._submit(user=reader)
+        bells = self._request_messages(first)
+        self.assertTrue(bells)
+        with mute_logger('odoo.sql_db'):
+            refusal = self._refused_submit(LiwanHrRule)
+        self.assertEqual((refusal.code, refusal.status), ('shift_request_pending', 409))
+        requests = self.env[REQUEST].search([('employee_id', '=', self.worker.id)])
+        self.assertEqual(requests, first)
+        self.assertEqual(
+            self.env['mail.message'].search([('liwan_notification_kind', '=', KIND), ('model', '=', REQUEST)]), bells,
+        )
+        self.assertEqual(self._submit(self._employee()).state, 'pending')
+        for close, closer, state in (
+            (self._apply, self.manager, 'applied'), (self._reject, self.manager, 'rejected'),
+            (self._withdraw, reader, 'withdrawn'),
+        ):
+            with self.subTest(state=state):
+                employee = self._employee()
+                closed = self._submit(employee, user=reader)
+                self._login(closer)
+                response = close(closed)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.env.invalidate_all()
+                self.assertEqual((closed.state, self._submit(employee, user=reader).state), (state, 'pending'))
+
+    def test_a_direct_create_cannot_add_a_second_pending_request(self):
+        self._submit()
+        with mute_logger('odoo.sql_db'), self.assertRaises(UniqueViolation), self.env.cr.savepoint():
+            self.env[REQUEST].create({
+                'employee_id': self.worker.id, 'requested_by_id': self.requester.id, 'date_start': START, 'note': 'Please',
+            })
+
+    def test_submit_needs_the_shifts_feature(self):
+        for key in ('hr.shifts', 'hr.enabled'):
+            with self.subTest(key=key):
+                set_hr_feature(self, key, False)
+                refusal = self._refused_submit(LiwanAccessRule)
+                self.assertEqual((refusal.code, refusal.details['feature']), ('feature_not_included', key))
+                self.assertFalse(self.env[REQUEST].search([('employee_id', '=', self.worker.id)]))
+                self.assertFalse(self.env['mail.message'].search([
+                    ('liwan_notification_kind', '=', KIND), ('model', '=', REQUEST),
+                ]))
+
+    def test_vendor_support_submits_nothing(self):
+        refusal = self._refused_submit(LiwanAccessRule, user=live_support_user(self.env, 'hr_request_asking_support'))
+        self.assertEqual((refusal.code, refusal.status), ('support_cannot_decide', 403))
+        self.assertFalse(self.env[REQUEST].search([('employee_id', '=', self.worker.id)]))
+
+    def test_submit_refuses_a_date_no_shift_is_planned_on(self):
+        for values, field in (
+            ({'date_start': date.min}, 'date_start'), ({'date_start': date(1899, 12, 31)}, 'date_start'),
+            ({'date_start': date.max, 'date_end': None}, 'date_start'), ({'date_end': date.max}, 'date_end'),
+            ({'date_end': date(3000, 1, 1)}, 'date_end'),
+        ):
+            with self.subTest(values=values):
+                refusal = self._refused_submit(LiwanHrRule, **values)
+                self.assertEqual((refusal.code, refusal.status, refusal.field), ('invalid', 422, field))
+        self.assertFalse(self.env[REQUEST].search([('employee_id', '=', self.worker.id)]))
 
     def test_mine_lists_only_the_callers_own_requests(self):
         colleague = self._submit()
         reader = self._reader()
         self._login(reader)
         self.assertEqual(self.api('GET', f'{ROUTE}?mine=true').json(), {'items': [], 'total': 0})
-        own = self._submit(user=reader)
+        own = self._submit(self._employee(), user=reader)
         for query, expected in (
             ('mine=true', [own]), ('mine=true&state=pending', [own]), ('mine=true&state=applied', []),
             ('mine=false', [own, colleague]), ('', [own, colleague]),
@@ -155,7 +241,7 @@ class TestHrShiftRequests(LiwanHrCase):
             (pending['state'], pending['date_start'], pending['date_end'], pending['note']),
             ('pending', '2026-11-02', '2026-11-30', 'Mornings only, please'),
         )
-        for key in ('rejection_reason', 'decided_by', 'decided_at', 'assignment_id'):
+        for key in ('rejection_reason', 'decided_by', 'decided_at', 'assignment_id', 'schedule'):
             self.assertIsNone(pending[key], key)
         self.assertIs(pending['can_withdraw'], False)
         response = self._apply(request)
@@ -169,6 +255,43 @@ class TestHrShiftRequests(LiwanHrCase):
             (assignment.employee_id, assignment.calendar_id, assignment.date_start, assignment.date_end),
             (self.worker, self.schedule, START, END),
         )
+
+    def test_the_applied_schedule_outlives_its_assignment(self):
+        request = self._submit()
+        other = self.schedule.copy({'name': 'Later Shift'})
+        self._login(self.manager)
+        named = {'id': self.schedule.id, 'name': 'Requested Shift'}
+        applied = self._apply(request)
+        self.assertEqual(applied.status_code, 200, applied.text)
+        self.assertEqual(applied.json()['schedule'], named)
+        assignment = f"/api/v1/hr/shifts/assignments/{applied.json()['assignment_id']}"
+        patched = self.api('PATCH', assignment, {'schedule_id': other.id})
+        self.assertEqual(patched.status_code, 200, patched.text)
+        self.assertEqual(self.api('GET', f'{ROUTE}/{request.id}').json()['schedule'], named)
+        self.assertEqual(self.api('DELETE', assignment).status_code, 200)
+        self.env.invalidate_all()
+        body = self.api('GET', f'{ROUTE}/{request.id}').json()
+        self.assertEqual((body['state'], body['assignment_id'], body['schedule']), ('applied', None, named))
+        reader = self._reader()
+        pending, rejected, withdrawn = (self._submit(self._employee(), user=reader) for _number in range(3))
+        self.assertEqual(self._reject(rejected).status_code, 200)
+        self._login(reader)
+        self.assertEqual(self._withdraw(withdrawn).status_code, 200)
+        for undecided, state in ((pending, 'pending'), (rejected, 'rejected'), (withdrawn, 'withdrawn')):
+            body = self.api('GET', f'{ROUTE}/{undecided.id}').json()
+            self.assertEqual((body['state'], body['schedule']), (state, None))
+
+    def test_a_schedule_named_by_a_request_is_not_deleted(self):
+        request = self._submit()
+        self._login(self.manager)
+        self.assertEqual(self._apply(request).status_code, 200)
+        self.env.invalidate_all()
+        # The assignment holds its schedule too: without it, only the request keeps the schedule.
+        request.assignment_id.unlink()
+        with mute_logger('odoo.sql_db'), self.assertRaises(ForeignKeyViolation), self.env.cr.savepoint():
+            self.schedule.unlink()
+        self.env.invalidate_all()
+        self.assertEqual(request.schedule_id, self.schedule)
 
     def test_a_request_without_an_end_date_plans_an_open_ended_assignment(self):
         request = self._submit(date_end=None)
@@ -247,7 +370,7 @@ class TestHrShiftRequests(LiwanHrCase):
 
     def test_a_requester_homed_in_another_company_is_named_and_answered(self):
         requester = self._homed_elsewhere(self.requester)
-        applied, rejected = self._submit(user=requester), self._submit(user=requester)
+        applied, rejected = self._submit(user=requester), self._submit(self._employee(), user=requester)
         self._login(self.manager)
         for response in (
             self.api('GET', f'{ROUTE}/{applied.id}'), self._apply(applied), self._reject(rejected),
@@ -265,7 +388,7 @@ class TestHrShiftRequests(LiwanHrCase):
 
     def test_a_decider_homed_in_another_company_is_named(self):
         decider = self._homed_elsewhere(self.second_manager)
-        applied, rejected = self._submit(), self._submit()
+        applied, rejected = self._submit(), self._submit(self._employee())
         self._login(decider)
         self.assertEqual(self.api('POST', SWITCH, {'company_id': self.company.id}).status_code, 200)
         named = {'id': decider.id, 'name': 'Second Manager'}
@@ -289,7 +412,7 @@ class TestHrShiftRequests(LiwanHrCase):
         for user, request, code in (
             (self.manager, self._submit(user=self.manager), 'shift_request_own_decision'),
             (self.second_manager, self._submit(own_record), 'shift_request_own_decision'),
-            (support, self._submit(), 'support_cannot_decide'),
+            (support, self._submit(self._employee()), 'support_cannot_decide'),
         ):
             self._login(user)
             for decide in (self._apply, self._reject):
@@ -312,11 +435,11 @@ class TestHrShiftRequests(LiwanHrCase):
         body = response.json()
         self.assertEqual(set(body), REQUEST_KEYS)
         self.assertEqual((body['state'], body['can_withdraw']), ('withdrawn', False))
-        for key in ('rejection_reason', 'decided_by', 'decided_at', 'assignment_id'):
+        for key in ('rejection_reason', 'decided_by', 'decided_at', 'assignment_id', 'schedule'):
             self.assertIsNone(body[key], key)
         self.env.invalidate_all()
         self.assertEqual(request.state, 'withdrawn')
-        self.assertFalse(request.decided_by_id or request.decided_at or request.assignment_id)
+        self.assertFalse(request.decided_by_id or request.decided_at or request.assignment_id or request.schedule_id)
         self.assertEqual(self._planning(), before)
         self.assertFalse(self._outcome_messages(request))
 
@@ -331,7 +454,7 @@ class TestHrShiftRequests(LiwanHrCase):
             self.assert_refused(decide(request), 409, 'shift_request_decided')
         self.env.invalidate_all()
         self.assertEqual(request.state, 'withdrawn')
-        self.assertFalse(request.decided_by_id or request.decided_at or request.assignment_id)
+        self.assertFalse(request.decided_by_id or request.decided_at or request.assignment_id or request.schedule_id)
 
     def test_a_decided_request_is_not_withdrawn(self):
         reader = self._reader()
@@ -354,7 +477,7 @@ class TestHrShiftRequests(LiwanHrCase):
         for user, request, code in (
             (self.manager, self._submit(), 'shift_request_not_requester'),
             (self.second_manager, self._submit(concerned), 'shift_request_not_requester'),
-            (support, self._submit(user=support), 'support_cannot_decide'),
+            (support, self._raised_by_support(support, self._employee()), 'support_cannot_decide'),
         ):
             with self.subTest(user=user.login):
                 self._login(user)
@@ -374,7 +497,7 @@ class TestHrShiftRequests(LiwanHrCase):
 
     def test_the_outcome_rings_the_requester(self):
         reader = self._reader()
-        applied, rejected = self._submit(user=reader), self._submit(user=reader)
+        applied, rejected = self._submit(user=reader), self._submit(self._employee(), user=reader)
         self._login(self.manager)
         self.assertEqual(self._apply(applied).status_code, 200)
         self.assertEqual(self._reject(rejected).status_code, 200)
@@ -403,7 +526,7 @@ class TestHrShiftRequests(LiwanHrCase):
 
     def test_the_outcome_never_rings_support(self):
         support = live_support_user(self.env, 'hr_request_outcome_support')
-        applied, rejected = self._submit(user=support), self._submit(user=support)
+        applied, rejected = self._raised_by_support(support), self._raised_by_support(support, self._employee())
         self._login(self.manager)
         self.assertEqual(self._apply(applied).status_code, 200)
         self.assertEqual(self._reject(rejected).status_code, 200)
@@ -422,6 +545,28 @@ class TestHrShiftRequests(LiwanHrCase):
         self.assertEqual(
             [(row['title'], row['reason']) for row in self._outcome_rows()], [('Request Worker', 'Not enough cover')],
         )
+
+    def test_shift_requests_are_read_per_company(self):
+        # The row a bridge brings for the people who may ask. It names a capability's group, which alone counts for an
+        # account with managed roles; the reader holds that capability, and not the shifts one, in the other company.
+        self.env['ir.model.access'].create({
+            'name': 'shift request requester', 'model_id': self.env['ir.model']._get_id(REQUEST),
+            'group_id': self.env.ref('liwan_hr.group_cap_hr_employees_read').id, 'perm_read': True,
+        })
+        reader = self._reader()
+        reader.write({'company_ids': [Command.link(self.other_company.id)]})
+        self.env['liwan.access.assignment'].create({
+            'user_id': reader.id, 'company_id': self.other_company.id,
+            'role_id': self._role('hr_request_asker', 'hr.employees.read', company=self.other_company).id,
+        })
+        colleague = self._submit()
+        foreign = self._submit(self.other_employee, company=self.other_company)
+        second_foreign = self.env['hr.employee'].create({'name': 'Second Foreign', 'company_id': self.other_company.id})
+        own = self._submit(second_foreign, user=reader, company=self.other_company)
+        requests = self.env[REQUEST].with_user(reader)
+        self.assertEqual(requests.with_company(self.company).search([]), colleague)
+        self.assertEqual(requests.with_company(self.other_company).search([]), own)
+        self.assertFalse(foreign.with_user(reader).with_company(self.other_company).has_access('read'))
 
     def test_reading_needs_the_capability_and_the_feature(self):
         request = self._submit()
@@ -464,7 +609,7 @@ class TestHrShiftRequests(LiwanHrCase):
         self.assertEqual(([item['id'] for item in body['items']], body['total']), ([own.id], 1))
 
     def test_the_list_filters_by_state_pages_and_starts_with_the_newest(self):
-        first, second, third = self._submit(), self._submit(), self._submit()
+        first, second, third = (self._submit(self._employee()) for _number in range(3))
         self._login(self.manager)
         self.assertEqual(self._reject(second).status_code, 200)
 

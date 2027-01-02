@@ -104,7 +104,10 @@ async function confirmWithdraw() {
         <SharedPropertyRow :label="t('hrShifts.requests.period')" :value="period(request)" />
         <SharedPropertyRow v-if="request.decided_by" :label="t('hrShifts.requests.decidedBy')" :value="request.decided_by.name" />
         <SharedPropertyRow v-if="request.decided_at" :label="t('hrShifts.requests.decidedAt')" :value="formatDateTime(request.decided_at)" />
-        <SharedPropertyRow v-if="request.assignment_id" :label="t('hrShifts.requests.appliedSchedule')">
+        <SharedPropertyRow v-if="request.schedule" :label="t('hrShifts.requests.appliedSchedule')">
+          <NuxtLink :to="`/hr/shifts/schedules/${request.schedule.id}`" class="text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">{{ request.schedule.name }}</NuxtLink>
+        </SharedPropertyRow>
+        <SharedPropertyRow v-if="request.assignment_id" :label="t('hrShifts.requests.assignment')">
           <NuxtLink :to="`/hr/shifts/assignments/${request.assignment_id}`" class="text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">{{ t('hrShifts.requests.openAssignment') }}</NuxtLink>
         </SharedPropertyRow>
       </SharedPropertiesPanel>
