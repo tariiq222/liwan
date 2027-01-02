@@ -28,14 +28,20 @@ def area(area_id):
     return next(item for item in AREAS if item['id'] == area_id)
 
 
+# A current crm register row that is neither automated nor sensitive.
+CRM_ROW = next(key for key, row in daily_qa.current_rows().items()
+               if row['area'] == 'crm' and row['status'] not in daily_qa.AUTOMATED_STATUSES
+               and not daily_qa_report.looks_sensitive(row['title'], row['expected']))
+
+
 def crm_case(**changes):
     name = daily_qa.allowed_names(area('crm'))[0]
-    return {'area': 'crm', 'requirement': 'crm.md#CRM-01', 'account': 'crm_manager',
+    return {'area': 'crm', 'requirement': CRM_ROW, 'account': 'crm_manager',
             'steps': [{'do': 'goto', 'path': '/crm'}, {'do': 'see', 'name': name}], **changes}
 
 
 def proposal(**changes):
-    return {'area': 'crm', 'requirement': 'crm.md#CRM-01', 'dimension': 'boundary',
+    return {'area': 'crm', 'requirement': CRM_ROW, 'dimension': 'boundary',
             'title_ar': 'اسم فرصة طويل جدًا عند الحفظ', 'why_ar': 'لم يذكر السجل حد طول الاسم', **changes}
 
 
@@ -96,7 +102,7 @@ class ScopeTest(unittest.TestCase):
 
 
 class ValidationTest(unittest.TestCase):
-    offered = ['crm.md#CRM-01']
+    offered = [CRM_ROW]
 
     def keep(self, cases=(), proposals=(), history=None):
         return daily_qa.validate({'cases': list(cases), 'proposals': list(proposals)}, self.offered,
@@ -136,7 +142,8 @@ class ValidationTest(unittest.TestCase):
     def test_the_checked_in_cases_cover_every_page(self):
         cases = daily_qa.smoke_cases()
         for item in AREAS:
-            visited = {step['path'] for case in cases if case['area'] == item['id'] for step in case['steps'] if 'path' in step}
+            visited = {step['path'] for case in cases if item['id'] in (case['area'], *case['also'])
+                       for step in case['steps'] if 'path' in step}
             self.assertEqual(visited, set(item['pages']))
 
 
@@ -484,6 +491,7 @@ class ReportTest(unittest.TestCase):
             path = next(step['path'] for step in case['steps'] if 'path' in step)
             outcome = ('fail', 'unexpected_access') if case['id'] == failing else ('pass', 'ok')
             row = {key: case[key] for key in ('id', 'area', 'source', 'requirement', 'account', 'fingerprint')}
+            row['also'] = case.get('also', [])
             lines.append(json.dumps(row | {'status': outcome[0], 'reason': outcome[1], 'path': path}))
         (folder / 'results.jsonl').write_text('\n'.join(lines), encoding='utf-8')
         return daily_qa_report.collect('explore', 'explore', 'success', folder / 'results.jsonl')
@@ -492,22 +500,26 @@ class ReportTest(unittest.TestCase):
         cases, model = self.planned()
         discovery = {'evidence': {'success': True, 'reason': 'ok'}, 'cases': model}
         for area_id in ('access', 'chat', 'crm', 'inbox_crm', 'payments'):
-            artifacts = set()
+            # A behaviour two areas share counts in both, so cases are compared among those covering the same areas.
+            artifacts: dict[tuple, set] = {}
             for case in (case for case in cases if case['area'] == area_id):
                 collected = self.explore(cases, case['id'])
                 built = self.build([collected], ['explore'], discovery)
                 self.assertEqual((built['failed'], built['findings'], built['publish']), (True, [], []))
-                artifacts.add(json.dumps([collected, built['summary'], built['coverage'], built['history']]))
-            # Whichever case of the area failed, every byte published is the same, so none can be joined to the plan.
-            self.assertEqual(len(artifacts), 1, area_id)
-            written = artifacts.pop()
-            self.assertNotIn('unexpected_access', written)
-            for case in cases:
-                self.assertNotIn(case['id'], written)
+                artifacts.setdefault(tuple(case.get('also', [])), set()).add(
+                    json.dumps([collected, built['summary'], built['coverage'], built['history']]))
+            # Whichever of them failed, every byte published is the same, so none can be joined to the plan.
+            for covered, written in artifacts.items():
+                self.assertEqual(len(written), 1, (area_id, covered))
+                published = written.pop()
+                self.assertNotIn('unexpected_access', published)
+                for case in cases:
+                    self.assertNotIn(case['id'], published)
         collected = self.explore(cases, model[1]['id'])
         self.assertEqual(collected['tests'], [])
-        self.assertEqual(sum(row['count'] for row in collected['counted']), len(cases))
-        self.assertEqual(collected['explored'], ['crm.md#CRM-01'], 'a limited account names no requirement')
+        self.assertEqual(sum(row['count'] for row in collected['counted']),
+                         sum(1 + len(case.get('also', [])) for case in cases))
+        self.assertEqual(collected['explored'], [CRM_ROW], 'a limited account names no requirement')
         history = self.build([collected], ['explore'], discovery)['history']
         self.assertEqual(history['cases'], ['a' * 16, 'b' * 16])
 
@@ -612,7 +624,7 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn("github.ref == 'refs/heads/main'", self.jobs()[name])
         for name, body in self.jobs().items():
             if name not in ('scope', 'report'):
-                self.assertRegex(body, r'needs: (scope|\[scope, discover\])', name)
+                self.assertRegex(body, r'needs: (scope\n|\[scope, discover, stored\])', name)
 
     def test_the_token_the_environment_and_the_write_permission_each_live_in_one_job(self):
         jobs = self.jobs()

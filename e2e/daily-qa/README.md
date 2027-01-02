@@ -22,24 +22,66 @@ the links after reload. Results outside the areas are listed separately.
 Exploration, in a browser against scratch Odoo:
 
 - checked-in cases visit every listed page with every account of its area, expecting what [areas.json](areas.json)
-  gives that account there, and open each area's first page once on a phone;
+  gives that account there, and open each area's first page once on a phone. A behaviour two areas declare runs once and
+  counts in both;
 - Claude proposes up to two cases per area from the register rows asked about least recently and a dimension that rotates
   each run (success, rejection, invalid, boundary, roles, isolation, concurrency, retry, persistence, lifecycle, limits,
-  journey). It also proposes new scenarios; they appear in the report and never edit the register.
+  journey). It also proposes new scenarios; they appear in the report and never edit the register. A proposal that
+  comes with its own account and steps runs like a case; one in prose only stays a suggestion;
+- stored cases from earlier runs replay, whether or not Claude answered (see [Permanent cases](#permanent-cases)).
 
 A page probe fails on a server error (500 or higher), a page error, or what the page itself shows (an error page, a
 refusal, unexpected access or a wrong redirect). It does not assert on a background API request answered 403: many pages
 make unrelated background requests that are refused. Whether the server refuses an action needs its own behaviour test.
 
-The model returns data only. A case is kept when its steps are in the finite set of `tools/daily_qa.py` and its pages,
-accounts, element names and values come from closed lists. Names are literal strings of the Arabic locale files, values
-are chosen by kind, and the browser reaches localhost only.
+The model returns data only. A case is kept when its steps are in the finite set of `tools/daily_qa.py`, its pages,
+accounts, element names and values come from closed lists, and its requirement is a register row of the same area that
+is not dropped, a gap or awaiting a decision. Names are literal strings of the Arabic locale files, values are chosen by
+kind, and the browser reaches localhost only.
 
 The assistant's pages run against the scripted service of the mock browser stack
 ([ai-service-mock.mjs](../../apps/web/e2e/ai-service-mock.mjs)) on loopback, started by `deploy/ci/e2e-odoo.sh` for the
 exploration only, with values made for the run. It calls no model.
 The scratch company has not signed the AI acknowledgement, so the checked-in cases cover the assistant's pages, and a
 message is refused before it reaches the scripted service unless a case signs first.
+
+## Permanent cases
+
+`tools/daily_qa_cases.py` keeps the model's useful cases and runs them every day. The register is not edited.
+
+A case qualifies when all of this holds:
+
+- it clicks, fills or presses, and ends on `see` or `path_is` for something other than the label it pressed or the page
+  it opened; in the browser, that expectation must not be met already before the first action;
+- its register row is not `automated` or `covered`;
+- nothing about it is sensitive by the screening below, including the row's expected text;
+- no checked-in, permanent, pending or same-run case does the same thing. A behaviour is the account, the canonical steps
+  and what the account is expected to get on each page it opens. Titles, key order, the requirement cited, the area,
+  immediate repeats and the order of consecutive expectations do not make a new case.
+
+It is stored as `pending`, and becomes `permanent` after it ran clean in two different workflow runs. A clean run means
+the case passed and the exploration completed; other failures of the same run do not matter. A rerun of a run never
+counts. A pending case that is flaky, unmet or failed is dropped; a blocked one waits, and expires after 14 days without
+progress. At most 100 cases are permanent and 40 pending.
+
+A permanent case that fails twice in a run, including on a step it can no longer perform, is a regression. It stays
+stored and gets its own issue, unless the failure is withheld.
+
+**Store.** One issue titled «سجل الحالات الدائمة للفحص اليومي», opened by the workflow without labels, one comment per
+case. Only an unedited comment of `github-actions[bot]` on an issue that bot opened is read, and a change posts a new
+comment and deletes the old one. To stop a case, delete its comment. Locking the conversation keeps others from adding
+comments, which are ignored anyway.
+
+**Revalidation.** Every load checks each case against today's repository. One whose row was removed, settled, automated
+or reworded, whose account, page or element name is no longer allowed, or whose expected verdict changed, is listed in
+the report as stale and does not run. It stays stored until someone deletes it.
+
+**Privacy.** Only declarative steps over public names and paths are stored. In an area with a withheld exploratory result
+that did not pass, no case advances or is dropped in that run, so the store does not tell which case was withheld.
+
+**Permissions and failure.** The `stored` job reads the issue with `issues: read`; only `report` writes, with the
+`issues: write` it already had. If the issue cannot be read, nothing is written, the other cases still run and the run is
+red. A failed write is red too, and a later run retries it.
 
 ## Claude subscription
 
@@ -117,5 +159,8 @@ built from a public repository's identifiers, can be recomputed.
   receiving a message from a provider, external providers (WhatsApp, TikTok, payment gateways, SMS), a real model inside the product, branch accounts in the
   browser, the separate `e2e/tests` suite, upgrade, restore and image stages.
 - GitHub may start a schedule late, and disables schedules of a repository with no activity for 60 days.
-- Duplicate control remembers past cases and proposals in the Actions cache; if GitHub evicts it, they can repeat.
-- Proposals are compared with earlier proposals, not by meaning with the register rows.
+- Duplicate control remembers past proposals in the Actions cache; if GitHub evicts it, they can repeat. Stored cases
+  live in the tracking issue and do not depend on the cache.
+- Prose is compared with earlier prose, not by meaning with the register rows. A stored case is compared with the
+  register by its row's status only.
+- A case that keeps failing or blocked with a withheld result stops promotion in its area until it is fixed.

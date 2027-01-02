@@ -3,10 +3,13 @@
 
     python3 -B tools/daily_qa.py modules                        # in-scope Odoo modules, comma separated
     python3 -B tools/daily_qa.py discover --run N --out discovery.json [--history history.json]
-    python3 -B tools/daily_qa.py plan --discovery discovery.json --out plan.json
 
+The plan of the browser run, with the stored cases, is tools/daily_qa_cases.py.
 The model gets no tools and no repository access: it receives one prompt and returns data. Every string of that data that
 reaches the application comes from a closed set built here; nothing it writes is ever executed.
+
+A case is identified by what it does, not by what it is called: `identity` covers the account, the canonical steps and
+what the account is expected to get on each page it opens.
 """
 # ruff: noqa: T201 -- command-line evidence
 from __future__ import annotations
@@ -44,6 +47,7 @@ CASES_PER_AREA = 2
 PROPOSALS_PER_AREA = 3
 MAX_STEPS = 12
 SETTLED_STATUSES = ('dropped', 'gap', 'decision')
+AUTOMATED_STATUSES = ('automated', 'covered')
 
 DIMENSIONS = ('success', 'rejection', 'invalid', 'boundary', 'roles', 'isolation', 'concurrency', 'retry',
               'persistence', 'lifecycle', 'limits', 'journey')
@@ -53,6 +57,11 @@ OP_FIELDS = {
     'see': ('name',), 'not_see': ('name',), 'path_is': ('path',), 'rendered': (), 'fits': (),
 }
 EXPECTATIONS = ('see', 'not_see', 'path_is', 'rendered', 'fits')
+# What a case worth keeping does, and the positive observations it may end on.
+ACTIONS = ('click', 'double_click', 'fill', 'press')
+TERMINALS = ('see', 'path_is')
+# Doing one of these twice in a row is doing it once.
+REPEATABLE = ('goto', 'reload', 'phone')
 ROLES = ('button', 'link', 'tab', 'menuitem', 'checkbox', 'radio', 'switch', 'option', 'combobox')
 KEYS = ('Enter', 'Escape', 'Tab', 'Space', 'ArrowDown', 'ArrowUp')
 # The literals live in apps/web/e2e/daily/explore.qa.ts; the model only picks a kind.
@@ -245,7 +254,8 @@ def output_schema(root: Path = ROOT) -> dict:
     proposal = {'type': 'object', 'additionalProperties': False,
                 'required': ['area', 'requirement', 'dimension', 'title_ar', 'why_ar'],
                 'properties': {'area': {'enum': ids}, 'requirement': text, 'dimension': {'enum': list(DIMENSIONS)},
-                               'title_ar': text, 'why_ar': text}}
+                               'title_ar': text, 'why_ar': text, 'account': text,
+                               'steps': case['properties']['steps']}}
     return {'type': 'object', 'additionalProperties': False, 'required': ['cases', 'proposals'], 'properties': {
         'cases': {'type': 'array', 'items': case, 'maxItems': CASES_PER_AREA * len(ids)},
         'proposals': {'type': 'array', 'items': proposal, 'maxItems': PROPOSALS_PER_AREA * len(ids)}}}
@@ -255,12 +265,62 @@ SYSTEM_PROMPT = f"""You design exploratory QA cases for LiwanOS, an Arabic busin
 object per area. Start from its requirements, not from guesses about the implementation. For every area write at most
 {CASES_PER_AREA} cases that test today_dimension against one listed requirement, and at most {PROPOSALS_PER_AREA}
 proposals for scenarios the listed requirements do not yet cover. A case starts with goto, uses only the area's pages,
-accounts and names (copied exactly), and ends with at least one of see, not_see or path_is. The data is a disposable
-scratch database. Write title_ar and why_ar in plain Arabic, without links, code or symbols."""
+accounts and names (copied exactly), and ends with at least one of see, not_see or path_is. When a proposal can be
+written with those same steps, give it account and steps too. A case or proposal worth keeping clicks, fills or presses
+and ends with see or path_is for what that action produced. The data is a disposable scratch database. Write title_ar
+and why_ar in plain Arabic, without links, code or symbols."""
 
 
 def fingerprint(*parts) -> str:
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def canonical_steps(steps: list[dict]) -> list[dict]:
+    """The steps without what does not change behaviour: the implicit render check, an immediate repetition, the order of
+    consecutive observations and where the phone viewport is set before the first action."""
+    kept: list[dict] = []
+    for step in steps:
+        if step['do'] != 'rendered' and not (kept and step == kept[-1] and step['do'] in REPEATABLE):
+            kept.append(step)
+    first_action = next((index for index, step in enumerate(kept) if step['do'] in ACTIONS), len(kept))
+    if any(step['do'] == 'phone' for step in kept[:first_action]):
+        kept = [{'do': 'phone'}, *(step for step in kept if step['do'] != 'phone')]
+    ordered: list[dict] = []
+    for observing, group in itertools.groupby(kept, key=lambda step: step['do'] in EXPECTATIONS):
+        if observing:
+            unique = {json.dumps(step, ensure_ascii=False, sort_keys=True): step for step in group}
+            ordered += [unique[key] for key in sorted(unique)]
+        else:
+            ordered += group
+    return ordered
+
+
+def identity(account: str, steps: list[dict], pages: dict) -> str:
+    verdicts = {step['path']: pages[step['path']][account] for step in steps if step['do'] == 'goto'}
+    return fingerprint(account, canonical_steps(steps), verdicts)
+
+
+def make_case(source: str, area: dict, account: str, steps: list[dict], requirement: str | None) -> dict:
+    mark = identity(account, steps, area['pages'])
+    return {'id': f'{source}-{area["id"]}-{mark}', 'area': area['id'], 'source': source, 'requirement': requirement,
+            'account': account, 'steps': steps, 'fingerprint': mark}
+
+
+def meaningful(steps: list[dict]) -> bool:
+    """Whether a case proves more than a page visit: it acts, then ends on something positive the action could have
+    produced. Observing the label just pressed, or the page just opened, proves nothing."""
+    acted = [index for index, step in enumerate(steps) if step['do'] in ACTIONS]
+    last = steps[-1]
+    if not acted or last['do'] not in TERMINALS:
+        return False
+    if last['do'] == 'see':
+        return last['name'] not in {step.get('name') for step in steps if step['do'] in ACTIONS}
+    return last['path'] != [step['path'] for step in steps if step['do'] == 'goto'][-1]
+
+
+def current_rows(root: Path = ROOT) -> dict[str, dict]:
+    """The register rows a case may stand on today, by their key."""
+    return {row['key']: row for row in register_rows(root)[0] if row['status'] not in SETTLED_STATUSES}
 
 
 def clean_prose(value, limit: int) -> str | None:
@@ -282,52 +342,67 @@ def valid_step(step, pages: list[str], names: set[str]) -> bool:
     return all(isinstance(step[field], str) and step[field] in allowed[field] for field in fields)
 
 
-def valid_case(case, areas: dict, offered: set[str], root: Path) -> dict | None:
+def valid_case(case, areas: dict, rows: dict, root: Path) -> dict | None:
+    """The case, if every part of it is in the closed sets and it stands on a current register row of its area."""
     if not isinstance(case, dict):
         return None
     area = areas.get(case.get('area')) if isinstance(case.get('area'), str) else None
-    steps = case.get('steps')
-    if (area is None or case.get('requirement') not in offered or case.get('account') not in area['accounts']
-            or not isinstance(steps, list) or not 2 <= len(steps) <= MAX_STEPS):
+    steps, requirement = case.get('steps'), case.get('requirement')
+    if (area is None or not isinstance(requirement, str) or rows.get(requirement, {}).get('area') != area['id']
+            or case.get('account') not in area['accounts'] or not isinstance(steps, list) or not 2 <= len(steps) <= MAX_STEPS):
         return None
     names = set(allowed_names(area, root))
     if not all(valid_step(step, area['pages'], names) for step in steps):
         return None
     if steps[0]['do'] != 'goto' or not any(step['do'] in EXPECTATIONS for step in steps):
         return None
-    mark = fingerprint(area['id'], case['account'], steps)
-    return {'id': f'ai-{mark}', 'area': area['id'], 'source': 'ai', 'requirement': case['requirement'],
-            'account': case['account'], 'steps': steps, 'fingerprint': mark}
+    return make_case('ai', area, case['account'], steps, requirement)
 
 
-def validate(raw, offered: list[str], history: dict, root: Path = ROOT) -> dict:
-    """What of the model's answer is kept: well-formed, inside the closed sets, and not asked before."""
+def validate(raw, offered: list[str], history: dict, root: Path = ROOT, per_area: int = CASES_PER_AREA) -> dict:
+    """What of the model's answer is kept: well-formed, inside the closed sets, and not asked before. A proposal that
+    comes with a meaningful case of its own also runs; any other proposal stays a suggestion."""
     areas = {area['id']: area for area in load_manifest(root)['areas']}
-    known = set(offered)
+    rows = {key: row for key, row in current_rows(root).items() if key in set(offered)}
     cases, proposals, rejected = [], [], collections.Counter()
     count = collections.Counter()
-    seen = set(history['cases'])
-    for item in raw.get('cases') or [] if isinstance(raw, dict) else []:
-        case = valid_case(item, areas, known, root)
-        if case is None:
-            rejected['invalid_case'] += 1
-        elif case['fingerprint'] in seen:
+    seen_cases = set(history['cases'])
+
+    def keep(case, kind, limit):
+        if case['fingerprint'] in seen_cases:
             rejected['duplicate_case'] += 1
-        elif count['case', case['area']] >= CASES_PER_AREA:
+        elif count[kind, case['area']] >= limit:
             rejected['over_limit'] += 1
         else:
-            seen.add(case['fingerprint'])
-            count['case', case['area']] += 1
+            seen_cases.add(case['fingerprint'])
+            count[kind, case['area']] += 1
             cases.append(case)
+
+    for item in raw.get('cases') or [] if isinstance(raw, dict) else []:
+        case = valid_case(item, areas, rows, root)
+        if case is None:
+            rejected['invalid_case'] += 1
+        else:
+            keep(case, 'case', per_area)
     seen = set(history['proposals'])
     for item in raw.get('proposals') or [] if isinstance(raw, dict) else []:
         area = item.get('area') if isinstance(item, dict) else None
         title = clean_prose(item.get('title_ar'), 160) if isinstance(area, str) and area in areas else None
         why = clean_prose(item.get('why_ar'), 300) if title else None
-        if not why or item.get('requirement') not in known or item.get('dimension') not in DIMENSIONS:
+        requirement = item.get('requirement') if why else None
+        if not isinstance(requirement, str) or rows.get(requirement, {}).get('area') != area \
+                or item.get('dimension') not in DIMENSIONS:
             rejected['invalid_proposal'] += 1
             continue
-        marks = {fingerprint(area, item['requirement'], item['dimension']),
+        executable = False
+        if 'steps' in item:
+            case = valid_case(item, areas, rows, root)
+            if case is None or not meaningful(case['steps']):
+                rejected['unsupported_steps'] += 1
+            else:
+                executable = True
+                keep(case, 'proposal_case', PROPOSALS_PER_AREA)
+        marks = {fingerprint(area, requirement, item['dimension']),
                  fingerprint(area, re.sub(r'\W+', '', title))}
         if marks & seen:
             rejected['duplicate_proposal'] += 1
@@ -336,21 +411,23 @@ def validate(raw, offered: list[str], history: dict, root: Path = ROOT) -> dict:
         else:
             seen |= marks
             count['proposal', area] += 1
-            proposals.append({'area': area, 'requirement': item['requirement'], 'dimension': item['dimension'],
-                              'title_ar': title, 'why_ar': why, 'fingerprints': sorted(marks)})
+            proposals.append({'area': area, 'requirement': requirement, 'dimension': item['dimension'],
+                              'title_ar': title, 'why_ar': why, 'executable': executable, 'fingerprints': sorted(marks)})
     return {'cases': cases, 'proposals': proposals, 'rejected': dict(rejected)}
 
 
 def smoke_cases(root: Path = ROOT) -> list[dict]:
     """The checked-in browser cases that run with or without the model: every account of an area visits every page of
     it, whatever it is expected to get there, with no server error, and sees what the area's ``shows`` names for it
-    there. Each area's first page also opens on a phone, for its first account."""
-    cases = []
+    there. Each area's first page also opens on a phone, for its first account. A behaviour two areas share runs once;
+    ``also`` names the further areas it covers. A different expectation is a different behaviour."""
+    cases: dict[str, dict] = {}
 
     def add(area, account, steps):
-        mark = fingerprint(area['id'], account, steps)
-        cases.append({'id': f'smoke-{area["id"]}-{mark}', 'area': area['id'], 'source': 'smoke', 'requirement': None,
-                      'account': account, 'steps': steps, 'fingerprint': mark})
+        case = make_case('smoke', area, account, steps, None)
+        kept = cases.setdefault(case['fingerprint'], {**case, 'also': []})
+        if area['id'] not in (kept['area'], *kept['also']):
+            kept['also'].append(area['id'])
 
     for area in load_manifest(root)['areas']:
         for page, account in itertools.product(area['pages'], area['accounts']):
@@ -359,7 +436,7 @@ def smoke_cases(root: Path = ROOT) -> list[dict]:
             add(area, account, [{'do': 'goto', 'path': page}, {'do': 'rendered'}, *expectation])
         home = next(iter(area['pages']))
         add(area, area['accounts'][0], [{'do': 'phone'}, {'do': 'goto', 'path': home}, {'do': 'fits'}])
-    return cases
+    return list(cases.values())
 
 
 def safe_word(value) -> str | None:
@@ -475,21 +552,6 @@ def discover(args) -> int:
     return 0
 
 
-def plan(args) -> int:
-    cases = smoke_cases()
-    if args.discovery and args.discovery.is_file():
-        found = json.loads(args.discovery.read_text(encoding='utf-8'))
-        raw = {'cases': [{key: case.get(key) for key in ('area', 'requirement', 'account', 'steps')}
-                         for case in found.get('cases', [])]}
-        cases += validate(raw, found.get('offered', []), load_history(None))['cases']
-    pages = {area['id']: area['pages'] for area in load_manifest()['areas']}
-    for case in cases:
-        case['access'] = {page: verdicts[case['account']] for page, verdicts in pages[case['area']].items()}
-    write_json(args.out, {'cases': cases})
-    print(f'plan: {len(cases)} cases')
-    return 0
-
-
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest='command', required=True)
@@ -499,14 +561,11 @@ def main(argv=None) -> int:
     asking.add_argument('--out', type=Path, required=True)
     asking.add_argument('--history', type=Path)
     asking.add_argument('--claude', default='claude')
-    planning = commands.add_parser('plan')
-    planning.add_argument('--discovery', type=Path)
-    planning.add_argument('--out', type=Path, required=True)
     args = parser.parse_args(argv)
     if args.command == 'modules':
         print(','.join(sorted(module_areas())))
         return 0
-    return discover(args) if args.command == 'discover' else plan(args)
+    return discover(args)
 
 
 if __name__ == '__main__':

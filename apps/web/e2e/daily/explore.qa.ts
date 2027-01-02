@@ -28,8 +28,8 @@ const harness: Harness = {
 for (const qaCase of plan.cases) {
   test(qaCase.id, async ({ browser }) => {
     test.setTimeout(10 * 60_000) // every browser call is bounded by the runner
-    const { status, reason, path } = await runCase(browser, qaCase, harness)
-    const { id, area, source, requirement, account, fingerprint } = qaCase
-    appendFileSync(resultsPath, `${JSON.stringify({ id, area, source, requirement, account, fingerprint, status, reason, path })}\n`)
+    const outcome = await runCase(browser, qaCase, harness)
+    const { id, area, also, source, requirement, account, fingerprint } = qaCase
+    appendFileSync(resultsPath, `${JSON.stringify({ id, area, also, source, requirement, account, fingerprint, ...outcome })}\n`)
   })
 }

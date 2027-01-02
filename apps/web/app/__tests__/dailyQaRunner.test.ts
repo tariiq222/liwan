@@ -35,6 +35,7 @@ const PAGES: Record<string, string> = {
   '/moved': '<script>location.replace("/moved/channels/1")</script>',
   '/moved/channels/1': '<main>قناة</main>',
   '/form': FORM,
+  '/dialog': '<button onclick="document.querySelector(\'output\').textContent = \'فُتح\'">جديد</button><output></output><p>ثابت</p>',
   '/read-only': '<button onclick="fetch(\'/api/read\')">حفظ</button>',
 }
 
@@ -139,6 +140,36 @@ describe('daily QA runner: what a visit must lead to', () => {
     expect((await run(steps, 'open', { source: 'ai' })).outcome).toBe('review step_see')
     expect((await run(visit('/forbidden'), 'open', { source: 'ai' })).outcome).toBe('fail unexpected_deny')
   }, 20_000)
+})
+
+describe('daily QA runner: permanent and storable cases', () => {
+  const press = (name: string): Step => ({ do: 'click', role: 'button', name })
+  const steps = (name: string, seen: string): Step[] => [{ do: 'goto', path: '/dialog' }, press(name), { do: 'see', name: seen }]
+
+  it('confirms a permanent case that fails twice, also on a step it can no longer do', async () => {
+    const permanent = { source: 'regression' } as const
+    expect((await run(steps('جديد', 'غير موجود'), 'open', permanent)).outcome).toBe('fail step_see')
+    expect(await run(steps('اختفى', 'فُتح'), 'open', permanent)).toEqual({ outcome: 'fail step_click', visits: 2 })
+    expect((await run(steps('اختفى', 'فُتح'), 'open', { source: 'pending' })).outcome).toBe('blocked step_click')
+    const refused = { signIn: async () => { throw new Error('no') } }
+    expect((await run(steps('جديد', 'فُتح'), 'open', permanent, refused)).outcome).toBe('blocked auth_failed')
+  }, 30_000)
+
+  it('marks a storable case that saw its expectation before acting', async () => {
+    const outcomes = async (seen: string, source: QaCase['source']) => {
+      const { built } = harness()
+      const qaCase: QaCase = {
+        id: 'case', area: 'crm', source, requirement: null, account: 'reader', fingerprint: 'f',
+        steps: steps('جديد', seen), access: { '/dialog': 'open' },
+      }
+      return runCase(browser, qaCase, built)
+    }
+    for (const source of ['ai', 'pending'] as const) {
+      expect(await outcomes('ثابت', source)).toMatchObject({ status: 'pass', vacuous: true })
+      expect(await outcomes('فُتح', source)).not.toHaveProperty('vacuous')
+    }
+    expect(await outcomes('ثابت', 'regression')).not.toHaveProperty('vacuous')
+  }, 30_000)
 })
 
 describe('daily QA runner: a dropped write', () => {
