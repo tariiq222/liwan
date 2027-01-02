@@ -8,7 +8,7 @@ from odoo.tests import get_db_name, new_test_user, tagged
 
 from .common import LiwanApiCase
 from odoo.addons.liwan_api.models.res_users import LOGIN_CHALLENGE_TTL
-from odoo.addons.liwan_core.models.login_code import CODE_ATTEMPTS, DAILY_SENDS
+from odoo.addons.liwan_core.models.login_code import CODE_ATTEMPTS
 from odoo.addons.liwan_platform.models.entitlement_service import (
     OPERATOR_CONTEXT,
     LiwanTenantSuspended,
@@ -499,15 +499,27 @@ class TestLoginCodeRoutes(LiwanApiCase):
         self.assertEqual(res.json()['code'], 'invalid_code')
         self.assertEqual(self.api('GET', '/api/v1/me').status_code, 401)
 
-    def test_the_daily_cap_alert_survives_its_refusal(self):
-        self.password_step()
-        model = type(self.env['liwan.login.code'])
-        with patch.object(model, '_liwan_daily_sends', return_value=DAILY_SENDS):
-            res = self.api('POST', '/api/v1/auth/code', {'channel': 'sms'})
+    def _assert_budget_refusal_keeps_its_alert(self, purpose, route, payload):
+        quota = type(self.env['liwan.login.code.quota'])
+        with patch.object(quota, '_liwan_tenant_budget', return_value=0):
+            res = self.api('POST', route, payload)
         self.assertEqual(res.status_code, 503, res.text)
         self.assertEqual(res.json()['code'], 'daily_send_cap')
-        self.assertEqual(self.env['liwan.login.code.alert'].search([]).attempts, 1)
-        self.assertEqual(self.sent, [], 'no code goes out once the cap is reached')
+        alert = self.env['liwan.login.code.alert'].search([])
+        self.assertEqual((alert.purpose, alert.level, alert.attempts), (purpose, 'reached', 1))
+        self.assertEqual(self.sent, [], 'no code goes out once the budget is spent')
+
+    def test_the_sign_in_budget_alert_survives_its_refusal(self):
+        self.password_step()
+        self._assert_budget_refusal_keeps_its_alert('signin', '/api/v1/auth/code', {'channel': 'sms'})
+
+    def test_the_verification_budget_alert_survives_its_refusal(self):
+        self._issue()
+        self.assertEqual(self.api('POST', '/api/v1/auth/verify', {'code': self.sent_code()}).status_code, 200)
+        self.sent.clear()
+        self._assert_budget_refusal_keeps_its_alert(
+            'verify_mobile', '/api/v1/me/mobile/code', {'mobile': '+966590000012'},
+        )
 
     def test_a_second_step_reset_ends_the_live_session(self):
         self._issue()

@@ -311,12 +311,14 @@ counted on their own.
 | Push to `main` | all thirteen (`ci_scope.py --full`) | every module, every shard and group; nothing omitted | runs | runs |
 | `workflow_dispatch`, `full: false` (the default) | what the diff from `origin/main` to the dispatched commit selects, without the pull-request narrowing; a commit equal to `origin/main` selects `static` alone | every module; nothing omitted | skipped | skipped |
 | `workflow_dispatch`, `full: true`, ordinary | all thirteen (`ci_scope.py --full`); on `main` the static policies compare with the commit's first parent, as on a push | every module, every shard and group; nothing omitted | runs | skipped |
-| `workflow_dispatch`, `full: true`, `staging_web: true` on `main` | all thirteen using the [verified web tree and its limited test copy](../deploy/release/README.md#independent-staging-web-source) | all modules and matrices for that tree, including its original lockfile | runs | skipped |
+| `workflow_dispatch`, `full: true`, `staging_web: true` on `main` | all thirteen using the [verified web tree and its isolated test checkouts](../deploy/release/README.md#independent-staging-web-source) | all modules and matrices for that tree, including its original lockfile | runs | skipped |
 
-Only `odoo`, `odoo-app-standalone`, `contract-fixtures-record` and `e2e-mock` use the
-`--test-copy` checkout in that last row. Compare their logged `testCopy` identity to the pinned
-test tree. The canonical `source` and `checkoutCommit` must match across every source job. Check
-that the comparison uses the original fixtures and the image job uses the original checkout.
+In the last row, only `odoo`, `odoo-app-standalone`, `contract-fixtures-record` and `e2e-mock`
+use `--test-copy` for the calendar tests. Only the `tests` part of the `static` matrix uses
+`--test-cards` for the app card readiness test. Match each logged `testCopy` to its own pinned
+correction and tree. Every other source job must omit `testCopy`, including the other static parts,
+fixture comparison and image build. The canonical `source` and `checkoutCommit` must match across
+every source job.
 
 Run `gh workflow run ci.yml --ref main -f full=true -f staging_web=true` for the pinned candidate.
 The option defaults to false. A candidate request outside a full manual main dispatch fails before

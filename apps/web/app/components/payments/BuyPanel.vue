@@ -6,7 +6,7 @@ import { formatPayAmount, formatPayDateTime, isInvalidLink } from '@/composables
 const props = defineProps<{ token: unknown }>()
 const { t, locale } = useI18n()
 const hydrated = useHydrated()
-const { preview, quote, quantity, verified, challengeId, resendAt, busy, loading, error, priceChanged, validQuantity, load, challenge, verify, requestQuote, confirm: confirmPurchase, cancel, resetBuyer } = useBuyLink(() => props.token)
+const { preview, quote, quantity, verified, challengeId, resendAt, busy, loading, error, unavailable, priceChanged, validQuantity, load, challenge, verify, requestQuote, confirm: confirmPurchase, cancel, resetBuyer } = useBuyLink(() => props.token)
 const email = ref('')
 const code = ref('')
 const normalizedCode = computed(() => normalizeBuyCode(code.value))
@@ -29,6 +29,7 @@ function cancelReview() { cancel(); email.value = ''; code.value = ''; void load
 <template>
   <SharedLoadingSkeleton v-if="loading || (!preview && !error && !hydrated)" />
   <UAlert v-else-if="invalid || isInvalidLink(error)" role="alert" color="error" variant="subtle" icon="i-lucide-link-2-off" :title="t('payments.pay.states.invalidLink.title')" :description="t('payments.pay.states.invalidLink.body')" data-testid="buy-invalid" />
+  <UAlert v-else-if="unavailable" role="alert" color="warning" variant="subtle" icon="i-lucide-link-2-off" :title="t('payments.buy.unavailable')" :description="t('payments.buy.unavailableHint')" data-testid="buy-unavailable" />
   <div v-else class="grid gap-(--liwan-gap-card)">
     <UAlert v-if="error" role="alert" color="warning" variant="subtle" :title="t('payments.buy.failed')" :description="t('payments.buy.retryHint')" data-testid="buy-error" />
     <UButton v-if="!preview" type="button" :label="t('payments.pay.retry')" :disabled="locked" @click="load" />

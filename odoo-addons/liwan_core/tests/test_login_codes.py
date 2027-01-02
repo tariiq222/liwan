@@ -16,12 +16,11 @@ from odoo.addons.liwan_core.models.login_code import (
     CODE_ATTEMPTS,
     CODE_LENGTH,
     CODE_TTL,
-    DAILY_SENDS,
     HOURLY_SENDS,
     RESEND_COOLDOWN,
-    TENANT_CEILING_USERS,
     USER_DAILY_SENDS,
 )
+from odoo.addons.liwan_core.models.sms_gateway import SmsDeliveryError
 
 PASSWORD = 'twelve-chars-ok'
 MOBILE = '+966590000001'
@@ -221,9 +220,9 @@ class TestLoginCodeIssue(LoginCodeCase):
         )
         self.assertEqual(self.issue(channel='email', user=other).error, 'send_limit_reached')
 
-    def other_user(self, login):
+    def other_user(self, login, mobile=OTHER_MOBILE):
         user = new_test_user(self.env, login=login, password=PASSWORD, name=login, groups='liwan_core.group_employee')
-        user.write({'liwan_mobile': OTHER_MOBILE, 'liwan_mobile_verified_at': fields.Datetime.now()})
+        user.write({'liwan_mobile': mobile, 'liwan_mobile_verified_at': fields.Datetime.now()})
         return user
 
     def test_the_daily_cap_per_user_refuses_only_that_user(self):
@@ -238,44 +237,97 @@ class TestLoginCodeIssue(LoginCodeCase):
             self.assertEqual(self.issue(user=other).error, '')
         self.assertFalse(self.env['liwan.login.code.alert'].search([]), 'one user at their cap raises no tenant alert')
 
-    def test_the_tenant_ceiling_is_out_of_reach_of_one_user(self):
-        self.assertEqual(DAILY_SENDS, USER_DAILY_SENDS * TENANT_CEILING_USERS)
-        self.assertGreater(DAILY_SENDS, USER_DAILY_SENDS)
+    mobiles = 0
 
-    def test_the_tenant_ceiling_refuses_when_many_users_together_exceed_it(self):
-        users = [self.other_user(f'code_many_{index}') for index in range(2)]
-        with patch.object(login_code, 'DAILY_SENDS', 2):
-            self.assertEqual(self.issue(user=users[0]).error, '')
-            self.assertEqual(self.issue(user=users[1]).error, '')
-            self.assertEqual(self.issue().error, 'daily_send_cap')
+    def set_budget(self, value):
+        """The tenant's daily SMS budget of each purpose, whatever its seats."""
+        self.patch(type(self.env['liwan.login.code.quota']), '_liwan_tenant_budget', lambda model: value)
+
+    def alerts(self):
+        return self.env['liwan.login.code.alert'].search([])
+
+    def send_from(self, *logins):
+        """One SMS sign-in code for each of new accounts with their own numbers, and the refusal codes they got."""
+        errors = []
+        for login in logins:
+            self.mobiles += 1
+            errors.append(self.issue(user=self.other_user(login, f'+9665900001{self.mobiles:02d}')).error)
+        return errors
+
+    def test_the_tenant_budget_is_three_codes_a_seat_and_never_under_fifty(self):
+        quota = self.env['liwan.login.code.quota']
+        for seats, budget in ((0, 50), (5, 50), (16, 50), (17, 51), (40, 120)):
+            with self.subTest(seats=seats), patch.object(type(quota), '_liwan_seat_count', lambda model, n=seats: n):
+                self.assertEqual(quota._liwan_tenant_budget(), budget)
+
+    def test_core_counts_the_active_internal_accounts_as_seats(self):
+        quota = self.env['liwan.login.code.quota']
+        # The platform answers with purchased seats; this is the answer core gives without it.
+        count = login_code.LiwanLoginCodeQuota._liwan_seat_count
+        before = count(quota)
+        employee = new_test_user(self.env, login='code_seat', groups='liwan_core.group_employee')
+        new_test_user(self.env, login='code_portal', groups='base.group_portal')
+        self.assertEqual(count(quota.with_context(active_test=False)), before + 1)
+        employee.action_archive()
+        self.assertEqual(count(quota.with_context(active_test=False)), before)
+
+    def test_the_tenant_budget_is_out_of_reach_of_one_user(self):
+        self.assertGreater(login_code.TENANT_SENDS_FLOOR, USER_DAILY_SENDS)
+
+    def test_the_tenant_budget_refuses_when_many_users_together_exceed_it(self):
+        self.set_budget(2)
+        self.assertEqual(self.send_from('code_many_a', 'code_many_b'), ['', ''])
+        self.assertEqual(self.issue().error, 'daily_send_cap')
         self.assertEqual(len(self.sent), 2)
-        self.assertEqual(self.env['liwan.login.code.alert'].search([], limit=1).attempts, 1)
+        self.assertEqual(self.alerts().mapped(lambda row: (row.purpose, row.level, row.attempts)),
+                         [('signin', 'reached', 1)])
 
-    def test_email_codes_neither_count_toward_the_tenant_ceiling_nor_are_refused_by_it(self):
+    def test_email_codes_neither_count_toward_the_tenant_budget_nor_are_refused_by_it(self):
         self.user.email = 'code-user@example.test'
-        users = [self.other_user('code_sms_a'), self.other_user('code_sms_b')]
-        with patch.object(login_code, 'DAILY_SENDS', 1):
-            self.assertEqual(self.issue(channel='email').error, '')
-            self.assertEqual(self.issue(user=users[0]).error, '')
-            self.assertEqual(self.issue(user=users[1]).error, 'daily_send_cap')
-            self.clear_cooldown()
-            self.assertEqual(self.issue(channel='email').error, '')
+        self.set_budget(1)
+        self.assertEqual(self.issue(channel='email').error, '')
+        self.assertEqual(self.send_from('code_sms_a', 'code_sms_b'), ['', 'daily_send_cap'])
+        self.clear_cooldown()
+        self.assertEqual(self.issue(channel='email').error, '')
 
-    def test_the_daily_global_cap_alerts_instead_of_sending(self):
-        self.patch(type(self.service), '_liwan_daily_sends', lambda model: DAILY_SENDS)
-        outcome = self.issue()
-        self.assertEqual(outcome.error, 'daily_send_cap')
-        self.assertEqual(self.sent, [], 'no message may go out over the daily cap')
-        alert = self.env['liwan.login.code.alert'].search([], limit=1)
-        self.assertEqual(alert.attempts, 1)
-        self.issue()
-        self.assertEqual(alert.attempts, 2)
+    def test_the_alert_opens_once_at_80_percent_of_the_budget(self):
+        self.set_budget(5)
+        self.assertEqual(self.send_from('code_near_1', 'code_near_2', 'code_near_3'), ['', '', ''])
+        self.assertFalse(self.alerts())
+        with self.assertLogs(login_code.__name__ + '_alert', 'WARNING') as logs:
+            self.assertEqual(self.send_from('code_near_4', 'code_near_5'), ['', ''])
+        self.assertEqual(len(logs.records), 1, 'the crossing is logged once, not on every send past it')
+        self.assertEqual(self.alerts().mapped(lambda row: (row.purpose, row.level, row.attempts)),
+                         [('signin', 'near', 0)])
 
-    def test_the_daily_cap_alert_counts_one_row_per_day(self):
-        self.patch(type(self.service), '_liwan_daily_sends', lambda model: DAILY_SENDS)
-        self.issue()
-        self.issue()
-        self.assertEqual(self.env['liwan.login.code.alert'].search_count([]), 1)
+    def test_the_first_refusal_turns_the_days_alert_into_reached_and_counts_each(self):
+        self.set_budget(1)
+        self.assertEqual(self.send_from('code_last'), [''])
+        self.assertEqual(self.alerts().level, 'near')
+        self.assertEqual(self.issue().error, 'daily_send_cap')
+        self.assertEqual(self.issue().error, 'daily_send_cap')
+        self.assertEqual(self.alerts().mapped(lambda row: (row.level, row.attempts)), [('reached', 2)])
+        self.assertEqual(len(self.sent), 1, 'no message may go out over the daily budget')
+
+    def test_the_alert_of_an_earlier_day_does_not_silence_today(self):
+        self.env['liwan.login.code.alert'].create({
+            'day': fields.Date.today() - timedelta(days=1), 'purpose': 'signin', 'level': 'reached', 'attempts': 3,
+        })
+        self.set_budget(1)
+        self.assertEqual(self.send_from('code_today'), [''])
+        self.assertEqual(
+            self.alerts().filtered(lambda row: row.day == fields.Date.today()).mapped('level'), ['near'],
+        )
+
+    def test_a_failed_send_counts_toward_the_tenant_budget(self):
+        def refusing(model, channel, destination, body):
+            raise SmsDeliveryError
+
+        self.patch(type(self.env['liwan.sms.gateway']), '_liwan_send', refusing)
+        self.set_budget(2)
+        self.assertEqual(self.send_from('code_fail_1', 'code_fail_2'), ['channel_unavailable'] * 2)
+        self.assertEqual(self.alerts().level, 'near')
+        self.assertEqual(self.issue().error, 'daily_send_cap')
 
 
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')
@@ -342,7 +394,7 @@ class TestLoginCodeVerify(LoginCodeCase):
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')
 class TestLoginCodeQuotaConcurrency(TransactionCase):
 
-    def _assert_concurrent_cap(self, *, same_mailbox, limit, refusal, channel='email'):
+    def _assert_concurrent_cap(self, *, same_mailbox, limits, refusal, channel='email'):
         self.assertTrue(self.env.cr.dbname.startswith('liwan_scratch_'), 'A committed fixture needs a scratch database')
         prefix = 'quota_' + uuid4().hex
         with self.registry.cursor() as setup:
@@ -367,7 +419,7 @@ class TestLoginCodeQuotaConcurrency(TransactionCase):
 
         try:
             with (
-                patch.object(login_code, limit, 1),
+                patch.multiple(login_code, **limits),
                 patch.object(type(self.env['liwan.sms.gateway']), '_liwan_send') as send,
                 patch.object(type(self.env['liwan.outbound.mail']), '_liwan_sender', return_value='no-reply@example.test'),
             ):
@@ -387,12 +439,14 @@ class TestLoginCodeQuotaConcurrency(TransactionCase):
             with self.registry.cursor() as cleanup:
                 env = api.Environment(cleanup, SUPERUSER_ID, {})
                 env['res.users'].browse(users).unlink()
+                env['liwan.login.code.alert'].search([('day', '=', fields.Date.today())]).unlink()
                 cleanup.commit()
 
     def test_stale_request_retries_against_the_destination_cap(self):
-        self._assert_concurrent_cap(same_mailbox=True, limit='HOURLY_SENDS', refusal='send_limit_reached')
+        self._assert_concurrent_cap(same_mailbox=True, limits={'HOURLY_SENDS': 1}, refusal='send_limit_reached')
 
-    def test_stale_request_retries_against_the_daily_cap(self):
+    def test_stale_request_retries_against_the_tenant_budget(self):
         self._assert_concurrent_cap(
-            same_mailbox=False, limit='DAILY_SENDS', refusal='daily_send_cap', channel='sms',
+            same_mailbox=False, limits={'TENANT_SENDS_FLOOR': 1, 'TENANT_SENDS_PER_SEAT': 0},
+            refusal='daily_send_cap', channel='sms',
         )

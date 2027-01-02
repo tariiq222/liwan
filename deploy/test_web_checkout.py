@@ -551,5 +551,212 @@ class TestCopyCheckoutTests(unittest.TestCase):
                           "8a3e4ca478e14de653a88113654d399e9f93138f"))
 
 
+class TestCardsCheckoutTests(unittest.TestCase):
+    """The card correction is independent of the older date-only test copy."""
+
+    PATH = "apps/web/app/composables/__tests__/useAppCards.test.ts"
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.h = History(self.root)
+        self.before = "header\nawait settle()\n" + "unchanged expectation\n" * 8
+        self.after = self.before.replace("await settle()", "await vi.waitFor(expectation)")
+        self.h.write(self.PATH, self.before)
+        for path in TEST_PATHS:
+            self.h.write(path, "original date test\n")
+        self.h.base = self.h.commit()
+        self.h.git("tag", "-a", "release/19.0.1.0.30", "-m", "accepted", self.h.base)
+        self.h.merge({LOCALE: EDITED})
+        self.source_change = self.h.change
+        self.h.write(self.PATH, self.after)
+        validation = self.h.commit()
+        self.tree = self.h.git("rev-parse", validation + "^{tree}").decode()
+        self.h.write(self.PATH, self.before)
+        self.h.write("README.md", "unrelated main change\n")
+        self.h.commit()
+        self.h.git("branch", "-D", "reviewed")
+        self.h.merge({self.PATH: self.after})
+        self.main = self.h.change
+        self.parent = self.h.parent
+        self.correction = self.h.change
+        self.receipt = compose_candidate(self.h.repo, base=self.h.base, change=self.source_change,
+                                         main=self.main, output=self.root / "receipt.tar")
+        del self.receipt["mainCommit"]
+        patch_bytes = self.h.git("diff", "--no-ext-diff", "--no-textconv", "--binary", "--full-index",
+                                 "--no-renames", "--src-prefix=a/", "--dst-prefix=b/",
+                                 self.parent, self.correction, "--") + b"\n"
+        before = self.h.git("rev-parse", self.parent + ":" + self.PATH).decode()
+        after = self.h.git("rev-parse", self.correction + ":" + self.PATH).decode()
+        self.pins = {"TEST_SOURCE": (self.h.base, self.source_change, self.receipt["candidateTree"]),
+                     "CARDS_CORRECTION": self.correction, "CARDS_PARENT": self.parent,
+                     "CARDS_PATCH_SHA256": hashlib.sha256(patch_bytes).hexdigest(),
+                     "CARDS_BLOBS": ((self.PATH, before, after, before, after),),
+                     "CARDS_TREE": self.tree}
+        self.env = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "tariiq222/liwan",
+                    "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+                    "GITHUB_SHA": self.main, "GITHUB_WORKSPACE": str(self.h.repo),
+                    "RUNNER_ENVIRONMENT": "github-hosted"}
+
+    def checkout(self):
+        with patch.multiple(checkout, **self.pins):
+            return checkout.checkout_test_cards(self.h.repo, expected=self.receipt, environ=self.env)
+
+    def refused(self):
+        before = (self.h.repo / ".git/HEAD").read_bytes(), (self.h.repo / ".git/index").read_bytes()
+        with self.assertRaises(ValueError):
+            self.checkout()
+        self.assertEqual(((self.h.repo / ".git/HEAD").read_bytes(),
+                          (self.h.repo / ".git/index").read_bytes()), before)
+
+    def test_only_exact_cli_selects_cards_and_prints_accurate_separate_receipt(self):
+        pin = self.root / "pin.json"
+        pin.write_text(json.dumps(self.receipt))
+        output = io.StringIO()
+        with patch.multiple(checkout, create=True, **self.pins), patch.object(checkout, "PIN", pin), \
+                patch("sys.argv", ["web_checkout", "--test-cards"]), \
+                patch.dict(os.environ, self.env, clear=True), \
+                patch("pathlib.Path.cwd", return_value=self.h.repo), redirect_stdout(output), \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(checkout.main(), 0)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["source"], {**self.receipt, "mainCommit": self.main})
+        self.assertEqual(result["testCopy"], {"correctionCommit": self.correction,
+                                             "parentCommit": self.parent, "tree": self.tree,
+                                             "checkoutCommit": self.h.git("rev-parse", "HEAD").decode()})
+        self.assertNotEqual(result["checkoutCommit"], result["testCopy"]["checkoutCommit"])
+
+    def test_cards_tree_changes_only_the_reviewed_test_and_keeps_dates_and_modes(self):
+        result = self.checkout()
+        self.assertEqual(self.h.git("rev-parse", "HEAD^1").decode(), result["checkoutCommit"])
+        self.assertEqual(self.h.git("rev-parse", "HEAD^{tree}").decode(), self.tree)
+        self.assertEqual(self.h.git("diff-tree", "--no-commit-id", "--name-status", "-r",
+                                    result["checkoutCommit"], "HEAD").decode(), "M\t" + self.PATH)
+        self.assertEqual((self.h.repo / self.PATH).read_text(), self.after)
+        for path in TEST_PATHS:
+            self.assertEqual((self.h.repo / path).read_text(), "original date test\n")
+        self.assertEqual((self.h.repo / "README.md").read_bytes(), b"base\n")
+        self.assertEqual((self.h.repo / LOCALE).read_bytes(), EDITED.encode())
+        self.assertTrue((self.h.repo / "bin/tool").stat().st_mode & 0o111)
+        self.assertEqual(self.h.git("status", "--porcelain=v1", "--ignored"), b"")
+        self.assertEqual(self.h.git("rev-parse", "refs/heads/main").decode(), self.main)
+
+    def test_canonical_default_and_repeated_cards_receipts_are_deterministic(self):
+        canonical = checkout.checkout_source(self.h.repo, expected=self.receipt, environ=self.env)
+        self.assertEqual(set(canonical), {"source", "checkoutCommit"})
+        self.assertEqual((self.h.repo / self.PATH).read_text(), self.before)
+        self.h.git("switch", "-q", "main")
+        first = self.checkout()
+        self.h.git("switch", "-q", "main")
+        self.assertEqual(self.checkout(), first)
+        self.assertEqual(first["checkoutCommit"], canonical["checkoutCommit"])
+
+    def test_mixed_duplicate_malformed_and_extra_cli_flags_refuse_before_loading_source(self):
+        for args in (["--test-cards", "--test-copy"], ["--test-copy", "--test-cards"],
+                     ["--test-cards", "--test-cards"], ["--test-cards=true"],
+                     ["--test-card"], ["--test-cards", "private-input"],
+                     ["--test-cards", "--correction", self.correction]):
+            with self.subTest(args=args), patch("sys.argv", ["web_checkout", *args]), \
+                    patch.object(checkout, "load_source") as load, \
+                    redirect_stderr(io.StringIO()) as errors, redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(checkout.main(), 2)
+                load.assert_not_called()
+                self.assertEqual(output.getvalue(), "")
+                self.assertNotIn("private-input", errors.getvalue())
+                self.assertLess(len(errors.getvalue()), 100)
+        self.assertEqual(self.h.git("rev-parse", "HEAD").decode(), self.main)
+
+    def test_altered_correction_parent_complete_patch_and_output_tree_are_refused(self):
+        for key in ("CARDS_CORRECTION", "CARDS_PARENT", "CARDS_PATCH_SHA256", "CARDS_TREE"):
+            original = self.pins[key]
+            self.pins[key] = "0" * len(original)
+            with self.subTest(key=key):
+                self.refused()
+            self.pins[key] = original
+
+    def test_every_reviewed_and_candidate_blob_and_path_are_enforced(self):
+        original = self.pins["CARDS_BLOBS"]
+        for column in range(5):
+            row = list(original[0])
+            row[column] = "README.md" if column == 0 else "0" * 40
+            self.pins["CARDS_BLOBS"] = (tuple(row),)
+            with self.subTest(column=column):
+                self.refused()
+        self.pins["CARDS_BLOBS"] = original
+
+    def test_complete_reviewed_diff_rejects_an_extra_file_or_unrelated_mode_change(self):
+        for scenario in ("extra-file", "unrelated-mode"):
+            if scenario == "extra-file":
+                self.h.write("extra-test.ts", "unreviewed test\n")
+            else:
+                (self.h.repo / "bin/tool").chmod(0o644)
+            extra = self.h.commit()
+            # Keep both reviewed card blobs correct while replacing the merge's
+            # complete tree with one containing an unrelated extra change.
+            branch = self.h.git("rev-parse", self.correction + "^2").decode()
+            rewritten = self.h.git("commit-tree", extra + "^{tree}", "-p", self.parent,
+                                   "-p", branch, "-m", "unreviewed complete correction").decode()
+            self.h.git("checkout", "--detach", rewritten)
+            self.env["GITHUB_SHA"] = rewritten
+            self.pins["CARDS_CORRECTION"] = rewritten
+            with self.subTest(scenario=scenario):
+                self.refused()
+            self.h.git("checkout", "--detach", self.correction)
+            self.env["GITHUB_SHA"] = self.correction
+            self.pins["CARDS_CORRECTION"] = self.correction
+
+    def test_reviewed_merge_must_be_in_current_main_history(self):
+        self.h.git("switch", "--detach", self.parent)
+        self.env["GITHUB_SHA"] = self.parent
+        self.refused()
+
+    def test_current_main_changed_missing_or_executable_test_is_refused(self):
+        target = self.h.repo / self.PATH
+        for scenario in ("drift", "missing", "mode"):
+            if scenario == "missing":
+                target.unlink()
+            else:
+                self.h.write(self.PATH, "unreviewed test\n" if scenario == "drift" else self.after)
+                if scenario == "mode":
+                    target.chmod(0o755)
+            self.env["GITHUB_SHA"] = self.h.commit()
+            with self.subTest(scenario=scenario):
+                self.refused()
+            self.h.write(self.PATH, self.after)
+            target.chmod(0o644)
+            self.env["GITHUB_SHA"] = self.h.commit()
+
+    def test_cards_requires_the_same_exact_source_and_actions_boundary(self):
+        original = self.pins["TEST_SOURCE"]
+        for column in range(3):
+            altered = list(original)
+            altered[column] = "0" * 40
+            self.pins["TEST_SOURCE"] = tuple(altered)
+            with self.subTest(source_identity=column):
+                self.refused()
+        self.pins["TEST_SOURCE"] = original
+        for key, value in tuple(self.env.items()):
+            self.env[key] = "wrong"
+            with self.subTest(key=key):
+                self.refused()
+            self.env[key] = value
+        self.h.write("README.md", "private work\n")
+        self.refused()
+        self.assertEqual((self.h.repo / "README.md").read_text(), "private work\n")
+
+    def test_real_cards_policy_pins_the_entire_reviewed_single_file_correction(self):
+        self.assertEqual(checkout.CARDS_CORRECTION, "95905196b20055c53157d2971e5e0c15fbf30923")
+        self.assertEqual(checkout.CARDS_PARENT, "c34755491fca40fadc27589a4c86fd29a19ff084")
+        self.assertEqual(checkout.CARDS_PATCH_SHA256,
+                         "58f405ee44eb42ab8f7b11078ee347c862d01e44dbdef026aba08dc640119f87")
+        self.assertEqual(checkout.CARDS_TREE, "c13c80eb5851b4671bc0a8576bce7f972bc3684b")
+        self.assertEqual(checkout.CARDS_BLOBS,
+                         ((self.PATH, "b3c737d256b7127084bfd11cb36306070409af31",
+                           "99eddb74a41556d03c1537b44c5b927019d3d5c5",
+                           "b3c737d256b7127084bfd11cb36306070409af31",
+                           "99eddb74a41556d03c1537b44c5b927019d3d5c5"),))
+
+
 if __name__ == "__main__":
     unittest.main()
