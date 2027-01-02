@@ -97,7 +97,6 @@ class InboundMessage:
     kind: str
     body: str = ''
     media_id: str | None = None
-    media_type: str | None = None
     context_id: str | None = None
     option_id: str | None = None
     echo: bool = False
@@ -516,28 +515,26 @@ def _role(content, side):
 
 
 def _message_fields(kind, content):
-    """`(body, media_id, media_type)` of one message, by its type."""
+    """`(body, media_id)` of one message, by its type."""
     block = _dict(content.get(kind.lower()))
     if kind.lower() == 'text':
-        return _text(block.get('body')), None, None
-    if kind.lower() == 'image':
-        return '', _text(block.get('media_id')) or None, 'IMAGE'
-    if kind.lower() == 'video':
-        return '', _text(block.get('media_id')) or None, 'VIDEO'
+        return _text(block.get('body')), None
+    if kind.lower() in MEDIA_TYPES:
+        return '', _text(block.get('media_id')) or None
     if kind.lower() == 'share_post':
-        return _text(block.get('embed_url')), None, None
+        return _text(block.get('embed_url')), None
     if kind.lower() in ('emoji', 'sticker'):
-        return _text(block.get('url')), None, None
+        return _text(block.get('url')), None
     if kind.lower() == 'template':
         elements = _dicts(block.get('elements'))
-        return _text(_dict(elements[0]).get('title')) if elements else '', None, None
-    return '', None, None
+        return _text(_dict(elements[0]).get('title')) if elements else '', None
+    return '', None
 
 
 def _webhook_message(content):
     type_name = _text(content.get('type'))
     kind = MESSAGE_KINDS.get(type_name.lower(), 'unsupported')
-    body, media_id, media_type = _message_fields(type_name, content)
+    body, media_id = _message_fields(type_name, content)
     return InboundMessage(
         provider_id=_text(content.get('message_id')),
         conversation_id=_text(content.get('conversation_id')),
@@ -547,7 +544,6 @@ def _webhook_message(content):
         kind=kind,
         body=body,
         media_id=media_id,
-        media_type=media_type or MEDIA_TYPES.get(kind),
         context_id=_text(_dict(content.get('referenced_message_info')).get('referenced_message_id')) or None,
         option_id=_text(_dict(content.get('reply_source_payload')).get('reply_source_unique_id')) or None,
         echo=_role(content, 'from_user') == 'business_account',
@@ -558,7 +554,7 @@ def _webhook_message(content):
 def _rest_message(content, names):
     type_name = _text(content.get('message_type'))
     kind = MESSAGE_KINDS.get(type_name.lower(), 'unsupported')
-    body, media_id, media_type = _message_fields(type_name, content)
+    body, media_id = _message_fields(type_name, content)
     sender_id = _text(_party(content, 'from_user').get('id'))
     return InboundMessage(
         provider_id=_text(content.get('message_id')),
@@ -569,7 +565,6 @@ def _rest_message(content, names):
         kind=kind,
         body=body,
         media_id=media_id,
-        media_type=media_type or MEDIA_TYPES.get(kind),
         context_id=_text(_dict(content.get('referenced_message_info')).get('referenced_message_id')) or None,
         option_id=_text(_dict(content.get('reply_source_payload')).get('reply_source_unique_id')) or None,
         echo=_role(content, 'from_user') == 'business_account',

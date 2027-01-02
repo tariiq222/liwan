@@ -10,6 +10,7 @@ from odoo.tools import mute_logger
 
 from . import tiktok_payloads as tt
 from .common import LiwanInboxCase, tiktok_grant
+from .test_media_fetch import fetch_when_due
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.adapters import errors, tiktok
@@ -86,9 +87,11 @@ class TestTikTokInbound(LiwanInboxCase):
         media = tiktok.Media(content=b'jpeg-bytes', mimetype='image/jpeg')
         with mute_logger(INBOUND_LOGGER), patch.object(
             tiktok, 'image_send_capable', side_effect=errors.ProviderError('no capability', retryable=False),
-        ), patch.object(tiktok, 'fetch_media', return_value=media) as fetch:
+        ):
             self.deliver(tt.receive_image())
         message = self.message('msg-image-1')
+        with patch.object(tiktok, 'fetch_media', return_value=media) as fetch:
+            fetch_when_due(self.env, message)
         self.assertEqual((message.kind, message.body), ('image', '[image]'))
         self.assertFalse(message.conversation_id.image_send_capable)
         attachment = self.env['ir.attachment'].search([
@@ -106,11 +109,10 @@ class TestTikTokInbound(LiwanInboxCase):
         )
 
     def test_media_failure(self):
-        with mute_logger(INBOUND_LOGGER), patch.object(
-            tiktok, 'fetch_media', side_effect=errors.ProviderError('media gone', retryable=False),
-        ):
-            event = self.deliver(tt.receive_image())
+        event = self.deliver(tt.receive_image())
         message = self.message('msg-image-1')
+        with patch.object(tiktok, 'fetch_media', side_effect=errors.ProviderError('media gone', retryable=False)):
+            fetch_when_due(self.env, message)
         self.assertEqual(event.state, 'done')
         self.assertEqual(message.error, 'media gone')
         self.assertFalse(self.env['ir.attachment'].search([
@@ -252,21 +254,32 @@ class TestTikTokInbound(LiwanInboxCase):
     def test_an_image_echo_from_the_tiktok_app_keeps_its_media(self):
         self.deliver(tt.receive_text())
         media = tiktok.Media(content=b'jpeg-bytes', mimetype='image/jpeg')
-        with patch.object(tiktok, 'fetch_media', return_value=media) as fetch:
-            self.deliver(tt.send_echo(message_id='msg-echo-image', kind='image', fields={'media_id': 'media-image-1'}))
+        self.deliver(tt.send_echo(message_id='msg-echo-image', kind='image', fields={'media_id': 'media-image-1'}))
         message = self.message('msg-echo-image')
+        with patch.object(tiktok, 'fetch_media', return_value=media) as fetch:
+            fetch_when_due(self.env, message)
         attachment = self.env['ir.attachment'].search([('res_model', '=', 'liwan.inbox.message'), ('res_id', '=', message.id)])
         self.assertEqual((message.direction, message.kind, message.external), ('out', 'image', True))
         self.assertEqual((len(attachment), attachment.mimetype, attachment.raw), (1, 'image/jpeg', b'jpeg-bytes'))
         self.assertEqual(fetch.call_args.args[2:], ('msg-echo-image', 'media-image-1', 'IMAGE'))
 
+    def test_the_file_of_an_imported_message_is_fetched_like_any_other(self):
+        media = tiktok.Media(content=b'mp4-bytes', mimetype='video/mp4')
+        items = tiktok.parse_event(tt.receive_video(), tt.BUSINESS_ID)
+        self.env['liwan.inbox.inbound']._liwan_ingest_tiktok(self.tiktok, items, historical=True)
+        message = self.message('msg-video-1')
+        with patch.object(tiktok, 'fetch_media', return_value=media) as fetch:
+            fetch_when_due(self.env, message)
+        attachment = self.env['ir.attachment'].search([('res_model', '=', 'liwan.inbox.message'), ('res_id', '=', message.id)])
+        self.assertEqual((attachment.name, attachment.raw), ('video', b'mp4-bytes'))
+        self.assertEqual(fetch.call_args.args[1:], (tt.CONVERSATION_ID, 'msg-video-1', 'media-video-1', 'VIDEO'))
+
     def test_a_media_echo_that_cannot_be_fetched_is_recorded_and_still_stored(self):
         self.deliver(tt.receive_text())
-        with mute_logger(INBOUND_LOGGER), patch.object(
-            tiktok, 'fetch_media', side_effect=errors.ProviderError('media gone', retryable=False),
-        ):
-            event = self.deliver(tt.send_echo(message_id='msg-echo-gone', kind='image', fields={'media_id': 'media-image-1'}))
+        event = self.deliver(tt.send_echo(message_id='msg-echo-gone', kind='image', fields={'media_id': 'media-image-1'}))
         message = self.message('msg-echo-gone')
+        with patch.object(tiktok, 'fetch_media', side_effect=errors.ProviderError('media gone', retryable=False)):
+            fetch_when_due(self.env, message)
         self.assertEqual((event.state, message.error, message.external), ('done', 'media gone', True))
 
     def test_a_tiktok_auto_welcome_echo_is_stored_with_a_note(self):

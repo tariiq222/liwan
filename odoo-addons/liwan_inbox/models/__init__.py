@@ -47,6 +47,7 @@ from . import (
     message,
     message_button,
     message_campaign,
+    message_media_fetch,
     message_option,
     message_order_line,
     message_outbox,

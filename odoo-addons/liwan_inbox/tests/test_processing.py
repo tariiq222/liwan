@@ -15,6 +15,7 @@ from odoo.tests import tagged
 from . import whatsapp_payloads as wa
 from .common import PHONE_ID, LiwanInboxCase
 from .test_event_retry import run_when_due
+from .test_media_fetch import fetch_when_due
 from odoo.addons.liwan_inbox.adapters import errors, whatsapp
 from odoo.addons.liwan_inbox.models import batch
 from odoo.addons.liwan_inbox.models.constants import MAX_ATTEMPTS, REPLY_WINDOWS
@@ -85,18 +86,20 @@ class TestEventProcessing(LiwanInboxCase):
 
     def test_media_is_downloaded_into_an_attachment(self):
         media = whatsapp.Media(content=b'jpeg-bytes', mimetype='image/jpeg')
-        with patch.object(whatsapp, 'fetch_media', return_value=media) as fetch:
-            self.deliver(wa.inbound_media(caption='My receipt'))
-        self.assertEqual(fetch.call_args.args[1], 'media-1')
+        self.deliver(wa.inbound_media(caption='My receipt'))
         message = self.message('wamid.IMG1')
+        with patch.object(whatsapp, 'fetch_media', return_value=media) as fetch:
+            fetch_when_due(self.env, message)
+        self.assertEqual(fetch.call_args.args[1], 'media-1')
         self.assertEqual(message.body, 'My receipt')
         attachment = self.env['ir.attachment'].search([('res_model', '=', message._name), ('res_id', '=', message.id)])
         self.assertEqual((attachment.raw, attachment.mimetype), (b'jpeg-bytes', 'image/jpeg'))
 
     def test_a_media_failure_keeps_the_message_and_records_the_error(self):
-        with patch.object(whatsapp, 'fetch_media', side_effect=errors.ProviderError('gone', retryable=False)):
-            event = self.deliver(wa.inbound_media(kind='audio'))
+        event = self.deliver(wa.inbound_media(kind='audio'))
         message = self.message('wamid.IMG1')
+        with patch.object(whatsapp, 'fetch_media', side_effect=errors.ProviderError('gone', retryable=False)):
+            fetch_when_due(self.env, message)
         self.assertEqual((event.state, message.body, message.error), ('done', '[audio]', 'gone'))
 
     def test_a_broken_event_fails_and_is_retried_up_to_five_times(self):

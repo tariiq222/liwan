@@ -10,6 +10,8 @@ from odoo.tests import tagged
 
 from . import whatsapp_payloads as wa
 from .common import LiwanInboxCase
+from .test_media_fetch import IMAGE, fetch_when_due, files_of
+from odoo.addons.liwan_inbox.adapters import whatsapp
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 HOOK = '/api/v1/inbox/hooks/whatsapp'
@@ -43,6 +45,35 @@ class TestInboxPaymentSuspension(LiwanInboxCase):
         self.env['liwan.inbox.event']._liwan_run_events()
         self.assertTrue(self.env['liwan.inbox.message'].search([('provider_message_id', '=', 'wamid.UNPAID1')]))
         self.assertEqual(self._outbound(), outbound)
+
+    def _waiting_image(self, provider_id):
+        self.store_event(self.channel, wa.inbound_media(provider_id))
+        self.env['liwan.inbox.event']._liwan_run_events()
+        return self.env['liwan.inbox.message'].search([('provider_message_id', '=', provider_id)])
+
+    def test_the_file_of_a_message_is_stored_while_the_tenant_is_unpaid_or_expired(self):
+        states = {
+            'payment_suspended': {'status': 'suspended', 'suspension_reason': 'non_payment'},
+            'expired': {'status': 'active', 'suspension_reason': False, 'valid_until': fields.Date.today() - timedelta(days=1)},
+        }
+        for state, values in states.items():
+            with self.subTest(state=state):
+                self._profile(**values)
+                self.assertEqual(self.env['liwan.entitlement.service']._liwan_effective_state(), state)
+                message = self._waiting_image(f'wamid.{state}')
+                with patch.object(whatsapp, 'fetch_media', return_value=IMAGE):
+                    fetch_when_due(self.env, message)
+                self.assertEqual((files_of(message).raw, message.error), (IMAGE.content, False))
+
+    def test_a_waiting_file_waits_through_a_vendor_suspension(self):
+        message = self._waiting_image('wamid.VENDOR')
+        self._suspend('vendor')
+        with patch.object(whatsapp, 'fetch_media', return_value=IMAGE) as provider:
+            fetch_when_due(self.env, message)
+            self.assertEqual((provider.call_count, message.media_fetch_attempts, message.error), (0, 0, False))
+            self._profile(status='active')
+            fetch_when_due(self.env, message)
+        self.assertEqual(files_of(message).raw, IMAGE.content)
 
     def test_a_queued_reply_waits_while_unpaid_and_goes_out_after_payment(self):
         message = self.env['liwan.inbox.message'].create({

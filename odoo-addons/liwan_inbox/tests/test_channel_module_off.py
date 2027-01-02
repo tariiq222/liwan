@@ -22,9 +22,10 @@ from . import whatsapp_payloads as wa
 from .automation_common import RULE_BODY
 from .campaign_common import SENT_IDS, CampaignCase
 from .health_common import meta
+from .test_media_fetch import IMAGE, fetch_when_due, files_of
 from .test_twilio_transport import INBOUND, PUBLIC_URL, TOKEN, make_twilio_channel
 from odoo.addons.liwan_api.tests.common import set_probe_feature
-from odoo.addons.liwan_inbox.adapters import tiktok
+from odoo.addons.liwan_inbox.adapters import tiktok, whatsapp
 from odoo.addons.liwan_inbox.models import message_outbox
 from odoo.addons.liwan_inbox.models.automation import NOTE_LIMIT, NOTE_WELCOME
 from odoo.addons.liwan_inbox.models.constants import (
@@ -183,6 +184,24 @@ class TestChannelModuleInbound(ChannelModuleCase):
                     response = self.post_delivery(kind)
                     self.assertEqual(response.status_code, 200, response.text)
                     self.assertEqual(self.env['liwan.inbox.event'].search([]).channel_id, self.channels[kind])
+
+    def test_a_file_waits_while_the_module_is_off_with_no_attempt_counted(self):
+        adapters = {'whatsapp': whatsapp, 'tiktok': tiktok}
+        for kind, key in CHANNEL_FEATURES.items():
+            with self.subTest(kind=kind), patch.object(adapters[kind], 'fetch_media', return_value=IMAGE) as provider:
+                message = self.conversations[kind].message_ids
+                message.kind = 'image'
+                message._liwan_expect_media('media-1')
+                due = message.media_fetch_next_at
+                self.switch_off(key)
+                fetch_when_due(self.env, message)
+                message._liwan_fetch_media()  # switched off after the batch was read
+                self.assertEqual(
+                    (provider.call_count, message.media_fetch_attempts, message.media_fetch_next_at, message.error), (0, 0, due, False),
+                )
+                self.switch_on(key)
+                fetch_when_due(self.env, message)
+                self.assertEqual(files_of(message).raw, IMAGE.content)
 
 
 @tagged('post_install', '-at_install', 'liwan')

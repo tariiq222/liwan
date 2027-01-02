@@ -20,6 +20,16 @@
         <field name="interval_type">minutes</field>
         <field name="active" eval="True"/>
     </record>
+    <record id="ir_cron_inbox_fetch_media" model="ir.cron">
+        <field name="name">liwan inbox: fetch the files of received messages</field>
+        <field name="model_id" ref="model_liwan_inbox_message"/>
+        <field name="state">code</field>
+        <field name="code">model._liwan_run_media_fetch()</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="interval_number">10</field>
+        <field name="interval_type">minutes</field>
+        <field name="active" eval="True"/>
+    </record>
     <record id="ir_cron_inbox_maintenance" model="ir.cron">
         <field name="name">liwan inbox: close idle conversations and purge expired data</field>
         <field name="model_id" ref="model_liwan_inbox_conversation"/>

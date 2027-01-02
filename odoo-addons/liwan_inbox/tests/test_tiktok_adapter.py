@@ -77,10 +77,10 @@ class TestTikTokAdapter(BaseCase):
                 'echo': False, 'auto': False, 'media_id': None, 'option_id': None,
             }),
             ('image', tt.receive_image(), tiktok.InboundMessage, {
-                'kind': 'image', 'media_id': 'media-image-1', 'media_type': 'IMAGE', 'body': '',
+                'kind': 'image', 'media_id': 'media-image-1', 'body': '',
             }),
             ('video', tt.receive_video(), tiktok.InboundMessage, {
-                'kind': 'video', 'media_id': 'media-video-1', 'media_type': 'VIDEO',
+                'kind': 'video', 'media_id': 'media-video-1',
             }),
             ('share_post', tt.receive_share_post(), tiktok.InboundMessage, {'kind': 'text', 'body': share_url}),
             ('sticker', tt.receive_sticker(), tiktok.InboundMessage, {'kind': 'sticker', 'body': sticker_url}),

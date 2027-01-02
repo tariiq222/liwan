@@ -432,9 +432,9 @@ class LiwanInboxMessageOutbox(models.Model):
             self.read_receipt = 'failed'
 
     def _liwan_signal_gave_up(self, attempts_field, next_field, retryable):
-        """Count a failed attempt of a reaction or receipt and schedule the next one with the message backoff.
+        """Count a failed attempt of a reaction, a receipt or a media fetch and schedule the next one with the message backoff.
 
-        Returns True when the signal is given up (not retryable, or out of attempts).
+        Returns True when it is given up (not retryable, or out of attempts).
         """
         attempts = self[attempts_field] + 1
         if retryable and attempts < MAX_ATTEMPTS:

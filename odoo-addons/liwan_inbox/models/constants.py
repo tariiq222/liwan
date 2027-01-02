@@ -37,6 +37,8 @@ MAX_ATTEMPTS = 5
 BACKOFF_MINUTES = (1, 2, 4, 8, 16)
 EVENT_BATCH = 200
 OUTBOX_BATCH = 100
+# The files one run fetches: a download can take a minute, and a run commits after each one.
+MEDIA_BATCH = 20
 PROCESSED_EVENT_DAYS = 7
 # The most rows one maintenance pass deletes per query: a purge is bounded, and the next run continues where it stopped.
 PURGE_BATCH = 500
@@ -49,6 +51,7 @@ STALE_UPLOAD_AGE = timedelta(days=1)
 TYPING_MAX_AGE = timedelta(seconds=25)
 OUTBOX_CRON = 'liwan_inbox.ir_cron_inbox_send_outbox'
 EVENT_CRON = 'liwan_inbox.ir_cron_inbox_process_events'
+MEDIA_CRON = 'liwan_inbox.ir_cron_inbox_fetch_media'
 TIKTOK_SYNC_CRON = 'liwan_inbox.ir_cron_inbox_tiktok_sync'
 TIKTOK_SHORTCUT_CRON = 'liwan_inbox.ir_cron_inbox_tiktok_shortcuts'
 TIKTOK_PAUSE_CRON = 'liwan_inbox.ir_cron_inbox_tiktok_pauses'
