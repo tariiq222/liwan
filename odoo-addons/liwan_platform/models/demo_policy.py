@@ -10,7 +10,8 @@ READ_METHODS = frozenset({'GET', 'HEAD', 'OPTIONS'})
 SENSITIVE_PARTS = frozenset({
     'access', 'admin', 'backup', 'backups', 'bulk', 'credentials', 'endpoints', 'export', 'exports',
     'import', 'imports', 'import-mappings', 'intakes', 'invitation', 'invitations', 'key-scopes', 'keys',
-    'oauth', 'pairing', 'portal', 'public', 'secrets', 'share', 'share-link', 'share-links', 'wps', 'sif',
+    'oauth', 'pairing', 'portal', 'public', 'secrets', 'share', 'share-link', 'share-links', 'sif',
+    'site-components', 'sites', 'wps',
 })
 OUTWARD_DOMAINS = frozenset({'inbox', 'integrations', 'payments', 'telephony'})
 

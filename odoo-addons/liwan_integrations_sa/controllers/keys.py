@@ -1,9 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The settings routes of integration keys (spec section 5, "Settings routes"): the only writers of keys.
+"""The settings routes of secret integration keys (spec section 5, "Settings routes"): the only writers of them.
 
 Lists need `integrations.read`; writes and binding selection need `integrations.manage`, behind `integrations.enabled`.
-A session sees and
-changes only the keys of its current company; another company's key answers like a missing one.
+A session sees and changes only the secret keys of its current company; another company's key answers like a missing one,
+and so does the key of a website, which its own routes serve (``controllers/sites.py``).
 """
 from odoo import http
 from odoo.http import request
@@ -17,17 +17,18 @@ from odoo.addons.liwan_integrations_sa.controllers.helpers import (
     TEXT_MAX,
     check_fields,
     not_found,
+    parse_flag,
+    parse_limit,
     parse_text,
     reject,
 )
 from odoo.addons.liwan_integrations_sa.models.constants import (
     FEATURE,
-    KEY_KINDS,
-    KEY_ORIGINS_MAX,
     KEY_RATE_LIMIT_DEFAULT,
     KEY_RATE_LIMIT_MAX,
     MANAGE,
     READ,
+    SITE_MODEL,
 )
 from odoo.addons.liwan_integrations_sa.serializers.key import (
     dump_key,
@@ -37,27 +38,13 @@ from odoo.addons.liwan_integrations_sa.serializers.key import (
 )
 
 BASE = '/api/v1/integrations'
-CREATE_FIELDS = {'name', 'kind', 'scopes', 'bound_record', 'customer_id', 'rate_limit_per_minute', 'allowed_origins'}
-UPDATE_FIELDS = {'name', 'rate_limit_per_minute', 'allowed_origins', 'active'}
+CREATE_FIELDS = {'name', 'scopes', 'bound_record', 'customer_id', 'rate_limit_per_minute'}
+UPDATE_FIELDS = {'name', 'rate_limit_per_minute', 'active'}
 BINDING_FIELDS = {'model', 'id'}
 
 
 def _positive_int(value):
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
-
-
-def _parse_rate_limit(payload):
-    value = payload['rate_limit_per_minute']
-    if not _positive_int(value) or value > KEY_RATE_LIMIT_MAX:
-        reject(f'rate_limit_per_minute must be an integer of 1 to {KEY_RATE_LIMIT_MAX}', 'rate_limit_per_minute')
-    return value
-
-
-def _parse_origins(value):
-    """A list of 1 to 20 strings; their exact form is the key model's rule."""
-    if not isinstance(value, list) or not 1 <= len(value) <= KEY_ORIGINS_MAX or not all(isinstance(item, str) for item in value):
-        reject(f'allowed_origins must be a list of 1 to {KEY_ORIGINS_MAX} origins', 'allowed_origins')
-    return value
 
 
 def _parse_scopes(payload):
@@ -84,48 +71,39 @@ def _parse_binding(value):
 
 
 def _parse_create(payload):
-    check_fields(payload, CREATE_FIELDS, required=('name', 'kind', 'scopes'))
-    if payload['kind'] not in dict(KEY_KINDS):
-        reject('kind must be secret or publishable', 'kind')
+    check_fields(payload, CREATE_FIELDS, required=('name', 'scopes'))
     customer_id = payload.get('customer_id')
     if customer_id is not None and not _positive_int(customer_id):
         reject('customer_id must be null or a contact id', 'customer_id')
-    origins = payload.get('allowed_origins')
     return {
         'name': parse_text(payload, 'name', TEXT_MAX),
-        'kind': payload['kind'],
+        'kind': 'secret',
         'scopes': _parse_scopes(payload),
         **_parse_binding(payload.get('bound_record')),
         'customer_id': customer_id or False,
         'rate_limit_per_minute': (
-            _parse_rate_limit(payload) if 'rate_limit_per_minute' in payload else KEY_RATE_LIMIT_DEFAULT
+            parse_limit(payload, 'rate_limit_per_minute', KEY_RATE_LIMIT_MAX) if 'rate_limit_per_minute' in payload
+            else KEY_RATE_LIMIT_DEFAULT
         ),
-        'allowed_origins': None if origins is None else _parse_origins(origins),
     }
 
 
-def _parse_update(key, payload):
+def _parse_update(payload):
     check_fields(payload, UPDATE_FIELDS)
     values = {}
     if 'name' in payload:
         values['name'] = parse_text(payload, 'name', TEXT_MAX)
     if 'rate_limit_per_minute' in payload:
-        values['rate_limit_per_minute'] = _parse_rate_limit(payload)
-    if 'allowed_origins' in payload:
-        if key.kind != 'publishable':
-            reject('a secret key has no allowed origins', 'allowed_origins')
-        values['allowed_origins'] = _parse_origins(payload['allowed_origins'])
+        values['rate_limit_per_minute'] = parse_limit(payload, 'rate_limit_per_minute', KEY_RATE_LIMIT_MAX)
     if 'active' in payload:
-        if not isinstance(payload['active'], bool):
-            reject('active must be true or false', 'active')
-        values['active'] = payload['active']
+        values['active'] = parse_flag(payload, 'active')
     return values
 
 
 def _find_key(key_id):
-    """The key of the current company, disabled ones included, or 404."""
+    """The secret key of the current company, disabled ones included, or 404."""
     key = request.env['liwan.integration.key'].with_context(active_test=False).search(
-        [('id', '=', key_id), ('company_id', '=', request.env.company.id)], limit=1,
+        [('id', '=', key_id), ('company_id', '=', request.env.company.id), ('kind', '=', 'secret')], limit=1,
     )
     if not key:
         raise not_found()
@@ -133,11 +111,14 @@ def _find_key(key_id):
 
 
 def _open_scopes():
-    """The registered scopes whose owning feature is open, in registration order."""
+    """The registered scopes a secret key may hold whose owning feature is open, in registration order.
+
+    A scope bound to the website is browser-only: a site's components give it.
+    """
     registry = request.env['liwan.integration.registry']
     return {
         key: definition for key, definition in registry._liwan_key_scope_map().items()
-        if registry._liwan_key_scope_open(definition, write=False)
+        if definition['binding_model'] != SITE_MODEL and registry._liwan_key_scope_open(definition, write=False)
     }
 
 
@@ -149,7 +130,7 @@ class IntegrationKeyController(http.Controller):
     @requires_capability(READ)
     def list_keys(self, **_):
         keys = request.env['liwan.integration.key'].with_context(active_test=False).search(
-            [('company_id', '=', request.env.company.id)],
+            [('company_id', '=', request.env.company.id), ('kind', '=', 'secret')],
         )
         return {'items': dump_keys(keys), 'total': len(keys)}
 
@@ -171,7 +152,7 @@ class IntegrationKeyController(http.Controller):
     @requires_capability(MANAGE)
     def update_key(self, key_id, **payload):
         key = _find_key(key_id)
-        key._liwan_update(_parse_update(key, payload))
+        key._liwan_update(_parse_update(payload))
         return dump_key(key)
 
     @http.route(f'{BASE}/keys/<int:key_id>/rotate', type='json2', auth='user', methods=['POST'], readonly=False)

@@ -44,7 +44,8 @@
         "limit:ai.allowance.monthly:0",
         "boolean:payments.enabled",
         "boolean:payments.buy_links",
-        "boolean:integrations.enabled"
+        "boolean:integrations.enabled",
+        "boolean:integrations.sites"
       ],
       "feature_modules": {
         "ai.knowledge": {
@@ -52,6 +53,9 @@
         },
         "payments.buy_links": {
           "parent": "payments.enabled"
+        },
+        "integrations.sites": {
+          "parent": "integrations.enabled"
         }
       }
     },

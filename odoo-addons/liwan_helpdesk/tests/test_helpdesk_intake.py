@@ -675,7 +675,7 @@ class IntakeSharedCustomerTest(IntakeCase):
         ids = {item['id'] for item in response.json()['items']}
         self.assertEqual(ids & set((shared | local | private | unregistered | archived | foreign).ids), set((shared | local).ids))
         self.assertEqual(self.api('GET', '/api/v1/customers/pick').status_code, 403)
-        payload = {'name': 'Shared API key', 'kind': 'secret', 'scopes': [SCOPE],
+        payload = {'name': 'Shared API key', 'scopes': [SCOPE],
                    'bound_record': {'model': INTAKE_MODEL, 'id': self.intake.id}, 'customer_id': shared.id}
         for customer in (shared, local):
             created = self.api('POST', '/api/v1/integrations/keys', json={**payload, 'customer_id': customer.id})

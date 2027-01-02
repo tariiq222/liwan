@@ -32,7 +32,7 @@
       ]
     },
     {
-      "reason": "The integration_key auth method checks the key's scope, its owner feature crm.enabled and the bound intake before the handler runs and answers the single 404 otherwise (AGENTS.md, Product contracts).",
+      "reason": "The integration_key auth method checks the key's scope (a website key holds it while its site has the lead form on) and its owner feature crm.enabled before the handler runs, the handler takes the intake of a secret key from its binding and that of a publishable key from the named lead form of its website, and every refusal is the single 404 (AGENTS.md, Product contracts).",
       "routes": [
         "liwan_crm/controllers/lead_intake.py:create_lead"
       ]
@@ -353,7 +353,7 @@
       ]
     },
     {
-      "reason": "The tenant's lead intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `crm.leads.create`, the key's company and the feature before the handler runs, the handler requires the key's bound intake, and the machine identity is limited by its own ACL rows and record rules; no user capability applies. A wrong key, scope or intake is the same 404.",
+      "reason": "The tenant's lead intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `crm.leads.create`, the key's company and the feature before the handler runs, the handler requires the intake the key leads to (the bound one of a secret key, the one behind the named lead form of its website for a publishable key), and the machine identity is limited by its own ACL rows and record rules; no user capability applies. A wrong key, scope or intake is the same 404.",
       "routes": [
         "liwan_crm/controllers/lead_intake.py:create_lead"
       ]

@@ -1477,6 +1477,7 @@
         "subscriptions_enabled": "الاشتراكات",
         "healthcare_enabled": "الرعاية الصحية",
         "integrations_enabled": "التكاملات السعودية",
+        "integrations_sites": "المواقع",
         "meetings_enabled": "الاجتماعات",
         "payments_buy_links": "روابط شراء المنتجات",
         "payments_enabled": "ربط بوابة الدفع الخاصة بالعميل",

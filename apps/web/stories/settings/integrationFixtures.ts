@@ -19,7 +19,12 @@ import {
   IntegrationKeySchema,
   IntegrationKeyScopeListSchema,
   IntegrationProviderListSchema,
+  IntegrationProviderSchema,
   IntegrationSenderListSchema,
+  IntegrationSiteComponentDefinitionListSchema,
+  IntegrationSiteListSchema,
+  IntegrationSiteOptionListSchema,
+  IntegrationSiteSchema,
 } from '@liwan/contracts'
 
 export const providers = IntegrationProviderListSchema.parse({
@@ -141,15 +146,9 @@ export const calls = IntegrationCallListSchema.parse({
 export const callStateOf = (row: (typeof calls)['items'][number]) => IntegrationCallStateViewSchema.parse(Object.fromEntries(Object.keys(IntegrationCallStateViewSchema.shape).map(key => [key, row[key as keyof typeof row]])))
 
 export const secretKey = IntegrationKeySchema.parse({
-  id: 1, company_id: 1, name: 'مزامنة الاشتراكات', kind: 'secret', scopes: ['subscriptions.read', 'subscriptions.usage.write'], bound_record: null, customer: null,
-  rate_limit_per_minute: 60, allowed_origins: null, prefix: 'aB3dEf6hIj9k', active: true,
+  id: 1, company_id: 1, name: 'مزامنة الاشتراكات', scopes: ['subscriptions.read', 'subscriptions.usage.write'], bound_record: null, customer: null,
+  rate_limit_per_minute: 60, prefix: 'aB3dEf6hIj9k', active: true,
   created_at: '2030-01-10T09:00:00Z', last_used_at: '2030-01-15T10:00:00Z', rotated_at: null,
-})
-
-export const publishableKey = IntegrationKeySchema.parse({
-  id: 2, company_id: 1, name: 'نموذج موقع الشركة', kind: 'publishable', scopes: ['crm.leads.create'], bound_record: { model: 'crm.lead.intake', id: 4 }, customer: null,
-  rate_limit_per_minute: 30, allowed_origins: ['https://www.example.com', 'https://shop.example.com'], prefix: 'Zx8yW7vU6tSr', active: true,
-  created_at: '2030-01-11T09:00:00Z', last_used_at: null, rotated_at: '2030-01-12T09:00:00Z',
 })
 
 export const ticketKey = IntegrationKeySchema.parse({
@@ -158,14 +157,14 @@ export const ticketKey = IntegrationKeySchema.parse({
 
 export const switchedOffKey = IntegrationKeySchema.parse({ ...secretKey, id: 3, name: 'مفتاح قديم', scopes: ['subscriptions.read'], active: false })
 
-export const keys = IntegrationKeyListSchema.parse({ items: [secretKey, publishableKey, switchedOffKey], total: 3 })
+export const keys = IntegrationKeyListSchema.parse({ items: [secretKey, ticketKey, switchedOffKey], total: 3 })
 
 export const keyScopes = IntegrationKeyScopeListSchema.parse({
   items: [
-    { key: 'crm.leads.create', browser_safe: true, binding_model: 'crm.lead.intake', needs_customer: false },
-    { key: 'helpdesk.tickets.create', browser_safe: false, binding_model: 'helpdesk.intake', needs_customer: true },
-    { key: 'subscriptions.read', browser_safe: false, binding_model: null, needs_customer: false },
-    { key: 'subscriptions.usage.write', browser_safe: false, binding_model: null, needs_customer: false },
+    { key: 'crm.leads.create', binding_model: 'crm.lead.intake', needs_customer: false },
+    { key: 'helpdesk.tickets.create', binding_model: 'helpdesk.intake', needs_customer: true },
+    { key: 'subscriptions.read', binding_model: null, needs_customer: false },
+    { key: 'subscriptions.usage.write', binding_model: null, needs_customer: false },
   ],
   total: 4,
 })
@@ -217,3 +216,39 @@ export const deliveryBlocked = delivery({ id: 4, endpoint_id: 2, event_id: 'c8e5
 export const deliveryManual = delivery({ id: 5, endpoint_id: 2, event_id: 'c8e5a1b7-6d2f-4c90-a3b1-9e7f5d3c1b28', event_type: 'subscription.created', attempt: 2, manual: true, attempted_at: '2030-01-14T09:00:00Z' })
 
 export const deliveries = IntegrationDeliveryListSchema.parse({ items: [deliveryManual, deliveryBlocked, deliveryTimeout, deliveryRetrying, deliveryDelivered], total: 5 })
+
+export const turnstileProvider = IntegrationProviderSchema.parse({
+  code: 'turnstile', auth: 'keys', secrets: ['secret_key'], generated_secrets: [], attributes: [], uses: [{ key: 'turnstile.human_check', owner: 'liwan_integrations_sa' }],
+  settings_path: null, oauth_ready: null, capabilities: ['human_check'], sender_kinds: {},
+})
+export const turnstile = IntegrationConnectionSchema.parse({
+  ref: 'connection:5', id: 5, provider: 'turnstile', auth: 'keys', external_id: '0x4AAAAAAAexample', label: 'تحقق الموقع', app_id: null,
+  state: 'connected', status_message: '', last_checked: '2030-01-15T10:30:00Z', token_expires_at: null,
+  secrets: [{ name: 'secret_key', present: true }], used_by: ['turnstile.human_check'], webhooks: [], settings_path: null,
+})
+
+export const siteComponents = IntegrationSiteComponentDefinitionListSchema.parse({
+  items: [{
+    key: 'crm.lead_form', owner: 'liwan_crm', scopes: ['crm.leads.create'], manage_capability: 'crm.settings.manage', label: 'integrations.sites.component.crm.lead_form.label', can_manage: true,
+    fields: [{ name: 'crm_form_ids', type: 'rows', label: 'integrations.sites.component.crm.lead_form.forms', required: true, columns: [
+      { name: 'name', type: 'text', label: 'integrations.sites.component.crm.lead_form.formName', required: true },
+      { name: 'intake_id', type: 'relation', label: 'integrations.sites.component.crm.lead_form.intake', required: true },
+    ] }],
+  }],
+  total: 1,
+})
+
+export const siteOptions = IntegrationSiteOptionListSchema.parse({ items: [{ id: 4, name: 'نموذج الموقع الرئيسي' }, { id: 5, name: 'نموذج صفحة الهبوط' }], total: 2 })
+
+export const companySite = IntegrationSiteSchema.parse({
+  id: 7, company_id: 1, name: 'موقع الشركة', active: true, revision: 3, created_at: '2030-01-10T09:00:00Z',
+  human_check_connection: { id: 5, label: 'تحقق الموقع', site_key: '0x4AAAAAAAexample' }, visitor_limit_per_minute: 5,
+  key: { prefix: 'Zx8yW7vU6tSr', allowed_origins: ['https://www.example.com', 'https://shop.example.com'], rate_limit_per_minute: 60, last_used_at: '2030-01-15T10:00:00Z', rotated_at: null },
+  components: [{ key: 'crm.lead_form', enabled: true, values: { crm_form_ids: [{ id: 1, name: 'default', intake_id: { id: 4, name: 'نموذج الموقع الرئيسي' } }] } }],
+})
+
+export const pausedSite = IntegrationSiteSchema.parse({ ...companySite, id: 8, name: 'صفحة الحملة', active: false, human_check_connection: null, components: [] })
+
+export const sites = IntegrationSiteListSchema.parse({ items: [companySite, pausedSite], total: 2 })
+
+export const SITE_KEY_VALUE = `liwan_pk_${'AbCdEfGh'.repeat(5)}iJk`

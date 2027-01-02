@@ -20,6 +20,7 @@
 //     `connected`) and redirects (302) to `/settings/integrations?provider=tiktok&result=connected`; `code=deny`
 //     redirects to `...&error=denied`; `code=state` to `...&error=invalid_state`; `code=other` to `...&error=whatever`.
 //   - POST `/api/v1/__mock/reset-integrations` restores the initial data.
+// Websites are reads only: 1 = a website whose lead form is on, 2 = a paused one; a write to them is not served.
 // Capabilities: `integrations.read` for the reads, `integrations.manage` for every write. The cookie `mock_caps=reader`
 // drops `integrations.manage`, so a reader sees the page without its actions.
 import { capabilitiesForRequest } from './mock-capabilities.mjs'
@@ -41,6 +42,34 @@ const PROVIDERS = [
 const EXTERNAL_STATUS = {
   paymob: { state: 'not_configured', status_message: '', last_checked: null },
   zatca: { state: 'connected', status_message: '', last_checked: NOW },
+}
+
+const LEAD_FORM = {
+  key: 'crm.lead_form', owner: 'liwan_crm', scopes: ['crm.leads.create'], manage_capability: 'crm.settings.manage', label: 'integrations.sites.component.crm.lead_form.label', can_manage: true,
+  fields: [{ name: 'crm_form_ids', type: 'rows', label: 'integrations.sites.component.crm.lead_form.forms', required: true, columns: [
+    { name: 'name', type: 'text', label: 'integrations.sites.component.crm.lead_form.formName', required: true },
+    { name: 'intake_id', type: 'relation', label: 'integrations.sites.component.crm.lead_form.intake', required: true },
+  ] }],
+}
+const LEAD_INTAKE = { id: 1, name: 'نموذج الموقع' }
+const site = (id, name, active) => ({
+  id, company_id: 1, name, active, revision: 1, created_at: NOW, human_check_connection: null, visitor_limit_per_minute: 5,
+  key: { prefix: `mockSite000${id}`, allowed_origins: [`https://www${id}.example.com`], rate_limit_per_minute: 60, last_used_at: null, rotated_at: null },
+  components: [{ key: LEAD_FORM.key, enabled: active, values: { crm_form_ids: active ? [{ id: 1, name: 'default', intake_id: LEAD_INTAKE }] : [] } }],
+})
+const SITES = [site(1, 'موقع الشركة', true), site(2, 'صفحة الحملة', false)]
+const listOf = items => ({ status: 200, body: { items, total: items.length } })
+
+/** The reads of the websites and of what an application offers them, or null for another path. */
+function readSites(rest) {
+  if (rest[0] === 'sites') {
+    if (rest.length === 1) return listOf(SITES)
+    const found = rest.length === 2 && SITES.find(item => String(item.id) === rest[1])
+    return found ? { status: 200, body: found } : notFound()
+  }
+  if (rest[0] !== 'site-components') return null
+  if (rest.length === 1) return listOf([LEAD_FORM])
+  return rest.slice(1).join('/') === `${LEAD_FORM.key}/options/crm_form_ids.intake_id` ? listOf([LEAD_INTAKE]) : notFound()
 }
 
 const fresh = () => ({
@@ -236,6 +265,8 @@ export async function handleIntegrations(req, res, path, { json, readBody }) {
     const items = PROVIDERS.map(dumpProvider)
     return send({ status: 200, body: { items, total: items.length } })
   }
+  const sites = write ? null : readSites(rest)
+  if (sites) return send(sites)
   if (rest[0] === 'oauth' && rest.length === 3 && rest[2] === 'start' && req.method === 'POST') return send(startOAuth(providerOf(rest[1]), await parseBody(req, readBody), origin))
   if (rest[0] === 'oauth' && rest.length === 3 && rest[2] === 'callback' && req.method === 'GET') {
     if (rest[1] !== 'tiktok') return send(notFound())

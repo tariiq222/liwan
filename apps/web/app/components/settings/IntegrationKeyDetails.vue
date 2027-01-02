@@ -8,7 +8,7 @@ import { integrationKeyPrefixLabel, integrationKeyScopeLabel, serverFieldFor, up
 import IntegrationKeyValueReveal from './IntegrationKeyValueReveal.vue'
 
 // The body of a key's page: its state with the actions on it (switch off or on, rotate, delete), what it may do (fixed at
-// create, so read only) and the name, rate limit and origins that change in place. A rotated value shows once, from this
+// create, so read only) and the name and rate limit that change in place. A rotated value shows once, from this
 // component's state only. Every answer replaces the cached key, so the page always shows what the server holds.
 const props = defineProps<{ keyRecord: IntegrationKey; canManage: boolean }>()
 const emit = defineEmits<{ deleted: [] }>()
@@ -27,12 +27,11 @@ const fieldErrors = ref<Record<string, string>>({})
 const confirming = ref<'rotate' | 'delete' | null>(null)
 const revealed = ref<IntegrationKeyWithValue | null>(null)
 
-const publishable = computed(() => props.keyRecord.kind === 'publishable')
-const draft = reactive({ name: props.keyRecord.name, rateLimit: String(props.keyRecord.rate_limit_per_minute), originsText: (props.keyRecord.allowed_origins ?? []).join('\n') })
+const draft = reactive({ name: props.keyRecord.name, rateLimit: String(props.keyRecord.rate_limit_per_minute) })
 const checked = computed(() => updateBodyFor(props.keyRecord, draft))
 // A draft with a refusable value stays savable, so the save shows what is wrong with it.
 const changed = computed(() => 'errors' in checked.value || Object.keys(checked.value.body).length > 0)
-const dirty = computed(() => draft.name !== props.keyRecord.name || draft.rateLimit !== String(props.keyRecord.rate_limit_per_minute) || (publishable.value && draft.originsText.trim() !== (props.keyRecord.allowed_origins ?? []).join('\n')))
+const dirty = computed(() => draft.name !== props.keyRecord.name || draft.rateLimit !== String(props.keyRecord.rate_limit_per_minute))
 onBeforeUnmount(() => { revealed.value = null })
 
 const fieldId = (field: string) => `${idBase}-${field}`
@@ -44,7 +43,7 @@ async function run(task: () => Promise<void>) {
   try { await task() } catch (error) {
     const field = error instanceof ApiError ? serverFieldFor(error.field) : null
     const text = integrationErrorText(error, t)
-    if (field && ['name', 'rate_limit_per_minute', 'allowed_origins'].includes(field)) fieldErrors.value = { [field]: text }
+    if (field && ['name', 'rate_limit_per_minute'].includes(field)) fieldErrors.value = { [field]: text }
     else failure.value = text
   }
 }
@@ -58,7 +57,6 @@ const save = () => run(async () => {
   const saved = await update.mutateAsync({ id: props.keyRecord.id, body: result.body })
   draft.name = saved.name
   draft.rateLimit = String(saved.rate_limit_per_minute)
-  draft.originsText = (saved.allowed_origins ?? []).join('\n')
   toast.add({ title: t('integrations.keys.record.saved'), color: 'success' })
 })
 const setActive = (active: boolean) => run(async () => {
@@ -82,7 +80,6 @@ const deleteKey = () => run(async () => {
   // The record is gone: a draft of its name or limit is nothing to ask about on the way out.
   draft.name = props.keyRecord.name
   draft.rateLimit = String(props.keyRecord.rate_limit_per_minute)
-  draft.originsText = (props.keyRecord.allowed_origins ?? []).join('\n')
   await nextTick()
   emit('deleted')
 })
@@ -95,7 +92,7 @@ const deleteKey = () => run(async () => {
       <div class="grid gap-3 text-start">
         <div class="flex flex-wrap items-center gap-3">
           <SharedStatusBadge :tone="keyRecord.active ? 'success' : 'neutral'" :label="t(keyRecord.active ? 'integrations.keys.active' : 'integrations.keys.inactive')" data-testid="integration-key-state" />
-          <code class="text-sm text-muted" dir="ltr">{{ integrationKeyPrefixLabel(keyRecord) }}</code>
+          <code class="text-sm text-muted" dir="ltr">{{ integrationKeyPrefixLabel(keyRecord.prefix) }}</code>
         </div>
         <div v-if="canManage" class="flex flex-wrap gap-2">
           <UButton v-if="keyRecord.active" color="neutral" variant="outline" icon="i-lucide-circle-pause" :disabled="locked" :label="t('integrations.keys.record.disable')" data-testid="integration-key-disable" @click="setActive(false)" />
@@ -129,7 +126,6 @@ const deleteKey = () => run(async () => {
 
     <SharedRecordSection id="access" variant="panel" :title="t('integrations.keys.record.access')" :description="t('integrations.keys.record.accessHint')">
       <div class="grid gap-4 text-start">
-        <SharedSettingRow :label="t('integrations.keys.form.kind')"><span class="text-sm text-highlighted">{{ t(`integrations.keys.kind.${keyRecord.kind}`) }}</span></SharedSettingRow>
         <SharedSettingRow :label="t('integrations.keys.form.scopes')"><span class="text-sm text-highlighted">{{ keyRecord.scopes.map(scope => integrationKeyScopeLabel(scope, t, te)).join(t('integrations.separator')) }}</span></SharedSettingRow>
         <SharedSettingRow v-if="keyRecord.bound_record" :label="t('integrations.keys.form.bound')"><span class="text-sm text-highlighted">{{ t('integrations.keys.boundTo', { id: keyRecord.bound_record.id, model: keyRecord.bound_record.model }) }}</span></SharedSettingRow>
         <SharedSettingRow v-if="keyRecord.customer" :label="t('integrations.keys.form.customer')"><bdi class="text-sm text-highlighted" data-testid="integration-key-customer">{{ keyRecord.customer.name ?? keyRecord.customer.id }}</bdi></SharedSettingRow>
@@ -146,9 +142,6 @@ const deleteKey = () => run(async () => {
         </UFormField>
         <UFormField :label="t('integrations.keys.form.rateLimit')" :description="t('integrations.keys.form.rateLimitHint')" name="rate_limit_per_minute" :error="fieldErrors.rate_limit_per_minute">
           <UInput :id="fieldId('rate')" v-model="draft.rateLimit" type="number" inputmode="numeric" min="1" max="600" dir="ltr" class="w-full" :disabled="locked" data-testid="integration-key-rate" />
-        </UFormField>
-        <UFormField v-if="publishable" :label="t('integrations.keys.form.origins')" :description="t('integrations.keys.form.originsHint')" name="allowed_origins" :error="fieldErrors.allowed_origins">
-          <UTextarea :id="fieldId('origins')" v-model="draft.originsText" dir="ltr" :rows="3" class="w-full" :disabled="locked" data-testid="integration-key-origins" />
         </UFormField>
         <div v-if="canManage" class="flex justify-end">
           <UButton color="primary" :disabled="locked || !changed" :loading="update.isPending.value" :label="t('integrations.keys.record.save')" data-testid="integration-key-save" @click="save" />

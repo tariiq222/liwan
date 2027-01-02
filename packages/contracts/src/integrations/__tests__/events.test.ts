@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
-  BROWSER_SAFE_SCOPES,
   DELIVERY_RETRY_WINDOW_HOURS,
   EventTypeV1Schema,
   EventV1Schema,
@@ -183,61 +182,39 @@ describe('endpoints and delivery log', () => {
   })
 })
 
-const VALUE = `liwan_pk_${'A'.repeat(43)}`
-const PUBLISHABLE = {
-  id: 7, company_id: 1, name: 'Website form', kind: 'publishable', prefix: 'AAAAAAAAAAAA', scopes: ['crm.leads.create'],
-  bound_record: { model: 'crm.lead.intake', id: 3 }, customer: null, rate_limit_per_minute: 60, allowed_origins: ['https://www.example.com'],
+const VALUE = `liwan_sk_${'A'.repeat(43)}`
+const SECRET = {
+  id: 8, company_id: 1, name: 'Control plane', prefix: 'AAAAAAAAAAAA', scopes: ['subscriptions.read'],
+  bound_record: null, customer: null, rate_limit_per_minute: 60,
   active: true, created_at: '2026-12-21T09:00:00Z', last_used_at: null, rotated_at: null,
 }
-const SECRET = { ...PUBLISHABLE, id: 8, name: 'Control plane', kind: 'secret', scopes: ['subscriptions.read'], bound_record: null, allowed_origins: null }
 
 describe('integration keys', () => {
-  it('lists exactly the v1 scopes of the spec and one browser-safe scope', () => {
+  it('lists exactly the v1 scopes of the spec', () => {
     expect(IntegrationKeyScopeSchema.options).toEqual([
       'crm.leads.create', 'helpdesk.tickets.create', 'subscriptions.read', 'subscriptions.delivery.write',
       'subscriptions.usage.write', 'subscriptions.founding.execute', 'crm.leads.reference.write', 'finance.paid_invoices.read',
     ])
-    expect(BROWSER_SAFE_SCOPES).toEqual(['crm.leads.create'])
   })
 
-  it('supports founding execution on strict secret key create and list contracts only', () => {
+  it('supports founding execution on strict key create and list contracts only', () => {
     const scopes = ['subscriptions.founding.execute']
     const key = { ...SECRET, scopes }
-    const create = { name: 'Workspace setup', kind: 'secret', scopes }
+    const create = { name: 'Workspace setup', scopes }
     expect(IntegrationKeyCreateSchema.parse(create).scopes).toEqual(scopes)
     expect(IntegrationKeyListSchema.parse({ items: [key], total: 1 }).items[0]).toEqual(key)
     expect(IntegrationKeyCreateSchema.safeParse({ ...create, extra: true }).success).toBe(false)
     expect(IntegrationKeyListSchema.safeParse({ items: [{ ...key, extra: true }], total: 1 }).success).toBe(false)
     expect(IntegrationKeyListSchema.safeParse({ items: [key], total: 1, extra: true }).success).toBe(false)
-    expect(IntegrationKeySchema.safeParse({ ...PUBLISHABLE, scopes }).success).toBe(false)
-    expect(IntegrationKeyCreateSchema.safeParse({ ...create, kind: 'publishable', bound_record: PUBLISHABLE.bound_record, allowed_origins: PUBLISHABLE.allowed_origins }).success).toBe(false)
   })
 
-  it('parses both kinds and the shown-once value', () => {
-    expect(IntegrationKeySchema.parse(PUBLISHABLE)).toEqual(PUBLISHABLE)
+  it('parses a key and the shown-once value', () => {
     expect(IntegrationKeySchema.parse(SECRET)).toEqual(SECRET)
-    expect(IntegrationKeyWithValueSchema.parse({ key: PUBLISHABLE, value: VALUE }).value).toBe(VALUE)
-    expect(IntegrationKeyWithValueSchema.safeParse({ key: PUBLISHABLE, value: 'liwan_pk_short' }).success).toBe(false)
+    expect(IntegrationKeyWithValueSchema.parse({ key: SECRET, value: VALUE }).value).toBe(VALUE)
+    expect(IntegrationKeyWithValueSchema.safeParse({ key: SECRET, value: 'liwan_sk_short' }).success).toBe(false)
   })
 
-  it('refuses a publishable key with a non-browser scope, without origins or without a binding', () => {
-    for (const bad of [
-      { ...PUBLISHABLE, scopes: ['crm.leads.create', 'subscriptions.read'] },
-      { ...PUBLISHABLE, allowed_origins: null },
-      { ...PUBLISHABLE, bound_record: null },
-    ]) expect(IntegrationKeySchema.safeParse(bad).success).toBe(false)
-  })
-
-  it('refuses an origin with a path, a wildcard, http, uppercase or a trailing slash', () => {
-    for (const origin of ['https://www.example.com/form', 'https://*.example.com', 'http://www.example.com', 'https://WWW.example.com', 'https://www.example.com/']) {
-      expect(IntegrationKeySchema.safeParse({ ...PUBLISHABLE, allowed_origins: [origin] }).success).toBe(false)
-    }
-    expect(IntegrationKeySchema.safeParse({ ...PUBLISHABLE, allowed_origins: ['https://www.example.com:8443'] }).success).toBe(true)
-    expect(IntegrationKeySchema.safeParse({ ...PUBLISHABLE, allowed_origins: Array(21).fill('https://a.example.com') }).success).toBe(false)
-  })
-
-  it('refuses a secret key with origins and a rate limit outside 1..600', () => {
-    expect(IntegrationKeySchema.safeParse({ ...SECRET, allowed_origins: ['https://www.example.com'] }).success).toBe(false)
+  it('refuses a rate limit outside 1..600', () => {
     expect(IntegrationKeySchema.safeParse({ ...SECRET, rate_limit_per_minute: 601 }).success).toBe(false)
     expect(IntegrationKeySchema.safeParse({ ...SECRET, rate_limit_per_minute: 0 }).success).toBe(false)
   })
@@ -247,20 +224,18 @@ describe('integration keys', () => {
     expect(IntegrationKeySchema.parse(ticketKey)).toEqual(ticketKey)
     expect(IntegrationKeySchema.safeParse({ ...ticketKey, customer: { id: 318, name: null } }).success).toBe(true)
     expect(IntegrationKeySchema.safeParse({ ...ticketKey, customer: null }).success).toBe(false)
-    expect(IntegrationKeySchema.safeParse({ ...PUBLISHABLE, customer: ticketKey.customer }).success).toBe(false)
     expect(IntegrationKeySchema.safeParse({ ...SECRET, customer: ticketKey.customer }).success).toBe(false)
   })
 
   it('shows the company on a read and takes none on create', () => {
-    const { company_id: _company, ...withoutCompany } = PUBLISHABLE
+    const { company_id: _company, ...withoutCompany } = SECRET
     expect(IntegrationKeySchema.safeParse(withoutCompany).success).toBe(false)
-    expect(IntegrationKeyCreateSchema.safeParse({ name: 'CP', kind: 'secret', scopes: ['subscriptions.read'], company_id: 1 }).success).toBe(false)
+    expect(IntegrationKeyCreateSchema.safeParse({ name: 'CP', scopes: ['subscriptions.read'], company_id: 1 }).success).toBe(false)
   })
 
-  it('fills the create defaults and applies the same kind rules', () => {
-    expect(IntegrationKeyCreateSchema.parse({ name: 'CP', kind: 'secret', scopes: ['subscriptions.read'] }))
-      .toEqual({ name: 'CP', kind: 'secret', scopes: ['subscriptions.read'], bound_record: null, customer_id: null, rate_limit_per_minute: 60, allowed_origins: null })
-    expect(IntegrationKeyCreateSchema.safeParse({ name: 'T', kind: 'secret', scopes: ['helpdesk.tickets.create'] }).success).toBe(false)
-    expect(IntegrationKeyCreateSchema.safeParse({ name: 'Site', kind: 'publishable', scopes: ['crm.leads.create'] }).success).toBe(false)
+  it('fills the create defaults and applies the same customer rule', () => {
+    expect(IntegrationKeyCreateSchema.parse({ name: 'CP', scopes: ['subscriptions.read'] }))
+      .toEqual({ name: 'CP', scopes: ['subscriptions.read'], bound_record: null, customer_id: null, rate_limit_per_minute: 60 })
+    expect(IntegrationKeyCreateSchema.safeParse({ name: 'T', scopes: ['helpdesk.tickets.create'] }).success).toBe(false)
   })
 })

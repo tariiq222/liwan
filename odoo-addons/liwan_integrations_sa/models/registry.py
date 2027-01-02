@@ -12,6 +12,7 @@ from .constants import (
     FEATURE,
     HUMAN_CHECK_USE,
     OWNER,
+    SITE_MODEL,
     TURNSTILE_PROVIDER,
 )
 from .sender import CHANNEL_KINDS
@@ -28,6 +29,7 @@ CAPABILITY_FUNCTIONS = {
     'voice.call': 'create_call',
     'voice.status': 'call_status',
     'lookup': 'lookup',
+    'human_check': 'verify',
 }
 # The use a sender of each channel holds its connection for.
 SENDER_USES = {'sms': 'messaging', 'whatsapp': 'messaging', 'voice': 'voice'}
@@ -90,6 +92,7 @@ class LiwanIntegrationRegistry(models.AbstractModel):
                 'secrets': ('secret_key',), 'generated_secrets': (), 'attributes': (), 'webhook_secrets': (),
                 'settings_path': None, 'exclusive': False,
                 'external_id_pattern': r'[0-9A-Za-z_-]{8,64}',
+                'capabilities': ('human_check',),
             },
         )
 
@@ -245,8 +248,8 @@ class LiwanIntegrationRegistry(models.AbstractModel):
         """The use keys that hold ``connection`` now; an application extends this from its own records.
 
         The service's own records hold it too: an active sender holds the use of its channel, a message
-        that may still reach the provider (queued or unconfirmed) holds the messaging use, and a call not
-        in a final state holds the voice use.
+        that may still reach the provider (queued or unconfirmed) holds the messaging use, a call not
+        in a final state holds the voice use, and a website, archived or not, holds the human check it names.
         """
         channels = self.env['liwan.integration.sender'].search(
             [('connection_id', '=', connection.id), ('active', '=', True)],
@@ -256,4 +259,8 @@ class LiwanIntegrationRegistry(models.AbstractModel):
             uses.append(f'{connection.provider}.messaging')
         if self.env['liwan.integration.voice']._liwan_has_pending(connection):
             uses.append(f'{connection.provider}.voice')
+        if self.env[SITE_MODEL].with_context(active_test=False).search_count(
+            [('human_check_connection_id', '=', connection.id)], limit=1,
+        ):
+            uses.append(HUMAN_CHECK_USE)
         return tuple(dict.fromkeys(uses))

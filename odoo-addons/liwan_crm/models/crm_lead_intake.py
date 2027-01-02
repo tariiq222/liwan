@@ -1,10 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A lead intake: one inbound channel of a company, set up in the CRM settings.
 
-An intake names where its leads come from (the source), who takes them, how a repeat submission is matched, and what a
-visitor must pass first (a business email, a human check, rate limits). Keys of ``liwan_integrations_sa`` are bound to
-one intake, and ``controllers/lead_intake.py`` is the one route that creates leads through them (spec section 12 of
-``docs/superpowers/specs/2026-12-21-integration-keys-and-events-contract.md``).
+An intake names where its leads come from (the source), who takes them, how a repeat submission is matched, and what it
+asks of every submission (a business email, its own rate limit). A ``server`` intake is the bound record of secret keys of
+``liwan_integrations_sa``; a ``web_form`` intake is reached through a form of a website (``models/crm_site_form.py``), which
+owns the human check and the visitor limit. ``controllers/lead_intake.py`` is the one route that creates leads through them
+(spec section 12 of ``docs/superpowers/specs/2026-12-21-integration-keys-and-events-contract.md``).
 """
 import hashlib
 
@@ -15,15 +16,12 @@ from odoo.exceptions import ConcurrencyError, UserError, ValidationError
 from odoo.tools import plaintext2html
 
 from odoo.addons.liwan_crm.models.crm_lead import NAME_MAX
-from odoo.addons.liwan_integrations_sa.models.constants import TURNSTILE_PROVIDER
 
 MODES = ('server', 'web_form')
 DEDUPS = ('email', 'phone', 'email_or_phone')
 EMAIL_DEDUPS = ('email', 'email_or_phone')
 PHONE_DEDUPS = ('phone', 'email_or_phone')
-HUMAN_CHECKS = ('off', 'turnstile')
 RATE_LIMIT_RANGE = (1, 600)
-PER_CLIENT_LIMIT_RANGE = (1, 60)
 PHONE_RACE = 'the open lead that holds this phone is not visible to this snapshot yet; the request is replayed'
 EMAIL_RACE = 'an open lead with this email was stored after this snapshot opened; the request is replayed'
 
@@ -53,26 +51,14 @@ class CrmLeadIntake(models.Model):
     tag_ids = fields.Many2many('crm.tag', 'crm_lead_intake_tag_rel', 'intake_id', 'tag_id')
     dedup = fields.Selection(_selection(DEDUPS), required=True, default='email_or_phone')
     business_email_only = fields.Boolean()
-    human_check = fields.Selection(_selection(HUMAN_CHECKS), required=True, default='off')
     rate_limit_per_minute = fields.Integer(required=True, default=60)
-    per_client_limit_per_minute = fields.Integer(required=True, default=5)
     # Optimistic concurrency of the settings route, as ``liwan.crm.settings.revision``.
     revision = fields.Integer(required=True, default=1)
 
     _revision_positive = models.Constraint('CHECK(revision > 0)', 'a saved revision must be positive')
-    _web_form_needs_human_check = models.Constraint(
-        "CHECK(mode <> 'web_form' OR human_check = 'turnstile')", 'a web form intake needs the Turnstile human check',
-    )
-    _server_needs_no_human_check = models.Constraint(
-        "CHECK(mode <> 'server' OR human_check = 'off')", 'a server intake has no human check: its key is secret',
-    )
     _rate_limit_range = models.Constraint(
         f'CHECK(rate_limit_per_minute BETWEEN {RATE_LIMIT_RANGE[0]} AND {RATE_LIMIT_RANGE[1]})',
         'the intake limit is 1 to 600 requests a minute',
-    )
-    _per_client_limit_range = models.Constraint(
-        f'CHECK(per_client_limit_per_minute BETWEEN {PER_CLIENT_LIMIT_RANGE[0]} AND {PER_CLIENT_LIMIT_RANGE[1]})',
-        'the per-client limit is 1 to 60 requests a minute',
     )
 
     @api.constrains('name')
@@ -100,21 +86,6 @@ class CrmLeadIntake(models.Model):
         """Only an intake that already has an owner is fenced: naming its first one stays part of the setup."""
         held = self.browse() if vals is None and not deleted else self.filtered('user_id')
         super(CrmLeadIntake, held)._liwan_fence_approvals(vals, deleted=deleted)
-
-    # --- the Turnstile connection ---
-
-    @api.model
-    def _liwan_turnstile_connection(self):
-        """The usable Turnstile connection of the current company, or an empty recordset.
-
-        Read as the caller: a CRM settings reader holds a read row on the connection (``security/ir.model.access.csv``),
-        the machine identity of the lead route one of ``liwan_integrations_sa``, only for a Turnstile connection of its
-        own company. Usable means connected: its probe passed and nobody disabled it.
-        When a company has several, the one with the lowest id is used.
-        """
-        return self.env['liwan.integration.connection'].search([
-            ('company_id', '=', self.env.company.id), ('provider', '=', TURNSTILE_PROVIDER), ('state', '=', 'connected'),
-        ], order='id', limit=1)
 
     # --- the lead of a submission ---
 

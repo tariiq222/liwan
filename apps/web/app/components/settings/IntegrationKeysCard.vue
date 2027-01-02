@@ -33,14 +33,12 @@ const scopes = (key: IntegrationKey) => key.scopes.map(scope => integrationKeySc
         <li v-for="key in items" :key="key.id" class="flex min-w-0 flex-col gap-2 px-(--liwan-card-pad-dense) py-3 text-start" :data-testid="`integration-key-${key.id}`">
           <div class="flex min-w-0 flex-wrap items-center gap-2">
             <NuxtLink :to="`/settings/integrations/keys/${key.id}`" class="font-medium text-highlighted hover:underline" :data-testid="`integration-key-open-${key.id}`">{{ key.name }}</NuxtLink>
-            <SharedStatusBadge size="sm" tone="neutral" :label="t(`integrations.keys.kind.${key.kind}`)" />
             <SharedStatusBadge size="sm" :tone="key.active ? 'success' : 'neutral'" :label="t(key.active ? 'integrations.keys.active' : 'integrations.keys.inactive')" :data-testid="`integration-key-active-${key.id}`" />
-            <code class="text-sm text-muted" dir="ltr">{{ integrationKeyPrefixLabel(key) }}</code>
+            <code class="text-sm text-muted" dir="ltr">{{ integrationKeyPrefixLabel(key.prefix) }}</code>
           </div>
           <p class="text-sm text-default">{{ scopes(key) }}</p>
           <p v-if="key.bound_record" class="text-sm text-muted">{{ t('integrations.keys.boundTo', { id: key.bound_record.id, model: key.bound_record.model }) }}</p>
           <p v-if="key.customer" class="text-sm text-muted" :data-testid="`integration-key-customer-${key.id}`">{{ t('integrations.keys.form.customer') }}: <bdi>{{ key.customer.name ?? key.customer.id }}</bdi></p>
-          <p v-if="key.allowed_origins" class="break-all text-sm text-muted" dir="ltr">{{ key.allowed_origins.join(', ') }}</p>
           <p class="text-sm text-muted">
             {{ t('integrations.keys.rateLimit', { count: key.rate_limit_per_minute }) }}
             · {{ lastUsed(key) }}

@@ -18,9 +18,10 @@ This file documents the lead intake and the journey reads; the rest is described
 
 ## Lead intake
 
-An intake (`crm.lead.intake`, company-scoped) is one inbound channel of a company. Keys of `liwan_integrations_sa` are bound
-to it and the one route below creates leads through them. Spec: `docs/superpowers/specs/2026-12-21-integration-keys-and-events-contract.md`,
-section 12.
+An intake (`crm.lead.intake`, company-scoped) is one inbound channel of a company. A `server` intake is bound to secret keys of
+`liwan_integrations_sa`; a `web_form` intake is reached through a lead form of a website. The one route below creates leads through
+them. Spec: `docs/superpowers/specs/2026-12-21-integration-keys-and-events-contract.md`, section 12, and
+`docs/superpowers/specs/2027-01-01-site-connection-foundation-design.md`.
 
 ### Settings
 
@@ -31,56 +32,61 @@ disabled intakes unless `?active=false|all`.
 Writable fields:
 
 - `name`: 1 to 200 characters.
-- `mode`: `server` (secret keys, the default) or `web_form` (publishable keys); fixed at create.
+- `mode`: `server` (secret keys, the default) or `web_form` (a website's lead form); fixed at create.
 - `source_id`: an active `utm.source`, required. The lead's source is always the intake's, never the request's.
 - `team_id`, `user_id`, `tag_ids`: the team and the agent must belong to the company and the agent must be eligible for
   opportunities. An agent set here takes every new lead; otherwise the company's distribution does (see "Who takes a new lead").
 - `dedup`: `email`, `phone` or `email_or_phone` (default).
 - `business_email_only`: refuses a free-mail address (`serializers/free_mail.py`, `data/free_mail_domains.txt`) and a
   submission without an email.
-- `human_check`: `off` or `turnstile`. A `web_form` intake requires `turnstile` (and turning it on needs a connected
-  Turnstile account); a `server` intake (a secret key) allows only `off`: 422 `invalid` naming `human_check`, and a
-  constraint of the model.
+- `allow_sales_requests`: `server` intakes only (see below).
 - `rate_limit_per_minute`: 1 to 600 (60), the intake's own limit for every kind of key.
-- `per_client_limit_per_minute`: 1 to 60 (5), for publishable keys, per client address.
 - `active`, and `revision`: the PATCH body carries the revision it was read at, and a stale one is 409 `conflict`.
 
 The serialized intake also carries `source_name`, `source_code` (`utm.source.code`, a stable code the starter sources seed,
-for example `website`), `team_name`, `user_name`, `tags`, `human_check_available` and `turnstile_site_key`.
+for example `website`), `team_name`, `user_name` and `tags`. The human check and the per-visitor limit are not settings of an
+intake: they belong to the website.
 
-### Keys and the Turnstile connection
+### Website lead forms and keys
 
-The key scope `crm.leads.create` (browser-safe, bound to an intake) is registered through `liwan.integration.registry`
-(`models/integration_registry.py`). Keys are made with the routes of `liwan_integrations_sa` (`/api/v1/integrations/keys`).
-The Turnstile provider, its connection test and its use `turnstile.human_check` belong to `liwan_integrations_sa`. One
-connected Turnstile connection per company is expected: when there are several, the intake uses the lowest id.
+CRM registers, through `liwan.integration.registry` (`models/integration_registry.py`):
+
+- the key scopes `crm.leads.create` (browser-safe) and `crm.leads.reference.write` (secret keys only). A secret key with either
+  scope is bound to an active `server` intake of its company; creating one on a `web_form` intake is 422 `invalid`;
+- the website component `crm.lead_form` (scope `crm.leads.create`, capability `crm.settings.manage`), whose one field is
+  `crm_form_ids` on `liwan.integration.site`: rows of `liwan.crm.site.form` (`name`, `intake_id`).
+
+A form name is `^[a-z][a-z0-9_-]{0,31}$`, unique in its site, and leads to a `web_form` intake of the site's company; `default` is
+the form of a request that names none. Forms are deleted with their site, and an intake that a form names cannot be deleted. A
+save that sends the forms replaces every row. Websites and their publishable keys are made with `/api/v1/integrations/sites*`
+of `liwan_integrations_sa`; secret keys with `/api/v1/integrations/keys`.
+
+The human check is Cloudflare Turnstile on the connection the website names. The Turnstile provider, its connection test and its
+use `turnstile.human_check` belong to `liwan_integrations_sa`, and the lead form cannot be switched on for a website without one.
 
 ### The lead route
 
 `POST /api/v1/integration/crm/leads`, scope `crm.leads.create`, `auth='integration_key'` (`controllers/lead_intake.py`). Body:
 `name` (1 to 200), `email` (valid, at most 254), `phone` (at most 32, read in the tenant's phone country), `company` (200),
-`message` (5000), `page_url` (https, 2048), `human_check_token` (2048); at least one of `email` or `phone`; unknown fields are
+`message` (5000), `page_url` (https, 2048), `human_check_token` (2048), `form` (website keys only, `default` when omitted) and
+`sales_request` (secret keys only, see below); at least one of `email` or `phone`; unknown fields are
 422 (the name echoed in `field` is cut to 64 characters). No text holds a NUL or another control character (422 `invalid` with the
 field); only `message` may keep line breaks and tabs. A new lead keeps the page and the message in its description. Answer `202 {status: "received"}`, and `lead_id` too for a secret key.
 
 The order is the abuse defence:
 
-1. The guard authenticates. The intake must exist, be active, belong to the key's company and match the key kind
-   (`web_form` with a publishable key, `server` with a secret one); every mismatch is the same single 404.
+1. The auth method accepts the key (a website key only while the lead form is on for its site). The key then leads to its intake:
+   a secret key to the `server` intake it is bound to (sending `form` is refused), a website key to the active `web_form` intake
+   behind the named form of its site. Every mismatch (unknown form, a form of another site, an archived intake) is the same single 404.
 2. The body is validated (422 `invalid` with `field`), and the free-mail check runs when the intake asks for it.
-3. A publishable key: the per-client limit (429 `rate_limited` with `Retry-After`). A client the key's counters can no longer tell
-   apart (more than 50 distinct clients in the minute, counted in one shared row) has no per-client count and is not refused
-   outright, or fifty spoofed clients would shut the form: it spends the intake's shared overflow budget first (kind `overflow`
-   of the bucket table, limit `rate_limit_per_minute`, charged before the human check, so the traffic that reaches Cloudflare stays
-   bounded) and gets 429 only when that budget is spent; the per-client limit of every other client is untouched. A publishable
-   key's intake is always a web form with the Turnstile check, so every publishable request passes the human check (422 `invalid`,
-   `field: "human_check"`: no token, no usable connection, Cloudflare refuses or fails in any way, or the hostname Cloudflare returns is not the host
-   of one of the key's allowed origins), then the key's own limit. Then the intake's limit for every key (own counter table
+3. A website key: `site_write_guard` of `liwan_integrations_sa`, in this order: the site's per-visitor limit (429 `rate_limited`
+   with `Retry-After`; visitors past the fiftieth in a minute share a count of the key's size), the human check (422 `invalid`,
+   `field: "human_check"`: no token, no usable connection, Cloudflare refuses or fails in any way, or the hostname Cloudflare
+   returns is not the host of one of the key's allowed origins), then the key's own limit. A failed check so reaches no counter but
+   the visitor's, and neither storage nor dedup. Then, for every key, the intake's limit (own counter table
    `liwan.crm.lead.intake.bucket`, one atomic statement per minute on its own cursor, an hourly cron deletes rows older than a day).
-   A failed check reaches no counter but the per-client one (and the overflow budget for a client the key cannot tell apart),
-   and neither storage nor dedup. Odoo replays a whole request after
-   a serialization failure, so the Cloudflare verdict and the intake's charge are kept for the request (`once_per_request`, as the
-   key counters do): a replay asks Cloudflare and counts the intake once.
+   Odoo replays a whole request after a serialization failure, so the Cloudflare verdict and the charges are kept for the request
+   (`once_per_request`): a replay asks Cloudflare and counts once.
 4. Dedup: an open lead (active, not won, not lost) of the company that matches by lower-cased email or E.164 phone, as the intake's
    `dedup` says. A match fills only its empty fields and gets the submission as a plain-text note, unless the text is the one the lead
    took last (`liwan_intake_digest`, a SHA-256), so a repeated identical submission cannot flood the lead's chatter; no new lead.
@@ -100,17 +106,19 @@ The route runs as the machine identity (`group_integration_key`) and uses no `su
 `crm.lead` read, write and create (no unlink) with the global visibility rules narrowed for this identity to the OPEN leads of
 the request's company, plus reading only the closed ones an intake created or matched, and no lead of an erased customer
 (`security/crm_rules.xml`), so dedup matches and merges without elevation and never reaches another company's lead; read, create and write on
-`liwan.crm.lead.reference` of the request's company; read on `crm.lead.intake`, `crm.tag`, `liwan.crm.settings`, `crm.stage` (the start stage); read on
+`liwan.crm.lead.reference` of the request's company; read on `crm.lead.intake`, `liwan.crm.site.form`, `crm.tag`, `liwan.crm.settings`, `crm.stage` (the start stage); read on
 `res.partner` limited by a group rule to its own partner (the author of a merge note, `security/crm_settings_rules.xml`),
 `res.company`, `crm.team`, `utm.source` and `mail.message.subtype`; read and create on `mail.message`. The
 note of a merged submission is posted as a `notification` message, because Odoo refuses an internal comment to a share user. Nothing
-else of CRM: no `res.users`, no rotation, no notification rows. Its read of the connected
-Turnstile connection and of that connection's secrets comes from `liwan_integrations_sa`. A CRM settings reader also holds a
-read row on the connections (the settings page needs the Turnstile site key), as the inbox groups do; secrets stay with integrations managers.
+else of CRM: no `res.users`, no rotation, no notification rows. Its read of websites, of the
+connected Turnstile connection and of that connection's secrets comes from `liwan_integrations_sa`.
+
+`liwan.crm.site.form` is read by a CRM settings reader and an integrations reader (the website answers carry the forms), and
+written by `crm.settings.manage`. A global rule limits it to the allowed companies.
 
 ### The lead reference route
 
-`PUT /api/v1/integration/crm/leads/<id>/reference`, scope `crm.leads.reference.write` (secret keys, bound to an intake;
+`PUT /api/v1/integration/crm/leads/<id>/reference`, scope `crm.leads.reference.write` (secret keys, bound to a `server` intake;
 `controllers/lead_references.py`). It attaches one external record per `kind` to a lead (`liwan.crm.lead.reference`), and the
 opportunity carries them as `references`. The body, the answer and the last-write rule are in the spec, section 12. The key
 writes only on a lead its intake created or matched, open or closed, whose customer was not erased; any other lead is the
@@ -145,6 +153,15 @@ error class, never personal data. Worst-case delay: typically seconds (the wake-
 cron worker at that moment). A `manual` company leaves the lead in the pool, as for any lead made in the product.
 
 ## Upgrade
+
+`19.0.1.17.0` moves the lead form to website keys; upgrade `liwan_integrations_sa` (19.0.1.8.0) and `liwan_crm` in the same run.
+`pre-intake-bucket-kind.py` empties the intake buckets and drops their `kind` column. `post-sites-from-web-forms.py` turns every
+publishable key bound to a `web_form` intake into the key of a new website named after it, with the lead form `default` to that
+intake, the intake's old per-client limit as the visitor limit, and the company's lowest-id connected Turnstile connection. The key
+value does not change, and a disabled key becomes an archived website. It then drops the intake's old human-check
+and per-client limit columns. A key whose intake is missing or is not a web form stops the upgrade. A migrated website whose
+company has no connected Turnstile connection gets none: its form fails the human check until someone connects Turnstile and chooses
+the connection on the website. The pre-release checks are in `docs/migrations.md`.
 
 `19.0.1.12.0` adds `crm.lead.intake`, its bucket table, `utm.source.code` (the migration seeds the starter codes), the lead's
 `liwan_awaiting_distribution` (partial index on the awaiting leads), `liwan_intake_digest` and `liwan_intake_id` columns (the ORM adds them empty: no existing lead awaits), the distribution action
