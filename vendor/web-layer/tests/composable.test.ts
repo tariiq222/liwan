@@ -5,6 +5,7 @@ const calls = vi.hoisted(() => ({ fetch: [] as Array<{ url: string; options?: Re
 vi.mock('nuxt/app', () => ({
   useRequestFetch: () => async (url: string, options?: Record<string, unknown>) => {
     calls.fetch.push({ url, options })
+    if (url.includes('/demos/')) return { slug: 'demo-0123456789ab', outcome: 'dropped', expires_at: null }
     return url.includes('/deletion/withdraw') ? { deletion: null } : { id: 1 }
   },
   useAsyncData: (key: () => string, run: () => Promise<unknown>, options: { lazy?: boolean }) => {
@@ -25,6 +26,22 @@ describe('usePlatformCenterApi', () => {
   it('rejects an answer the schema does not accept', async () => {
     const { usePlatformCenterApi } = await import('../app/composables/usePlatformCenterApi')
     await expect(usePlatformCenterApi('/workspaces', z.object({ id: z.string() }))).rejects.toThrow()
+  })
+})
+
+describe('usePlatformCenterDemoAction', () => {
+  it('posts the parsed input to the demo\'s action route and parses the reply', async () => {
+    const { usePlatformCenterDemoAction } = await import('../app/composables/usePlatformCenterApi')
+    const input = { confirm_slug: 'demo-0123456789ab', clear_cooldown: false, reason: 'Visitor has finished' }
+    await expect(usePlatformCenterDemoAction()(input.confirm_slug, 'drop', input)).resolves.toEqual({ slug: input.confirm_slug, outcome: 'dropped', expires_at: null })
+    expect(calls.fetch.at(-1)).toEqual({ url: '/api/platform-center/demos/demo-0123456789ab/drop', options: { method: 'POST', body: input } })
+  })
+
+  it('sends nothing when the input does not fit the action', async () => {
+    const { usePlatformCenterDemoAction } = await import('../app/composables/usePlatformCenterApi')
+    const sent = calls.fetch.length
+    await expect(usePlatformCenterDemoAction()('demo-0123456789ab', 'extend', { confirm_slug: 'demo-0123456789ab', clear_cooldown: false, reason: 'wrong shape' })).rejects.toThrow()
+    expect(calls.fetch).toHaveLength(sent)
   })
 })
 

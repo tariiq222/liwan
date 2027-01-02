@@ -30,8 +30,10 @@ function setPage(next: number) { void update({ page: next > 1 ? String(next) : u
 const rowTo = (row: PlatformWorkspace) => ({ path: workspacePath(row.id), query: { returnTo: route.fullPath } })
 const catalogText = (row: PlatformWorkspace) => [row.catalog_version, row.catalog_tier].filter(Boolean).join(' · ') || t('platformCenterWorkspaces.none')
 const healthText = (row: PlatformWorkspace) => row.health_checked_at ? formatLiwanDateTime(row.health_checked_at) : t('platformCenterWorkspaces.none')
+// `title` is SharedDataTable's own flag, which TanStack's ColumnMeta does not declare.
+const titleMeta = { title: true, class: { th: 'text-start' } }
 const columns = computed<TableColumn<PlatformWorkspace>[]>(() => [
-  { accessorKey: 'name', header: t('platformCenterWorkspaces.columns.name'), meta: { title: true } },
+  { accessorKey: 'name', header: t('platformCenterWorkspaces.columns.name'), meta: titleMeta },
   { accessorKey: 'status', header: t('platformCenterWorkspaces.columns.status') },
   { accessorKey: 'commercial_mode', header: t('platformCenterWorkspaces.columns.mode') },
   { accessorKey: 'hosting_model', header: t('platformCenterWorkspaces.columns.hosting') },

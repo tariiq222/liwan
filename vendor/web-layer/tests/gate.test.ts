@@ -31,15 +31,16 @@ beforeEach(() => {
 })
 afterEach(() => { vi.restoreAllMocks() })
 
+const DEMO = 'demo-0123456789ab'
 const withOnly = (...names: string[]) => { centre.state.capabilities = { status: 200, body: capabilityAnswer(names, (centre.state.me.body as typeof ME).id) } }
 
 describe('the route table', () => {
-  it('lists exactly the 14 reads and the withdrawal, and nothing that starts a deletion or restores', () => {
+  it('lists the reads, the withdrawal and the two demo actions, and nothing that starts a deletion or restores', () => {
     expect(PLATFORM_CENTER_ROUTES.map(route => `${route.method} ${route.name}`)).toEqual([
       'GET workspaces.list', 'GET workspaces.state', 'GET subscriptions.state', 'GET demos.list', 'GET operations.list', 'GET operations.get', 'GET backups.list', 'GET backups.workspace',
-      'GET health.components', 'GET attention.list', 'GET releases.catalog', 'GET releases.hosts', 'GET audit.list', 'GET audit.platform_calls', 'POST workspaces.deletion.withdraw',
+      'GET health.components', 'GET attention.list', 'GET releases.catalog', 'GET releases.hosts', 'GET audit.list', 'GET audit.platform_calls', 'POST workspaces.deletion.withdraw', 'POST demos.extend', 'POST demos.drop',
     ])
-    expect(PLATFORM_CENTER_ROUTES.filter(route => route.method === 'POST').map(route => route.name)).toEqual(['workspaces.deletion.withdraw'])
+    expect(PLATFORM_CENTER_ROUTES.filter(route => route.method === 'POST').map(route => route.name)).toEqual(['workspaces.deletion.withdraw', 'demos.extend', 'demos.drop'])
     for (const route of PLATFORM_CENTER_ROUTES) expect(route.name).not.toMatch(/restore|suspend|resume|request|confirm|start|run|recover|abandon/)
   })
 
@@ -130,7 +131,7 @@ describe('the session and the capability gate', () => {
   it('answers 403 without the route\'s capability for every route, and makes no control-plane call', async () => {
     for (const route of PLATFORM_CENTER_ROUTES) {
       withOnly(...ALL_CAPABILITIES.filter(name => name !== route.capability))
-      const path = route.upstream(route.pattern.exec(route.name === 'workspaces.deletion.withdraw' ? `/workspaces/${WORKSPACE}/deletion/withdraw` : sample(route.name))!).replace('/v1/platform', '')
+      const path = route.upstream(route.pattern.exec(sample(route.name))!).replace('/v1/platform', '')
       const answer = route.method === 'GET' ? await centre.get(path) : await centre.post(path, { reason: 'a good reason' })
       expect(answer.status, route.name).toBe(403)
       expect(JSON.parse(answer.text).data.code, route.name).toBe('forbidden')
@@ -293,6 +294,7 @@ function sample(name: string): string {
     'workspaces.list': '/workspaces', 'workspaces.state': `/workspaces/${WORKSPACE}/state`, 'subscriptions.state': '/subscriptions/23/state', 'demos.list': '/demos', 'operations.list': '/operations', 'operations.get': `/operations/${WORKSPACE}`,
     'backups.list': '/backups', 'backups.workspace': `/workspaces/${WORKSPACE}/backups`, 'health.components': '/health', 'attention.list': '/attention', 'releases.catalog': '/releases/catalog', 'releases.hosts': '/releases/hosts',
     'audit.list': '/audit', 'audit.platform_calls': '/audit/platform-calls',
+    'workspaces.deletion.withdraw': `/workspaces/${WORKSPACE}/deletion/withdraw`, 'demos.extend': `/demos/${DEMO}/extend`, 'demos.drop': `/demos/${DEMO}/drop`,
   }
   return paths[name]!
 }
@@ -504,5 +506,62 @@ describe('the control plane\'s answer', () => {
     expect(JSON.parse(unknown.text)).toEqual({ statusCode: 404, data: { code: 'not_found', message: 'Not found' } })
     centre.state.control = { status: 404, body: { code: 'not_found' } }
     expect((await centre.get(`/workspaces/${WORKSPACE}/state`)).headers.get('cache-control')).toBe('no-store')
+  })
+})
+
+describe('demo actions', () => {
+  const EXPIRY = '2026-12-29T10:00:00.000Z'
+  const bodies = {
+    extend: { hours: 3, expected_expires_at: EXPIRY, reason: 'More time requested' },
+    drop: { confirm_slug: DEMO, clear_cooldown: false, reason: 'Visitor has finished' },
+  }
+  const done = (outcome: string) => ({ status: 200, body: { slug: DEMO, outcome, expires_at: EXPIRY } })
+
+  it.each([['extend', 'extended'], ['drop', 'dropped']] as const)('signs %s with the session actor for the control plane\'s own path', async (action, outcome) => {
+    centre.state.control = done(outcome)
+    const answer = await centre.post(`/demos/${DEMO}/${action}`, bodies[action])
+    expect(answer.status).toBe(200)
+    expect(answer.headers.get('cache-control')).toBe('no-store')
+    expect(centre.controlSeen[0]!.url).toBe(`/v1/platform/demos/${DEMO}/${action}`)
+    expect(centre.controlSeen[0]!.headers.cookie).toBeUndefined()
+    expect(centre.verified()!.envelope).toEqual({ actor_user_id: ME.id, actor_subject: SUBJECT, input: bodies[action] })
+  })
+
+  it('needs operations.manage and no other write capability', async () => {
+    withOnly('workspaces.read', 'workspaces.suspend', 'workspaces.deletion.withdraw')
+    expect((await centre.post(`/demos/${DEMO}/drop`, bodies.drop)).status).toBe(403)
+    withOnly('operations.manage')
+    centre.state.control = done('dropped')
+    expect((await centre.post(`/demos/${DEMO}/drop`, bodies.drop)).status).toBe(200)
+    expect(centre.controlSeen).toHaveLength(1)
+  })
+
+  it('refuses a read-only account, a cross-site request, a forged actor and a malformed slug before the control plane', async () => {
+    centre.state.me = { status: 200, body: { ...ME, read_only: true } }
+    expect((await centre.post(`/demos/${DEMO}/drop`, bodies.drop)).status).toBe(403)
+    centre.state.me = { status: 200, body: ME }
+    expect((await centre.post(`/demos/${DEMO}/drop`, bodies.drop, { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+    expect((await centre.post(`/demos/${DEMO}/drop`, { ...bodies.drop, actor_subject: SUBJECT })).status).toBe(400)
+    expect((await centre.post('/demos/demo-ABC/drop', bodies.drop)).status).toBe(404)
+    expect((await centre.get(`/demos/${DEMO}/drop`)).status).toBe(404)
+    expect(centre.controlSeen).toHaveLength(0)
+  })
+
+  it.each([
+    ['extend', { hours: 25, expected_expires_at: EXPIRY, reason: 'More time requested' }],
+    ['extend', { hours: 1, reason: 'More time requested' }],
+    ['extend', { hours: 1, expected_expires_at: EXPIRY, reason: 'no' }],
+    ['drop', { clear_cooldown: false, reason: 'Visitor has finished' }],
+  ])('refuses an invalid %s body %j', async (action, body) => {
+    expect((await centre.post(`/demos/${DEMO}/${action}`, body)).status).toBe(422)
+    expect(centre.controlSeen).toHaveLength(0)
+  })
+
+  it.each(['demo_expiry_changed', 'demo_not_active'])('passes the %s refusal of a stale row to the browser', async code => {
+    centre.state.control = { status: 409, body: { code, message: 'internal words' } }
+    const answer = await centre.post(`/demos/${DEMO}/extend`, bodies.extend)
+    expect(answer.status).toBe(409)
+    expect(JSON.parse(answer.text).data).toEqual({ code, message: code })
+    expect(answer.text).not.toContain('internal words')
   })
 })

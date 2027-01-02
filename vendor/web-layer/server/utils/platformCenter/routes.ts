@@ -1,5 +1,5 @@
 import type { ZodType } from 'zod'
-import { platformDeletionWithdrawInputSchema, type PlatformCapability } from '@liwan/commercial-contracts/platform'
+import { platformDeletionWithdrawInputSchema, platformDemoActionSchema, platformDemoDropInputSchema, platformDemoExtendInputSchema, type PlatformCapability } from '@liwan/commercial-contracts/platform'
 import {
   platformAttentionInputSchema, platformAttentionSchema, platformAuditListInputSchema, platformAuditListSchema, platformBackupStatusSchema, platformCallListInputSchema, platformCallListSchema,
   platformCatalogListSchema, platformDemoListSchema, platformHealthInputSchema, platformHealthSchema, platformHostReleaseListSchema,
@@ -16,7 +16,7 @@ export type QueryField = { to: string; type: 'int' | 'string' }
 /**
  * One route of the browser-facing API. The browser path is the control plane's path without `/v1/platform`, under
  * `/api/platform-center`, so a record page asks for exactly the record the control plane names.
- * A read is a GET whose query becomes the route's `input`; the one write, a withdrawal, is a POST whose JSON body is the input.
+ * A read is a GET whose query becomes the route's `input`; a write is a POST whose JSON body is the input.
  */
 export type PlatformCenterRoute = {
   /** The control plane's route name, which its audit row records. */
@@ -42,7 +42,7 @@ const read = (name: string, path: string, capability: PlatformCapability, input:
   name, method: 'GET', pattern: new RegExp(`^${path}$`), upstream: match => `/v1/platform${match[0]}`, capability, input, query, response,
 })
 
-/** The 14 reads and the one withdrawal. There is no route that asks for or confirms a deletion, drives its run, restores a workspace, suspends one or touches an operation. */
+/** The reads, the deletion withdrawal and the two demo actions. There is no route that asks for or confirms a deletion, drives its run, restores a workspace, suspends one or touches an operation. */
 export const PLATFORM_CENTER_ROUTES: readonly PlatformCenterRoute[] = [
   read('workspaces.list', '/workspaces', 'workspaces.read', platformWorkspaceListInputSchema, platformWorkspaceListSchema, { ...page, q: str('q'), mode: str('mode') }),
   read('workspaces.state', `/workspaces/${UUID}/state`, 'workspaces.read', platformWorkspaceStateInputSchema, platformWorkspaceStateSchema, {}),
@@ -69,6 +69,10 @@ export const PLATFORM_CENTER_ROUTES: readonly PlatformCenterRoute[] = [
     upstream: match => `/v1/platform${match[0]}`, capability: 'workspaces.deletion.withdraw', input: platformDeletionWithdrawInputSchema, query: {},
     response: platformDeletionWithdrawResultSchema,
   },
+  ...([['extend', platformDemoExtendInputSchema], ['drop', platformDemoDropInputSchema]] as const).map(([action, input]): PlatformCenterRoute => ({
+    name: `demos.${action}`, method: 'POST', pattern: new RegExp(`^/demos/(demo-[a-f0-9]{12})/${action}$`),
+    upstream: match => `/v1/platform${match[0]}`, capability: 'operations.manage', input, query: {}, response: platformDemoActionSchema,
+  })),
 ]
 
 export function findPlatformCenterRoute(method: string, path: string): { route: PlatformCenterRoute; match: RegExpExecArray } | null {
