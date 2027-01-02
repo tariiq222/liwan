@@ -56,11 +56,14 @@ from server configuration; the actor ID and permanent subject come only from the
 | `GET /audit` | `audit.read` | `page`, `action`, `actor`, `customer_id`, `from`, `to` | `platformAuditListSchema` |
 | `GET /audit/platform-calls` | `audit.read` | `page`, `user_id`, `capability`, `result`, `route` | `platformCallListSchema` |
 | `POST /workspaces/{customer_id}/deletion/withdraw` | `workspaces.deletion.withdraw` | body `{ reason }` only (3 to 1000 characters) | `platformDeletionWithdrawResultSchema` from `shared/platformCenter.ts` |
+| `POST /demos/{slug}/extend` | `operations.manage` | body `{ hours, expected_expires_at, reason }` (1 to 24 hours) | `platformDemoActionSchema` from `@liwan/commercial-contracts/platform` |
+| `POST /demos/{slug}/drop` | `operations.manage` | body `{ confirm_slug, clear_cooldown, reason }` | `platformDemoActionSchema` from `@liwan/commercial-contracts/platform` |
 
 `{subscription_id}` is the positive numeric billing subscription ID (up to 15 digits).
 `{id}` is a lowercase UUID, the workspace's. The withdrawal is the one exception: despite the `workspaces/` segment its id is the
 owning customer's (a workspace record's `customer_id`), and a workspace id answers 404. A list answers
-`{items, total, page, page_size: 25}`. There is no route to ask for or confirm a
+`{items, total, page, page_size: 25}`. The demo list adds `capacity: { used, limit }` over all pages; a null limit means new
+demos are disabled. `{slug}` is `demo-` followed by 12 lowercase hexadecimal characters. There is no route to ask for or confirm a
 deletion, restore a workspace, suspend one or act on an operation; the route table in
 `server/utils/platformCenter/routes.ts` and `tests/gate.test.ts` keep it that way.
 
@@ -70,6 +73,7 @@ deletion, restore a workspace, suspend one or act on an operation; the route tab
 usePlatformCenterApi<T>(path: MaybeRefOrGetter<string>, schema: ZodType<T>, options?: { query?: MaybeRefOrGetter<Record<string, string | number | null | undefined> | undefined>; lazy?: boolean })
 // returns useAsyncData's { data, error, status, refresh }; refetches when path or query changes; key is the URL
 usePlatformCenterWithdraw(): (customerId: string, reason: string) => Promise<PlatformDeletionWithdrawResult>
+usePlatformCenterDemoAction(): (slug: string, action: 'extend' | 'drop', input: PlatformDemoExtendInput | PlatformDemoDropInput) => Promise<PlatformDemoAction>
 ```
 
 `path` is the table's route below `/api/platform-center`, for example `usePlatformCenterApi('/workspaces', platformWorkspaceListSchema, { query: () => ({ page: page.value, q: q.value }) })`.
@@ -97,6 +101,12 @@ The client capability keys are the Odoo keys, `platform_center.<name>`.
 A page that needs `workspaces.deletion.withdraw` (the withdraw form on `/platform-center/workspaces/[id]`) checks it with
 `useAccess()` like any page and shows the form only to a holder. Pages live in `app/pages/platform-center/**`, components in
 `app/components/platform-center/<family>/`.
+
+The demo list on `/platform-center/workspaces` offers extend, end and waiting-period clearance to a holder of
+`platform_center.operations.manage` whose account and company are writable. Each needs a reason, and a drop also needs the
+typed slug. A confirmation is discarded when the row, the signed-in person, the company or the permission changes; a 409
+refreshes the list and asks for a new one. The CRM lead link shows only with `crm.leads.read`. The actions reach the demos
+held by the control plane at `NUXT_PLATFORM_CENTER_CONTROL_URL` and no other service.
 
 ### Activating and opening a support visit
 

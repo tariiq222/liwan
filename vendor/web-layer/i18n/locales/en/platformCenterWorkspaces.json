@@ -33,7 +33,6 @@
     },
     "demos": {
       "title": "Demo workspaces",
-      "notBuilt": "The demo engine is not built yet.",
       "created": "Created {time}",
       "expires": "Expires {time}",
       "extended": "Extensions: {count}",
@@ -44,6 +43,36 @@
         "dropping": "Being removed",
         "dropped": "Removed",
         "failed": "Failed"
+      },
+      "empty": "No demo workspaces yet.",
+      "capacity": "Capacity in use: {used} of {limit}",
+      "disabled": "New demos are disabled. Capacity in use: {used}",
+      "remaining": "{minutes} minutes remaining",
+      "ended": "Time has expired",
+      "extend": "Extend demo",
+      "drop": "End demo",
+      "cooldown": "Clear waiting period",
+      "reason": "Reason",
+      "hours": "Additional hours (1–24)",
+      "confirmSlug": "Type the demo identifier to confirm",
+      "confirm": {
+        "extend": "Extend {slug}?",
+        "drop": "End {slug}?",
+        "cooldown": "Clear the waiting period for {slug}?"
+      },
+      "hints": {
+        "extend": "Adds time to the current expiry. The reason is recorded.",
+        "drop": "Stops access to this demo. Data removal is completed by the worker; the sales opportunity remains. The waiting period stays in place.",
+        "cooldown": "Allows this visitor to request another demo. This action does not restore the removed demo."
+      },
+      "errors": {
+        "conflict": "The demo changed. The list has been refreshed; review it and confirm again."
+      },
+      "outcomes": {
+        "extended": "The demo was extended.",
+        "dropped": "The demo ended. Data removal is handled by the worker.",
+        "cooldown_cleared": "The waiting period was cleared.",
+        "already_ended": "The demo has already ended."
       }
     },
     "properties": {

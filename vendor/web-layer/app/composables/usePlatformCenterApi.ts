@@ -1,6 +1,7 @@
 import { useAsyncData, useRequestFetch } from 'nuxt/app'
 import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import type { ZodType } from 'zod'
+import { platformDemoActionSchema, platformDemoDropInputSchema, platformDemoExtendInputSchema, type PlatformDemoDropInput, type PlatformDemoExtendInput } from '@liwan/commercial-contracts/platform'
 import { platformDeletionWithdrawResultSchema } from '../../shared/platformCenter'
 import { platformCenterUrl, type PlatformCenterQuery } from '../utils/platformCenter'
 
@@ -24,4 +25,13 @@ export function usePlatformCenterWithdraw() {
   const post = useRequestFetch() as unknown as (url: string, options: { method: 'POST'; body: { reason: string } }) => Promise<unknown>
   return async (customerId: string, reason: string) =>
     platformDeletionWithdrawResultSchema.parse(await post(platformCenterUrl(`/workspaces/${encodeURIComponent(customerId)}/deletion/withdraw`), { method: 'POST', body: { reason } }))
+}
+
+/** Extends or drops one demo. The input is parsed with the action's contract before it is sent, and so is the answer. */
+export function usePlatformCenterDemoAction() {
+  const post = useRequestFetch() as unknown as (url: string, options: { method: 'POST'; body: unknown }) => Promise<unknown>
+  return async (slug: string, action: 'extend' | 'drop', input: PlatformDemoExtendInput | PlatformDemoDropInput) => {
+    const body = (action === 'extend' ? platformDemoExtendInputSchema : platformDemoDropInputSchema).parse(input)
+    return platformDemoActionSchema.parse(await post(platformCenterUrl(`/demos/${encodeURIComponent(slug)}/${action}`), { method: 'POST', body }))
+  }
 }
