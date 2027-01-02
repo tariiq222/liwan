@@ -276,11 +276,16 @@ commit is a deterministic checkout vehicle with the accepted base as parent. Git
 controller SHA for the workflow and no remote branch is created for the composed tree.
 
 The [designated test jobs](../../docs/testing.md#what-each-event-runs) each materialize one
-disposable test commit directly on the canonical checkout. The two corrections never stack.
+disposable test commit directly on the canonical checkout. Each job selects a fixed set of
+reviewed changes through a single option.
 
 - Four jobs use the complete date-test correction from merged PR #1653 for the meetings
   calendar, finance closing and payroll settlement tests. Copying the entire HR test from
   main would introduce unrelated tests for later features.
+- Among those four, only `e2e-mock` also applies the complete correction from merged PR #1624
+  to `finance-cheques-mocked.spec.ts`. It sets the Playwright page clock before the sample
+  cheque matures and waits for the form state in the partial payment test. The browser
+  checkout must match the pinned four-file tree. The host clock and application remain unchanged.
 - Only `static (tests)` uses the complete correction from merged PR #1538 for
   `useAppCards.test.ts`. It waits for all 14 figures and the original badges before mounting
   the phone badges. The expected values, request counts and filters remain enforced.
@@ -288,8 +293,10 @@ disposable test commit directly on the canonical checkout. The two corrections n
 For each correction the helper pins the reviewed blobs and modes, the complete patch digest
 and the resulting Git tree. It checks every file on disk. The jobs report their correction,
 extra commit and tree under `testCopy`. Their `checkoutCommit` always identifies the canonical
-parent. There is no input for an operator-supplied patch. A change to the source, the reviewed
-tests or any pin requires fresh review and verification.
+parent. For the browser job, verify both merge and parent pairs in `testCopy.corrections`
+in application order (#1653, then #1624). The other test checkouts each report their single
+pair directly in `testCopy`. There is no input for an operator-supplied patch. A change to the
+source, the reviewed tests or any pin requires fresh review and verification.
 
 The image job, fixture comparison and publisher always consume the canonical checkout.
 The signer binds the controller commit that selects this fixed test policy, the original

@@ -373,11 +373,12 @@ run succeeds. Never relabel a check, launch the full-stack tag to deliver a web 
 a lab receipt. See [the source check](../../deploy/release/README.md#independent-staging-web-source)
 for the operational boundary.
 
-The owner approved two separate [test checkouts](../../deploy/release/README.md#independent-staging-web-source)
+The owner approved [isolated test checkouts](../../deploy/release/README.md#independent-staging-web-source)
 for release 30. The four [designated jobs](../testing.md#what-each-event-runs) keep the three
 calendar corrections approved on 2027-01-01. On 2027-01-02 the owner approved the app card
-readiness correction for `static (tests)` alone. Each checkout starts from the canonical candidate
-and applies only its pinned correction. A missing, mixed or different correction blocks the check.
+readiness correction for `static (tests)` alone and the cheque clock correction from #1624
+for `e2e-mock` alone. Each checkout starts from the canonical candidate and admits exactly the
+corrections assigned to that job. Missing, additional or different corrections block the check.
 The approved source, image build and signed receipt stay unchanged. All jobs and both complete
 verdicts remain required.
 
