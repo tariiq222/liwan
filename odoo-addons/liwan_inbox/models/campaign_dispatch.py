@@ -13,6 +13,8 @@ from odoo.fields import Domain
 from .batch import is_conflict, process_each
 from .campaign_constants import (
     DISPATCH_ATTEMPTS,
+    ERROR_HANDLING,
+    HEADER_PROBE_SETTLE,
     MEDIA_MAX_AGE_DAYS,
     PREPARE_FAILURES,
     WHATSAPP_ADDRESS_DIGITS,
@@ -74,7 +76,7 @@ class LiwanInboxCampaignDispatch(models.Model):
         """
         inactive = self.search([('state', 'in', ('paused', 'cancelled'))])
         queued = self.env['liwan.inbox.message'].search([
-            ('campaign_recipient_ids.campaign_id', 'in', inactive.ids), ('delivery_state', '=', 'queued'),
+            ('campaign_id', 'in', inactive.ids), ('delivery_state', '=', 'queued'),
             ('provider_message_id', '=', False), ('send_token', '=', False),
         ])._liwan_lock_available()  # a message the outbox is sending right now stays; the next run reaches it
         recipients = queued.campaign_recipient_ids
@@ -188,6 +190,8 @@ class LiwanInboxCampaignDispatch(models.Model):
                     self._liwan_release_inactive()
                 return None
             budget = min(budget, room)
+        if self.header_failures and not self._liwan_header_settled():
+            budget = min(budget, 1)  # Meta refused an upload of the header file: one recipient per run tries the next one
         if budget <= 0:
             return None
         pending = Recipient.search([('campaign_id', '=', self.id), ('state', '=', 'pending')], order='id', limit=budget)
@@ -198,8 +202,37 @@ class LiwanInboxCampaignDispatch(models.Model):
             return selected, self._liwan_header_media()
         except errors.ProviderError as error:
             if not error.retryable:
-                self._liwan_pause('template_unavailable', str(error))
+                self._liwan_upload_failed(error)
             return None
+
+    def _liwan_header_settled(self):
+        """Whether a message carrying the current upload of the header file stayed `sent` long enough to trust the upload.
+
+        Without it a channel whose delivery statuses never arrive would stay at one recipient per run. `write_date` is at
+        or after the send; a message Meta holds for a quality check has not been processed yet and proves nothing.
+        """
+        self.ensure_one()
+        return bool(self.header_media_id) and bool(self.env['liwan.inbox.message'].search_count([
+            ('campaign_id', '=', self.id), ('media_id', '=', self.header_media_id), ('delivery_state', '=', 'sent'),
+            ('held_for_quality', '=', False), ('write_date', '<=', fields.Datetime.now() - HEADER_PROBE_SETTLE),
+        ], limit=1))
+
+    def _liwan_upload_failed(self, error):
+        """Pause for the reason Meta refused the upload of the header file.
+
+        A refusal always names a code. An answer that did not arrive or could not be read names none and says nothing about
+        the file: it is raised, so the step is tried again and counted like any other (`_liwan_prepare_failed`).
+        """
+        _logger.warning('campaign %s could not upload its header file: %s', self.id, error)
+        handling = ERROR_HANDLING.get(error.code)
+        if handling and handling.pause:
+            self._liwan_pause(handling.pause, str(error))
+        elif error.unauthorized:
+            self._liwan_pause('token', str(error))
+        elif error.code is None:
+            raise error
+        else:
+            self._liwan_pause('header_media')  # no detail: the page then tells the manager to upload another file
 
     def _liwan_within_tier(self, pending, run):
         """The pending recipients that fit the messaging limit's remaining budget (shared by the channels of one business account)."""
@@ -249,6 +282,7 @@ class LiwanInboxCampaignDispatch(models.Model):
             recipient.skip_reason = reason or 'missing_param'
             return
         message = self._liwan_queue(self._liwan_conversation(contact, recipient.address), resolved, media_id)
+        message.campaign_id = self
         recipient.write({'message_id': message.id, 'dispatched_at': fields.Datetime.now()})
         recipient._liwan_sync_outcome()
 
