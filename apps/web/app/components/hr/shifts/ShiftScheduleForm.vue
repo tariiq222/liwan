@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import type { RouteLocationRaw } from 'vue-router'
-import type { HrShiftAttendance, HrShiftSchedule } from '@liwan/contracts'
+import { HrShiftColorSchema, type HrShiftAttendance, type HrShiftSchedule } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
 import { SHIFT_WEEK_START } from '@/utils/hrShiftWeek'
+import { shiftColorVar } from '@/utils/hrShiftColor'
 import { useCreateHrShiftSchedule, useUpdateHrShiftSchedule } from '@/composables/useHrShifts'
 import ShiftAttendanceEditor from '@/components/hr/shifts/ShiftAttendanceEditor.vue'
 
-// One work schedule: its name, its timezone and its work-time lines. The same form creates
+// One work schedule: its name, its timezone, its grid colour and its work-time lines. The same form creates
 // (`/hr/shifts/schedules/new`) and edits (the schedule record page); saving returns to backTo.
 const props = defineProps<{ schedule?: HrShiftSchedule | null; backTo: RouteLocationRaw }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -22,7 +23,10 @@ const initialName = props.schedule?.name ?? ''
 const initialTz = props.schedule?.tz ?? me.value?.tz ?? 'UTC'
 const initialAttendances = JSON.stringify(props.schedule?.attendances ?? [DEFAULT_LINE])
 
+const initialColor = props.schedule?.color ?? 'none'
+
 const name = ref(initialName)
+const color = ref(initialColor)
 const tz = ref(initialTz)
 const attendances = ref<HrShiftAttendance[]>(
   props.schedule ? props.schedule.attendances.map(line => ({ ...line })) : [{ ...DEFAULT_LINE }],
@@ -35,8 +39,10 @@ const serverField = ref('')
 const dirty = computed(() => !saved.value && (
   name.value.trim() !== initialName.trim()
   || tz.value.trim() !== initialTz.trim()
+  || color.value !== initialColor
   || JSON.stringify(attendances.value) !== initialAttendances
 ))
+const colorItems = computed(() => HrShiftColorSchema.options.map(value => ({ value, label: t(`hrShifts.colors.${value}`) })))
 const nameError = computed(() => attempted.value && !name.value.trim() ? t('hrShifts.form.nameRequired') : fieldError('name'))
 const tzError = computed(() => attempted.value && !tz.value.trim() ? t('hrShifts.form.tzRequired') : fieldError('tz'))
 const linesError = computed(() => attempted.value && !attendances.value.length ? t('hrShifts.form.lineRequired') : undefined)
@@ -55,7 +61,7 @@ async function submit() {
     error.value = t('hrShifts.form.hoursOrder')
     return
   }
-  const body = { name: name.value.trim(), tz: tz.value.trim(), attendances: attendances.value }
+  const body = { name: name.value.trim(), tz: tz.value.trim(), color: color.value, attendances: attendances.value }
   try {
     if (props.schedule) await update.mutateAsync({ id: props.schedule.id, patch: body })
     else await create.mutateAsync({ ...body, two_weeks: false })
@@ -71,7 +77,7 @@ async function submit() {
 
 <template>
   <SharedUnsavedChanges :dirty="dirty" />
-  <UForm novalidate :state="{ name, tz, attendances }" class="liwan-form" method="post" data-testid="hr-shift-schedule-form" @submit="submit">
+  <UForm novalidate :state="{ name, tz, color, attendances }" class="liwan-form" method="post" data-testid="hr-shift-schedule-form" @submit="submit">
     <UAlert v-if="error && !serverField" role="alert" color="error" variant="subtle" :title="error" />
     <SharedFormSection panel :title="t('hrShifts.form.scheduleSection')">
       <div class="grid gap-4">
@@ -93,6 +99,23 @@ async function submit() {
             :disabled="!hydrated || isPending"
             data-testid="hr-shift-schedule-tz"
           />
+        </UFormField>
+        <UFormField :label="t('hrShifts.form.color')" name="hr-shift-schedule-color" :help="t('hrShifts.form.colorHint')">
+          <URadioGroup
+            v-model="color"
+            :items="colorItems"
+            orientation="horizontal"
+            :disabled="!hydrated || isPending"
+            :ui="{ fieldset: 'flex-wrap gap-x-4 gap-y-2' }"
+            data-testid="hr-shift-schedule-color"
+          >
+            <template #label="{ item }">
+              <span class="inline-flex items-center gap-1.5">
+                <span v-if="shiftColorVar(item.value)" aria-hidden="true" class="size-2.5 rounded-full" :style="{ backgroundColor: shiftColorVar(item.value)! }" />
+                {{ item.label }}
+              </span>
+            </template>
+          </URadioGroup>
         </UFormField>
       </div>
     </SharedFormSection>

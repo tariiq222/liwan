@@ -12,6 +12,7 @@ const schedule = {
   hours_per_week: 20,
   active: true,
   is_default: false,
+  color: 'teal' as const,
   attendances: [
     { dayofweek: '0' as const, day_period: 'morning' as const, hour_from: 8, hour_to: 12, week_type: null },
     { dayofweek: '2' as const, day_period: 'afternoon' as const, hour_from: 13, hour_to: 17, week_type: null },

@@ -380,6 +380,7 @@ Nuxt UI هي مكتبة مكونات واجهة العميل، يشكّلها ث
   - لوحة المفاتيح: الخطوات محطة Tab واحدة، والأسهم وHome وEnd تتنقل بينها بترتيب التنفيذ، وEnter أو Space يفتح الإعداد وينقل التركيز إليه، وEscape يغلقه ويعيد التركيز إلى الخطوة. ما يُفعل بالسحب من منفذ له إجراء مكافئ في لوحة الإعداد (تقديم وتأخير).
   - الفتح والإغلاق طلبٌ عبر `v-model:selected`، ويرفضه المستدعي الذي عنده حقول غير محفوظة فيبقى التركيز مكانه. للقراءة فقط (`readonly`) تفتح الخطوات بلا سحب ولا منفذ ولا إضافة. الخطوات خارج المسار المضاء (`highlighted`) تهدأ ألوانها ويبقى نصها مقروءًا.
   - لا مكتبة رسوم ولا مكتبة سحب.
+- **Weekly shift grid.** The weekly shift grid's scheduled day cell carries a 3px inline-start stripe in the schedule's colour from `--chart-1/2/3/5/6` (no `--chart-4`), desktop and mobile, none when the colour is `none`; the schedule name stays visible.
 - **الحالات.** `SharedPageState` واجهة واحدة لها:
   - التحميل: `SharedLoadingSkeleton` (صفوف أو سجل أو بطاقات)؛
   - الخطأ: `SharedErrorState`، وفيه «إعادة المحاولة»، و409 تعرض رسالة التعارض؛

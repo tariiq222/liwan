@@ -34,9 +34,9 @@ const attendances = (from, to) => workDays.map(dayofweek => ({ dayofweek, day_pe
 const splitDay = (dayofweek) => [['morning', 8, 12], ['lunch', 12, 13], ['afternoon', 13, 17]]
   .map(([day_period, hour_from, hour_to]) => ({ dayofweek, day_period, hour_from, hour_to, week_type: null }))
 const schedules = [
-  { id: 1, name: 'دوام صباحي', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 40, active: true, is_default: true, attendances: [...attendances(8, 16).filter(line => line.dayofweek !== '3'), ...splitDay('3')] },
-  { id: 2, name: 'دوام مسائي', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 40, active: true, is_default: false, attendances: attendances(14, 22) },
-  { id: 3, name: 'دوام رمضان', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 30, active: false, is_default: false, attendances: attendances(10, 16) },
+  { id: 1, name: 'دوام صباحي', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 40, active: true, is_default: true, color: 'teal', attendances: [...attendances(8, 16).filter(line => line.dayofweek !== '3'), ...splitDay('3')] },
+  { id: 2, name: 'دوام مسائي', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 40, active: true, is_default: false, color: 'amber', attendances: attendances(14, 22) },
+  { id: 3, name: 'دوام رمضان', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 30, active: false, is_default: false, color: 'none', attendances: attendances(10, 16) },
 ]
 const shiftAssignments = [
   { id: 1, employee: SARA, schedule: { id: 1, name: schedules[0].name }, date_start: '2026-01-01', date_end: null },
@@ -56,23 +56,27 @@ const shiftRequests = [
 ]
 const onDate = (row, day) => (!row.date_start || row.date_start <= day) && (!row.date_end || row.date_end >= day)
 const shiftEmployees = [SARA, KHALID, MONA, LAILA]
+// LAILA has no job title, so the weekly table has a row without one.
+const shiftJobTitles = new Map([[SARA.id, 'محاسبة'], [KHALID.id, 'أخصائي دعم'], [MONA.id, 'منسقة مشاريع']])
 let nextAssignmentId = 4
 const shiftDay = (date, days) => new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10)
-const shiftWeek = (employee, weekStart) => ({
-  employee,
-  days: Array.from({ length: 7 }, (_, offset) => {
+const shiftWeek = (employee, weekStart) => {
+  const days = Array.from({ length: 7 }, (_, offset) => {
     const date = shiftDay(weekStart, offset)
     const row = shiftAssignments.find(item => item.employee.id === employee.id && onDate(item, date))
     // Odoo counts weekdays from Monday, JavaScript from Sunday.
     const weekday = String((new Date(date).getUTCDay() + 6) % 7)
-    const lines = schedules.find(item => item.id === row?.schedule.id)?.attendances ?? []
+    const schedule = schedules.find(item => item.id === row?.schedule.id)
     return {
       date,
-      schedule: row?.schedule ?? null,
-      shifts: lines.filter(line => line.dayofweek === weekday).map(({ hour_from, hour_to, day_period }) => ({ hour_from, hour_to, day_period })),
+      schedule: schedule ? { id: schedule.id, name: schedule.name, color: schedule.color } : null,
+      shifts: (schedule?.attendances ?? []).filter(line => line.dayofweek === weekday).map(({ hour_from, hour_to, day_period }) => ({ hour_from, hour_to, day_period })),
     }
-  }),
-})
+  })
+  const week_hours = days.flatMap(day => day.shifts)
+    .reduce((total, shift) => total + (shift.day_period === 'lunch' ? 0 : shift.hour_to - shift.hour_from), 0)
+  return { employee, job_title: shiftJobTitles.get(employee.id) ?? '', week_hours, days }
+}
 const isWeekStart = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') && !Number.isNaN(Date.parse(value)) && shiftDay(value, 0) === value
 const invalidField = (field, message) => ({ status: 422, body: { code: 'invalid', message, field } })
 const badWeekStart = invalidField('week_start', 'تاريخ بداية الأسبوع غير صالح.')
