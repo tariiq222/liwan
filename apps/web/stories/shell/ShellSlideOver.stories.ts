@@ -7,7 +7,7 @@ import { storyContext } from '../support/context'
 const meta = {
   title: 'Shell/ShellSlideOver',
   component: ShellSlideOver,
-  parameters: { layout: 'fullscreen', ...storyContext('apps/web/app/components/shell/SlideOverHost.vue:55') },
+  parameters: { layout: 'fullscreen', ...storyContext('apps/web/app/components/shell/SlideOverHost.vue:70') },
   args: { open: true, id: 'slide-over-tasks', title: 'مهامي', closeLabel: 'إغلاق', allTo: '/my-tasks', allLabel: 'افتح الكل' },
   render: args => ({
     components: { ShellSlideOver, ShellPanelRow, ShellAppTile }, setup: () => ({ args }),
@@ -25,3 +25,29 @@ type Story = StoryObj<typeof meta>
 export const Tasks: Story = { name: 'مهامي' }
 export const Closed: Story = { name: 'مغلقة: مخفية فقط', args: { open: false } }
 export const NoAllLink: Story = { name: 'بلا رابط افتح الكل', args: { allTo: undefined } }
+export const Docked: Story = {
+  name: 'مثبتة بجانب الصفحة (المساعد)',
+  args: {
+    open: true,
+    docked: true,
+    flush: true,
+    id: 'slide-over-assistant',
+    title: 'مساعد ليوان',
+    closeLabel: 'إغلاق',
+    allTo: '/ai',
+    allLabel: 'فتح الصفحة الكاملة',
+  },
+  render: args => ({
+    components: { ShellSlideOver, ShellAppTile },
+    setup: () => ({ args }),
+    template: `<div class="liwan-shell" data-dock-open="true" style="min-height: 520px">
+      <div class="liwan-shell-body" style="min-height: 520px">
+        <div class="liwan-shell-stage p-6 text-sm text-muted">محتوى الصفحة المفتوحة يبقى متاحًا بجانب اللوحة المثبتة.</div>
+        <ShellSlideOver v-bind="args">
+          <template #lead><ShellAppTile icon="i-lucide-sparkles" size="sm" /></template>
+          <div class="p-4 text-sm text-muted">محادثة المساعد السريعة</div>
+        </ShellSlideOver>
+      </div>
+    </div>`,
+  }),
+}

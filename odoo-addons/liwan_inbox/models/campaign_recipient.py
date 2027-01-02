@@ -2,7 +2,13 @@
 """One contact of a campaign, frozen when the campaign starts: what happened to their message, and what they did next."""
 from odoo import api, fields, models
 
-from .campaign_constants import ERROR_HANDLING, FAILURES, RECIPIENT_STATES, SKIP_REASONS
+from .campaign_constants import (
+    ERROR_HANDLING,
+    FAILURES,
+    HEADER_FAILURES,
+    RECIPIENT_STATES,
+    SKIP_REASONS,
+)
 from .constants import FREQUENCY_RETRY_AFTER, UNSUBSCRIBE_ATTRIBUTION
 
 
@@ -51,6 +57,14 @@ class LiwanInboxCampaignRecipient(models.Model):
                 'failure': ((handling.failure if handling and handling.failure else 'other') if failed else False),
                 'error_code': message.error_code or False, 'error': (message.error or False) if failed else False,
             })
+            campaign = recipient.campaign_id
+            if campaign.header_failures and message.delivery_state in ('delivered', 'read') and recipient._liwan_carries_header():
+                campaign.header_failures = 0
+
+    def _liwan_carries_header(self):
+        """Whether the recipient's message carries the campaign's current upload of the header file, not an older one."""
+        self.ensure_one()
+        return bool(self.message_id.media_id) and self.message_id.media_id == self.campaign_id.header_media_id
 
     def _liwan_reset(self):
         """Give the recipient back to pending: no message, no outcome, not counted as dispatched."""
@@ -75,7 +89,12 @@ class LiwanInboxCampaignRecipient(models.Model):
     # delivery outcome
 
     def _liwan_on_failed(self):
-        """Apply the Meta error code of the failed message: consent, a campaign pause, or a return to pending."""
+        """Apply the Meta error code of the failed message: consent, a campaign pause, or a return to pending.
+
+        A refused header file counts once per upload: the first failure of an upload clears it and counts in one write of
+        the campaign, so any other failure of that upload no longer matches. When two transactions fail on the same upload
+        together, the database lets one write through; the other loses the conflict and runs again on the cleared campaign.
+        """
         for recipient in self:
             message = recipient.message_id
             handling = ERROR_HANDLING.get(message.error_code)
@@ -87,12 +106,17 @@ class LiwanInboxCampaignRecipient(models.Model):
                 recipient.unsubscribed_at = fields.Datetime.now()
             if handling.pause and campaign.state == 'running':
                 campaign._liwan_pause(handling.pause, message.error)
-            if handling.reupload:
-                campaign.write({'header_media_id': False, 'header_media_uploaded_at': False})
+            refused_upload = handling.reupload and recipient._liwan_carries_header()
+            if refused_upload:
+                campaign.write({
+                    'header_media_id': False, 'header_media_uploaded_at': False, 'header_failures': campaign.header_failures + 1,
+                })
             if handling.release:
                 recipient._liwan_reset()
                 if campaign.state == 'done':
                     campaign.write({'state': 'running', 'completed_at': False})
+            if refused_upload and campaign.state == 'running' and campaign.header_failures >= HEADER_FAILURES:
+                campaign._liwan_pause('header_media')
 
     # attribution of what the customer did after the message
 

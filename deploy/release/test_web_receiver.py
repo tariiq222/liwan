@@ -204,12 +204,19 @@ class Receiver(unittest.TestCase):
         self.refuse(now=lambda: next(times))
 
     def test_sanitizes_transport_registry_and_verifier_failure(self):
-        for target in ['Api', 'Registry']:
-            with patch.object(self.module, target, side_effect=OSError('private-secret')):
+        for target in ['Api', 'Registry', 'verify_delivery']:
+            with self.subTest(target=target), \
+                 patch.object(self.module, 'Api', return_value=self.transport) as api, \
+                 patch.object(self.module, 'Registry') as registry, \
+                 patch.object(self.module.web_delivery, 'verify_delivery') as verifier:
+                registry.return_value.delivery.return_value = self.raw
+                registry.return_value.images.return_value = copy.deepcopy(self.images)
+                failure = {'Api': api, 'Registry': registry, 'verify_delivery': verifier}[target]
+                failure.side_effect = OSError('private-secret')
                 with self.assertRaisesRegex(ValueError, '^web_receiver_refused$'):
                     self.module.receive_delivery(expected_evidence=self.evidence, audience=self.audience,
                         public_key=self.public, docker_config=self.config, now=lambda: self.at, last_run_id=0)
-
+                failure.assert_called_once()
 
     def test_refuses_tag_changes_and_wrong_registry_platform(self):
         original = copy.deepcopy(self.images)

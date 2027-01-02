@@ -18,8 +18,9 @@ import {
 } from '@/composables/inbox/useInboxCampaigns'
 
 // A campaign: the channel and approved template it sends, the audience, what fills each placeholder, an optional header
-// file, when it starts and how fast it goes. A paused campaign changes only its name, daily cap and working-hours rule;
-// everything else is fixed once it has started. The server checks every rule again on save and on launch.
+// file, when it starts and how fast it goes. A paused campaign changes only its name, daily cap and working-hours rule,
+// plus its header file when that file is why it paused (it can be replaced, never removed); everything else is fixed once
+// it has started. The server checks every rule again on save and on launch.
 type CampaignStep = 'basics' | 'content' | 'schedule'
 
 const props = defineProps<{
@@ -56,6 +57,9 @@ const serverError = ref<{ field?: string; message: string } | null>(null)
 const upload = reactive({ busy: false, error: '' })
 const off = computed(() => !hydrated.value || isPending.value)
 const locked = computed(() => off.value || limited.value)
+const headerReplaceable = computed(() => limited.value && props.campaign?.pause_reason === 'header_media')
+const headerLocked = computed(() => headerReplaceable.value ? off.value : locked.value)
+const savedHeaderId = props.campaign?.header_attachment?.id ?? null
 
 // The default cap of a new campaign is the company's setting, applied once it has loaded and only until the admin edits it.
 const capTouched = ref(false)
@@ -152,6 +156,16 @@ const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone
 
 // ---------------------------------------------------------------- validation & submit
 
+function pausedWrite() {
+  const picked = headerReplaceable.value && draft.headerAttachmentId !== savedHeaderId ? draft.headerAttachmentId : null
+  return {
+    name: draft.name.trim(),
+    send_within_hours: draft.sendWithinHours,
+    daily_cap: Math.max(0, Math.round(draft.dailyCap || 0)),
+    ...(picked ? { header_attachment_id: picked } : {}),
+  }
+}
+
 const BASICS_SERVER_FIELDS = new Set(['name', 'channel_id', 'template_id', 'audience_id'])
 const CONTENT_SERVER_FIELDS = new Set(['params', 'header_attachment_id'])
 const SCHEDULE_SERVER_FIELDS = new Set(['scheduled_at', 'send_within_hours', 'daily_cap'])
@@ -216,9 +230,7 @@ async function submit() {
   serverError.value = null
   if (off.value || upload.busy) return
   if (isStepped.value && !limited.value && !validateStep('schedule')) return
-  const body = limited.value
-    ? { name: draft.name.trim(), send_within_hours: draft.sendWithinHours, daily_cap: Math.max(0, Math.round(draft.dailyCap || 0)) }
-    : campaignWrite(draft)
+  const body = limited.value ? pausedWrite() : campaignWrite(draft)
   if (!body || (!limited.value && (rawHeaderError.value || !paramsComplete(draft.rows))) || !draft.name.trim()) return
   try {
     const campaign = await save({ id: props.campaign?.id, body })
@@ -251,7 +263,7 @@ defineExpose({ validateStep, submit, isPending })
   <SharedLoadingSkeleton v-if="!hydrated" />
   <form v-else class="liwan-form" novalidate data-testid="inbox-campaign-form" @submit.prevent="onFormSubmit">
     <SharedUnsavedChanges :dirty="dirty" />
-    <UAlert v-if="limited" color="info" variant="subtle" icon="i-lucide-info" :title="t('inbox.campaigns.form.limited')" data-testid="inbox-campaign-limited" />
+    <UAlert v-if="limited" color="info" variant="subtle" icon="i-lucide-info" :title="t(headerReplaceable ? 'inbox.campaigns.form.limitedHeaderMedia' : 'inbox.campaigns.form.limited')" data-testid="inbox-campaign-limited" />
     <UAlert v-if="generalServerError" role="alert" color="error" variant="subtle" :description="generalServerError" data-testid="inbox-campaign-error" />
 
     <div v-show="!isStepped || props.activeStep === 'basics'" class="flex flex-col gap-(--liwan-gap-card)" data-testid="inbox-campaign-step-basics">
@@ -293,7 +305,7 @@ defineExpose({ validateStep, submit, isPending })
           <h3 class="text-sm font-semibold text-highlighted">{{ t('inbox.campaigns.form.headerTitle', { kind: t(`inbox.templates.header.${mediaKind}`) }) }}</h3>
           <p class="text-sm text-muted">{{ t('inbox.campaigns.form.headerHint') }}</p>
           <div class="flex flex-wrap items-center gap-2">
-            <SharedFileField :accept="HEADER_MEDIA_ACCEPT[mediaKind]" :label="t('inbox.campaigns.form.headerUpload')" :show-file-name="false" :disabled="locked || upload.busy" data-testid="inbox-campaign-header" @change="onHeaderPicked" />
+            <SharedFileField :accept="HEADER_MEDIA_ACCEPT[mediaKind]" :label="t('inbox.campaigns.form.headerUpload')" :show-file-name="false" :disabled="headerLocked || upload.busy" data-testid="inbox-campaign-header" @change="onHeaderPicked" />
             <span v-if="upload.busy" class="inline-flex items-center gap-1 text-xs text-muted" role="status"><UIcon name="i-sadu-loader" class="size-3.5 motion-safe:animate-spin" aria-hidden="true" />{{ t('inbox.composer.uploading') }}</span>
             <span v-else-if="headerName" class="inline-flex min-w-0 items-center gap-1.5 text-sm" data-testid="inbox-campaign-header-name"><UIcon name="i-lucide-paperclip" class="size-4 shrink-0 text-muted" aria-hidden="true" /><bdi class="truncate">{{ headerName }}</bdi></span>
           </div>

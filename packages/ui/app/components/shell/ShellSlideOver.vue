@@ -9,7 +9,7 @@ import { overlayOwnsEscape } from '../../composables/useEscapeBack'
 // and is ignored by the outside click, as are menus and popovers opened from inside the panel. Focus returns to the
 // trigger through the host's `close`. Closed, the panel is only hidden, so a host that keeps it mounted (the
 // assistant's half-typed message) keeps its content.
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   open: boolean
   id: string
   title: string
@@ -18,7 +18,9 @@ const props = defineProps<{
   allLabel?: string
   /** The body fills the panel edge to edge (a hosted component with its own padding). */
   flush?: boolean
-}>()
+  /** Dock beside the open page on desktop (>= 1100px) instead of floating as an overlay. */
+  docked?: boolean
+}>(), { docked: false })
 const emit = defineEmits<{ close: [] }>()
 defineSlots<{ lead?: () => unknown; default?: () => unknown }>()
 const panel = ref<HTMLElement | null>(null)
@@ -29,6 +31,7 @@ const panel = ref<HTMLElement | null>(null)
 const PANEL_WINDOW_GAP = 10
 const anchorEnd = ref<string>()
 function anchor() {
+  if (props.docked) return
   const trigger = document.querySelector<HTMLElement>(`[aria-controls="${props.id}"]`)
   if (!trigger || !panel.value) return
   const width = document.documentElement.clientWidth
@@ -37,14 +40,17 @@ function anchor() {
   const edge = rtl ? rect.left : width - rect.right
   anchorEnd.value = `${Math.round(Math.max(PANEL_WINDOW_GAP, Math.min(edge, width - panel.value.offsetWidth - PANEL_WINDOW_GAP)))}px`
 }
-onMounted(() => { if (props.open) anchor() })
-watch(() => props.open, (open) => { if (open) anchor() }, { flush: 'post' })
-useEventListener(() => (typeof window === 'undefined' ? undefined : window), 'resize', () => { if (props.open) anchor() })
-onClickOutside(panel, () => { if (props.open) emit('close') }, { ignore: ['[data-slide-over-trigger]', '[data-dismissable-layer]', '[data-reka-popper-content-wrapper]'] })
+const isNarrowViewport = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 1099px)').matches
+onMounted(() => { if (props.open && !props.docked) anchor() })
+watch(() => props.open, (open) => { if (open && !props.docked) anchor() }, { flush: 'post' })
+useEventListener(() => (typeof window === 'undefined' ? undefined : window), 'resize', () => { if (props.open && !props.docked) anchor() })
+onClickOutside(panel, () => {
+  if (props.open && (!props.docked || isNarrowViewport())) emit('close')
+}, { ignore: ['[data-slide-over-trigger]', '[data-dismissable-layer]', '[data-reka-popper-content-wrapper]'] })
 useEventListener(() => (typeof document === 'undefined' ? undefined : document), 'keydown', (event: KeyboardEvent) => {
   // A menu or dialog that owns the key (reka-ui layers) closes first; an IME composition keeps it too. The panel's own
   // layer is excluded from that test: it carries `data-dismissable-layer` so the page's shortcuts stand down while it is
-  // open, and a plain `overlayOwnsEscape(document)` would find the panel itself and make Escape do nothing.
+  // open as an overlay, and a plain `overlayOwnsEscape(document)` would find the panel itself and make Escape do nothing.
   if (!props.open || event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229 || overlayOwnsEscape(document, panel.value)) return
   event.stopPropagation()
   emit('close')
@@ -52,9 +58,46 @@ useEventListener(() => (typeof document === 'undefined' ? undefined : document),
 </script>
 
 <template>
-  <Transition name="liwan-slideover">
-    <aside v-show="props.open" :id="props.id" ref="panel" class="liwan-slideover liwan-print-hide" :style="anchorEnd ? { '--liwan-slideover-end': anchorEnd } : undefined" tabindex="-1" role="dialog" aria-modal="false" :aria-label="props.title" :data-testid="props.id" :data-dismissable-layer="props.open ? '' : undefined">
-      <div class="liwan-slideover-head">
+  <Transition :name="props.docked ? 'liwan-dock' : 'liwan-slideover'">
+    <aside
+      v-show="props.open"
+      :id="props.id"
+      ref="panel"
+      :class="[props.docked ? 'liwan-dock-panel' : 'liwan-slideover', 'liwan-print-hide']"
+      :style="!props.docked && anchorEnd ? { '--liwan-slideover-end': anchorEnd } : undefined"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="false"
+      :aria-label="props.title"
+      :data-testid="props.id"
+      :data-docked="props.docked ? 'true' : undefined"
+      :data-dismissable-layer="props.open && !props.docked ? '' : undefined"
+    >
+      <div v-if="props.docked" class="liwan-dock-head">
+        <slot name="lead" />
+        <h2 class="liwan-dock-title">{{ props.title }}</h2>
+        <NuxtLink
+          v-if="props.allTo"
+          :to="props.allTo"
+          class="liwan-dock-action"
+          :title="props.allLabel"
+          :aria-label="props.allLabel"
+          :data-testid="`${props.id}-all`"
+        >
+          <UIcon name="i-lucide-maximize-2" class="size-4" aria-hidden="true" />
+        </NuxtLink>
+        <button
+          type="button"
+          class="liwan-dock-action"
+          :title="props.closeLabel"
+          :aria-label="props.closeLabel"
+          :data-testid="`${props.id}-close`"
+          @click="emit('close')"
+        >
+          <UIcon name="i-lucide-x" class="size-4" aria-hidden="true" />
+        </button>
+      </div>
+      <div v-else class="liwan-slideover-head">
         <slot name="lead" />
         <h2 class="liwan-slideover-title">{{ props.title }}</h2>
         <NuxtLink v-if="props.allTo" :to="props.allTo" class="liwan-slideover-all" :data-testid="`${props.id}-all`">{{ props.allLabel }}</NuxtLink>
@@ -62,7 +105,7 @@ useEventListener(() => (typeof document === 'undefined' ? undefined : document),
           <UIcon name="i-lucide-x" class="size-5" aria-hidden="true" />
         </button>
       </div>
-      <div class="liwan-slideover-body" :data-flush="props.flush ? 'true' : undefined"><slot /></div>
+      <div :class="props.docked ? 'liwan-dock-body' : 'liwan-slideover-body'" :data-flush="props.flush ? 'true' : undefined"><slot /></div>
     </aside>
   </Transition>
 </template>

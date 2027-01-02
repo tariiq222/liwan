@@ -30,16 +30,22 @@ test('reduced motion reaches the portaled search overlay and preserves close foc
 })
 
 test('assistant panel uses the approved text scale without changing family, primary or geometry', async ({ page }) => {
+  expect(await page.locator('.liwan-sidebar').evaluate(el => parseFloat(getComputedStyle(el).width))).toBeCloseTo(237.6, 0)
+  await page.getByTestId('notification-bell').click()
+  await expect(page.getByTestId('slide-over-notifications')).toBeVisible()
+  expect(await page.locator('.liwan-sidebar').evaluate(el => parseFloat(getComputedStyle(el).width))).toBeCloseTo(237.6, 0)
+  await expect(page.locator('.liwan-slideover-body')).toHaveCSS('overscroll-behavior-y', 'contain')
   await page.getByTestId('assistant-button').click()
   const sheet = page.getByTestId('slide-over-assistant')
   await expect(sheet).toBeVisible()
+  await expect(sheet).toHaveAttribute('data-docked', 'true')
   expect(await sheet.evaluate(el => parseFloat(getComputedStyle(el).width))).toBeCloseTo(342, 0)
   expect(await page.locator('.liwan-shell-header').evaluate(el => parseFloat(getComputedStyle(el).height))).toBeCloseTo(61.2, 0)
-  expect(await page.locator('.liwan-sidebar').evaluate(el => parseFloat(getComputedStyle(el).width))).toBeCloseTo(237.6, 0)
+  await expect.poll(async () => page.locator('.liwan-sidebar').evaluate(el => parseFloat(getComputedStyle(el).width))).toBeCloseTo(75.6, 0)
   expect(await page.locator('.liwan-ai-button').evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeCloseTo(11.7, 1)
   expect(await sheet.evaluate(el => getComputedStyle(el).fontFamily)).toContain('IBM Plex Sans Arabic')
   expect(await sheet.evaluate(el => getComputedStyle(el).getPropertyValue('--primary').trim())).toBe('#14102a')
-  await expect(page.locator('.liwan-slideover-body')).toHaveCSS('overscroll-behavior-y', 'contain')
+  await expect(sheet.locator('.liwan-dock-body')).toHaveCSS('overscroll-behavior-y', 'contain')
 })
 
 test('higher contrast uses solid material while retaining geometry', async ({ page }) => {
@@ -172,13 +178,14 @@ for (const locale of ['ar', 'en']) {
       // 380px * 0.9 = 342px wide.
       await expect(sheet).toHaveCSS('width', '342px')
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-      expect(await page.locator('.liwan-slideover-head').evaluate(el => {
+      expect(await sheet.locator('.liwan-dock-head').evaluate(el => {
         const head = el.getBoundingClientRect()
         return [...el.children].every(child => {
           const rect = child.getBoundingClientRect()
           return rect.left >= head.left - 1 && rect.right <= head.right + 1 && rect.bottom <= head.bottom + 1
         })
       })).toBe(true)
+      await expect(sheet.locator('.liwan-dock-body')).toHaveCSS('overscroll-behavior-y', 'contain')
       expect(await sheet.evaluate(el => getComputedStyle(el).fontFamily)).toContain('IBM Plex Sans Arabic')
       expect(await sheet.evaluate(el => getComputedStyle(el).getPropertyValue('--primary').trim())).toBe('#f3f3f6')
       if (locale === 'ar' && width !== 768) await page.screenshot({ path: testInfo.outputPath(`assistant-${locale}-${width}.png`) })

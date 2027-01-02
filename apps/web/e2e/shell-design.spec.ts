@@ -300,24 +300,48 @@ test.describe('top bar tools and slide-over panels', () => {
     await expect(bell).toBeFocused()
   })
 
-  test('a route change closes the open panel and leaves focus on the page', async ({ page }) => {
-    await page.getByTestId('assistant-button').click()
-    await expect(page.getByTestId('slide-over-assistant')).toBeVisible()
+  test('a route change closes the overlay notifications panel and leaves focus on the page', async ({ page }) => {
+    await page.getByTestId('notification-bell').click()
+    await expect(page.getByTestId('slide-over-notifications')).toBeVisible()
     await page.getByTestId('application-navigation').getByTestId('context-link-project-dashboard').click()
-    await expect(page.getByTestId('slide-over-assistant')).toBeHidden()
-    await expect(page.getByTestId('assistant-button')).not.toBeFocused()
+    await expect(page.getByTestId('slide-over-notifications')).toBeHidden()
+    await expect(page.getByTestId('notification-bell')).not.toBeFocused()
   })
 
-  test('the assistant panel opens from its button and keeps its content after closing', async ({ page }) => {
+  test('the docked assistant panel auto-slims the sidebar, stays open on click outside and route changes, and closes on /ai, Escape or close button', async ({ page }) => {
     const button = page.getByTestId('assistant-button')
+    const menu = page.getByTestId('application-navigation')
     await button.click()
     const panel = page.getByTestId('slide-over-assistant')
     await expect(panel).toBeVisible()
+    await expect(panel).toHaveAttribute('data-docked', 'true')
     await expect(button).toHaveAttribute('aria-expanded', 'true')
+    await expect.poll(async () => (await menu.boundingBox())!.width).toBeCloseTo(75.6, 0)
+    // Clicking the open page on desktop keeps the docked panel open.
+    await page.getByTestId('shell-main').click({ position: { x: 20, y: 200 } })
+    await expect(panel).toBeVisible()
+    // Navigating to another app page keeps the docked panel open.
+    await menu.getByTestId('context-link-project-dashboard').click()
+    await expect(page).toHaveURL(/\/projects\/dashboard/)
+    await expect(page.getByTestId('shell-main')).toBeFocused()
+    await expect(panel).toBeVisible()
+    // Pressing Escape closes it, returns focus to its button, keeps it mounted and restores full sidebar width.
     await page.keyboard.press('Escape')
     await expect(panel).toBeHidden()
     await expect(button).toBeFocused()
-    // Mounted after the first open, only hidden.
     await expect(panel).toHaveCount(1)
+    await expect.poll(async () => (await menu.boundingBox())!.width).toBeCloseTo(237.6, 0)
+    // Reopening and clicking the close button closes it cleanly.
+    await button.click()
+    await expect(panel).toBeVisible()
+    await page.getByTestId('slide-over-assistant-close').click()
+    await expect(panel).toBeHidden()
+    await expect(button).toBeFocused()
+    // Reopening and navigating to /ai closes the docked panel.
+    await button.click()
+    await expect(panel).toBeVisible()
+    await page.getByTestId('slide-over-assistant-all').click()
+    await expect(page).toHaveURL(/\/ai/)
+    await expect(panel).toBeHidden()
   })
 })

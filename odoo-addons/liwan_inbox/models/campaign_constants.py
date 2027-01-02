@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The selections, the messaging-limit tiers and the Meta error-code table of the WhatsApp campaigns."""
+from datetime import timedelta
 from typing import NamedTuple
 
 CONSENT_STATES = [('unknown', 'Unknown'), ('opted_in', 'Opted in'), ('opted_out', 'Opted out')]
@@ -16,6 +17,7 @@ PAUSE_REASONS = [
     ('manual', 'Manual'), ('template_unavailable', 'Template unavailable'), ('account_restricted', 'Account restricted'),
     ('payment', 'Payment'), ('token', 'Access token'), ('channel_disabled', 'Channel disabled'),
     ('messages_limit', 'Messages limit'), ('recipients_limit', 'Recipients limit'),
+    ('header_media', 'Header file'),
 ]
 SKIP_REASONS = [
     ('opted_out', 'Opted out'), ('no_consent', 'No consent'),
@@ -50,6 +52,12 @@ MAX_DAILY_CAP = 1_000_000
 MEDIA_MAX_AGE_DAYS = 25
 DISPATCH_ATTEMPTS = 3
 PREPARE_FAILURES = 3
+# How many uploads of the header file Meta may refuse in a row before the campaign pauses.
+HEADER_FAILURES = 3
+# A refused file sends one recipient per run until an upload is delivered, or until its message stayed `sent` this long. Meta
+# reports the failure by webhook after the send; a report our event cron fails to process is tried for up to 15 minutes
+# (1 + 2 + 4 + 8), so after twice that no failure of this upload is still on its way.
+HEADER_PROBE_SETTLE = timedelta(minutes=30)
 
 DEFAULT_STOP_REPLY = 'تم إيقاف الرسائل الترويجية. لإعادة تفعيلها أرسل «تفعيل العروض».'
 DEFAULT_START_REPLY = 'تم تفعيل الرسائل الترويجية من جديد.'
@@ -68,7 +76,8 @@ class Handling(NamedTuple):
     """What a Meta error code means for a campaign recipient.
 
     `failure`: the recipient's failure (None: the message never left, see `release`); `pause`: the reason the whole campaign
-    pauses; `consent`: the customer stopped marketing; `release`: the recipient goes back to pending (after the pause, if any); `reupload`: the header media is uploaded again.
+    pauses; `consent`: the customer stopped marketing; `release`: the recipient goes back to pending (after the pause, if any);
+    `reupload`: the header media is uploaded again, and the campaign pauses once Meta refused `HEADER_FAILURES` uploads in a row.
     """
     failure: str | None
     pause: str | None = None

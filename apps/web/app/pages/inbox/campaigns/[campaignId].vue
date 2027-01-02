@@ -104,7 +104,7 @@ const showTest = computed(() => !!campaign.value && ['draft', 'scheduled', 'paus
       <InboxChannelSending :channel-id="campaign.channel.id" :can-edit="false" :readonly="!manage || !whatsappWritable" show-health />
       <InboxCampaignTestSend v-if="showTest && manage && whatsappWritable" :campaign="campaign" :can-open-conversation="canOpenConversation" />
       <InboxCampaignRecipients v-if="showRecipients" :campaign-id="campaign.id" :poll="campaign.state === 'running' || campaign.state === 'scheduled'" :can-open-conversation="canOpenConversation" />
-      <SharedRecordSection v-if="campaign.can_edit && manage" variant="panel" :title="t('inbox.campaigns.edit')" :description="t('inbox.campaigns.editHint')">
+      <SharedRecordSection v-if="campaign.can_edit && manage" variant="panel" :title="t('inbox.campaigns.edit')" :description="t(campaign.state === 'paused' && campaign.pause_reason === 'header_media' ? 'inbox.campaigns.editHintHeaderMedia' : 'inbox.campaigns.editHint')">
         <InboxCampaignForm :key="`${campaign.id}-${editVersion}`" :campaign="campaign" :back-to="backTo" @saved="editVersion += 1" />
       </SharedRecordSection>
     </template>
