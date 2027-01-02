@@ -8,10 +8,12 @@ import { draftToHours, hoursToDraft, hoursValid } from '@/composables/inbox/inbo
 import { inboxModuleOpen, readsTeamMembers, teamIdOfStop, teamStop } from '@/composables/inbox/inboxBoardNodes'
 import { agentShiftDrafts, useSaveInboxAgentShifts } from '@/composables/inbox/useInboxAgentShifts'
 import { useInboxTeamWorkingHours, useSaveInboxTeamWorkingHours } from '@/composables/inbox/useInboxAutomation'
+import { shiftRequestDrafts } from '@/composables/useInboxAgentHrShifts'
 import { boardRequests, useInboxBoardDraft } from '@/composables/inbox/useInboxBoardDraft'
 import { useInboxBoardGate } from '@/composables/inbox/useInboxBoardGate'
 import { ASSIGNMENT_POLICIES, useDeleteInboxTeam, useInboxTeams, useInboxSettings, useSaveInboxTeam, useUpdateInboxSettings } from '@/composables/inbox/useInboxSettings'
 import { saveErrorMessage } from '@/utils/formFeedback'
+import { parsePositiveId } from '@/utils/routeParams'
 
 /*
  * A team: its name, members and distribution, its own working hours, and the hours of its members. The reader sees one
@@ -65,9 +67,12 @@ const memberHours = useInboxBoardDraft(
 )
 const { mutateAsync: saveShifts } = useSaveInboxAgentShifts()
 const { shifts, ...shiftDrafts } = agentShiftDrafts(() => members.value, () => !props.readonly && memberHours.draft.value?.agent_shifts_enabled === true, saveShifts)
-/** Under the team's own hours; also where a switch that is on, or a user without the hours, would leave it out of reach. */
+const { requests, ...requestDrafts } = shiftRequestDrafts()
+const route = useRoute()
+const namesMember = computed(() => members.value.some(({ id }) => id === parsePositiveId(route.query.member)))
+/** Under the team's own hours; also where a switch that is on, a named member, or a user without the hours, would leave it out of reach. */
 const showsMemberHours = computed(() => memberHours.draft.value !== null
-  && (!editsHours.value || !!hours.draft.value?.own || memberHours.dirty.value || settingsQuery.data.value?.agent_shifts_enabled === true))
+  && (!editsHours.value || !!hours.draft.value?.own || memberHours.dirty.value || namesMember.value || settingsQuery.data.value?.agent_shifts_enabled === true))
 
 /* Saving. */
 const { mutateAsync: saveTeam } = useSaveInboxTeam()
@@ -75,8 +80,11 @@ const { mutateAsync: saveHours } = useSaveInboxTeamWorkingHours(() => teamId.val
 const { mutateAsync: saveSettings } = useUpdateInboxSettings()
 /** The draft became a team of its own, or its team was deleted: nothing is left to guard. */
 const finished = ref(false)
+/** What Save sends. */
 const dirty = computed(() => !finished.value && (info.dirty.value || hours.dirty.value || memberHours.dirty.value || shiftDrafts.dirty.value))
-watch(dirty, value => emit('update:dirty', value), { flush: 'sync' })
+/** What leaving would lose: a typed request too, which Save does not send. */
+const unsaved = computed(() => dirty.value || (!finished.value && requestDrafts.dirty.value))
+watch(unsaved, value => emit('update:dirty', value), { flush: 'sync' })
 const valid = computed(() => named.value && (!hours.draft.value?.own || hoursValid(hours.draft.value.own)) && shiftDrafts.valid.value)
 const { saving, failure, send } = boardRequests()
 const nameError = computed(() => {
@@ -116,6 +124,7 @@ function cancel() {
   hours.reset()
   memberHours.reset()
   shiftDrafts.reset()
+  requestDrafts.reset()
   emit('close')
 }
 
@@ -164,7 +173,7 @@ async function confirmDelete() {
       <InboxBoardTeamHours v-if="hours.draft.value" v-model="hours.draft.value.own" :disabled="off" />
     </SharedPageState>
     <SharedPageState v-if="readsSettings && settingsQuery.error.value && !memberHours.draft.value" :error="settingsQuery.error.value" @retry="settingsQuery.refetch()" />
-    <InboxBoardMemberHours v-if="showsMemberHours && memberHours.draft.value" v-model:enabled="memberHours.draft.value.agent_shifts_enabled" v-model:shifts="shifts" :members="members" :empty="t('inboxBoard.team.noMembers')" :disabled="off" />
+    <InboxBoardMemberHours v-if="showsMemberHours && memberHours.draft.value" v-model:enabled="memberHours.draft.value.agent_shifts_enabled" v-model:shifts="shifts" v-model:requests="requests" :members="members" :empty="t('inboxBoard.team.noMembers')" :disabled="off" />
     <SharedInlineConfirm
       v-if="deleting && team"
       :title="t('inboxBoard.team.deleteTitle', { name: team.name })"

@@ -1,7 +1,8 @@
 name: daily-qa
 
 # Daily QA of main on GitHub's runners (e2e/daily-qa/README.md): the deterministic stages of ci.yml that cover the
-# priority areas, plus a bounded set of exploratory browser cases that Claude proposes on the owner's subscription.
+# priority areas, plus a bounded set of exploratory browser cases that Claude proposes on the owner's subscription. Cases
+# that prove themselves are kept in one tracking issue and run every day (tools/daily_qa_cases.py).
 # Only the `discover` job holds the subscription token; only the `report` job can write (issues).
 # The job logs are public: every test command runs through `daily_qa_report.py quiet`, and service containers keep no log.
 on:
@@ -87,6 +88,29 @@ jobs:
           path: ${{ runner.temp }}/qa/discovery.json
           if-no-files-found: ignore
           retention-days: 14
+
+  # The cases earlier runs kept, read from the workflow's own tracking issue and validated. No model, no dependency tree.
+  stored:
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Load the stored cases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 -B tools/daily_qa_cases.py load --out "$RUNNER_TEMP/stored/stored.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daily-qa-stored
+          path: ${{ runner.temp }}/stored/stored.json
+          retention-days: 1
 
   odoo:
     name: odoo (shard ${{ matrix.shard }})
@@ -370,7 +394,7 @@ jobs:
 
   # The real-Odoo journeys, then the exploratory cases on the same scratch stack. Runs whether or not discovery worked.
   journeys:
-    needs: [scope, discover]
+    needs: [scope, discover, stored]
     if: ${{ !cancelled() && needs.scope.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -401,10 +425,15 @@ jobs:
         with:
           name: daily-qa-discovery
           path: ${{ runner.temp }}/discovery
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: daily-qa-stored
+          path: ${{ runner.temp }}/stored
       - name: Build the exploration plan
         run: >-
-          python3 -B tools/daily_qa.py plan --discovery "$RUNNER_TEMP/discovery/discovery.json"
-          --out "$RUNNER_TEMP/plan.json"
+          python3 -B tools/daily_qa_cases.py plan --discovery "$RUNNER_TEMP/discovery/discovery.json"
+          --stored "$RUNNER_TEMP/stored/stored.json" --out "$RUNNER_TEMP/plan.json"
       - name: Journeys and exploration on scratch Odoo
         id: stage
         run: |
@@ -435,7 +464,7 @@ jobs:
           retention-days: 1
 
   report:
-    needs: [scope, discover, odoo, web, web-unit, rtl, commercial, ai-service, journeys]
+    needs: [scope, discover, stored, odoo, web, web-unit, rtl, commercial, ai-service, journeys]
     if: ${{ always() && github.repository == 'tariiq222/liwan' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -457,6 +486,11 @@ jobs:
         with:
           name: daily-qa-discovery
           path: ${{ runner.temp }}/discovery
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: daily-qa-stored
+          path: ${{ runner.temp }}/stored
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: qa-history/history.json
@@ -475,6 +509,7 @@ jobs:
           python3 -B tools/daily_qa_report.py report --results "$RUNNER_TEMP/results" \
             --expect "$odoo,web-1,web-2,web-3,web-unit,rtl-1,rtl-2,control-plane,vendor-admin,team-console,workspace-effects,ai-service,journeys,explore" \
             --discovery "$RUNNER_TEMP/discovery/discovery.json" --history qa-history/history.json \
+            --stored "$RUNNER_TEMP/stored/stored.json" \
             --run "$GITHUB_RUN_NUMBER" --out "$RUNNER_TEMP/report" || status=$?
           cat "$RUNNER_TEMP/report/summary.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
@@ -491,6 +526,15 @@ jobs:
           [ ! -f "$RUNNER_TEMP/report/findings.json" ] || python3 -B tools/daily_qa_report.py issues \
             --findings "$RUNNER_TEMP/report/findings.json" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - name: Keep the cases that proved themselves
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          python3 -B tools/daily_qa_cases.py save --discovery "$RUNNER_TEMP/discovery/discovery.json"
+          --stored "$RUNNER_TEMP/stored/stored.json" --results "$RUNNER_TEMP/results" --report "$RUNNER_TEMP/report"
+          --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         if: ${{ always() && hashFiles('qa-history/history.json') != '' }}
         with:

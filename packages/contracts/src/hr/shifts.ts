@@ -127,6 +127,7 @@ export const HrShiftRequestSchema = z.object({
   decided_by: HrRefSchema.nullable(),
   decided_at: z.string().nullable(),
   assignment_id: z.number().int().positive().nullable(),
+  schedule: HrRefSchema.nullable(),
   can_withdraw: z.boolean(),
   created_at: z.string(),
 }).strict()

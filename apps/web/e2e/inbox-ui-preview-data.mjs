@@ -267,6 +267,8 @@ function seed() {
     settings: { visibility_policy: 'team', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0, report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep' },
     // User id -> manual availability and weekly shift ranges; an agent without an entry is available with no shift.
     agentStatus: new Map(),
+    // The agents whose working time HR owns, by user -> their latest change request (null before the first).
+    hrShifts: new Map([[AGENTS[1].id, null]]),
     appliedPresets: new Set(),
     hours: { timezone: 'Asia/Riyadh', days: [0, 1, 2, 3, 6].map(weekday => ({ weekday, from: '09:00', to: '17:00' })), holidays: [{ name: 'اليوم الوطني', date_from: '2026-09-23', date_to: '2026-09-23' }] },
     // Team id -> its own hours; a team without an entry follows the company's.
@@ -1303,7 +1305,35 @@ function inRange(range) {
   const clock = now.toTimeString().slice(0, 5)
   return range.weekday === weekday && range.from <= clock && clock < range.to
 }
-function agentsRoute(method, id, tail, url, body) {
+// HR's week from today: Sunday to Thursday, nine to five.
+function hrWeek() {
+  return Array.from({ length: 7 }, (_, offset) => {
+    const day = new Date(Date.now() + offset * 24 * HOUR)
+    return { date: day.toISOString().slice(0, 10), shifts: [5, 6].includes(day.getUTCDay()) ? [] : [{ from: '09:00', to: '17:00' }] }
+  })
+}
+// The shift routes of the inbox bridge to HR for one agent.
+function hrShiftRoute(method, id, [tail, requestId, action], body) {
+  const request = state.hrShifts.get(id) ?? null
+  if (tail === 'shift-source' && method === 'GET') {
+    return ok(state.hrShifts.has(id) ? { managed_by: 'hr', week: hrWeek(), request, can_request: true } : { managed_by: 'inbox', week: [], request: null, can_request: false })
+  }
+  if (method !== 'POST') return fail(404, 'not_found', 'not found')
+  if (action === 'withdraw') {
+    if (!request || request.id !== Number(requestId)) return fail(404, 'not_found', 'not found')
+    if (request.state !== 'pending') return fail(409, 'shift_request_decided', 'decided')
+    const withdrawn = { ...request, state: 'withdrawn', can_withdraw: false }
+    state.hrShifts.set(id, withdrawn)
+    return ok(withdrawn)
+  }
+  if (!state.hrShifts.has(id)) return fail(422, 'agent_not_employee', 'not an employee')
+  if (request?.state === 'pending') return fail(409, 'shift_request_pending', 'pending')
+  const raised = { id: (request?.id ?? 0) + 1, date_start: body.date_start, date_end: body.date_end ?? null, note: body.note, state: 'pending', rejection_reason: null, can_withdraw: true, created_at: iso(Date.now()) }
+  state.hrShifts.set(id, raised)
+  return { status: 201, body: raised }
+}
+function agentsRoute(method, id, rest, url, body) {
+  const [tail] = rest
   const people = [ME, ...AGENTS]
   if (id === undefined && method === 'GET') {
     const q = (url.searchParams.get('q') ?? '').trim()
@@ -1312,8 +1342,10 @@ function agentsRoute(method, id, tail, url, body) {
   const person = people.find(item => item.id === id)
   if (!person) return fail(404, 'not_found', 'not found')
   if (method === 'GET' && tail === undefined) return ok(agentItem(person))
+  if (tail === 'shift-source' || tail === 'shift-requests') return hrShiftRoute(method, id, rest, body)
   const status = state.agentStatus.get(id) ?? { available: true, ranges: [] }
   if (tail === 'shifts' && (method === 'GET' || method === 'PUT')) {
+    if (method === 'PUT' && state.hrShifts.has(id)) return fail(409, 'shifts_managed_by_hr', 'HR owns these hours')
     if (method === 'PUT') state.agentStatus.set(id, { ...status, ranges: body.ranges })
     return ok({ ranges: (state.agentStatus.get(id) ?? status).ranges })
   }
@@ -1464,7 +1496,8 @@ export function inboxPreviewData(method, path, url, body = {}) {
     for (const conv of state.conversations) if (conv.contact.id === id) conv.contact = { ...contact }
     return ok(contact)
   }
-  if (resource === 'agents') return agentsRoute(method, id, parts[5], url, body)
+  if (resource === 'agents') return agentsRoute(method, id, parts.slice(5), url, body)
+  if (resource === 'hr' && parts[4] === 'shift-ownership' && method === 'GET') return ok({ agents: AGENTS.length + 1, managed_by_hr: state.hrShifts.size })
   if (resource === 'canned-replies') return crud('canned', method, id, body, (input, current) => ({ id: current?.id ?? state.ids.canned++, shortcut: input.shortcut ?? current.shortcut, body: input.body ?? current.body }))
   if (resource === 'tags') return crud('tags', method, id, body, (input, current) => ({ id: current?.id ?? state.ids.tag++, name: input.name ?? current.name }))
   if (resource === 'working-hours' && (method === 'GET' || method === 'PUT')) {

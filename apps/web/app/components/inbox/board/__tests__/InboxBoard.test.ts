@@ -368,3 +368,27 @@ describe('the auto-reply board', () => {
     expect(screen.byId('flow')).toBeTruthy()
   })
 })
+
+describe('a link to a person\'s hours', () => {
+  it('member opens the first team that lists the person', async () => {
+    const screen = await mount({ path: '/inbox/rules?member=9', prepare: server => { server.teams.push({ id: 5, name: 'Sales', members: [{ id: 9, name: 'Omar' }], assignment_policy: null }) } })
+    expect(screen.query()).toEqual({ node: 'team-4', member: '9' })
+  })
+
+  it('a person in no team opens distribution', async () => {
+    const screen = await mount({ path: '/inbox/rules?member=12' })
+    expect(screen.query()).toEqual({ node: 'distribution', member: '12' })
+    // With the team module off or only readable nobody's hours are listed, whether or not the step stays.
+    for (const closed of [{ off: ['inbox.team'] }, { retained: ['inbox.team'] }]) {
+      const without = await mount({ path: '/inbox/rules?member=12', ...closed })
+      expect(without.query()).toEqual({})
+    }
+  })
+
+  it('choosing another step drops member from the address', async () => {
+    const screen = await mount({ path: '/inbox/rules?member=9' })
+    screen.board.emit('update:selected', 'hours')
+    await settle()
+    expect(screen.query()).toEqual({ node: 'hours' })
+  })
+})

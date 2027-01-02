@@ -193,8 +193,8 @@ private key blocks and config-file literals; the exact files exempted are listed
 
 `daily-qa` (`.github/workflows/daily-qa.yml`) runs on `main` at 05:00 Riyadh and by hand: the suites covering onboarding,
 the free applications, customer messages and CRM, plus bounded exploration proposed by Claude on the owner's
-subscription. Its scope, evidence, issue rules and limits are in [e2e/daily-qa/README.md](../e2e/daily-qa/README.md). It is
-not release evidence.
+subscription. A proposed case that runs clean in two runs is kept in a tracking issue and replayed every day. Its scope,
+evidence, issue rules and limits are in [e2e/daily-qa/README.md](../e2e/daily-qa/README.md). It is not release evidence.
 
 ### Test inventory
 

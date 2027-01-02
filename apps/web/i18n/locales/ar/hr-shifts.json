@@ -163,6 +163,7 @@
       "decidedBy": "قرره",
       "decidedAt": "وقت القرار",
       "appliedSchedule": "جدول الدوام المطبق",
+      "assignment": "الإسناد",
       "openAssignment": "فتح الإسناد",
       "employeeUnavailable": "الموظف مؤرشف، ارفض الطلب",
       "scheduleUnavailable": "جدول الدوام لم يعد متاحًا، اختر غيره"

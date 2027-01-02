@@ -163,6 +163,7 @@
       "decidedBy": "Decided by",
       "decidedAt": "Decided at",
       "appliedSchedule": "Applied work schedule",
+      "assignment": "Assignment",
       "openAssignment": "Open assignment",
       "employeeUnavailable": "The employee is archived. Reject the request.",
       "scheduleUnavailable": "This work schedule is no longer available. Choose another one."

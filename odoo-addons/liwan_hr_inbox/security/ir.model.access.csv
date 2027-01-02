@@ -1,0 +1,2 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_liwan_hr_inbox_shift_request_requester,liwan.hr.shift.request.inbox_requester,liwan_hr.model_liwan_hr_shift_request,liwan_inbox.group_cap_inbox_settings_manage,1,0,1,0

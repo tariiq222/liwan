@@ -69,6 +69,9 @@ class LiwanHrIrRule(models.Model):
         if model_name in INSURANCE_OWNER_PATHS and mode == 'read' and not self.env.su \
                 and not self.env.user.has_group('base.group_system'):
             domain &= self._liwan_insurance_read_fence(model_name)
+        if model_name == 'liwan.hr.shift.request' and mode == 'read' and not self.env.su \
+                and not self.env.user.has_group('base.group_system'):
+            domain &= self._liwan_shift_request_read_fence()
         if model_name == 'liwan.hr.leave.settings' and not self.env.su:
             service = self.env['liwan.access.service']
             companies = set()
@@ -136,6 +139,18 @@ class LiwanHrIrRule(models.Model):
         if model_name == 'liwan.hr.insurance.dependent' and not self._liwan_insurance_shows_dependents():
             own = Domain.FALSE
         return Domain('company_id', 'in', sorted(readers)) | own
+
+    @api.model
+    def _liwan_shift_request_read_fence(self):
+        """Shift readers read the requests of their companies; anyone else reads the requests they raised.
+
+        The shifts read group and its (1, '=', 1) rule are unioned across companies, so the native rules alone would let
+        a shift reader of one company read every request of another company where they may only ask. Managing shifts
+        depends on reading them, so one key covers both. The own branch needs no company list: the base fence already
+        limits the companies to those where an ACL group of the model is projected.
+        """
+        readers = self.env['liwan.access.service']._liwan_operation_capability_company_ids('hr.shifts.read')
+        return Domain('company_id', 'in', readers) | Domain('requested_by_id', '=', self.env.uid)
 
     @api.model
     def _liwan_insurance_shows_dependents(self):

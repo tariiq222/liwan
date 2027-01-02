@@ -4,10 +4,12 @@ import InboxBoardMemberHours from '@/components/inbox/board/InboxBoardMemberHour
 import InboxBoardPanelFrame from '@/components/inbox/board/InboxBoardPanelFrame.vue'
 import { useInboxAgents } from '@/composables/inbox/useInbox'
 import { agentShiftDrafts, useSaveInboxAgentShifts } from '@/composables/inbox/useInboxAgentShifts'
+import { shiftRequestDrafts } from '@/composables/useInboxAgentHrShifts'
 import { boardRequests, useInboxBoardDraft } from '@/composables/inbox/useInboxBoardDraft'
 import { useInboxSharedBox } from '@/composables/inbox/inboxFeatures'
 import { ASSIGNMENT_POLICIES, useInboxTeams, useInboxSettings, useUpdateInboxSettings } from '@/composables/inbox/useInboxSettings'
 import { saveErrorMessage } from '@/utils/formFeedback'
+import { parsePositiveId } from '@/utils/routeParams'
 
 // Who gets a conversation the rules left without an assignee, what happens to those of an agent who becomes unavailable,
 // and the hours of the agents who are in no team, for distribution picks among them too. All of it belongs to the team
@@ -31,8 +33,11 @@ const shared = useInboxSharedBox()
 
 /* The hours of the agents who are in no team; a member's are among the settings of the team. */
 const shiftsOn = computed(() => !shared.value && draft.value?.agent_shifts_enabled === true)
-const agents = useInboxAgents(shiftsOn)
-const teams = useInboxTeams(shiftsOn)
+const route = useRoute()
+/** They are listed while shifts are on, and also when the address names a person; never in the shared box. */
+const listsPeople = computed(() => shiftsOn.value || (!shared.value && parsePositiveId(route.query.member) !== null))
+const agents = useInboxAgents(listsPeople)
+const teams = useInboxTeams(listsPeople)
 const teamless = computed(() => {
   if (!agents.data.value || !teams.data.value) return undefined
   const members = new Set(teams.data.value.items.flatMap(team => team.members.map(({ id }) => id)))
@@ -42,8 +47,12 @@ const { mutateAsync: saveShifts } = useSaveInboxAgentShifts()
 const { shifts, ...shiftDrafts } = agentShiftDrafts(() => teamless.value ?? [], () => !props.readonly && shiftsOn.value, saveShifts)
 
 const { saving, failure, send } = boardRequests()
+const { requests, ...requestDrafts } = shiftRequestDrafts()
+/** What Save sends. */
 const dirty = computed(() => policies.dirty.value || shiftDrafts.dirty.value)
-watch(dirty, value => emit('update:dirty', value), { flush: 'sync' })
+/** What leaving would lose: a typed request too, which Save does not send. */
+const unsaved = computed(() => dirty.value || requestDrafts.dirty.value)
+watch(unsaved, value => emit('update:dirty', value), { flush: 'sync' })
 const off = computed(() => !hydrated.value || saving.value || props.readonly)
 const RELEASES: readonly InboxUnavailableRelease[] = ['keep', 'release']
 const assignments = computed(() => ASSIGNMENT_POLICIES.map(value => ({ value, label: t(`inboxBoard.distribution.assignment.${value}`), description: t(`inboxBoard.distribution.assignmentHint.${value}`) })))
@@ -60,6 +69,7 @@ async function submit() {
 function cancel() {
   policies.reset()
   shiftDrafts.reset()
+  requestDrafts.reset()
   emit('close')
 }
 </script>
@@ -88,6 +98,7 @@ function cancel() {
           <InboxBoardMemberHours
             v-model:enabled="draft.agent_shifts_enabled"
             v-model:shifts="shifts"
+            v-model:requests="requests"
             :members="teamless"
             :title="t('inboxBoard.distribution.teamless')"
             :hint="t('inboxBoard.distribution.teamlessHint')"

@@ -6,7 +6,7 @@ import InboxBoardNodeTitle from '@/components/inbox/board/InboxBoardNodeTitle.vu
 import InboxBoardTester from '@/components/inbox/board/InboxBoardTester.vue'
 import { boardContent, boardPanel } from '@/components/inbox/board/boardParts'
 import {
-  CHANNEL_STOPS, DRAFT_STOP, boardEdges, boardUnits, draftAfterOf, draftOfStop, inboxModuleOpen, panelOfStop, parseNodeQuery, ruleIdOfUnit, unitOfStop, type InboxBoardContext,
+  CHANNEL_STOPS, DRAFT_STOP, boardEdges, boardUnits, draftAfterOf, draftOfStop, inboxModuleOpen, panelOfStop, parseNodeQuery, ruleIdOfUnit, teamStop, unitOfStop, type InboxBoardContext,
 } from '@/composables/inbox/inboxBoardNodes'
 import { connectOrder } from '@/composables/inbox/inboxBoardOrder'
 import { testHighlights } from '@/composables/inbox/inboxBoardTest'
@@ -23,7 +23,8 @@ import { parsePositiveId } from '@/utils/routeParams'
 /*
  * What happens to an incoming message, as one board: which steps it has is `inboxBoardNodes`, what each one shows and edits
  * is its content and panel file (`boardParts`). The address holds the picked channel and the open step (`?channel=`,
- * `?node=`, `?after=` for a new rule), so a link, a refresh and Back all work.
+ * `?node=`, `?after=` for a new rule), so a link, a refresh and Back all work. `?member=` asks for a person's hours: the
+ * step that lists them opens, and the list opens them.
  *
  * Dragging a step and dropping a connection write at once. A panel holds one draft; anything that would drop it asks first.
  */
@@ -88,9 +89,9 @@ const knownChannel = computed(() => route.query.channel === undefined || firstQu
 const stop = computed(() => (!knownChannel.value && CHANNEL_STOPS.includes(opened.value.stop ?? '') ? null : opened.value.stop))
 const selectedUnit = computed(() => (stop.value === null ? undefined : units.value.find(({ id }) => id === unitOfStop(stop.value!))))
 
-/** The address with other `node`, `after` or `channel` values; one left out goes. */
+/** The address with other `node`, `after` or `channel` values; one left out goes, and a named member goes with the step. */
 function queryWith(changes: LocationQueryRaw): LocationQueryRaw {
-  const { node: _node, after: _after, ...rest } = route.query
+  const { node: _node, after: _after, member: _member, ...rest } = route.query
   return { ...rest, ...changes }
 }
 const selected = computed({
@@ -156,6 +157,20 @@ watch(stale, async (isStale) => {
   await nextTick()
   const { node, after, channel: wanted, ...rest } = route.query
   await router.replace({ query: { ...rest, ...(knownChannel.value ? { channel: wanted } : {}), ...(stop.value === null ? {} : { node }), ...(knownPlace.value ? { after } : {}) } })
+}, { immediate: true })
+
+/* A link to a person's hours names no step: the one of their first team opens, else distribution. */
+const unplaced = computed(() => hydrated.value && ready.value && !stale.value && route.query.member !== undefined && route.query.node === undefined)
+watch(unplaced, async (isUnplaced) => {
+  if (!isUnplaced) return
+  await nextTick()
+  const userId = parsePositiveId(route.query.member)
+  // The list itself: the board's context keeps no members.
+  const team = teams.data.value?.items.find(({ members }) => members.some(({ id }) => id === userId))
+  const next = team ? teamStop(team.id) : 'distribution'
+  // Without the team module no step lists people, the distribution of the shared box included.
+  const offered = userId !== null && readsTeams.value && units.value.some(unit => unit.stops.includes(next))
+  await router.replace({ query: offered ? { ...route.query, node: next } : queryWith({}) })
 }, { immediate: true })
 
 /* Changes made on the drawing. */
