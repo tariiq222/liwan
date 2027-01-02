@@ -3,7 +3,7 @@ from odoo import Command
 from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
 
-from odoo.addons.liwan_api.tests.common import PROBE_FEATURE
+from odoo.addons.liwan_api.tests.common import PROBE_FEATURE, set_probe_feature
 from odoo.addons.liwan_integrations_sa.models.constants import (
     FEATURE as INTEGRATIONS_FEATURE,
 )
@@ -14,7 +14,6 @@ from odoo.addons.liwan_integrations_sa.tests.test_integrations_messaging import 
 )
 from odoo.addons.liwan_integrations_sa.tests.test_integrations_twilio import OTHER_SID
 from odoo.addons.liwan_notify.models.access_service import MAIL_TEMPLATES_MANAGE
-from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 ROUTE = '/api/v1/settings/message-templates'
 PROBE_KEY = 'probe.sms_bridge'
@@ -124,10 +123,7 @@ class TestMessageTemplateSmsBridge(MessagingCase):
         })
         self.assertError(wrong_sender, 422, 'sender_unavailable')
 
-        profile = self.env.ref('liwan_platform.tenant_profile')
-        profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
-            'features': {**(profile.features or {}), INTEGRATIONS_FEATURE: False},
-        })
+        set_probe_feature(self, key=INTEGRATIONS_FEATURE, enabled=False)
         closed = self.api('POST', f'{ROUTE}/{PROBE_KEY}/test', {'channel': 'sms', 'to': RECIPIENT})
         self.assertError(closed, 403, 'feature_not_included')
 
