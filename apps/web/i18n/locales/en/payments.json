@@ -266,9 +266,7 @@
         "error": "Failed"
       },
       "detail": {
-        "title": "Order {number}",
-        "back": "Back to orders",
-        "currency": "Currency"
+        "title": "Order {number}"
       },
       "lines": {
         "title": "Order lines",
@@ -296,7 +294,6 @@
         "reference": "Refund reference",
         "referenceHint": "The number the payment gateway gave the refund.",
         "submit": "Record refund",
-        "submitting": "Recording…",
         "done": "The refund was recorded",
         "unavailable": {
           "noPermission": "Recording a refund needs a capability your account does not have.",
