@@ -215,7 +215,8 @@ class FinanceClosingController(http.Controller):
     @requires_feature('finance.enabled', operation='read')
     def list_fiscal_years(self, **_):
         require_capability('finance.closing.read')
-        company = request.env.company
+        # Like the preview: a grant held only in a branch does not open the parent's years.
+        company = require_company_capability('finance.closing.read')
         closing_moves = request.env['liwan.finance.closing']._liwan_closing_moves(company)
         items = [dump_fiscal_year(_year_summary(company, year, closing_moves)) for year in _fiscal_years(company)]
         return {'items': items, 'total': len(items)}

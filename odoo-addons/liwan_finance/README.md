@@ -278,7 +278,7 @@ from the code.
   `PATCH` with a changed `vat`, `company_registry`, `street`, `city`, `country_id` or `state_id` on it is a 422
   `invalid` on that field (the first changed address key for the address; clearing one included), the same rule
   `liwan.customers.service` applies, so a contact never changes its company's identity; edit the company instead.
-  A value equal to what the contact already shows is ignored, so a form that resends every field still saves. A model the caller cannot read at all is 403.
+  A value equal to what the contact already shows is ignored, so the unchanged half of the country and state pair, which the form sends together, is not reported as the change. A model the caller cannot read at all is 403.
 - `PATCH /invoices/<id>` with the `partner_id` the draft already has does not write it again: the customer it is booked on, its terms and
   its fiscal position stay.
 - Odoo refusals are 422 `invalid` with its message, except: `invalid_vat` (partner VAT, checked
@@ -1118,8 +1118,9 @@ allocating the year's result and locking the year. OCA `account_fiscal_year_clos
 exists but is a wizard over closing templates that the Saudi chart has none of, so it is not pinned; the
 smallest correct close is built here from public ORM reads in the caller's environment, except the blocker counts below.
 
-- The preview and the close need their capabilities in the working company itself: the route gate also admits a grant held
-  in a descendant branch, so both recheck it and a grant held only in a branch answers 403 `forbidden` from a parent session.
+- The year list, the preview and the close need their capabilities in the working company itself: the route gate also admits
+  a grant held in a descendant branch, so each rechecks it and a grant held only in a branch answers 403 `forbidden` from a
+  parent session.
 - Four blocker counts are elevated (documented `sudo()` cases), because the lock date binds every branch while the caller may
   read none of them: `unreconciled_bank_lines` (`account.bank.statement.line._liwan_unreconciled_count`),
   `unposted_depreciation` (`account.asset.line._liwan_unposted_depreciation_count`), `draft_assets_in_period`

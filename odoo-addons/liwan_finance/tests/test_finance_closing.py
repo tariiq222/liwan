@@ -435,14 +435,16 @@ class TestFinanceClosingAccess(ClosingCase):
         })
         self.authenticate(login, PASSWORD)
 
-    def test_a_grant_in_a_branch_neither_previews_nor_closes_the_parent(self):
+    def test_a_grant_in_a_branch_neither_lists_previews_nor_closes_the_parent(self):
         branch = self.env['res.company'].create({'name': 'Closing Branch', 'parent_id': self.company.id})
         line = self.env['account.bank.statement.line'].with_company(self.company).create({
             'journal_id': self.bank.id, 'amount': 100, 'date': '2025-11-10', 'payment_ref': 'parent line',
         })
         self.member_granted_in(branch, branch)
         for result, capability in (
-            (self.api('GET', f'{YEARS}/2025/closing-preview'), 'finance.closing.read'), (self.close(), 'finance.closing.manage'),
+            (self.api('GET', YEARS), 'finance.closing.read'),
+            (self.api('GET', f'{YEARS}/2025/closing-preview'), 'finance.closing.read'),
+            (self.close(), 'finance.closing.manage'),
         ):
             with self.subTest(capability=capability):
                 self.assertRefused(result, 403, 'forbidden')
@@ -451,6 +453,7 @@ class TestFinanceClosingAccess(ClosingCase):
 
         # The same membership with the grant in the parent itself: the count is answered and the year closes.
         self.member_granted_in(self.company, branch)
+        self.assertEqual(self.api('GET', YEARS).status_code, 200)
         preview = self.api('GET', f'{YEARS}/2025/closing-preview')
         self.assertEqual(preview.status_code, 200, preview.text)
         self.assertEqual(

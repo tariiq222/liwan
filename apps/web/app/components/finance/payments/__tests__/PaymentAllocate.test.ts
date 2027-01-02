@@ -20,7 +20,18 @@ const invoice = (id: number, over: Partial<FinanceInvoice> = {}) => ({
 
 function mountAllocate() {
   let offered: { value: number }[] | undefined
-  const Select = Vue.defineComponent({ props: ['items'], setup: props => () => { offered = props.items as NonNullable<typeof offered>; return null } })
+  const Select = Vue.defineComponent({
+    props: ['items'],
+    emits: ['update:modelValue', 'update:searchTerm'],
+    setup: (props, { emit }) => () => {
+      offered = props.items as NonNullable<typeof offered>
+      return Vue.h('div', {
+        'data-picker': true,
+        'onPick': (ids: number[]) => emit('update:modelValue', ids),
+        'onSearch': (term: string) => emit('update:searchTerm', term),
+      })
+    },
+  })
   const PaymentAllocate = loadShared(resolve(import.meta.dirname, '../PaymentAllocate.vue'), {
     modules: {
       '@vueuse/core': VueUse,
@@ -31,7 +42,8 @@ function mountAllocate() {
     },
   })
   const app = hostRenderer.createApp(PaymentAllocate, { payment: { id: 5, partner: { id: 20, name: 'Customer' }, currency: 'SAR', unallocated: 100 } as unknown as FinancePayment })
-  app.use(VueQueryPlugin, { queryClient: new QueryClient({ defaultOptions: { queries: { retry: false } } }) })
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  app.use(VueQueryPlugin, { queryClient })
   const pass = Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })
   // Stands for the shared page state: a failed read shows the error with its retry instead of the content.
   const PageState = Vue.defineComponent({
@@ -47,7 +59,9 @@ function mountAllocate() {
   app.component('SharedPageState', PageState)
   const host = createHostNode()
   app.mount(host)
-  return { app, host, offered: () => offered }
+  const picker = () => findNode(host, node => node.props['data-picker'] === true)
+  const submit = () => findNode(host, node => node.props['data-testid'] === 'finance-payment-allocate-submit')!
+  return { app, host, queryClient, picker, submit, offered: () => offered }
 }
 
 it('asks for the payment partner’s posted documents and reaches one beyond the first page', async () => {
@@ -105,5 +119,43 @@ it('keeps the picker when the read finds nothing, without claiming that nothing 
 
   await expect.poll(() => findNode(host, node => node.props.role === 'status')).toBeUndefined()
   expect(offered()).toEqual([])
+  app.unmount()
+})
+
+it('keeps the loaded picker and its selection when a refetch fails', async () => {
+  const api = vi.fn()
+    .mockResolvedValueOnce({ items: [invoice(1, { amount_residual: 40 })], total: 1 })
+    .mockRejectedValue(new Error('offline'))
+  vi.stubGlobal('useApi', () => ({ $api: api }))
+
+  const { app, host, queryClient, picker, submit, offered } = mountAllocate()
+  await expect.poll(() => offered()?.map(item => item.value)).toEqual([1])
+  ;(picker()!.props.onPick as (ids: number[]) => void)([1])
+  await queryClient.refetchQueries()
+  await expect.poll(() => queryClient.getQueryCache().getAll()[0]?.state.status).toBe('error')
+  await new Promise(resolve => setTimeout(resolve))
+
+  expect(picker()).toBeDefined()
+  expect(findNode(host, node => node.props.role === 'alert')).toBeUndefined()
+  expect(submit().props.disabled).toBe(false)
+  app.unmount()
+})
+
+it('does not submit a selection that a failed search has hidden', async () => {
+  const api = vi.fn()
+    .mockResolvedValueOnce({ items: [invoice(1, { amount_residual: 40 })], total: 1 })
+    .mockRejectedValue(new Error('offline'))
+  vi.stubGlobal('useApi', () => ({ $api: api }))
+
+  const { app, host, picker, submit, offered } = mountAllocate()
+  await expect.poll(() => offered()?.map(item => item.value)).toEqual([1])
+  ;(picker()!.props.onPick as (ids: number[]) => void)([1])
+  await Vue.nextTick()
+  expect(submit().props.disabled).toBe(false)
+  ;(picker()!.props.onSearch as (term: string) => void)('INV')
+
+  await expect.poll(() => findNode(host, node => node.props.role === 'alert')).toBeDefined()
+  expect(picker()).toBeUndefined()
+  expect(submit().props.disabled).toBe(true)
   app.unmount()
 })

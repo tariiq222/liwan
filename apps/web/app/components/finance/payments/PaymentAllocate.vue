@@ -43,7 +43,7 @@ async function submit() {
       <UAlert v-if="error" role="alert" color="error" variant="subtle" :title="error" />
       <SharedPageState
         :loading="open.isLoading.value"
-        :error="open.error.value"
+        :error="open.data.value ? null : open.error.value"
         @retry="open.refetch"
       >
         <USelectMenu
@@ -63,7 +63,7 @@ async function submit() {
       </SharedPageState>
       <div class="flex flex-wrap justify-end gap-2">
         <UButton color="neutral" variant="outline" :label="t('app.cancel')" @click="emit('cancel')" />
-        <UButton :disabled="!hydrated || !selected.length" :loading="allocate.isPending.value" :label="t('financeDocuments.payments.allocate.submit')" data-testid="finance-payment-allocate-submit" @click="submit" />
+        <UButton :disabled="!hydrated || !open.data.value || !selected.length" :loading="allocate.isPending.value" :label="t('financeDocuments.payments.allocate.submit')" data-testid="finance-payment-allocate-submit" @click="submit" />
       </div>
     </div>
   </UCard>
