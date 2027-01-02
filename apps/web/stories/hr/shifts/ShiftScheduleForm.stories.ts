@@ -36,3 +36,5 @@ type Story = StoryObj<typeof meta>
 export const Create: Story = { name: 'جدول جديد' }
 
 export const Edit: Story = { name: 'تعديل جدول', args: { schedule } }
+
+export const EditDefault: Story = { name: 'لون الجدول الافتراضي', args: { schedule: { ...schedule, is_default: true } } }

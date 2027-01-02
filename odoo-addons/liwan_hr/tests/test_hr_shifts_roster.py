@@ -120,6 +120,17 @@ class TestHrShiftsRoster(LiwanHrCase):
         self.assertEqual(len(lunch_only['days'][0]['shifts']), 1)
         self.assertEqual(lunch_only['week_hours'], 0.0)
 
+    def test_week_hours_leave_out_a_lunch_line_inside_full_days(self):
+        # The engine refuses overlapping lines, so the break splits the day.
+        schedule = self._schedule('Full Days', *self._lines(
+            MONDAY_TO_FRIDAY, ('full_day', 8, 12), ('lunch', 12, 13), ('full_day', 13, 17),
+        ))
+        self._as_manager()
+        self.assertEqual(self._set_week(schedule).status_code, 200)
+        _, row = self._row()
+        self.assertEqual([shift['day_period'] for shift in row['days'][0]['shifts']], ['full_day', 'lunch', 'full_day'])
+        self.assertEqual(row['week_hours'], 5 * 8)
+
     def test_week_hours_follow_each_days_own_schedule(self):
         long_day = self._schedule('Eight Hours', *self._lines(MONDAY_TO_FRIDAY, ('full_day', 8, 16)), color='teal')
         short_day = self._schedule('Six Hours', *self._lines(MONDAY_TO_FRIDAY, ('full_day', 8, 14)), color='amber')

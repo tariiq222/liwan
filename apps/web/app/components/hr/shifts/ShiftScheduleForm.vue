@@ -9,6 +9,7 @@ import ShiftAttendanceEditor from '@/components/hr/shifts/ShiftAttendanceEditor.
 
 // One work schedule: its name, its timezone, its grid colour and its work-time lines. The same form creates
 // (`/hr/shifts/schedules/new`) and edits (the schedule record page); saving returns to backTo.
+// The company default schedule belongs to the work-week settings, so here it offers its colour alone.
 const props = defineProps<{ schedule?: HrShiftSchedule | null; backTo: RouteLocationRaw }>()
 const emit = defineEmits<{ saved: [] }>()
 const { t } = useI18n()
@@ -16,6 +17,7 @@ const hydrated = useHydrated()
 const { me } = useMe()
 const create = useCreateHrShiftSchedule()
 const update = useUpdateHrShiftSchedule()
+const colorOnly = computed(() => props.schedule?.is_default ?? false)
 const isPending = computed(() => create.isPending.value || update.isPending.value)
 
 const DEFAULT_LINE: HrShiftAttendance = { dayofweek: SHIFT_WEEK_START, day_period: 'morning', hour_from: 8, hour_to: 12, week_type: null }
@@ -45,7 +47,7 @@ const dirty = computed(() => !saved.value && (
 const colorItems = computed(() => HrShiftColorSchema.options.map(value => ({ value, label: t(`hrShifts.colors.${value}`) })))
 const nameError = computed(() => attempted.value && !name.value.trim() ? t('hrShifts.form.nameRequired') : fieldError('name'))
 const tzError = computed(() => attempted.value && !tz.value.trim() ? t('hrShifts.form.tzRequired') : fieldError('tz'))
-const linesError = computed(() => attempted.value && !attendances.value.length ? t('hrShifts.form.lineRequired') : undefined)
+const linesError = computed(() => attempted.value && !attendances.value.length ? t('hrShifts.form.lineRequired') : fieldError('attendances') ?? fieldError('hour_to'))
 
 function fieldError(field: string) {
   return serverField.value === field ? error.value : undefined
@@ -56,14 +58,16 @@ async function submit() {
   attempted.value = true
   error.value = ''
   serverField.value = ''
-  if (!name.value.trim() || !tz.value.trim() || !attendances.value.length) return
-  if (attendances.value.some(line => line.hour_to < line.hour_from)) {
-    error.value = t('hrShifts.form.hoursOrder')
-    return
+  if (!colorOnly.value) {
+    if (!name.value.trim() || !tz.value.trim() || !attendances.value.length) return
+    if (attendances.value.some(line => line.hour_to < line.hour_from)) {
+      error.value = t('hrShifts.form.hoursOrder')
+      return
+    }
   }
   const body = { name: name.value.trim(), tz: tz.value.trim(), color: color.value, attendances: attendances.value }
   try {
-    if (props.schedule) await update.mutateAsync({ id: props.schedule.id, patch: body })
+    if (props.schedule) await update.mutateAsync({ id: props.schedule.id, patch: colorOnly.value ? { color: color.value } : body })
     else await create.mutateAsync({ ...body, two_weeks: false })
     saved.value = true
     await nextTick()
@@ -81,7 +85,7 @@ async function submit() {
     <UAlert v-if="error && !serverField" role="alert" color="error" variant="subtle" :title="error" />
     <SharedFormSection panel :title="t('hrShifts.form.scheduleSection')">
       <div class="grid gap-4">
-        <UFormField :label="t('hrShifts.form.name')" name="hr-shift-schedule-name" required :error="nameError">
+        <UFormField v-if="!colorOnly" :label="t('hrShifts.form.name')" name="hr-shift-schedule-name" required :error="nameError">
           <UInput
             id="hr-shift-schedule-name"
             v-model="name"
@@ -90,7 +94,7 @@ async function submit() {
             data-testid="hr-shift-schedule-name"
           />
         </UFormField>
-        <UFormField :label="t('hrShifts.form.tz')" name="hr-shift-schedule-tz" required :error="tzError" :help="t('hrShifts.form.tzHint')">
+        <UFormField v-if="!colorOnly" :label="t('hrShifts.form.tz')" name="hr-shift-schedule-tz" required :error="tzError" :help="t('hrShifts.form.tzHint')">
           <UInput
             id="hr-shift-schedule-tz"
             v-model="tz"
@@ -100,7 +104,7 @@ async function submit() {
             data-testid="hr-shift-schedule-tz"
           />
         </UFormField>
-        <UFormField :label="t('hrShifts.form.color')" name="hr-shift-schedule-color" :help="t('hrShifts.form.colorHint')">
+        <UFormField :label="t('hrShifts.form.color')" name="hr-shift-schedule-color" :error="fieldError('color')" :help="t('hrShifts.form.colorHint')">
           <URadioGroup
             v-model="color"
             :items="colorItems"
@@ -119,12 +123,12 @@ async function submit() {
         </UFormField>
       </div>
     </SharedFormSection>
-    <SharedFormSection panel :title="t('hrShifts.form.attendances')" :description="t('hrShifts.form.attendancesHint')">
+    <SharedFormSection v-if="!colorOnly" panel :title="t('hrShifts.form.attendances')" :description="t('hrShifts.form.attendancesHint')">
       <ShiftAttendanceEditor v-model="attendances" :disabled="!hydrated || isPending" />
       <p v-if="linesError" class="text-error text-sm">{{ linesError }}</p>
     </SharedFormSection>
     <SharedFormActions>
-      <span class="text-muted text-xs">{{ t('hrShifts.form.requiredHint') }}</span>
+      <span v-if="!colorOnly" class="text-muted text-xs">{{ t('hrShifts.form.requiredHint') }}</span>
       <div class="ms-auto flex flex-wrap items-center gap-2">
         <UButton type="button" color="neutral" variant="outline" :to="props.backTo" :label="t('app.cancel')" />
         <UButton

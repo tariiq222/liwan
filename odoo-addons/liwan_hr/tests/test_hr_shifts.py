@@ -178,6 +178,36 @@ class TestHrShifts(LiwanHrCase):
                 )
         self.assertEqual(self.api('GET', path).json()['color'], 'amber')
 
+    def test_default_schedule_takes_a_colour_alone(self):
+        default = self.company.resource_calendar_id
+        self._assignment(self.worker, schedule=default, date_start=date(2026, 11, 2), date_end=date(2026, 11, 8))
+        self._as_manager()
+        path = f'/api/v1/hr/shifts/schedules/{default.id}'
+        before = self.api('GET', path).json()
+        self.assertEqual((before['is_default'], before['color']), (True, 'none'))
+        patched = self.api('PATCH', path, {'color': 'olive'})
+        self.assertEqual(patched.status_code, 200, patched.text)
+        self.assertEqual(patched.json(), {**before, 'color': 'olive'})
+        self.assertEqual(self.api('GET', path).json(), patched.json())
+        roster = self.api('GET', '/api/v1/hr/shifts/roster?week_start=2026-11-02&limit=200').json()
+        week = next(item for item in roster['items'] if item['employee']['id'] == self.worker.id)
+        self.assertEqual(
+            [day['schedule'] for day in week['days']], [{'id': default.id, 'name': default.name, 'color': 'olive'}] * 7,
+        )
+        invalid = self.api('PATCH', path, {'color': 'fuchsia'})
+        self.assertEqual((invalid.status_code, invalid.json()['field']), (422, 'color'), invalid.text)
+        for payload in (
+            {'color': 'teal', 'name': 'Renamed'}, {'color': 'teal', 'tz': 'UTC'},
+            {'color': 'teal', 'attendances': [MORNING]}, {'color': 'teal', 'active': False}, {},
+        ):
+            with self.subTest(payload=payload):
+                refused = self.api('PATCH', path, payload)
+                self.assertEqual(
+                    (refused.status_code, refused.json()['code'], refused.json()['field']),
+                    (422, 'invalid', 'default_schedule_id'), refused.text,
+                )
+        self.assertEqual(self.api('GET', path).json(), patched.json())
+
     def test_archive_is_refused_while_an_employee_is_planned(self):
         self._assignment(self.worker)
         self._as_manager()
@@ -473,15 +503,17 @@ class TestHrShifts(LiwanHrCase):
         self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'))
 
     def test_colour_write_needs_shifts_manage(self):
-        self.schedule.color = 'teal'
+        schedules = self.schedule | self.company.resource_calendar_id
+        schedules.color = 'teal'
         self._user_with_shifts('hr_shifts_colour_reader', ('hr.shifts.read', 'hr.employees.read'))
         self.authenticate('hr_shifts_colour_reader', 'hr_shifts_colour_reader_pass_123')
-        path = f'/api/v1/hr/shifts/schedules/{self.schedule.id}'
-        self.assertEqual(self.api('GET', path).json()['color'], 'teal')
-        denied = self.api('PATCH', path, {'color': 'amber'})
-        self.assertEqual((denied.status_code, denied.json()['code']), (403, 'forbidden'))
-        self.schedule.invalidate_recordset(['color'])
-        self.assertEqual(self.schedule.color, 'teal')
+        for schedule in schedules:
+            path = f'/api/v1/hr/shifts/schedules/{schedule.id}'
+            self.assertEqual(self.api('GET', path).json()['color'], 'teal')
+            denied = self.api('PATCH', path, {'color': 'amber'})
+            self.assertEqual((denied.status_code, denied.json()['code']), (403, 'forbidden'))
+        schedules.invalidate_recordset(['color'])
+        self.assertEqual(schedules.mapped('color'), ['teal', 'teal'])
 
     def test_feature_off_closes_every_shifts_route(self):
         self._as_manager()
@@ -513,6 +545,13 @@ class TestHrShifts(LiwanHrCase):
             item['id'] for item in self.api('GET', '/api/v1/hr/shifts/schedules').json()['items']
         })
         self.assertEqual(self.other_schedule.name, 'Other Day Shift')
+        other_default = self.other_company.resource_calendar_id
+        self.assertEqual(other_default.company_id, self.other_company)
+        self.assertEqual(
+            self.api('PATCH', f'/api/v1/hr/shifts/schedules/{other_default.id}', {'color': 'teal'}).status_code, 404,
+        )
+        other_default.invalidate_recordset(['color'])
+        self.assertEqual(other_default.color, 'none')
 
     # --- self-service ------------------------------------------------------------------
 

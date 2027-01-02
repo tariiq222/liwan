@@ -687,7 +687,7 @@ export function hrAreasPreviewData(route, url) {
     return employee ? { employee, active: true, departure_date: null, reason: null, description: null } : undefined
   }
   if (route === '/api/v1/hr/work-schedule') {
-    const { is_default, ...default_schedule } = schedules.find(row => row.is_default)
+    const { is_default, color, ...default_schedule } = schedules.find(row => row.is_default)
     return { default_schedule, choices: schedules.filter(row => row.active).map(({ id, name }) => ({ id, name })), other_schedule_employee_count: 1 }
   }
 

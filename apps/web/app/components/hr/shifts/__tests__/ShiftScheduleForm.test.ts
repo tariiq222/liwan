@@ -24,6 +24,10 @@ const templateCode = toCommonJs(compileTemplate({
   compilerOptions: { bindingMetadata: script.bindings, expressionPlugins: ['typescript'] },
 }).code)
 
+class ApiError extends Error {
+  constructor(message: string, readonly field: string) { super(message) }
+}
+
 const create = vi.fn()
 const update = vi.fn()
 let hydrated = true
@@ -38,7 +42,7 @@ function evaluate(code: string, globals: Record<string, unknown>) {
   const modules: Record<string, unknown> = {
     'vue': Vue,
     '@liwan/contracts': { HrShiftColorSchema },
-    '@/composables/useApi': { ApiError: class extends Error {} },
+    '@/composables/useApi': { ApiError },
     '@/utils/hrShiftWeek': { SHIFT_WEEK_START: '6' },
     '@/utils/hrShiftColor': { shiftColorVar },
     '@/composables/useHrShifts': { useCreateHrShiftSchedule: mutation(create), useUpdateHrShiftSchedule: mutation(update) },
@@ -66,27 +70,34 @@ async function mount(props: Record<string, unknown> = {}) {
   const state = Vue.proxyRefs(bindings) as unknown as State
 
   let radio: Record<string, unknown> = {}
-  const app = Vue.createSSRApp({
-    setup: () => bindings,
-    render: evaluate(templateCode, {}).render as Vue.ComponentOptions['render'],
-  })
-  app.config.warnHandler = () => undefined
-  app.config.globalProperties.t = fakeT() as never
-  app.config.globalProperties.props = { backTo: '/back', ...props }
-  const slotted = Vue.defineComponent({ inheritAttrs: false, setup(_, { slots }) { return () => Vue.h('div', slots.default?.()) } })
-  for (const tag of ['UForm', 'UFormField', 'SharedFormSection', 'SharedFormActions']) app.component(tag, slotted)
-  for (const tag of ['SharedUnsavedChanges', 'UAlert', 'UInput', 'UButton']) app.component(tag, { render: () => null })
-  app.component('URadioGroup', Vue.defineComponent({
-    inheritAttrs: false,
-    setup(_, { attrs, slots }) {
-      radio = attrs
-      return () => Vue.h('fieldset', { disabled: attrs.disabled }, (attrs.items as { value: string; label: string }[])
-        .map(item => Vue.h('label', { 'data-value': item.value }, slots.label?.({ item }))))
-    },
-  }))
-  const html = await renderToString(app)
+  const render = async () => {
+    const app = Vue.createSSRApp({
+      setup: () => bindings,
+      render: evaluate(templateCode, {}).render as Vue.ComponentOptions['render'],
+    })
+    app.config.warnHandler = () => undefined
+    app.config.globalProperties.t = fakeT() as never
+    app.config.globalProperties.props = { backTo: '/back', ...props }
+    const slotted = Vue.defineComponent({ inheritAttrs: false, setup(_, { slots }) { return () => Vue.h('div', slots.default?.()) } })
+    app.component('UFormField', Vue.defineComponent({
+      inheritAttrs: false,
+      setup(_, { attrs, slots }) { return () => Vue.h('div', { 'data-field': attrs.name }, [attrs.error as string | undefined, slots.default?.()]) },
+    }))
+    for (const tag of ['UForm', 'SharedFormSection', 'SharedFormActions']) app.component(tag, slotted)
+    for (const tag of ['SharedUnsavedChanges', 'UAlert', 'UInput', 'UButton']) app.component(tag, { render: () => null })
+    app.component('URadioGroup', Vue.defineComponent({
+      inheritAttrs: false,
+      setup(_, { attrs, slots }) {
+        radio = attrs
+        return () => Vue.h('fieldset', { disabled: attrs.disabled }, (attrs.items as { value: string; label: string }[])
+          .map(item => Vue.h('label', { 'data-value': item.value }, slots.label?.({ item }))))
+      },
+    }))
+    return renderToString(app)
+  }
+  const html = await render()
   const choose = (value: string) => (radio['onUpdate:modelValue'] as (next: string) => void)(value)
-  return { html, state, choose, radio }
+  return { html, render, state, choose, radio }
 }
 
 const schedule = {
@@ -127,5 +138,23 @@ describe('ShiftScheduleForm colour', () => {
     hydrated = false
     const { html } = await mount()
     expect(html).toContain('<fieldset disabled>')
+  })
+
+  it('offers the colour alone for the company default schedule and patches only it', async () => {
+    const { html, state, choose } = await mount({ schedule: { ...schedule, tz: '', is_default: true } })
+    expect([...html.matchAll(/data-field="([^"]+)"/g)].map(match => match[1])).toEqual(['hr-shift-schedule-color'])
+    expect(html).not.toContain('hrShifts.form.requiredHint')
+    choose('olive')
+    await state.submit()
+    expect(update).toHaveBeenCalledWith({ id: 4, patch: { color: 'olive' } })
+  })
+
+  it('shows a refused colour, lines or hours next to their own control', async () => {
+    const { render, state } = await mount({ schedule })
+    for (const field of ['color', 'attendances', 'hour_to']) {
+      update.mockRejectedValueOnce(new ApiError(`refused-${field}`, field))
+      await state.submit()
+      expect(await render()).toContain(`refused-${field}`)
+    }
   })
 })

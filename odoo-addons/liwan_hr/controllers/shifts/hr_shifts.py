@@ -171,7 +171,9 @@ class HrShiftController(http.Controller):
     @requires_capability('hr.shifts.manage')
     def update_schedule(self, schedule_id, **payload):
         schedule = _current_schedule(schedule_id)
-        _reject_default_schedule_mutation(schedule)
+        # The work-week settings own the default schedule but carry no colour, so a colour alone is written here.
+        if set(payload) != {'color'}:
+            _reject_default_schedule_mutation(schedule)
         schedule.write(parse_shift_schedule_patch(payload, timezones()))
         return schedule_body(schedule)
 

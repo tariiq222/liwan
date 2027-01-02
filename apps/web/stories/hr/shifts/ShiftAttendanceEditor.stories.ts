@@ -7,7 +7,7 @@ import { storyContext } from '../../support/context'
 const meta = {
   title: 'HR/ShiftAttendanceEditor',
   component: ShiftAttendanceEditor,
-  parameters: storyContext('apps/web/app/components/hr/shifts/ShiftScheduleForm.vue:123', 'داخل قسم «بنود الدوام» في نموذج جدول العمل.'),
+  parameters: storyContext('apps/web/app/components/hr/shifts/ShiftScheduleForm.vue:127', 'داخل قسم «بنود الدوام» في نموذج جدول العمل.'),
   args: {
     modelValue: [
       { dayofweek: '6', day_period: 'morning', hour_from: 8, hour_to: 12, week_type: null },

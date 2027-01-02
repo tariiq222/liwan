@@ -74,9 +74,9 @@ export type HrShiftAssignmentList = z.infer<typeof HrShiftAssignmentListSchema>
 export type HrShiftAssignmentCreate = z.infer<typeof HrShiftAssignmentCreateSchema>
 export type HrShiftAssignmentPatch = z.infer<typeof HrShiftAssignmentPatchSchema>
 
-/** The weekly shift table: seven days from `week_start`, per employee. */
 export const HrShiftScheduleRefSchema = HrRefSchema.extend({ color: HrShiftColorSchema }).strict()
 
+/** The weekly shift table: seven days from `week_start`, per employee. */
 export const HrShiftRosterDaySchema = z.object({
   date: isoDate,
   schedule: HrShiftScheduleRefSchema.nullable(),

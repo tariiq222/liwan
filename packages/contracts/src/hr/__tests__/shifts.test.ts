@@ -33,6 +33,7 @@ const SCHEDULE = {
   hours_per_week: 40,
   active: true,
   is_default: false,
+  color: 'none',
   attendances: [ATTENDANCE, { ...ATTENDANCE, day_period: 'afternoon', hour_from: 13, hour_to: 17 }],
 }
 

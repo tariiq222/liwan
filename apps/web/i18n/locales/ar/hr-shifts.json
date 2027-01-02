@@ -6,6 +6,7 @@
     "schedulesTitle": "جداول العمل",
     "newSchedule": "جدول عمل جديد",
     "editSchedule": "تعديل الجدول",
+    "editColor": "تعديل اللون",
     "archive": "أرشفة",
     "archiveConfirm": "أرشفة الجدول {name}؟ لا يمكن أرشفة جدول ما زال مُسندًا لموظف.",
     "remove": "إزالة الإسناد",
@@ -125,7 +126,7 @@
     "weekSaved": "تم تحديث الأسبوع",
     "myWeek": "أسبوعي",
     "myAssignments": "تكليفات الورديات",
-    "weekHours": "{hours} ساعة في الأسبوع",
+    "weekHours": "ساعات الأسبوع: {hours}",
     "colors": {
       "none": "بلا لون",
       "ink": "حبري",

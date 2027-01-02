@@ -6,6 +6,7 @@
     "schedulesTitle": "Work schedules",
     "newSchedule": "New work schedule",
     "editSchedule": "Edit schedule",
+    "editColor": "Edit colour",
     "archive": "Archive",
     "archiveConfirm": "Archive {name}? A schedule still assigned to an employee cannot be archived.",
     "remove": "Remove assignment",
@@ -125,7 +126,7 @@
     "weekSaved": "Week updated",
     "myWeek": "My week",
     "myAssignments": "Shift assignments",
-    "weekHours": "{hours} h per week",
+    "weekHours": "Hours per week: {hours}",
     "colors": {
       "none": "None",
       "ink": "Ink",
