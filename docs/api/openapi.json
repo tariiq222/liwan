@@ -91541,7 +91541,8 @@
                         "token",
                         "channel_disabled",
                         "messages_limit",
-                        "recipients_limit"
+                        "recipients_limit",
+                        "header_media"
                       ],
                       "type": "string"
                     },
@@ -91930,7 +91931,8 @@
           "token",
           "channel_disabled",
           "messages_limit",
-          "recipients_limit"
+          "recipients_limit",
+          "header_media"
         ],
         "type": "string"
       },
@@ -92680,7 +92682,8 @@
                   "token",
                   "channel_disabled",
                   "messages_limit",
-                  "recipients_limit"
+                  "recipients_limit",
+                  "header_media"
                 ],
                 "type": "string"
               },

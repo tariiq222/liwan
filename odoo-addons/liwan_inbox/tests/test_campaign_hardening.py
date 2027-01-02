@@ -10,13 +10,16 @@ from odoo import Command, fields
 from odoo.exceptions import ValidationError
 from odoo.tests import new_test_user, tagged
 
+from . import whatsapp_payloads as wa
 from .campaign_common import BASE, FIRST_NAME, CampaignCase
 from .common import PASSWORD
-from .health_common import meta, process
+from .health_common import meta, meta_error, process
 from .media_samples import PNG
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_inbox.adapters import whatsapp
 from odoo.addons.liwan_inbox.models import batch
+from odoo.addons.liwan_inbox.models.campaign_constants import PAUSE_REASONS
 
 Message = 'liwan.inbox.message'
 
@@ -65,6 +68,23 @@ class TestCampaignSendClaim(CampaignCase):
         self.assertEqual(marked.state, 'failed')
         self.assertEqual([call for call in mock.calls if call[2].get('to') == marked_address], [])
         self.assertEqual(plain.state, 'sent')
+
+    def test_a_cancelled_message_whose_recipient_was_purged_is_never_sent_and_is_removed(self):
+        campaign, (recipient,) = self.queued()
+        message = recipient.message_id
+        campaign.action_cancel()
+        set_probe_feature(self, key='inbox.campaigns', enabled=False)
+        self.run_campaigns()  # the module is off: the dispatcher removes nothing
+        campaign.completed_at = fields.Datetime.now() - timedelta(days=800)
+        self.env['liwan.inbox.campaign']._liwan_purge_marketing(self.env.company, fields.Datetime.now() - timedelta(days=700))
+        self.assertFalse(recipient.exists())
+        self.assertEqual(message.delivery_state, 'queued')
+        self.assertEqual(self.run_outbox().calls, [])
+        set_probe_feature(self, key='inbox.campaigns', enabled=True)
+        self.assertEqual(self.run_outbox().calls, [])
+        self.assertEqual(message.delivery_state, 'queued')
+        self.run_campaigns()
+        self.assertFalse(message.exists())
 
     def test_the_send_rechecks_that_the_campaign_is_still_running(self):
         campaign, (recipient,) = self.queued()
@@ -541,7 +561,9 @@ class TestCampaignMedia(CampaignCase):
         attachment = self.env['ir.attachment'].create({
             'name': 'offer.png', 'raw': PNG, 'mimetype': 'image/png', 'res_model': 'liwan.inbox.campaign', 'res_id': 0,
         })
-        return self.launched(template=template, header_attachment_id=attachment.id)
+        campaign = self.launched(template=template, header_attachment_id=attachment.id)
+        attachment.res_id = campaign.id  # as the create route leaves it
+        return campaign
 
     def meta_with_media(self, uploads):
         sends = self.sending_meta()
@@ -585,6 +607,386 @@ class TestCampaignMedia(CampaignCase):
                 self.env[Message]._liwan_run_outbox()
                 self.assertEqual(recipient.state, 'sent', code)
         self.assertEqual(len(uploads), 3)
+
+    # refused uploads
+
+    def started(self, contacts=1, media=()):
+        """(a media campaign whose first batch was sent on `media-1`, its recipients, the uploads), with Meta mocked until the test ends.
+
+        `media` is what Meta answers (or the exception it ends in) to the first uploads, before it accepts one.
+        """
+        uploads, failing = [], list(media)
+        answer = self.meta_with_media(uploads)
+
+        def respond(method, url, **kwargs):
+            if not (failing and url.endswith('/media')):
+                return answer(method, url, **kwargs)
+            failure = failing.pop(0)
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+
+        self.enterContext(patch.object(requests, 'request', side_effect=respond))
+        for _ in range(contacts):
+            self.make_contact()
+        campaign = self.media_campaign()
+        self.send_round()
+        return campaign, self.recipients(campaign), uploads
+
+    def send_round(self):
+        self.run_campaigns()
+        self.env[Message]._liwan_run_outbox()
+        self.env.invalidate_all()
+
+    def refuse(self, recipient, code=131053):
+        self.fail_status(recipient.message_id, code, 'media')
+
+    def deliver_status(self, recipient, state='delivered'):
+        update = whatsapp.StatusUpdate(recipient.message_id.provider_message_id, state, fields.Datetime.now(), None)
+        self.env[Message]._liwan_apply_status(update)
+        self.env.invalidate_all()
+
+    def refused_three_times(self, contacts=1):
+        """A campaign Meta refused three uploads of: paused, with every recipient pending."""
+        campaign, recipients, uploads = self.started(contacts)
+        for recipient in recipients:
+            self.refuse(recipient)
+        for _ in range(2):
+            self.send_round()
+            self.refuse(recipients[0])
+        self.assertEqual((campaign.state, campaign.pause_reason, len(uploads)), ('paused', 'header_media', 3))
+        return campaign, recipients, uploads
+
+    def age_sent(self, message, minutes):
+        """Move the last change of `message`, which is its send, `minutes` into the past."""
+        self.env.flush_all()
+        self.env.cr.execute(
+            'UPDATE liwan_inbox_message SET write_date = %s WHERE id = %s',
+            [fields.Datetime.now() - timedelta(minutes=minutes), message.id],
+        )
+        self.env.invalidate_all()
+
+    def assert_recovers(self, state):
+        campaign, recipient, uploads = self.started()
+        for failures in (1, 2):
+            self.refuse(recipient)
+            self.assertEqual((campaign.state, campaign.header_failures), ('running', failures))
+            self.send_round()
+        self.deliver_status(recipient, state)
+        self.assertEqual((campaign.state, campaign.header_failures, recipient.state), ('running', 0, state))
+        self.assertEqual((campaign.header_media_id, len(uploads)), ('media-3', 3))
+
+    def test_two_refused_uploads_then_a_delivery_keep_the_campaign_running_with_no_failure_counted(self):
+        self.assert_recovers('delivered')
+
+    def test_two_refused_uploads_then_a_read_keep_the_campaign_running_with_no_failure_counted(self):
+        self.assert_recovers('read')
+
+    def test_the_third_refused_upload_pauses_removes_the_queue_and_sends_nothing_more(self):
+        campaign, recipients, uploads = self.started(contacts=3)
+        self.refuse(recipients[0], 131052)
+        self.send_round()
+        self.refuse(recipients[0], 131053)
+        self.send_round()
+        for recipient in recipients[1:]:
+            self.refuse(recipient)  # the rest of the first batch: the same old upload
+        self.run_campaigns()
+        queued = recipients.message_id.filtered(lambda message: message.delivery_state == 'queued')
+        self.assertEqual((len(uploads), len(queued), campaign.header_failures), (3, 1, 2))
+        self.refuse(recipients[0])
+        self.assertEqual(
+            (campaign.state, campaign.pause_reason, campaign.pause_detail, campaign.header_failures, campaign.header_media_id),
+            ('paused', 'header_media', False, 3, False),
+        )
+        self.send_round()
+        self.assertFalse(queued.exists())
+        self.assertEqual(set(recipients.mapped('state')), {'pending'})
+        sent = self.env[Message].search_count([('campaign_id', '=', campaign.id)])
+        for _ in range(3):
+            self.send_round()
+        self.assertEqual((self.env[Message].search_count([('campaign_id', '=', campaign.id)]), len(uploads)), (sent, 3))
+
+    def test_a_batch_failing_on_one_upload_counts_once(self):
+        campaign, recipients, uploads = self.started(contacts=4)
+        self.assertEqual(set(recipients.message_id.mapped('media_id')), {'media-1'})
+        for recipient in recipients:
+            self.refuse(recipient)
+        self.assertEqual((campaign.state, campaign.header_failures, len(uploads)), ('running', 1, 1))
+        self.assertEqual(set(recipients.mapped('state')), {'pending'})
+
+    def test_a_late_outcome_of_an_older_upload_neither_counts_nor_touches_the_new_file(self):
+        campaign, (first, late, delivered), _uploads = self.started(contacts=3)
+        self.refuse(first)
+        self.send_round()
+        self.assertEqual((first.message_id.media_id, campaign.header_media_id, campaign.header_failures), ('media-2', 'media-2', 1))
+        uploaded_at = campaign.header_media_uploaded_at
+        self.refuse(late)
+        self.deliver_status(delivered)
+        self.assertEqual(
+            (campaign.header_media_id, campaign.header_media_uploaded_at, campaign.header_failures), ('media-2', uploaded_at, 1),
+        )
+        self.assertEqual((late.state, delivered.state), ('pending', 'delivered'))
+        self.deliver_status(first)
+        self.assertEqual(campaign.header_failures, 0)
+
+    def test_the_third_refused_upload_of_a_finished_campaign_leaves_it_paused(self):
+        campaign, recipient, _uploads = self.started()
+        for _ in range(2):
+            self.refuse(recipient)
+            self.send_round()
+        self.run_campaigns()
+        self.assertEqual((campaign.state, campaign.header_failures), ('done', 2))
+        self.refuse(recipient)
+        self.assertEqual(
+            (campaign.state, campaign.pause_reason, campaign.completed_at, recipient.state), ('paused', 'header_media', False, 'pending'),
+        )
+
+    def test_one_recipient_is_queued_per_run_while_an_upload_was_refused(self):
+        campaign, recipients, _uploads = self.started(contacts=4)
+        for recipient in recipients:
+            self.refuse(recipient)
+        for queued in (1, 2):
+            self.run_campaigns()
+            self.assertEqual(len(recipients.filtered(lambda row: row.state == 'queued')), queued)
+        self.env[Message]._liwan_run_outbox()
+        self.env.invalidate_all()
+        self.deliver_status(recipients[0])
+        self.run_campaigns()
+        self.assertEqual(recipients.mapped('state'), ['delivered', 'sent', 'queued', 'queued'])
+        self.assertEqual(campaign.header_failures, 0)
+
+    def test_a_conflict_while_preparing_changes_neither_failure_counter(self):
+        campaign, recipient, uploads = self.started()
+        self.refuse(recipient)
+        campaign.prepare_failures = 1
+        original = type(campaign)._liwan_header_media
+
+        def lose(model):
+            original(model)
+            raise SerializationFailure
+
+        with patch.object(type(campaign), '_liwan_header_media', lose):
+            self.run_campaigns(3)
+        self.assertEqual((campaign.header_failures, campaign.prepare_failures, campaign.state), (1, 1, 'running'))
+        self.assertEqual((recipient.state, campaign.header_media_id), ('pending', False))
+        self.run_campaigns()
+        self.assertEqual((recipient.state, campaign.header_failures, campaign.prepare_failures), ('queued', 1, 0))
+        self.assertEqual(campaign.header_media_id, f'media-{len(uploads)}')
+
+    def conflicting_once(self, campaign):
+        """Make the first write that clears the header file lose a database conflict, as if another transaction had just done it."""
+        original, lost = type(campaign).write, []
+
+        def write(model, vals):
+            if 'header_failures' in vals and not lost:
+                lost.append(model)
+                raise SerializationFailure
+            return original(model, vals)
+
+        self.enterContext(patch.object(type(campaign), 'write', write))
+        return lost
+
+    def test_two_status_webhooks_of_one_upload_in_two_transactions_count_once(self):
+        campaign, (winner, loser), _uploads = self.started(contacts=2)
+        lost = self.conflicting_once(campaign)
+        data = wa.status(loser.message_id.provider_message_id, 'failed', error='media')
+        data['entry'][0]['changes'][0]['value']['statuses'][0]['errors'][0]['code'] = 131053
+        clock = self.enterContext(patch.object(batch, 'time'))
+        # The replay waits for a fresh snapshot: by then the other transaction has committed its own failure.
+        clock.sleep.side_effect = lambda _seconds: self.refuse(winner)
+        process(self, self.channel, data)
+        self.env.invalidate_all()
+        self.assertEqual((len(lost), clock.sleep.call_count), (1, 1))
+        self.assertEqual((campaign.header_failures, campaign.state, campaign.header_media_id), (1, 'running', False))
+        self.assertEqual((winner.state, loser.state), ('pending', 'pending'))
+
+    def test_two_refused_sends_of_one_upload_in_two_transactions_count_once(self):
+        for _ in range(2):
+            self.make_contact()
+        campaign = self.media_campaign()
+        with patch.object(requests, 'request', side_effect=self.meta_with_media([])):
+            self.run_campaigns()
+        loser, winner = self.recipients(campaign)
+        lost = self.conflicting_once(campaign)
+        refused = {'status': 400, 'body': {'error': {'message': 'media', 'code': 131053}}}
+        self.run_outbox(self.sending_meta(**refused))
+        self.assertEqual((len(lost), loser.state, winner.state, campaign.header_failures), (1, 'queued', 'pending', 1))
+        loser.message_id.next_attempt_at = fields.Datetime.now()
+        self.run_outbox(self.sending_meta(**refused))
+        self.assertEqual((loser.state, campaign.header_failures, campaign.state), ('pending', 1, 'running'))
+
+    def test_the_upload_after_25_days_is_not_a_failure(self):
+        campaign, recipient, uploads = self.started()
+        self.refuse(recipient)
+        self.send_round()
+        campaign.header_media_uploaded_at = fields.Datetime.now() - timedelta(days=26)
+        campaign._liwan_header_media()
+        self.assertEqual((len(uploads), campaign.header_media_id, campaign.header_failures), (3, 'media-3', 1))
+
+    def test_an_upload_meta_refuses_outright_pauses_as_the_header_file_and_logs_why(self):
+        refusal = meta({'error': {'message': 'Unsupported file', 'code': 100}}, 400)
+        with self.assertLogs('odoo.addons.liwan_inbox.models.campaign_dispatch', 'WARNING') as logs:
+            campaign, recipient, _uploads = self.started(media=[refusal])
+        self.assertEqual((campaign.state, campaign.pause_reason, campaign.pause_detail), ('paused', 'header_media', False))
+        self.assertEqual((recipient.state, campaign.message_ids.ids), ('pending', []))
+        self.assertTrue([line for line in logs.output if f'campaign {campaign.id} ' in line and 'Unsupported file' in line], logs.output)
+
+    def test_an_upload_refused_for_the_account_pauses_with_its_own_reason_and_the_text_of_meta(self):
+        for status, code, reason in (
+            (401, 190, 'token'), (401, None, 'token'), (403, 200, 'token'), (400, 368, 'account_restricted'),
+            (400, 131031, 'account_restricted'), (400, 131042, 'payment'),
+        ):
+            with self.subTest(status=status, code=code):
+                refusal = meta({'error': {'message': 'Meta said no', **({'code': code} if code else {})}}, status)
+                with self.assertLogs('odoo.addons.liwan_inbox', 'WARNING') as logs:
+                    campaign, recipients, _uploads = self.started(media=[refusal])
+                self.assertIn(f'campaign {campaign.id} could not upload its header file: ProviderError ({code})', '\n'.join(logs.output))
+                self.assertNotIn('Meta said no', '\n'.join(logs.output))
+                self.assertEqual((campaign.state, campaign.pause_reason, campaign.pause_detail), ('paused', reason, 'Meta said no'))
+                self.assertEqual((set(recipients.mapped('state')), campaign.message_ids.ids), ({'pending'}, []))
+
+    def test_an_upload_without_a_readable_answer_is_tried_again_and_never_pauses_as_the_header_file(self):
+        for label, failure in (
+            ('timeout', requests.exceptions.ReadTimeout()), ('not an object', meta([])), ('no media id', meta({})),
+            ('an error without a code', meta_error('Bad request')),
+        ):
+            with self.subTest(label):
+                with self.assertLogs('odoo.addons.liwan_inbox', 'WARNING') as logs:
+                    campaign, _recipients, uploads = self.started(media=[failure])
+                self.assertIn(f'campaign {campaign.id} could not upload its header file: ProviderError (None)', '\n'.join(logs.output))
+                self.assertNotIn('Bad request', '\n'.join(logs.output))
+                self.assertEqual((campaign.state, campaign.prepare_failures, campaign.header_failures), ('running', 1, 0))
+                self.assertFalse(campaign.message_ids)
+                self.send_round()
+                self.assertEqual(set(self.recipients(campaign).mapped('state')), {'sent'})
+                self.assertEqual((campaign.prepare_failures, len(uploads)), (0, 1))
+                campaign, _recipients, _uploads = self.started(media=[failure] * 3)
+                self.run_campaigns(2)
+                self.assertEqual((campaign.state, campaign.pause_reason, campaign.header_failures), ('paused', 'token', 0))
+
+    def test_an_upload_that_may_still_succeed_keeps_the_campaign_running(self):
+        campaign, recipient, _uploads = self.started(media=[meta_error('slow down', 429)])
+        self.assertEqual((campaign.state, recipient.state, campaign.header_failures, campaign.prepare_failures), ('running', 'pending', 0, 0))
+
+    def test_a_resume_without_a_new_file_sends_one_probe_and_pauses_again_on_its_refusal(self):
+        campaign, recipients, uploads = self.refused_three_times(contacts=4)
+        for refusals in (4, 5):
+            sent = len(campaign.message_ids)
+            campaign.action_resume()
+            self.send_round()
+            self.assertEqual((len(campaign.message_ids), len(uploads), campaign.state), (sent + 1, refusals, 'running'))
+            self.refuse(recipients[0])
+            self.assertEqual(
+                (campaign.state, campaign.pause_reason, campaign.header_failures), ('paused', 'header_media', refusals),
+            )
+            self.assertEqual(set(recipients.mapped('state')), {'pending'})
+
+    def test_a_resume_whose_probe_is_delivered_sends_to_everyone(self):
+        campaign, recipients, _uploads = self.refused_three_times(contacts=4)
+        campaign.action_resume()
+        self.send_round()
+        self.deliver_status(recipients[0])
+        self.assertEqual(campaign.header_failures, 0)
+        self.run_campaigns()
+        self.assertEqual(recipients.mapped('state'), ['delivered', 'queued', 'queued', 'queued'])
+
+    def test_the_one_per_run_pace_ends_when_a_probe_stays_sent_without_a_failure(self):
+        campaign, recipients, _uploads = self.started(contacts=7)
+        for recipient in recipients:
+            self.refuse(recipient)
+        self.send_round()
+        probe = recipients[0].message_id
+        self.assertEqual((probe.delivery_state, probe.media_id, campaign.header_media_id), ('sent', 'media-2', 'media-2'))
+
+        def queued_after(minutes, held=False):
+            probe.held_for_quality = held
+            self.age_sent(probe, minutes)
+            self.run_campaigns()
+            return len(recipients.filtered(lambda row: row.state == 'queued'))
+
+        self.assertEqual(queued_after(29), 1)
+        self.assertEqual(queued_after(31, held=True), 2)  # Meta has not processed a held message yet
+        self.assertEqual(queued_after(31), 6)
+        self.assertEqual((campaign.state, campaign.header_failures), ('running', 1))
+        # A refusal that still comes later counts, and the pace is back.
+        self.env[Message]._liwan_run_outbox()
+        self.env.invalidate_all()
+        for recipient in recipients:
+            self.refuse(recipient)
+        self.assertEqual((campaign.state, campaign.header_failures), ('running', 2))
+        self.run_campaigns()
+        self.assertEqual(len(recipients.filtered(lambda row: row.state == 'queued')), 1)
+
+    # a new file while paused
+
+    def new_header(self):
+        response = self.api('POST', f'{BASE}/campaigns/uploads', {
+            'name': 'second.png', 'mimetype': 'image/png', 'data': base64.b64encode(PNG).decode(),
+        })
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()['id']
+
+    def test_a_new_file_and_a_resume_send_again_and_the_count_starts_from_zero(self):
+        campaign, recipient, uploads = self.refused_three_times()
+        self.assertEqual(campaign.pause_reason, 'header_media')
+        self.login(self.campaigns_only)
+        path = f'{BASE}/campaigns/{campaign.id}'
+        attachment_id = self.new_header()
+        patched = self.api('PATCH', path, {
+            'name': 'Second file', 'send_within_hours': False, 'daily_cap': 0, 'header_attachment_id': attachment_id,
+        })
+        self.assertEqual(patched.status_code, 200, patched.text)
+        self.assertEqual(
+            (patched.json()['name'], patched.json()['header_attachment']['id'], patched.json()['state']),
+            ('Second file', attachment_id, 'paused'),
+        )
+        self.assertEqual(self.reload(campaign).header_failures, 0)
+        resumed = self.api('POST', f'{path}/resume', {})
+        self.assertEqual((resumed.status_code, resumed.json()['state']), (200, 'running'), resumed.text)
+        self.send_round()
+        self.assertEqual((recipient.state, campaign.header_media_id, len(uploads)), ('sent', 'media-4', 4))
+        self.assertEqual(campaign.header_failures, 0)
+        self.refuse(recipient)
+        self.assertEqual((campaign.state, campaign.header_failures), ('running', 1))
+
+    def test_a_patch_with_the_same_file_does_not_clear_its_failures(self):
+        campaign, _recipient, _uploads = self.refused_three_times()
+        attachment = campaign.header_attachment_id
+        self.login(self.campaigns_only)
+        response = self.api('PATCH', f'{BASE}/campaigns/{campaign.id}', {'header_attachment_id': attachment.id})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.reload(campaign)
+        self.assertEqual((campaign.header_attachment_id, campaign.header_failures), (attachment, 3))
+
+    def test_the_header_file_is_locked_in_every_other_pause(self):
+        campaign, _recipient, _uploads = self.started()
+        self.login(self.campaigns_only)
+        attachment, replacement = campaign.header_attachment_id, self.new_header()
+        for reason, _label in PAUSE_REASONS:
+            if reason == 'header_media':
+                continue
+            with self.subTest(reason=reason):
+                campaign.write({'state': 'paused', 'pause_reason': reason})
+                response = self.api('PATCH', f'{BASE}/campaigns/{campaign.id}', {'header_attachment_id': replacement})
+                self.assertError(response, 422, 'invalid')
+                self.assertEqual(response.json().get('field'), 'header_attachment_id')
+                self.assertEqual(self.reload(campaign).header_attachment_id, attachment)
+
+    def test_a_header_file_pause_takes_a_file_only_and_never_none(self):
+        campaign, _recipient, _uploads = self.refused_three_times()
+        self.login(self.campaigns_only)
+        attachment = campaign.header_attachment_id
+        for body, field in (
+            ({'header_attachment_id': None}, 'header_attachment_id'),
+            ({'template_id': campaign.template_id.id}, 'template_id'),
+            ({'params': [FIRST_NAME]}, 'params'),
+            ({'audience_id': campaign.audience_id.id}, 'audience_id'),
+        ):
+            with self.subTest(field=field):
+                response = self.api('PATCH', f'{BASE}/campaigns/{campaign.id}', body)
+                self.assertError(response, 422, 'invalid')
+                self.assertEqual(response.json().get('field'), field)
+        self.assertEqual(self.reload(campaign).header_attachment_id, attachment)
 
 
 @tagged('post_install', '-at_install', 'liwan')
