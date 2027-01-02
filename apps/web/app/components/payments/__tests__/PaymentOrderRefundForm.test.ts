@@ -88,6 +88,7 @@ async function open(order: PaymentOrderDetail, answer: () => Promise<unknown> = 
       await Vue.nextTick()
     },
     serverNowHolds: (next: PaymentOrderDetail) => { held.value = next },
+    withdrawRefundCapability: () => { me.value.capabilities = ['payments.orders.read'] },
   }
 }
 
@@ -290,6 +291,33 @@ describe('a refund that was not recorded', () => {
     submit()
     await vi.waitFor(() => expect(text('-form')).toContain(`${KEYS}.errors.${refused}`))
     expect(node('-error')).toBeUndefined()
+  })
+
+  it.each([
+    ['amount', 'nothing is due back any more', { ...PARTIAL, amount_to_refund: 0 }, ''],
+    ['reference', 'nothing is due back any more', { ...PARTIAL, amount_to_refund: 0 }, ''],
+    ['amount', 'the rules now ask for the whole amount', ORDER, '-amount'],
+  ])('still shows a refused %s when the order read again takes its field away: %s', async (refused, _case, next, gone) => {
+    const { serverNowHolds } = await open(PARTIAL, failWith(new ApiError(422, 'invalid', 'x', refused)))
+    serverNowHolds(next)
+    await type('-reference', 'R-14')
+    submit()
+    await vi.waitFor(() => expect(reads()).toHaveLength(2))
+    await vi.waitFor(() => expect(node(gone)).toBeUndefined())
+    expect(text('-error')).toContain(`${KEYS}.errors.${refused}`)
+    expect(toast).not.toHaveBeenCalled()
+    expect(posts()).toHaveLength(1)
+  })
+
+  it.each(['amount', 'reference'])('still shows a refused %s when the form goes because the capability was withdrawn', async (refused) => {
+    const { withdrawRefundCapability } = await open(PARTIAL, failWith(new ApiError(422, 'invalid', 'x', refused)))
+    await type('-reference', 'R-15')
+    submit()
+    await vi.waitFor(() => expect(text('-form')).toContain(`${KEYS}.errors.${refused}`))
+    withdrawRefundCapability()
+    await Vue.nextTick()
+    expect(node('-form')).toBeUndefined()
+    expect(text('-error')).toContain(`${KEYS}.errors.${refused}`)
   })
 
   it('shows a refused whole amount above the form, which has no field for it', async () => {

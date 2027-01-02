@@ -39,9 +39,11 @@ const amountError = computed(() => {
 const referenceError = computed(() => submitted.value && (!referenceValid.value || failure.value?.field === 'reference')
   ? t('payments.onlineOrders.refund.errors.reference')
   : undefined)
-// A refusal shows at its field when the form has that field; the whole amount is text, so its refusal shows above.
+/** The field of the failure is on screen and shows it. The order read again may take the field, or the whole form, away. */
+const shownAtField = computed(() => offered.value
+  && (failure.value?.field === 'reference' || (failure.value?.field === 'amount' && props.order.partial_refunds)))
 const notice = computed(() => {
-  if (!failure.value || failure.value.field === 'reference' || (failure.value.field === 'amount' && props.order.partial_refunds)) return null
+  if (!failure.value || shownAtField.value) return null
   return { title: t(failure.value.key), color: failure.value.outcome === 'uncertain' ? 'warning' as const : 'error' as const }
 })
 

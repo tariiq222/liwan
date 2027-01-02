@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderShared } from '@liwan/ui/test/helpers/renderShared'
 import * as paymentOrders from '../../../../../composables/paymentOrders'
 import * as routeListFilters from '../../../../../composables/useRouteListFilters'
@@ -18,6 +18,11 @@ interface Setup {
 /** Renders the page and keeps what it handed to each block, so a test can act on it. */
 async function render({ query = {}, allowed = true, data, pending = false, error = null }: Setup = {}) {
   const replace = vi.fn()
+  const route = { path: '/settings/apps/payments/orders', query, hash: '' }
+  // The real last-page clamp runs; these are the Nuxt auto-imports its module calls.
+  vi.stubGlobal('watch', Vue.watch)
+  vi.stubGlobal('useRoute', () => route)
+  vi.stubGlobal('useRouter', () => ({ replace }))
   const seen: { params?: () => object; selects: Attrs[]; table?: Attrs; footer?: Attrs; bar?: Attrs } = { selects: [] }
   const capture = (keep: (attrs: Attrs) => void) => Vue.defineComponent({
     inheritAttrs: false,
@@ -32,13 +37,13 @@ async function render({ query = {}, allowed = true, data, pending = false, error
     globals: {
       useI18n: () => ({ t: (key: string) => key }),
       useAccess: () => ({ can: () => allowed }),
-      useRoute: () => ({ path: '/settings/apps/payments/orders', query, hash: '' }),
+      useRoute: () => route,
       useRouter: () => ({ replace }),
     },
     modules: {
       '@/components/payments/PaymentOrderTable.vue': { __esModule: true, default: capture((attrs) => { seen.table = attrs }) },
       '@/composables/paymentOrders': paymentOrders,
-      '@/composables/useRouteListFilters': { useLastPageClamp: () => undefined, pageBeyondLast: routeListFilters.pageBeyondLast },
+      '@/composables/useRouteListFilters': routeListFilters,
       '@/composables/usePaymentOrders': {
         usePaymentOrders: (params: () => object) => {
           seen.params = params
@@ -62,6 +67,8 @@ async function render({ query = {}, allowed = true, data, pending = false, error
 const one = { items: [{ id: 7 }], total: 41 }
 
 describe('online orders list page', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
   it('asks the server for the filters and page of the address and shows them selected', async () => {
     const { seen } = await render({ query: { refund_due: 'true', needs_attention: 'false', state: 'cancelled', page: '2' }, data: one })
     expect(seen.params!()).toEqual({ refund_due: 'true', needs_attention: 'false', state: 'cancelled', limit: 20, offset: 20 })
@@ -85,6 +92,11 @@ describe('online orders list page', () => {
     const { seen, replace } = await render({ query: { state: 'open' }, data: one })
     seen.footer!['onUpdate:page'](2)
     expect(replace).toHaveBeenLastCalledWith({ query: { state: 'open', page: '2' } })
+  })
+
+  it('replaces a page past the last one with the last page', async () => {
+    const { replace } = await render({ query: { state: 'open', page: '99' }, data: { items: [], total: 41 } })
+    expect(replace).toHaveBeenCalledExactlyOnceWith({ path: '/settings/apps/payments/orders', query: { state: 'open', page: '3' }, hash: '' })
   })
 
   it('tells an empty list from filters that match nothing', async () => {

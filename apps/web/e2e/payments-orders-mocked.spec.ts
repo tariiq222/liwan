@@ -42,6 +42,16 @@ async function record(page: Page, reference: string, amount?: string) {
   await submit(page).click()
 }
 
+/** The requests for the parent settings page's own data this page sends from now on. */
+function trackParentRequests(page: Page): string[] {
+  const sent: string[] = []
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url())
+    if (/^\/api\/v1\/payments\/(providers|settings)$/.test(pathname)) sent.push(pathname)
+  })
+  return sent
+}
+
 async function choose(page: Page, filter: string, option: string) {
   await page.getByTestId(`payment-orders-filter-${filter}`).click()
   await page.getByRole('option', { name: option, exact: true }).click()
@@ -75,6 +85,20 @@ for (const { filter, query, option, ids } of [
     await expect(page.getByTestId('payment-order-page')).toBeVisible()
     await page.goBack()
     await expectFiltered()
+  })
+}
+
+for (const { name, path, title } of [
+  { name: 'the list', path: LIST, title: TITLE },
+  { name: 'a record', path: `${LIST}/102`, title: 'الطلب S00102' },
+]) {
+  test(`${name} renders alone, without the payment settings or their requests`, async ({ page }) => {
+    const sent = trackParentRequests(page)
+    await openPage(page, path, title)
+    await page.waitForLoadState('networkidle')
+    await expect(page.getByTestId('payments-orders-row')).toHaveCount(0)
+    await expect(page.getByTestId('payments-providers')).toHaveCount(0)
+    expect(sent).toEqual([])
   })
 }
 
@@ -186,5 +210,20 @@ test('the payments tab of the integrations settings opens a page', async ({ page
   await page.getByRole('main').getByRole('link', { name: 'بوابات الدفع', exact: true }).click()
   await expect(page).toHaveURL(/\/settings\/apps\/payments$/)
   await expect(page.getByTestId('payments-orders-row')).toBeVisible()
-  await expect(page.getByText('ليست لديك صلاحية')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'لا تملك صلاحية فتح هذه الصفحة' })).toHaveCount(0)
+})
+
+test('the payments tab takes a reader of orders alone to the list, and the payment settings refuse them', async ({ page, baseURL }) => {
+  await page.context().addCookies([{ name: 'mock_caps', value: 'order_reader', url: baseURL! }])
+  await open(page, '/settings/integrations')
+  const tab = page.getByRole('main').getByRole('link', { name: 'بوابات الدفع', exact: true })
+  await expect(tab).toHaveAttribute('href', LIST)
+  await tab.click()
+  await expect(heading(page, TITLE)).toBeVisible()
+  await expect(rows(page)).toHaveCount(20)
+  const withoutRefusals = trackRefusedRequests(page, '/settings/apps/payments')
+  await page.goto('/settings/apps/payments')
+  await expect(page.getByRole('heading', { name: 'لا تملك صلاحية فتح هذه الصفحة' })).toBeVisible()
+  await expect(page.getByTestId('payments-orders-row')).toHaveCount(0)
+  errors = withoutRefusals(errors)
 })

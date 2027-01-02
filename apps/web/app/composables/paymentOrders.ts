@@ -1,6 +1,5 @@
 import { PaymentOrderStateFilterSchema, type Me, type PaymentOrderDetail, type PaymentOrderItem, type PaymentOrderStateFilter, type PaymentOrderStatus, type PaymentTransactionState } from '@liwan/contracts'
 import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
-import { hasFeature } from '../modules/registry'
 import { canReach, mayDecide } from '../utils/accessPolicy'
 import { parseMoneyInput } from '../utils/moneyInput'
 import { queryPositiveInt, queryText } from '../utils/routeQuery'
@@ -72,14 +71,12 @@ export function paymentTransactionBadge(state: PaymentTransactionState): Payment
   return { tone: TRANSACTION_TONE[state], labelKey: `payments.onlineOrders.transactionState.${state}` }
 }
 
-/** Who the server lets record a refund: a holder of `payments.refund`, never vendor support, while payments are writable. */
-export function canRecordPaymentRefund(me: Me | null | undefined): boolean {
-  return mayDecide(me) && canReach(me, 'payments.refund') && hasFeature(me, 'payments.enabled', true)
-}
-
-/** The refund form is offered on an order that has money to give back, to someone who may record it. */
-export function canOfferPaymentRefund(me: Me | null | undefined, order: Pick<PaymentOrderItem, 'amount_to_refund'> | null | undefined): boolean {
-  return !!order && order.amount_to_refund > 0 && canRecordPaymentRefund(me)
+/**
+ * The refund form is offered on an order that has money to give back, to whom the server lets record it: a holder of
+ * `payments.refund` (a write capability, so `canReach` also asks for payments to be writable), never vendor support.
+ */
+export function canOfferPaymentRefund(me: Me | null | undefined, order: Pick<PaymentOrderItem, 'amount_to_refund'>): boolean {
+  return order.amount_to_refund > 0 && mayDecide(me) && canReach(me, 'payments.refund')
 }
 
 const REFUND_ERRORS = 'payments.onlineOrders.refund.errors'

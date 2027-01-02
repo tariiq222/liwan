@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { PaymentOrderStatusSchema, PaymentRefundCreateSchema, PaymentTransactionStateSchema, type Me } from '@liwan/contracts'
 import { ApiError } from '../useApi'
 import {
-  canOfferPaymentRefund, canRecordPaymentRefund, paymentOrderBadge, paymentOrderFiltersFromQuery, paymentOrderListParams,
+  canOfferPaymentRefund, paymentOrderBadge, paymentOrderFiltersFromQuery, paymentOrderListParams,
   paymentRefundAmount, paymentRefundFailure, paymentTransactionBadge,
 } from '../paymentOrders'
 
@@ -52,7 +52,8 @@ describe('badges', () => {
   })
 })
 
-describe('who may record a refund', () => {
+describe('who is offered to record a refund', () => {
+  const due = { amount_to_refund: 0.01 }
   const identity = (change: Record<string, unknown> = {}) => ({
     role: 'member',
     capabilities: ['payments.orders.read', 'payments.refund'],
@@ -61,7 +62,7 @@ describe('who may record a refund', () => {
   }) as unknown as Me
 
   it('is a holder of payments.refund while payments are writable', () => {
-    expect(canRecordPaymentRefund(identity())).toBe(true)
+    expect(canOfferPaymentRefund(identity(), due)).toBe(true)
   })
 
   it.each([
@@ -71,19 +72,16 @@ describe('who may record a refund', () => {
     ['a read-only tenant', { platform: { readable_features: ['payments.enabled'], writable_features: [] } }],
     ['a tenant without payments', { platform: { readable_features: [], writable_features: [] } }],
   ])('is never %s', (_name, change) => {
-    expect(canRecordPaymentRefund(identity(change))).toBe(false)
+    expect(canOfferPaymentRefund(identity(change), due)).toBe(false)
   })
 
   it('is nobody while the identity is not loaded', () => {
-    expect(canRecordPaymentRefund(null)).toBe(false)
-    expect(canRecordPaymentRefund(undefined)).toBe(false)
+    expect(canOfferPaymentRefund(null, due)).toBe(false)
+    expect(canOfferPaymentRefund(undefined, due)).toBe(false)
   })
 
-  it('is offered only on an order with money to give back', () => {
-    expect(canOfferPaymentRefund(identity(), { amount_to_refund: 0.01 })).toBe(true)
+  it('is nobody on an order with nothing to give back', () => {
     expect(canOfferPaymentRefund(identity(), { amount_to_refund: 0 })).toBe(false)
-    expect(canOfferPaymentRefund(identity(), undefined)).toBe(false)
-    expect(canOfferPaymentRefund(identity({ role: 'vendor' }), { amount_to_refund: 10 })).toBe(false)
   })
 })
 
