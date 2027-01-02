@@ -41,7 +41,10 @@
         "manager": "المدير",
         "account": "الحساب",
         "actions": "الإجراءات",
-        "status": "الحالة"
+        "status": "الحالة",
+        "joinedOn": "تاريخ الالتحاق",
+        "employeeNumber": "الرقم الوظيفي",
+        "email": "البريد الإلكتروني"
       },
       "access": {
         "noAccount": "بدون حساب",
@@ -154,6 +157,10 @@
       "access": "الوصول",
       "name": "الاسم",
       "workEmail": "البريد الوظيفي",
+      "employeeNumber": "الرقم الوظيفي",
+      "employeeNumberHint": "اختياري. أحرف لاتينية وأرقام، 18 خانة على الأكثر.",
+      "employeeNumberInvalid": "استخدم أحرفًا لاتينية وأرقامًا فقط، 18 خانة على الأكثر.",
+      "employeeNumberTaken": "هذا الرقم الوظيفي مستخدم لموظف آخر.",
       "workPhone": "الهاتف الوظيفي",
       "jobTitle": "المسمى الوظيفي",
       "department": "القسم",
