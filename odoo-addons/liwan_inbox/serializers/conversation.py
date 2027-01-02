@@ -155,7 +155,7 @@ def dump_message(message, attachments, products):
         'body': message._liwan_caption() or '',
         'author': dump_ref(message.author_id),
         'automated': message.automated,
-        'campaign': dump_ref(message.campaign_recipient_ids[:1].campaign_id),
+        'campaign': dump_ref(message.campaign_id),
         'template': dump_message_template(message) if message.template_name else None,
         'delivery_state': message.delivery_state,
         # An inbound message's error is its media fetch failure: the provider text stays on the record, never on the wire.

@@ -5,7 +5,7 @@ import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import type { InboxCampaign, InboxTemplate } from '@liwan/contracts'
 import * as params from '../../../composables/inbox/inboxCampaignParams'
-import { renderTemplate } from './scriptHarness'
+import { mountScript, renderTemplate } from './scriptHarness'
 
 const filename = new URL('../campaigns/InboxCampaignForm.vue', import.meta.url).pathname
 const template = (id: number, rest: Partial<InboxTemplate> = {}): InboxTemplate => ({
@@ -38,7 +38,7 @@ function mountForm(
     refDebounced: <T>(source: Vue.Ref<T>) => source,
     ...params, InboxTemplatePicker: {}, InboxTemplatePreview: {}, InboxCampaignContactPicker: {}, InboxCampaignParamsMapper: {}, HEADER_MEDIA_ACCEPT: {}, inboxUploadProblem: () => null,
     useSaveInboxCampaign: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
-    useUploadInboxCampaignHeader: () => ({ mutateAsync: vi.fn() }),
+    useUploadInboxCampaignHeader: () => ({ mutateAsync: vi.fn(async () => ({ id: 55, name: 'new.jpg' })) }),
     useInboxCampaignChannels: () => ({ data: Vue.ref({ items: channels, total: channels.length }) }),
     useInboxAudienceChoices: () => ({ data: Vue.ref({ items: [{ id: 2, name: 'ج', reachable_count: 5, contact_count: 8 }], total: 1 }) }),
     useInboxCampaignSettings: () => ({ data: Vue.ref({ default_daily_cap: dailyCap }) }),
@@ -153,6 +153,75 @@ describe('InboxCampaignForm', () => {
     state.draft.dailyCap = 10
     await state.submit()
     expect(save).toHaveBeenCalledWith({ id: 7, body: { name: 'اسم جديد', send_within_hours: false, daily_cap: 10 } })
+  })
+
+  describe('paused campaign and its header file', () => {
+    const paused = (pause_reason: InboxCampaign['pause_reason']): InboxCampaign => ({
+      ...STORED, state: 'paused', pause_reason, header_attachment: { id: 41, name: 'old.jpg' },
+    } as unknown as InboxCampaign)
+    const pickFile = { target: { files: [{ name: 'new.jpg' }], value: '' } }
+
+    async function open(campaign: InboxCampaign) {
+      const form = mountForm({ campaign })
+      form.choose(4)
+      await Vue.nextTick()
+      const markup = await renderTemplate(new URL('../campaigns/InboxCampaignForm.vue', import.meta.url), form.state, { campaign, backTo: '/back' })
+      const alert = markup.match(/<UAlert[^>]*data-testid="inbox-campaign-limited"[^>]*>/)?.[0] ?? ''
+      return { ...form, alert, field: markup.match(/<SharedFileField[^>]*>/)?.[0] ?? '' }
+    }
+
+    it('opens the header field in a header_media pause and sends the newly picked file', async () => {
+      const { state, save, field, alert } = await open(paused('header_media'))
+      expect(alert).toContain('title="inbox.campaigns.form.limitedHeaderMedia"')
+      expect(field).not.toBe('')
+      expect(field).not.toContain('disabled')
+      await state.onHeaderPicked(pickFile)
+      expect(state.dirty).toBe(true)
+      await state.submit()
+      expect(save).toHaveBeenCalledWith({ id: 7, body: { name: 'عروض', send_within_hours: false, daily_cap: 25, header_attachment_id: 55 } })
+    })
+
+    it('keeps the header field disabled and sends no file in another pause', async () => {
+      const { state, save, field, alert } = await open(paused('manual'))
+      expect(alert).toContain('title="inbox.campaigns.form.limited"')
+      expect(field).toContain('disabled')
+      state.draft.headerAttachmentId = 55
+      await state.submit()
+      expect(save).toHaveBeenCalledWith({ id: 7, body: { name: 'عروض', send_within_hours: false, daily_cap: 25 } })
+    })
+
+    it('sends nothing for the file when the user did not pick one', async () => {
+      const { state, save } = await open(paused('header_media'))
+      await state.submit()
+      expect(save).toHaveBeenCalledWith({ id: 7, body: { name: 'عروض', send_within_hours: false, daily_cap: 25 } })
+    })
+
+    it('leaves a draft as it was: the field is open and the stored file is part of the write', async () => {
+      const { state, save, field } = await open({ ...paused(null), state: 'draft', template: { id: 4 }, params: [] } as unknown as InboxCampaign)
+      expect(field).not.toContain('disabled')
+      await state.submit()
+      expect(save).toHaveBeenCalledWith({ id: 7, body: expect.objectContaining({ template_id: 4, header_attachment_id: 41 }) })
+    })
+  })
+
+  it.each([
+    ['paused', 'header_media', 'inbox.campaigns.editHintHeaderMedia'],
+    ['paused', 'manual', 'inbox.campaigns.editHint'],
+    ['draft', null, 'inbox.campaigns.editHint'],
+  ])('describes the edit section of a %s campaign (%s) on its page', async (state, pause_reason, key) => {
+    const page = new URL('../../../pages/inbox/campaigns/[campaignId].vue', import.meta.url)
+    const campaign = { ...STORED, state, pause_reason, can_edit: true }
+    const mutation = () => ({ mutate: vi.fn(), isPending: Vue.ref(false) })
+    const mounted = mountScript(page, {
+      useRoute: () => ({ params: { campaignId: '7' }, query: {} }), safeReturnTo: () => '/back', statusTag: () => ({}),
+      useInboxCampaign: () => ({ data: Vue.ref(campaign), isPending: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
+      useInboxCampaignAction: mutation, useDeleteInboxCampaign: mutation, useInboxWhatsAppWritable: () => Vue.ref(true),
+      CAMPAIGN_STATE_TONE: {}, CONFIRMED_ACTIONS: [], InboxChannelOffNotice: {}, InboxChannelSending: {}, InboxCampaignActions: {},
+      InboxCampaignForm: {}, InboxCampaignRecipients: {}, InboxCampaignStats: {}, InboxCampaignTestSend: {},
+    }, {})
+    const markup = await renderTemplate(page, mounted.state, {})
+    expect(markup.match(/<SharedRecordSection[^>]*>/)?.[0]).toContain(`description="${key}"`)
+    mounted.stop()
   })
 
   describe('stepped mode', () => {
