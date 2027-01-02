@@ -42,7 +42,7 @@ STATIC_ONLY_TOOLS = (
     'tools/test_*', 'tools/ai_eval_catalog.py', 'tools/api_surface.py', 'tools/arch_baseline.json', 'tools/arch_documented_sudo.json',
     'tools/arch_facts.py', 'tools/arch_policy.py', 'tools/audit/*', 'tools/check_cp2_scratch.py', 'tools/check_fast.py',
     'tools/ci_not_run.json', 'tools/contract_fixtures.py', 'tools/contracts_jsonschema.mjs', 'tools/daily_qa.py',
-    'tools/daily_qa_report.py', 'tools/dev_web.mjs',
+    'tools/daily_qa_cases.py', 'tools/daily_qa_report.py', 'tools/dev_web.mjs',
     'tools/docs_policy.py', 'tools/documents_acceptance/*', 'tools/e2e_cron.py', 'tools/e2e_isolated.mjs',
     'tools/e2e_scenario_coverage.py', 'tools/e2e_scenario_readiness.py', 'tools/e2e_scenario_status.py', 'tools/e2e_tenant_state.py',
     'tools/finance_close_race.py', 'tools/forbidden_terms.py', 'tools/foundation_acceptance/*', 'tools/frontend_benchmark.mjs',

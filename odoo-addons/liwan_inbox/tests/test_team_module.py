@@ -4,6 +4,8 @@ from datetime import timedelta
 from unittest.mock import patch
 from urllib.parse import quote
 
+from freezegun import freeze_time
+
 from odoo import fields
 from odoo.exceptions import AccessError
 from odoo.tests import tagged
@@ -179,17 +181,24 @@ class TestInboxTeamModule(AgentCase):
         self.assertEqual((returned.team_id, returned.assignee_id), (self.team, self.agent))
 
     def test_the_hours_of_a_team_apply_only_with_the_module(self):
-        self.set_company_hours(self.open_hours_now())
-        self.env['liwan.inbox.working.hours']._liwan_write(self.team, self.closed_hours_now())
         self.channel.team_id = self.team
         self.set_text('away', 'We are closed')
-        now, engine = fields.Datetime.now(), self.env['liwan.inbox.automation']
-        self.assertEqual((self.settings._liwan_is_open(now, self.team), engine._liwan_dry_run(self.channel, 'Hi', None, now)[:2]), (False, (False, 'away')))
-        self.switch(TEAM_FEATURE, enabled=False, retained=True)
-        self.assertEqual((self.settings._liwan_is_open(now, self.team), engine._liwan_dry_run(self.channel, 'Hi', None, now)[:2]), (True, (True, None)))
-        stored = self.make_conversation(team_id=self.team.id)
-        engine._liwan_run(stored, stored.message_ids)
-        self.assertFalse(self.automated(stored))
+        engine = self.env['liwan.inbox.automation']
+        today = fields.Datetime.now()
+        for hour, minute in ((0, 1), (12, 0)):
+            # The clock stands still, so the hours and the message stay on one weekday even just after midnight UTC.
+            with self.subTest(utc=f'{hour:02d}:{minute:02d}'), freeze_time(today.replace(hour=hour, minute=minute)):
+                self.switch(TEAM_FEATURE, enabled=True)
+                self.set_company_hours(self.open_hours_now())
+                self.env['liwan.inbox.working.hours']._liwan_write(self.team, self.closed_hours_now())
+                now = fields.Datetime.now()
+                self.assertEqual((self.settings._liwan_is_open(now, self.team), engine._liwan_dry_run(self.channel, 'Hi', None, now)[:2]), (False, (False, 'away')))
+                self.switch(TEAM_FEATURE, enabled=False, retained=True)
+                self.assertEqual((self.settings._liwan_is_open(now, self.team), engine._liwan_dry_run(self.channel, 'Hi', None, now)[:2]), (True, (True, None)))
+                # The engine reads the hours at the message's date, so the message is from this moment.
+                stored = self.make_conversation(team_id=self.team.id, minutes_ago=0)
+                engine._liwan_run(stored, stored.message_ids)
+                self.assertFalse(self.automated(stored))
 
     def test_every_agent_is_available_while_team_is_off(self):
         self.settings.agent_shifts_enabled = True

@@ -563,7 +563,12 @@ class LiwanInboxMessage(models.Model):
         ]
 
     def _liwan_retry(self):
-        """Queue a failed outbound message again."""
+        """Queue a failed outbound message again; a campaign message is only ever sent by its campaign."""
+        if self.campaign_id:
+            raise LiwanAccessRule(
+                INVALID, self.env._('A campaign message cannot be retried from the conversation.'),
+                details={'reason': 'inbox_campaign_message_retry'},
+            )
         if self.direction != 'out' or self.delivery_state != 'failed':
             raise ValidationError(self.env._('Only a failed outbound message can be retried.'))
         self._liwan_require_sendable(self.conversation_id)

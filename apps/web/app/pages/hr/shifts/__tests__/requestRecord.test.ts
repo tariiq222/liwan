@@ -26,7 +26,7 @@ const Confirm = Host('confirm')
 const decided = {
   id: 12, state: 'applied', employee: { id: 4, name: 'employee' }, requested_by: { id: 9, name: 'requester' },
   date_start: '2026-11-02', date_end: null, note: 'evenings', rejection_reason: null,
-  decided_by: { id: 3, name: 'the manager' }, decided_at: '2026-11-03T08:30:00Z', assignment_id: 77,
+  decided_by: { id: 3, name: 'the manager' }, decided_at: '2026-11-03T08:30:00Z', assignment_id: 77, schedule: { id: 5, name: 'Evening schedule' },
 }
 
 const path = resolve(import.meta.dirname, '../requests/[requestId].vue')
@@ -81,7 +81,7 @@ function mount(request: object, hydrated = true) {
   }
 }
 
-const pending = { ...decided, state: 'pending', decided_by: null, decided_at: null, assignment_id: null, can_withdraw: true }
+const pending = { ...decided, state: 'pending', decided_by: null, decided_at: null, assignment_id: null, schedule: null, can_withdraw: true }
 
 describe('/hr/shifts/requests/[requestId] decision facts', () => {
   it('shows who decided, when, and links the resulting assignment', async () => {
@@ -92,8 +92,24 @@ describe('/hr/shifts/requests/[requestId] decision facts', () => {
     expect(html).toContain('href="/hr/shifts/assignments/77"')
   })
 
+  it('an applied request names its schedule after its assignment is gone', async () => {
+    const html = await render({ ...decided, assignment_id: null })
+    expect(html).toContain('hrShifts.requests.appliedSchedule')
+    expect(html).toContain('href="/hr/shifts/schedules/5"')
+    expect(html).toContain('Evening schedule')
+  })
+
+  it('the assignment link shows only while the assignment exists', async () => {
+    const present = await render(decided)
+    expect(present).toContain('hrShifts.requests.assignment')
+    expect(present).toContain('href="/hr/shifts/assignments/77"')
+    const gone = await render({ ...decided, assignment_id: null })
+    expect(gone).not.toContain('hrShifts.requests.assignment')
+    expect(gone).not.toContain('/hr/shifts/assignments/')
+  })
+
   it('shows none of them while the request waits', async () => {
-    const html = await render({ ...decided, state: 'pending', decided_by: null, decided_at: null, assignment_id: null })
+    const html = await render({ ...decided, state: 'pending', decided_by: null, decided_at: null, assignment_id: null, schedule: null })
     expect(html).not.toContain('hrShifts.requests.decided')
     expect(html).not.toContain('hrShifts.requests.appliedSchedule')
     expect(html).not.toContain('/hr/shifts/assignments/')

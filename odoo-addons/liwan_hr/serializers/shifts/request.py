@@ -23,6 +23,7 @@ def dump_shift_request(request):
         'decided_by': ref(request.decided_by_id),
         'decided_at': iso(request.decided_at),
         'assignment_id': request.assignment_id.id or None,
+        'schedule': ref(request.schedule_id),
         'can_withdraw': request._liwan_can_withdraw(),
         'created_at': iso(request.create_date),
     }

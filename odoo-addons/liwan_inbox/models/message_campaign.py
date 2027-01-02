@@ -11,6 +11,9 @@ class LiwanInboxMessageCampaign(models.Model):
     held_for_quality = fields.Boolean(default=False)
     # A template queued while the conversation's service window was closed: it counts against the messaging limit.
     business_initiated = fields.Boolean(default=False, index=True)
+    # The campaign that sent this message to a recipient; it stays when the recipient is released or retried and lets go of the message.
+    # A campaign with messages is never deleted (see `can_delete`): without its origin a message could be retried past the consent check.
+    campaign_id = fields.Many2one('liwan.inbox.campaign', ondelete='restrict', copy=False, index='btree_not_null')
     campaign_recipient_ids = fields.One2many('liwan.inbox.campaign.recipient', 'message_id')
 
     OUTCOME_FIELDS = frozenset({'delivery_state', 'error_code', 'error'})
@@ -35,7 +38,5 @@ class LiwanInboxMessageCampaign(models.Model):
         if not self._liwan_lock_available():
             return False
         self.invalidate_recordset()
-        self.campaign_recipient_ids.invalidate_recordset()
-        return self.delivery_state == 'queued' and all(
-            recipient.campaign_id.state == 'running' for recipient in self.campaign_recipient_ids
-        )
+        self.campaign_id.invalidate_recordset()
+        return self.delivery_state == 'queued' and self.campaign_id.state == 'running'

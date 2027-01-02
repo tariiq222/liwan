@@ -69,6 +69,12 @@ describe('campaign contracts', () => {
     expect(InboxCampaignSchema.safeParse({ ...CAMPAIGN, state: 'archived' }).success).toBe(false)
   })
 
+  it('parse a campaign paused over its header file', () => {
+    const paused = { ...CAMPAIGN, state: 'paused', pause_reason: 'header_media', pause_detail: 'Media upload error' }
+    expect(InboxCampaignSchema.parse(paused)).toEqual(paused)
+    expect(InboxCampaignSchema.safeParse({ ...paused, pause_reason: 'media' }).success).toBe(false)
+  })
+
   it('require a value for a static parameter', () => {
     expect(InboxCampaignParamSchema.safeParse({ ...PARAM, source: 'static', value: null }).success).toBe(false)
     expect(InboxCampaignParamSchema.safeParse({ ...PARAM, source: 'static', value: 'Hello' }).success).toBe(true)

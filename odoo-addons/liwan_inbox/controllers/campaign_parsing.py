@@ -34,6 +34,8 @@ CAMPAIGN_FIELDS = {
     'name', 'channel_id', 'template_id', 'audience_id', 'params', 'header_attachment_id', 'scheduled_at', 'send_within_hours', 'daily_cap',
 }
 PAUSED_FIELDS = {'name', 'daily_cap', 'send_within_hours'}
+# What else a campaign may change while it is paused for a reason the admin fixes in the campaign itself.
+PAUSE_REASON_FIELDS = {'header_media': {'header_attachment_id'}}
 PARAM_KEYS = {'location', 'position', 'source', 'value'}
 AUDIENCE_FIELDS = {'name', 'tag_ids', 'tag_match', 'exclude_tag_ids', 'active_within_days'}
 MAX_ACTIVE_DAYS = 3650
@@ -178,9 +180,11 @@ def parse_campaign(payload, campaign=None):
         if not campaign.can_edit:
             reject(f'a {campaign.state} campaign cannot be edited')
         if campaign.state == 'paused':
-            locked = sorted(set(payload) - PAUSED_FIELDS)
+            locked = sorted(set(payload) - PAUSED_FIELDS - PAUSE_REASON_FIELDS.get(campaign.pause_reason, set()))
             if locked:
                 reject(f'{locked[0]} cannot change while the campaign is paused', locked[0])
+            if 'header_attachment_id' in payload and payload['header_attachment_id'] is None:
+                reject('a paused campaign cannot lose its header file', 'header_attachment_id')
     values = {}
     if 'name' in payload:
         values['name'] = parse_text(payload, 'name', 128)
@@ -229,6 +233,8 @@ def parse_content(payload, campaign, channel, company):
         values['header_attachment_id'] = False
     if {'header_attachment_id', 'template_id'} & set(values):
         values.update({'header_media_id': False, 'header_media_uploaded_at': False})
+    if campaign and values.get('header_attachment_id', campaign.header_attachment_id.id) != campaign.header_attachment_id.id:
+        values['header_failures'] = 0  # the refusals were of the file that is replaced
     return values
 
 

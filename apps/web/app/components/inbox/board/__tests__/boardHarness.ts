@@ -7,10 +7,11 @@ import * as Vue from 'vue'
 import * as VueRouter from 'vue-router'
 import * as contracts from '@liwan/contracts'
 import { afterEach, vi } from 'vitest'
-import type { InboxAgentShifts, InboxChannelAutomation, InboxTeam, InboxRule, InboxSettings, InboxTikTokShortcut, InboxWorkingHours } from '@liwan/contracts'
+import type { InboxAgentShifts, InboxAgentShiftSource, InboxChannelAutomation, InboxShiftRequest, InboxTeam, InboxRule, InboxSettings, InboxTikTokShortcut, InboxWorkingHours } from '@liwan/contracts'
 import { DEFAULT_STUBS, pageStateStub } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, findNode, findNodes, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
 import { canReach } from '../../../../utils/accessPolicy'
+import * as calendarDate from '../../../../../../../packages/ui/app/composables/calendarDate'
 
 // The board against the real queries, the real route guard and a router: what is stubbed is the server, the drawing and
 // the controls. A part of the board is mounted through it, so that what it emits and what it reads are the real thing.
@@ -40,7 +41,7 @@ const APP = resolve(import.meta.dirname, '../../../..')
 const SHARED = resolve(APP, '../../../packages/ui/app/components/shared')
 const HERE = '../../../../'
 const sources = import.meta.glob([
-  '../../../../composables/inbox/*.ts', '../../../../composables/useInboxChannelOpportunityMode.ts', '../../../../composables/settings/useApprovalSettingsLock.ts', '../../../../utils/{accessPolicy,formFeedback,listFormat,routeParams,routeQuery}.ts',
+  '../../../../composables/inbox/*.ts', '../../../../composables/useInboxChannelOpportunityMode.ts', '../../../../composables/useInboxAgentHrShifts.ts', '../../../../composables/settings/useApprovalSettingsLock.ts', '../../../../utils/{accessPolicy,formFeedback,listFormat,routeParams,routeQuery}.ts',
   '../../../../modules/registry.ts', '../../../../modules/inbox/companyHours.ts',
 ], { eager: true })
 /** Editors with tests of their own, drawn as an element that keeps what they are given. */
@@ -98,6 +99,13 @@ export const SHORTCUTS: InboxTikTokShortcut[] = [
   { id: 2, kind: 'prompt', sequence: 1, question: null, answer: null, title: 'Book', content: 'Book a visit', audit: 'approved', sync_error: null },
 ] as InboxTikTokShortcut[]
 
+/** HR's week of an agent whose working time it owns: Sunday to Saturday, one day worked. */
+export const HR_WEEK: InboxAgentShiftSource['week'] = Array.from({ length: 7 }, (_, day) => ({ date: `2026-11-0${day + 1}`, shifts: day === 0 ? [{ from: '09:00', to: '17:00' }] : [] }))
+export const shiftRequest = (extra: Partial<InboxShiftRequest> = {}): InboxShiftRequest => ({
+  id: 31, date_start: '2026-11-08', date_end: null, note: 'Mornings', state: 'pending', rejection_reason: null, can_withdraw: true, created_at: '2026-11-01T08:00:00Z', ...extra,
+})
+export const hrSource = (request: InboxShiftRequest | null = null): InboxAgentShiftSource => ({ managed_by: 'hr', week: HR_WEEK, request, can_request: true })
+
 export interface Request { method?: string; body?: Record<string, any>; query?: { limit?: number; offset?: number } }
 export type Refusal = Error | boolean | undefined
 
@@ -110,6 +118,9 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
     teamHours: {} as Record<number, InboxWorkingHours | null>,
     settings: { ...SETTINGS },
     shifts: {} as Record<number, InboxAgentShifts>,
+    /** The agents whose working time HR owns, by user; the inbox owns everybody else's. */
+    hr: {} as Record<number, InboxAgentShiftSource>,
+    ownership: { agents: 3, managed_by_hr: 1 },
     agents: [{ id: 8, name: 'Sara', available: true, in_shift: true }] as { id: number; name: string; available: boolean; in_shift: boolean }[],
     rules,
     nodes: [{ key: 'hours', rule_id: null, x: 5, y: 7 }] as { key: string | null; rule_id: number | null; x: number; y: number }[],
@@ -153,6 +164,11 @@ function serve(rules: InboxRule[], refuse?: (path: string, request: Request) => 
       if (method === 'PUT') server.teamHours[id] = body!.working_hours
       return { working_hours: server.teamHours[id] ?? null }
     }
+    // The four routes of the bridge to HR.
+    if (/^\/agents\/\d+\/shift-source$/.test(path)) return structuredClone(server.hr[id] ?? { managed_by: 'inbox', week: [], request: null, can_request: false })
+    if (/^\/agents\/\d+\/shift-requests$/.test(path)) return (server.hr[id]!.request = shiftRequest({ date_end: null, ...body }))
+    if (/^\/agents\/\d+\/shift-requests\/\d+\/withdraw$/.test(path)) return (server.hr[id]!.request = { ...server.hr[id]!.request!, state: 'withdrawn', can_withdraw: false })
+    if (path === '/hr/shift-ownership') return { ...server.ownership }
     if (/^\/agents\/\d+\/shifts$/.test(path)) return method === 'PUT' ? (server.shifts[id] = body as InboxAgentShifts) : server.shifts[id] ?? { ranges: [] }
     if (path === '/api/v1/settings/inbox') return method === 'PATCH' ? (server.settings = { ...server.settings, ...body }) : server.settings
     if (path === '/working-hours') return method === 'PUT' ? (server.hours = body as InboxWorkingHours) : server.hours
@@ -306,6 +322,7 @@ export async function mountBoard({ path = '/inbox/rules', capabilities = MANAGE,
       if (name === 'vue') return Vue
       if (name === 'vue-router') return VueRouter
       if (name === '@liwan/contracts') return contracts
+      if (name.endsWith('/calendarDate')) return calendarDate
       if (name.endsWith('/boardParts')) return parts ?? realParts
       if (name.endsWith('/useNavigationFocus')) return { takeNavigationFocus: () => null }
       const marked = MARKED.find(component => name.endsWith(`/${component}.vue`))

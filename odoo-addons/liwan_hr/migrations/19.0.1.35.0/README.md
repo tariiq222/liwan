@@ -1,0 +1,1 @@
+Adds `schedule_id` and the one-pending-per-employee index to `liwan_hr_shift_request`. No producer and no create ACL existed before this version, so a database normally holds no request: the pre script stops the upgrade on duplicate pending requests, and the post script gives an applied request the schedule of its surviving assignment.

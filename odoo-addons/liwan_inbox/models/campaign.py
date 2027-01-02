@@ -44,6 +44,9 @@ class LiwanInboxCampaign(models.Model):
     header_attachment_id = fields.Many2one('ir.attachment', ondelete='set null')
     header_media_id = fields.Char(copy=False)
     header_media_uploaded_at = fields.Datetime(copy=False)
+    # Uploads of the header file that Meta refused since one was last delivered or the file was replaced (see `_liwan_on_failed`
+    # of the recipient). A pause keeps it, so a campaign resumed with the same file sends one probe and pauses on its refusal.
+    header_failures = fields.Integer(default=0, copy=False)
     state = fields.Selection(CAMPAIGN_STATES, required=True, default='draft', index=True)
     pause_reason = fields.Selection(PAUSE_REASONS)
     pause_detail = fields.Char(size=200)
@@ -71,6 +74,8 @@ class LiwanInboxCampaign(models.Model):
     frozen_unsubscribed = fields.Integer()
     frozen_held = fields.Integer()
     recipient_ids = fields.One2many('liwan.inbox.campaign.recipient', 'campaign_id')
+    # Every message the campaign sent, also those whose recipient was released or retried and no longer points at them.
+    message_ids = fields.One2many('liwan.inbox.message', 'campaign_id')
     waiting = fields.Selection(
         [('schedule', 'Schedule'), ('working_hours', 'Working hours'), ('daily_cap', 'Daily cap'),
          ('messaging_limit', 'Messaging limit')], compute='_compute_waiting',
@@ -94,28 +99,29 @@ class LiwanInboxCampaign(models.Model):
     @api.depends('state')
     def _compute_can(self):
         Recipient = self.env['liwan.inbox.campaign.recipient']
+        Message = self.env['liwan.inbox.message']
         candidates = self.filtered(lambda campaign: campaign.id and campaign.state != 'running')
         readable = self.browse()
         if len(candidates) > 1 and self.browse().has_access('read'):
             readable = self.search([('id', 'in', candidates.ids)])
         readable_ids = set(readable.ids)
-        dispatched_ids = set()
+        sent_ids = set()
         if readable:
-            dispatched_ids = set(self.search([
-                ('id', 'in', readable.ids),
-                ('recipient_ids', 'any', [('dispatched_at', '!=', False)]),
-            ]).ids)
+            # Two searches, not one with an OR: each stops at the first recipient or message of a campaign.
+            for sent in (('recipient_ids', 'any', [('dispatched_at', '!=', False)]), ('message_ids', '!=', False)):
+                sent_ids.update(self.search([('id', 'in', readable.ids), sent]).ids)
         for campaign in self:
             campaign.can_edit = campaign.state in EDITABLE_STATES
             if campaign.state == 'running':
                 campaign.can_delete = False
             elif campaign.id in readable_ids:
-                campaign.can_delete = campaign.id not in dispatched_ids
+                campaign.can_delete = campaign.id not in sent_ids
             else:
                 # A parent excluded by read rules is not evidence that no recipient
                 # was dispatched. Keep the original predicate for it and NewIds.
-                campaign.can_delete = not Recipient.search_count(
-                    [('campaign_id', '=', campaign.id), ('dispatched_at', '!=', False)], limit=1,
+                campaign.can_delete = not (
+                    Recipient.search_count([('campaign_id', '=', campaign.id), ('dispatched_at', '!=', False)], limit=1)
+                    or Message.search_count([('campaign_id', '=', campaign.id)], limit=1)
                 )
 
     # statistics
