@@ -11,8 +11,10 @@ from odoo.tests import new_test_user, tagged
 
 from . import whatsapp_payloads as wa
 from .common import ACCESS_TOKEN, PASSWORD, LiwanInboxCase
+from .test_media_fetch import fetch_when_due
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_inbox.adapters import whatsapp
+from odoo.addons.liwan_inbox.models.constants import MAX_ATTEMPTS
 
 HOOK = '/api/v1/inbox/hooks/whatsapp'
 
@@ -155,10 +157,11 @@ class TestCronResilience(LiwanInboxCase):
 
     def test_media_with_a_malformed_provider_answer_is_a_handled_failure(self):
         responses = [provider_response(200, {'mime_type': 'image/jpeg'})]
-        with patch.object(requests, 'request', side_effect=responses):
-            self.store_event(self.channel, wa.inbound_media())
-            self.env['liwan.inbox.event']._liwan_run_events()
+        self.store_event(self.channel, wa.inbound_media())
+        self.env['liwan.inbox.event']._liwan_run_events()
         message = self.env['liwan.inbox.message'].search([('provider_message_id', '=', 'wamid.IMG1')])
+        with patch.object(requests, 'request', side_effect=responses):
+            fetch_when_due(self.env, message)
         self.assertEqual((message.body, message.error), ('[image]', 'malformed provider response'))
 
 
@@ -414,9 +417,12 @@ class TestTemplateRemovalAndMediaStreams(LiwanInboxCase):
             stream = MagicMock(status_code=200)
             stream.iter_content.side_effect = failure
             meta = provider_response(200, {'url': 'https://lookaside.fbsbx.com/x', 'mime_type': 'image/jpeg'})
-            with patch.object(requests, 'request', return_value=meta), patch.object(requests, 'get', return_value=stream):
-                self.store_event(self.channel, wa.inbound_media(provider_id=f'wamid.{type(failure).__name__}'))
-                self.env['liwan.inbox.event']._liwan_run_events()
+            self.store_event(self.channel, wa.inbound_media(provider_id=f'wamid.{type(failure).__name__}'))
+            self.env['liwan.inbox.event']._liwan_run_events()
             message = self.env['liwan.inbox.message'].search([('provider_message_id', '=', f'wamid.{type(failure).__name__}')])
+            with patch.object(requests, 'request', return_value=meta), patch.object(requests, 'get', return_value=stream):
+                for _attempt in range(MAX_ATTEMPTS):
+                    self.assertFalse(message.error)
+                    fetch_when_due(self.env, message)
             self.assertEqual((message.body, message.error), ('[image]', f'media download failed: {type(failure).__name__}'))
             self.assertTrue(stream.close.called)

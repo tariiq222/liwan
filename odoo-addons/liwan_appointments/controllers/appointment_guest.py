@@ -35,6 +35,7 @@ from odoo.addons.liwan_appointments.serializers.appointment_slot import (
     require_slot_alignment,
     type_slot_items,
 )
+from odoo.addons.liwan_payments.models.order_service import InvoicingRefused
 
 FEATURE = 'appointments.enabled'
 TOKEN = 'access_token'
@@ -126,6 +127,10 @@ def _require_modifiable(booking, now, field=None):
         raise ApiError(422, 'invalid', 'the modification deadline of this booking has passed', field=field)
 
 
+def _not_offered():
+    return ApiError(422, 'invalid', 'the type of this booking is no longer offered')
+
+
 @_answered
 def _view_booking(booking):
     return _dump_guest(booking)
@@ -135,7 +140,7 @@ def _view_booking(booking):
 def _list_slots(booking, args):
     booking_type = booking.type_id
     if not booking_type.active:
-        raise ApiError(422, 'invalid', 'the type of this booking is no longer offered')
+        raise _not_offered()
     settings = _settings(booking)
     now = datetime.now(UTC)
     first, last, _ = parse_type_slot_query(
@@ -150,14 +155,18 @@ def _list_slots(booking, args):
 @_answered
 def _schedule(booking, payload):
     if not booking.type_id.active:
-        raise ApiError(422, 'invalid', 'the type of this booking is no longer offered')
+        raise _not_offered()
     settings = _settings(booking)
     start = parse_guest_start(payload, settings, datetime.now(UTC))
     _require_modifiable(booking, fields.Datetime.now(), 'start')
     require_slot_alignment(start, booking.type_id)
     require_combination_links(booking.type_id)
-    with slot_conflicts():
-        booking.write({'start': start})
+    try:
+        with slot_conflicts():
+            booking.write({'start': start})
+    except InvoicingRefused as error:
+        # Its reason is for staff: the requester learns nothing of the company's tax setup.
+        raise _not_offered() from error
     confirm_on_schedule(booking)
     return _dump_guest(booking, settings)
 

@@ -48,8 +48,14 @@ MEDIA_DOMAINS = ('tiktok.com', 'tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokv.com
 CONVERSATION_PAGE = 100
 # The `code` of an answer with HTTP 200 that asks for a later attempt: rate limits (40016, 40100, 40133), system errors (50000,
 # 51065) and maintenance (60001). TikTok's own list is not readable without a browser; these are the codes two integrations
-# retry (Airbyte's TikTok Marketing source, SleekFlow's Business Messaging guide).
-TRANSIENT_CODES = frozenset({'40016', '40100', '40133', '50000', '51065', '60001'})
+# retry (Airbyte's TikTok Marketing source, SleekFlow's Business Messaging guide). 51001, 51002, 51004, 51041 and 51043
+# come from the Airbyte source only, and none of these five is verified at TikTok.
+TRANSIENT_CODES = frozenset({
+    '40016', '40100', '40133', '50000', '51001', '51002', '51004', '51041', '51043', '51065', '60001',
+})
+# The `code` of an answer that refuses the access token: 40105 is missing, incorrect or revoked (SleekFlow's guide above), 40102 is
+# expired (not verified at TikTok).
+AUTHORIZATION_CODES = frozenset({'40102', '40105'})
 ERROR_TEXT_LENGTH = 200
 # The message types of the webhook content (lowercase) and of the REST answers (uppercase), read as one.
 MESSAGE_KINDS = {
@@ -94,7 +100,6 @@ class InboundMessage:
     kind: str
     body: str = ''
     media_id: str | None = None
-    media_type: str | None = None
     context_id: str | None = None
     option_id: str | None = None
     echo: bool = False
@@ -213,7 +218,7 @@ def fetch_media(credentials, conversation_id, message_id, media_id, media_type):
         'message_id': message_id,
         'media_id': media_id,
         'media_type': media_type,
-    }))
+    }), repeatable=True)
     url = _require_text(data, 'download_url')
     content, content_type = media_download.download(
         url, _media_host, {'Access-Token': credentials.access_token, 'x-user': credentials.access_token},
@@ -388,14 +393,18 @@ def _call(method, url, token=None, timeout=TIMEOUT_SECONDS, headers=None, sends_
         if sends_message and response.status_code >= 500:
             raise errors.ProviderError(_error_text(response), retryable=False, unconfirmed=True, code=_error_code(response))
         retryable = response.status_code == 429 or response.status_code >= 500
-        raise errors.ProviderError(_error_text(response), retryable=retryable, code=_error_code(response))
+        code = _error_code(response)
+        raise errors.ProviderError(
+            _error_text(response), retryable=retryable, code=code,
+            unauthorized=response.status_code == 401 or str(code) in AUTHORIZATION_CODES,
+        )
     return response
 
 
 def _answer(response, repeatable=False):
     """The `data` object of a TikTok answer; a `code` other than 0 is a permanent provider error.
 
-    A `repeatable` call sets a state, so making it twice is harmless: a transient code is retryable, and an answer that cannot
+    A `repeatable` call reads or sets a state, so making it twice is harmless: a transient code is retryable, and an answer that cannot
     be read leaves the outcome unconfirmed.
     """
     try:
@@ -409,7 +418,10 @@ def _answer(response, repeatable=False):
     if code not in (0, '0'):
         message = _text(payload.get('message'))[:ERROR_TEXT_LENGTH] or 'provider error'
         retryable = repeatable and str(code) in TRANSIENT_CODES
-        raise errors.ProviderError(message, retryable=retryable, code=code if isinstance(code, (int, str)) else None)
+        raise errors.ProviderError(
+            message, retryable=retryable, code=code if isinstance(code, (int, str)) else None,
+            unauthorized=str(code) in AUTHORIZATION_CODES,
+        )
     data = payload.get('data')
     if not isinstance(data, dict):
         message = 'malformed provider response'
@@ -513,28 +525,26 @@ def _role(content, side):
 
 
 def _message_fields(kind, content):
-    """`(body, media_id, media_type)` of one message, by its type."""
+    """`(body, media_id)` of one message, by its type."""
     block = _dict(content.get(kind.lower()))
     if kind.lower() == 'text':
-        return _text(block.get('body')), None, None
-    if kind.lower() == 'image':
-        return '', _text(block.get('media_id')) or None, 'IMAGE'
-    if kind.lower() == 'video':
-        return '', _text(block.get('media_id')) or None, 'VIDEO'
+        return _text(block.get('body')), None
+    if kind.lower() in MEDIA_TYPES:
+        return '', _text(block.get('media_id')) or None
     if kind.lower() == 'share_post':
-        return _text(block.get('embed_url')), None, None
+        return _text(block.get('embed_url')), None
     if kind.lower() in ('emoji', 'sticker'):
-        return _text(block.get('url')), None, None
+        return _text(block.get('url')), None
     if kind.lower() == 'template':
         elements = _dicts(block.get('elements'))
-        return _text(_dict(elements[0]).get('title')) if elements else '', None, None
-    return '', None, None
+        return _text(_dict(elements[0]).get('title')) if elements else '', None
+    return '', None
 
 
 def _webhook_message(content):
     type_name = _text(content.get('type'))
     kind = MESSAGE_KINDS.get(type_name.lower(), 'unsupported')
-    body, media_id, media_type = _message_fields(type_name, content)
+    body, media_id = _message_fields(type_name, content)
     return InboundMessage(
         provider_id=_text(content.get('message_id')),
         conversation_id=_text(content.get('conversation_id')),
@@ -544,7 +554,6 @@ def _webhook_message(content):
         kind=kind,
         body=body,
         media_id=media_id,
-        media_type=media_type or MEDIA_TYPES.get(kind),
         context_id=_text(_dict(content.get('referenced_message_info')).get('referenced_message_id')) or None,
         option_id=_text(_dict(content.get('reply_source_payload')).get('reply_source_unique_id')) or None,
         echo=_role(content, 'from_user') == 'business_account',
@@ -555,7 +564,7 @@ def _webhook_message(content):
 def _rest_message(content, names):
     type_name = _text(content.get('message_type'))
     kind = MESSAGE_KINDS.get(type_name.lower(), 'unsupported')
-    body, media_id, media_type = _message_fields(type_name, content)
+    body, media_id = _message_fields(type_name, content)
     sender_id = _text(_party(content, 'from_user').get('id'))
     return InboundMessage(
         provider_id=_text(content.get('message_id')),
@@ -566,7 +575,6 @@ def _rest_message(content, names):
         kind=kind,
         body=body,
         media_id=media_id,
-        media_type=media_type or MEDIA_TYPES.get(kind),
         context_id=_text(_dict(content.get('referenced_message_info')).get('referenced_message_id')) or None,
         option_id=_text(_dict(content.get('reply_source_payload')).get('reply_source_unique_id')) or None,
         echo=_role(content, 'from_user') == 'business_account',

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-CONFIGS = ('apps/web/playwright.config.ts', 'apps/web/playwright.rtl.config.ts',
+CONFIGS = ('apps/web/playwright.config.ts', 'apps/web/playwright.rtl.config.ts', 'apps/web/playwright.qa.config.ts',
            'apps/vendor-admin/playwright.config.ts', 'apps/vendor-admin/playwright.live.config.ts',
            'tools/shared_acceptance_live/playwright.config.mjs')
 

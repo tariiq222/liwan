@@ -1046,6 +1046,10 @@ exchange rate and asset checks still apply. Every other posting needs a person's
 order posted meanwhile and a person's own credit note included. When the sales journal is not linked to ZATCA, the money is
 recorded and what waits keeps the cause `not_linked` (`liwan_payments`, "A receipt is always recorded").
 
+No new online order starts on that path: `payments_tax_gate.py` overrides `_liwan_require_order_invoicing` of `liwan_payments`
+and refuses one whose invoice `zatca_blocks_posting` would refuse. `details.reason` is `zatca_not_linked` when the tenant has
+Finance, and `tax_invoicing_needs_finance` when it does not, since the journal is linked inside Finance only.
+
 A captured gateway payment is always recorded, whatever became of the invoice it was paid for. One that was cancelled or went
 back to a draft meanwhile is never posted by the payment; the payment stays open on the customer that
 invoice was booked on (`_liwan_payment_customer`), for staff to allocate or refund, and settles the draft when staff post it. Starting a payment of such an invoice is

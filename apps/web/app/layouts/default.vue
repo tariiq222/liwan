@@ -10,6 +10,7 @@ import SlideOverHost from '@/components/shell/SlideOverHost.vue'
 import { appScopeFor } from '@/utils/appScope'
 import { shellDocumentTitle } from '@/utils/documentTitle'
 import { shellBreadcrumb } from '@/composables/nav/breadcrumb'
+import { useAssistantSheet } from '@/composables/useAssistantSheet'
 import { useCallChipHost } from '@/composables/useCallChipHost'
 import { provideShellModel } from '@/composables/useShellModel'
 import { provideApplicationNavigation } from '@/composables/useApplicationNavigation'
@@ -26,6 +27,7 @@ const { rail, activeModule, identity } = shell
 provideApplicationNavigation(shell)
 const { branding } = useBranding()
 const routeError = useError()
+const assistant = useAssistantSheet()
 useCallChipHost()
 // The one shell notice (a demo's countdown, or payment suspended, seat read-only, overdue, trial, cancellation, lock): the selection is `useShellNotice`.
 const { notice, dismiss } = useShellNotice()
@@ -101,7 +103,7 @@ watch(
 </script>
 
 <template>
-  <ShellFrame>
+  <ShellFrame :dock-open="assistant.shown.value" :full-canvas="route.path === '/ai'">
     <template #sidebar><AppSidebar v-model:drawer-open="drawerOpen" /></template>
     <template #topbar><AppTopBar /></template>
     <main ref="shellMain" tabindex="-1" data-testid="shell-main" class="liwan-shell-main focus:outline-none" :style="notice?.key === 'demo_active' ? { paddingInlineEnd: 'calc(var(--liwan-pad-x) + var(--liwan-control-h-xl))' } : undefined">
@@ -109,9 +111,10 @@ watch(
       <SettingsMobileNav v-if="activeModule === 'settings'" :identity="identity" class="mb-4 md:hidden" />
       <slot />
     </main>
+    <template #dock><SlideOverHost mode="dock" /></template>
     <template #bottom><AppTabBar v-model:open="drawerOpen" /></template>
     <template #overlay>
-      <SlideOverHost />
+      <SlideOverHost mode="overlay" />
       <AppDrawer v-model:open="drawerOpen" />
       <SetupWizardModal :demo-notice="notice" />
     </template>

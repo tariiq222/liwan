@@ -385,11 +385,14 @@ _RECONFIGURE_KEYS = ('order_id', 'operation_id', 'previous_revision_id', 'target
 _SUBSCRIPTION = shape(
     {'action': literal('observe', 'reconfigure'), 'tenant': TENANT, **ATTEMPT},
     {**_SUBSCRIPTION_OPTIONAL, 'order_id': UUID, 'operation_id': UUID, 'previous_revision_id': nullable(UUID),
-     'target_revision_id': UUID, 'entitlement': _ENTITLEMENT, 'branches': _BRANCHES})
+     'target_revision_id': UUID, 'entitlement': _ENTITLEMENT, 'branches': _BRANCHES, 'quiet': literal(True)})
 
 
 def subscription_effect(request):
+    """`reconfigure` carries its whole target; `quiet` (refuse while an effect container runs) belongs to `observe` alone."""
     _SUBSCRIPTION(request)
+    if 'quiet' in request and request['action'] != 'observe':
+        raise SchemaError
     if request['action'] == 'reconfigure' and not set(_RECONFIGURE_KEYS) <= set(request):
         raise SchemaError
     return request

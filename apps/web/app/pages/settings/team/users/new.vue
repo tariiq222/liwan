@@ -9,6 +9,7 @@ import { useAdminUser, useAdminUserSeats, useGrantAdminAccount, useReactivateAdm
 import { useEmployeeAccountBridge, useGrantEmployeeAccount } from '@/composables/useEmployeeAccounts'
 import RoleCheckboxes, { type RoleOption } from '@/components/access/users/RoleCheckboxes.vue'
 import ExistingAccountConfirm from '@/components/access/users/ExistingAccountConfirm.vue'
+import { heldRoleOptions, heldRoles } from '@/components/access/memberRoles'
 import { useAddMembership } from '@/composables/useMemberships'
 import { ExistingAccountDetailsSchema, type EmployeeAccountCandidate, type MembershipCompany } from '@liwan/contracts'
 import { useAdminPermissionCatalog, useAdminRoleDetails, useAdminRoles } from '@/composables/useAdminRoles'
@@ -53,13 +54,26 @@ const existing = ref<{ name: string; homeCompany: MembershipCompany } | null>(nu
 const membershipError = ref('')
 const added = ref<{ name: string } | null>(null)
 const dirty = computed(() => !saved.value && (name.value !== '' || login.value !== '' || (mode.value === 'employee' && employeeId.value !== undefined) || selectedRoleIds.value.length > 0))
-const availableRoles = computed<RoleOption[]>(() => (roles.data.value?.items ?? []).filter((role) => role.active && role.assignable).map((role) => ({ id: role.id, name: role.name, description: [t('access.roles.companyScope')] })))
 const stoppedUserId = computed<number | null>(() => mode.value === 'employee' && selectedCandidate.value?.user_id != null && selectedCandidate.value.access_active === false ? selectedCandidate.value.user_id : null)
 const existingUser = useAdminUser(stoppedUserId, computed(() => !forbidden.value && stoppedUserId.value !== null))
+// A stopped account comes back with the roles it holds, so each of them is shown, offered or not.
+const availableRoles = computed<RoleOption[]>(() => heldRoleOptions(
+  roles.data.value?.items ?? [],
+  undefined,
+  heldRoles(existingUser.data.value?.assignments ?? []),
+  selectedRoleIds.value,
+  { disabled: t('access.roles.disabledExistingAssignments'), closed: t('access.roles.closedApplication') },
+).map((role) => ({ ...role, description: [t('access.roles.companyScope')] })))
 const catalog = useAdminPermissionCatalog(computed(() => !forbidden.value && can('access.roles.read')))
 const permissionLabels = computed(() => new Map<string, string>((catalog.data.value?.items ?? []).map((permission) => [permission.key, permission.label[locale.value === 'ar' ? 'ar' : 'en'] ?? permission.label.ar])))
 const roleDetails = useAdminRoleDetails(selectedRoleIds, computed(() => !forbidden.value && can('access.roles.read')))
-const selectedCapabilities = computed(() => [...new Set((roleDetails.data.value ?? []).flatMap((role) => role.permissions))].map((key) => permissionLabels.value.get(key) ?? t('access.roles.unknownPermission')))
+// A key outside the loaded catalog belongs to a closed application and says so.
+const selectedCapabilities = computed(() => catalog.data.value ? [...new Set((roleDetails.data.value ?? []).flatMap((role) => role.permissions))].map((key) => permissionLabels.value.get(key) ?? t('access.roles.closedPermission', { key })) : [])
+const capabilitiesError = computed(() => selectedRoleIds.value.length ? catalog.error.value ?? roleDetails.error.value : null)
+function retryCapabilities() {
+  if (catalog.error.value) void catalog.refetch()
+  if (roleDetails.error.value) void roleDetails.refetch()
+}
 const isReactivation = computed(() => stoppedUserId.value !== null)
 const employeeBlocked = computed(() => !selectedCandidate.value || (selectedCandidate.value.user_id !== null && selectedCandidate.value.access_active !== false))
 const loginInvalid = computed(() => login.value.trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(login.value.trim()))
@@ -142,9 +156,12 @@ const steps = computed<ActionStep[]>(() => [
 watch(selectedCandidate, (candidate, previous) => {
   if (mode.value === 'employee' && (login.value === '' || login.value === (previous?.work_email ?? ''))) login.value = candidate?.work_email ?? ''
 })
-watch(existingUser.data, (user) => {
-  if (selectedRoleIds.value.length) return
-  selectedRoleIds.value = user?.assignments.map((assignment) => assignment.role.id).filter((id): id is number => id !== null) ?? []
+// The roles of a stopped account are preselected, and leave with it when another person is chosen.
+watch(existingUser.data, (user, previous) => {
+  if (user?.id === previous?.id) return
+  const left = new Set(heldRoles(previous?.assignments ?? []).map((role) => role.id))
+  const chosen = selectedRoleIds.value.filter((id) => !left.has(id))
+  selectedRoleIds.value = chosen.length ? chosen : heldRoles(user?.assignments ?? []).map((role) => role.id)
 })
 
 async function submit() {
@@ -299,10 +316,12 @@ function inviteAnother() {
           </div>
         </SharedFormSection>
         <p v-if="!atSeatLimit && seatLimit !== null" class="text-sm text-muted" data-testid="seat-line">{{ t('access.users.seatLine', { number: seatNumber, limit: seatLimit }) }}</p>
-        <SharedFormSection v-if="selectedCapabilities.length" panel :title="t('access.users.resultingCapabilities')">
-          <ul class="flex flex-wrap gap-2">
-            <li v-for="(capability, index) in selectedCapabilities" :key="index"><SharedStatusBadge tone="neutral" size="sm" :label="capability" /></li>
-          </ul>
+        <SharedFormSection v-if="capabilitiesError || selectedCapabilities.length" panel :title="t('access.users.resultingCapabilities')">
+          <SharedPageState :error="capabilitiesError" @retry="retryCapabilities">
+            <ul class="flex flex-wrap gap-2">
+              <li v-for="(capability, index) in selectedCapabilities" :key="index"><SharedStatusBadge tone="neutral" size="sm" :label="capability" /></li>
+            </ul>
+          </SharedPageState>
         </SharedFormSection>
       </div>
 

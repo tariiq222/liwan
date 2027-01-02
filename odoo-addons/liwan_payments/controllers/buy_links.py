@@ -20,9 +20,13 @@ from odoo.addons.liwan_payments.models.access_service import (
     LINKS_MANAGE,
     SETTINGS_MANAGE,
 )
-from odoo.addons.liwan_payments.models.buy_link import BuyLinkConflict
+from odoo.addons.liwan_payments.models.buy_link import (
+    BuyLinkConflict,
+    SellerNotReady,
+)
 from odoo.addons.liwan_payments.models.buy_verification import BuyVerificationRefused
 from odoo.addons.liwan_payments.models.order_service import (
+    InvoicingRefused,
     NoGateway,
     NotInvoiceable,
     NotPayable,
@@ -32,6 +36,9 @@ from odoo.addons.liwan_payments.serializers.buy_link import (
     dump_buy_link,
     parse_buy_link,
 )
+
+# The refusals about how the tenant is set up: their texts are for staff, and no entry of a buyer would change them.
+SETUP_REFUSALS = (InvoicingRefused, NoGateway, NotInvoiceable, SellerNotReady)
 
 
 def no_store(method):
@@ -45,9 +52,20 @@ def no_store(method):
     return wrapped
 
 
+def answers_buyer(method):
+    """Answer a buyer that the link is unavailable where staff would read what the tenant has to set up."""
+    @functools.wraps(method)
+    def wrapped(*args, **kwargs):
+        try:
+            return method(*args, **kwargs)
+        except SETUP_REFUSALS as error:
+            raise request.env['liwan.payments.buy.link']._liwan_unavailable() from error
+    return wrapped
+
+
 def public_link(payload, fields):
     reject_unknown_fields(payload, {'access_token'} | fields)
-    return request.env['liwan.payments.buy.link']._liwan_open(payload.get('access_token'))
+    return request.env['liwan.payments.buy.link']._liwan_open(payload.get('access_token'), payload.get('quote_token'))
 
 
 class BuyLinksController(http.Controller):
@@ -131,6 +149,7 @@ class BuyLinksController(http.Controller):
     @no_store
     @api_handler
     @requires_feature(FEATURE, 'payments.buy_links', operation='read')
+    @answers_buyer
     def preview(self, **payload):
         link = public_link(payload, set())
         return {'product_name': link.product_id.name, 'min_quantity': link.min_quantity, 'max_quantity': link.max_quantity,
@@ -140,6 +159,7 @@ class BuyLinksController(http.Controller):
     @no_store
     @api_handler
     @requires_feature(FEATURE, 'payments.buy_links', operation='write')
+    @answers_buyer
     def challenge(self, **payload):
         link = public_link(payload, {'email'})
         return link.env['liwan.payments.buy.verification']._liwan_challenge(link, payload.get('email'))
@@ -148,6 +168,7 @@ class BuyLinksController(http.Controller):
     @no_store
     @api_handler
     @requires_feature(FEATURE, 'payments.buy_links', operation='write')
+    @answers_buyer
     def verify(self, **payload):
         link = public_link(payload, {'challenge_id', 'code'})
         result = link.env['liwan.payments.buy.verification']._liwan_verify(link, payload.get('challenge_id'), payload.get('code'))
@@ -159,6 +180,7 @@ class BuyLinksController(http.Controller):
     @no_store
     @api_handler
     @requires_feature(FEATURE, 'payments.buy_links', operation='write')
+    @answers_buyer
     def quote(self, **payload):
         link = public_link(payload, {'buyer_token', 'quantity'})
         try:
@@ -170,6 +192,7 @@ class BuyLinksController(http.Controller):
     @no_store
     @api_handler
     @requires_feature(FEATURE, 'payments.buy_links', operation='write')
+    @answers_buyer
     def order(self, **payload):
         link = public_link(payload, {'buyer_token', 'quote_token', 'quantity'})
         try:
@@ -179,5 +202,5 @@ class BuyLinksController(http.Controller):
             return result
         except BuyLinkConflict as error:
             raise ApiError(409, 'conflict', str(error), details={'reason': error.reason}) from error
-        except (NoGateway, NotInvoiceable, NotPayable, OrderHeld) as error:
+        except (NotPayable, OrderHeld) as error:
             raise ApiError(422, 'payment_unavailable', str(error)) from error

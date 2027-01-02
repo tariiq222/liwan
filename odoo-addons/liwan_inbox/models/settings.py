@@ -23,13 +23,15 @@ UNAVAILABLE_RELEASES = [
     ('release', 'Release the open conversations'),
 ]
 # The settings that act only while a module is writable: that module and the setting's model default, which is always accepted.
+# `assignment_policy` is not one: it acts with the teams and in the shared box (`_liwan_inbox_distribution_acts`), so wherever
+# the settings are writable.
 FEATURE_SETTINGS = {
     'first_response_alert_minutes': (AUTOMATION_FEATURE, ALERT_OFF_MINUTES),
-    'assignment_policy': (TEAM_FEATURE, MANUAL_ASSIGNMENT),
     'agent_shifts_enabled': (TEAM_FEATURE, False),
     'unavailable_release': (TEAM_FEATURE, 'keep'),
 }
-TEAM_SETTINGS = tuple(name for name, (feature, _default) in FEATURE_SETTINGS.items() if feature == TEAM_FEATURE)
+# The settings a sector preset leaves as they are while the team module is off.
+PRESET_TEAM_SETTINGS = ('assignment_policy', 'agent_shifts_enabled', 'unavailable_release')
 MAX_AUTO_CLOSE_HOURS = 720
 MAX_ALERT_MINUTES = 1440
 MAX_RETENTION_MONTHS = 120
@@ -58,7 +60,7 @@ class LiwanInboxSettings(models.Model):
     # `release` takes the open conversations off an agent who is switched to unavailable.
     agent_shifts_enabled = fields.Boolean(default=False)
     unavailable_release = fields.Selection(UNAVAILABLE_RELEASES, required=True, default='keep')
-    # The agent who got the last conversation of a company without teams (the round robin pointer).
+    # The agent who got the last conversation distributed without a team (the round robin pointer).
     round_robin_user_id = fields.Many2one('res.users', ondelete='set null')
     # How long the daily report rows are kept, and the timezone they were built in (a change rebuilds them).
     report_retention_months = fields.Integer(default=36)
@@ -123,14 +125,14 @@ class LiwanInboxSettings(models.Model):
         `automation` also fills the channels' welcome and away messages and adds the menu rules, on the first application
         that has it: a sector applied without the automation module, or by someone who may not write it, gets them later;
         `flows` adds the sector's missing starter forms to the channels as drafts, whenever it is asked for. Without `team` no
-        team is created or named by a rule, and the settings of the team module keep their values.
+        team is created or named by a rule, and the distribution and availability settings keep their values.
         """
         self.ensure_one()
         preset = self._liwan_preset(key)
         applied = self.applied_preset_ids.filtered(lambda row: row.key == key)
         if not applied:
             self._liwan_seed_preset_items(preset, team)
-        self.write({name: value for name, value in preset.get('settings', {}).items() if team or name not in TEAM_SETTINGS})
+        self.write({name: value for name, value in preset.get('settings', {}).items() if team or name not in PRESET_TEAM_SETTINGS})
         if not applied:
             applied = applied.create({'settings_id': self.id, 'key': key})
             self._liwan_fill_campaigns(preset.get('campaigns', {}))

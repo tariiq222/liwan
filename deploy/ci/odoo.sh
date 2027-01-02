@@ -48,6 +48,8 @@ PROBE_DB="${SCRATCH_DB}_probe"
 CENTER_DB="${SCRATCH_DB}_center"
 cleanup() {
   for db in "$SCRATCH_DB" "$PROBE_DB" "$CENTER_DB"; do dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --if-exists "$db" 2>/dev/null || true; done
+  # The daily QA run reads per-test outcomes from these logs.
+  [ -z "${LIWAN_TEST_REPORT_DIR:-}" ] || cp "$SCRATCH_ROOT"/logs/*.log "$LIWAN_TEST_REPORT_DIR"/ 2>/dev/null || true
   rm -rf "$SCRATCH_ROOT"
 }
 trap cleanup EXIT

@@ -455,7 +455,7 @@
       "policy": {
         "title": "General policy",
         "hint": "Who sees conversations and when they are deleted.",
-        "unassignedNotice": "The teams module is off: a new conversation reaches an agent only after someone assigns it to them.",
+        "unassignedNotice": "The teams module is off: a new conversation reaches an agent only after someone assigns it to them. You can turn on automatic distribution in the \"Conversation distribution\" step.",
         "visibilityLabel": "Who sees conversations",
         "visibilityDescription": "Anyone with the assign permission always sees every conversation.",
         "visibility": {
@@ -1851,6 +1851,7 @@
       "priceChanged": "Prices changed since the cart was sent: it was {cart} and is now {now}.",
       "refundDue": "Money was received that must be given back to the customer.",
       "needsAttention": "The money was received but is not recorded on the order, or the order’s confirmation or invoice is still waiting. Check the payment.",
+      "openPaymentOrders": "Open online orders",
       "expired": "The payment time has run out",
       "expiresIn": "The order expires in {minutes} minutes",
       "linkSentAt": "Pay link sent {time}",
@@ -2368,7 +2369,7 @@
       "boardLink": "Welcome and questions",
       "pauses": {
         "title": "Messages TikTok sends by itself",
-        "description": "They stop with the TikTok module and come back when it is switched on again.",
+        "description": "Stopped with the TikTok module, or still waiting for TikTok to switch them on.",
         "state": {
           "stopping": "Stopping",
           "stopped": "Stopped",

@@ -11,6 +11,7 @@ from odoo.tests import tagged
 from . import whatsapp_payloads as wa
 from .catalog_common import meta_response
 from .common import LiwanInboxCase
+from .test_media_fetch import fetch_when_due
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.models.constants import INBOX_FEATURE
@@ -147,7 +148,9 @@ class TestDemoFences(LiwanInboxCase):
     def receive_media(self):
         event = self.store_event(self.channel, wa.inbound_media())
         self.env['liwan.inbox.event']._liwan_run_events()
-        return event, self.env['liwan.inbox.message'].search([('provider_message_id', '=', 'wamid.IMG1')])
+        message = self.env['liwan.inbox.message'].search([('provider_message_id', '=', 'wamid.IMG1')])
+        fetch_when_due(self.env, message)
+        return event, message
 
     def test_a_delivery_in_a_demo_fetches_no_media(self):
         self.make_demo()

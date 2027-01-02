@@ -36,8 +36,8 @@
       "unifonic": {
         "messaging": "SMS through Unifonic"
       },
-      "crm": {
-        "turnstile": "CRM: website form check"
+      "turnstile": {
+        "human_check": "Human check of website forms"
       }
     },
     "auth": {

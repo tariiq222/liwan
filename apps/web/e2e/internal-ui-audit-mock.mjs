@@ -7,7 +7,7 @@ import { moduleUiCapabilities, moduleUiPreviewData } from './module-ui-preview-d
 import { hrPayrollPreviewWrite } from './hr-payroll-ui-preview-data.mjs'
 import { financeGapsPreview } from './finance-documents-ui-preview-data.mjs'
 import { capabilitiesForRequest, featuresOffForRequest, optInGrantForRequest } from './mock-capabilities.mjs'
-import { hrInsurancePreviewWrite, hrShiftRequestsPreviewWrite, hrWarningsPreviewWrite } from './hr-areas-ui-preview-data.mjs'
+import { hrInsurancePreviewWrite, hrShiftRequestsPreviewWrite, hrShiftRosterPreviewWrite, hrWarningsPreviewWrite } from './hr-areas-ui-preview-data.mjs'
 import { crmPreviewWrite } from './crm-ui-preview-data.mjs'
 import { INBOX_CAPABILITIES, INBOX_FEATURES, inboxPreviewData, resetInboxPreview } from './inbox-ui-preview-data.mjs'
 import { handleCommercial } from './commercial-mock-routes.mjs'
@@ -21,7 +21,7 @@ import { handleProducts, PRODUCTS_CAPABILITIES } from './products-mock-routes.mj
 import { handleIntegrations, INTEGRATIONS_MANAGE, INTEGRATIONS_READ } from './integrations-mock-routes.mjs'
 import { handlePublicSales, handleSales, SALES_CAPABILITIES } from './sales-mock-routes.mjs'
 import { handleInventory, INVENTORY_CAPABILITIES } from './inventory-mock-routes.mjs'
-import { handlePayments, handlePublicPayments, PAYMENTS_LINKS_MANAGE, PAYMENTS_MANAGE, PAYMENTS_SETTINGS_MANAGE } from './payments-mock-routes.mjs'
+import { handlePayments, handlePublicPayments, PAYMENTS_LINKS_MANAGE, PAYMENTS_MANAGE, PAYMENTS_ORDERS_READ, PAYMENTS_REFUND, PAYMENTS_SETTINGS_MANAGE } from './payments-mock-routes.mjs'
 import { handleMessageTemplates, MAIL_TEMPLATES_MANAGE } from './message-templates-mock-routes.mjs'
 import { branchSessionOverrides, handleHealthcare } from './healthcare-mock-routes.mjs'
 import { handleSsrFixtures, hasFixtureSession } from './ssr-fixture-sessions.mjs'
@@ -46,7 +46,7 @@ const CAPABILITIES = [
   'hr.departments.read', 'hr.departments.manage', 'documents.items.read', 'documents.items.manage',
   'pmo.projects.read', 'pmo.projects.create', 'pmo.projects.manage', 'pmo.settings.manage',
   'pmo.tasks.read', 'pmo.tasks.create', 'pmo.tasks.write', 'pmo.tasks.approve',
-  'settings.branding.manage', 'settings.company.read', 'settings.company.manage', 'settings.company.vat.manage', 'ai.use', MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE,
+  'settings.branding.manage', 'settings.company.read', 'settings.company.manage', 'settings.company.vat.manage', 'ai.use', MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, PAYMENTS_ORDERS_READ, PAYMENTS_REFUND, INTEGRATIONS_READ, INTEGRATIONS_MANAGE,
   ...INBOX_CAPABILITIES,
   ...CUSTOMERS_CAPABILITIES,
   ...PRODUCTS_CAPABILITIES,
@@ -683,6 +683,13 @@ async function handle(req, res) {
     if (write) return json(res, write.status, write.body)
   }
 
+  if (process.env.MODULE_UI_PREVIEW === '1' && method !== 'GET' && path === '/api/v1/hr/shifts/roster/week') {
+    let body = {}
+    try { body = JSON.parse(await readBody(req) || '{}') } catch { body = {} }
+    const write = hrShiftRosterPreviewWrite(method, path, body)
+    if (write) return json(res, write.status, write.body)
+  }
+
   if (process.env.MODULE_UI_PREVIEW === '1' && method !== 'GET' && /^\/api\/v1\/(hr\/insurance|__mock\/reset-insurance$)/.test(path)) {
     let body = {}
     try { body = JSON.parse(await readBody(req) || '{}') } catch { body = {} }
@@ -737,7 +744,7 @@ async function handle(req, res) {
           }
         : closedPlatform
       const withGrant = { ...base, entitlements: { ...base.entitlements, ...grantFeatures }, modules: grant ? [...base.modules, ...grant.modules] : base.modules }
-      return json(res, 200, { ...withGrant, ...branchSessionOverrides(cookie), ...(noPolicy ? {} : { platform: grantPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES, ...INVENTORY_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
+      return json(res, 200, { ...withGrant, ...branchSessionOverrides(cookie), ...(noPolicy ? {} : { platform: grantPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, PAYMENTS_ORDERS_READ, PAYMENTS_REFUND, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES, ...INVENTORY_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
     }
     const preview = moduleUiPreviewData(path, url)
     if (preview?.refusal) return json(res, preview.refusal.status, preview.refusal.body)

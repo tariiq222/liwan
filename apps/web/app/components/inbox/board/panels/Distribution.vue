@@ -5,12 +5,14 @@ import InboxBoardPanelFrame from '@/components/inbox/board/InboxBoardPanelFrame.
 import { useInboxAgents } from '@/composables/inbox/useInbox'
 import { agentShiftDrafts, useSaveInboxAgentShifts } from '@/composables/inbox/useInboxAgentShifts'
 import { boardRequests, useInboxBoardDraft } from '@/composables/inbox/useInboxBoardDraft'
+import { useInboxSharedBox } from '@/composables/inbox/inboxFeatures'
 import { ASSIGNMENT_POLICIES, useInboxTeams, useInboxSettings, useUpdateInboxSettings } from '@/composables/inbox/useInboxSettings'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
 // Who gets a conversation the rules left without an assignee, what happens to those of an agent who becomes unavailable,
 // and the hours of the agents who are in no team, for distribution picks among them too. All of it belongs to the team
-// module, which is writable whenever this step is open to change.
+// module, except the choice of who gets a conversation: in the shared box (`useInboxSharedBox`) it picks among all staff
+// and is the only thing shown.
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{ readonly: boolean }>()
 const emit = defineEmits<{ 'update:dirty': [dirty: boolean]; 'close': [] }>()
@@ -25,9 +27,10 @@ const policies = useInboxBoardDraft(
   () => props.readonly,
 )
 const { draft } = policies
+const shared = useInboxSharedBox()
 
 /* The hours of the agents who are in no team; a member's are among the settings of the team. */
-const shiftsOn = computed(() => draft.value?.agent_shifts_enabled === true)
+const shiftsOn = computed(() => !shared.value && draft.value?.agent_shifts_enabled === true)
 const agents = useInboxAgents(shiftsOn)
 const teams = useInboxTeams(shiftsOn)
 const teamless = computed(() => {
@@ -75,23 +78,25 @@ function cancel() {
     <SharedPageState :loading="!draft && !query.error.value" :error="draft ? undefined : query.error.value" @retry="query.refetch()">
       <div v-if="draft" class="flex flex-col gap-4">
         <UAlert v-if="failure" role="alert" color="error" variant="subtle" :title="t(failure.partly ? 'inboxBoard.partlySaved' : 'app.saveFailed')" :description="saveErrorMessage(failure.error, t('errors.generic'), t('errors.saveUncertain'))" data-testid="inbox-distribution-error" />
-        <UFormField :label="t('inboxBoard.distribution.assignmentLabel')" :description="t('inboxBoard.distribution.assignmentDescription')">
+        <UFormField :label="t('inboxBoard.distribution.assignmentLabel')" :description="shared ? undefined : t('inboxBoard.distribution.assignmentDescription')">
           <SharedOptionCards :model-value="draft.assignment_policy" :options="assignments" :label="t('inboxBoard.distribution.assignmentLabel')" :disabled="off" data-testid="inbox-assignment" @update:model-value="draft.assignment_policy = $event as InboxAssignmentPolicy" />
         </UFormField>
-        <UFormField :label="t('inboxBoard.distribution.releaseLabel')" :description="t('inboxBoard.distribution.releaseDescription')">
-          <SharedOptionCards :model-value="draft.unavailable_release" :options="releases" :label="t('inboxBoard.distribution.releaseLabel')" :disabled="off" data-testid="inbox-unavailable-release" @update:model-value="draft.unavailable_release = $event as InboxUnavailableRelease" />
-        </UFormField>
-        <InboxBoardMemberHours
-          v-model:enabled="draft.agent_shifts_enabled"
-          v-model:shifts="shifts"
-          :members="teamless"
-          :title="t('inboxBoard.distribution.teamless')"
-          :hint="t('inboxBoard.distribution.teamlessHint')"
-          :empty="t('inboxBoard.distribution.noTeamless')"
-          :error="agents.error.value ?? teams.error.value"
-          :disabled="off"
-          @retry="agents.refetch(), teams.refetch()"
-        />
+        <template v-if="!shared">
+          <UFormField :label="t('inboxBoard.distribution.releaseLabel')" :description="t('inboxBoard.distribution.releaseDescription')">
+            <SharedOptionCards :model-value="draft.unavailable_release" :options="releases" :label="t('inboxBoard.distribution.releaseLabel')" :disabled="off" data-testid="inbox-unavailable-release" @update:model-value="draft.unavailable_release = $event as InboxUnavailableRelease" />
+          </UFormField>
+          <InboxBoardMemberHours
+            v-model:enabled="draft.agent_shifts_enabled"
+            v-model:shifts="shifts"
+            :members="teamless"
+            :title="t('inboxBoard.distribution.teamless')"
+            :hint="t('inboxBoard.distribution.teamlessHint')"
+            :empty="t('inboxBoard.distribution.noTeamless')"
+            :error="agents.error.value ?? teams.error.value"
+            :disabled="off"
+            @retry="agents.refetch(), teams.refetch()"
+          />
+        </template>
       </div>
     </SharedPageState>
   </InboxBoardPanelFrame>

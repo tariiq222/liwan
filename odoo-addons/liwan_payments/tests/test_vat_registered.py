@@ -56,8 +56,12 @@ class TestNoTaxWithoutVatRegistration(LiwanOrderCase):
         })
 
     def register(self, registered):
-        """Switch the establishment's VAT registration, giving it a valid number when it registers."""
+        """Switch the establishment's VAT registration, giving it a valid number when it registers.
+
+        Registering puts the ZATCA format on its sales journal, and a journal that is not linked takes no new online order.
+        """
         self.env.company.write({'vat': SAUDI_VAT, 'liwan_vat_registered': registered})
+        self._unlink_zatca_when_registered(self.env.company)
 
     def payable(self, order):
         response = self.api('GET', f'/api/v1/public/payments/orders/{order.id}?access_token={order._portal_ensure_token()}')

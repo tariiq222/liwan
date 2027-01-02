@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { defineComponent, onScopeDispose } from 'vue'
+import type { AiRunSummary } from '@liwan/contracts'
 import AiAvatar from '@/components/ai/AiAvatar.vue'
 import AiComposer from '@/components/ai/AiComposer.vue'
 import AiConfirmCard from '@/components/ai/AiConfirmCard.vue'
+import AiContextChip from '@/components/ai/AiContextChip.vue'
 import AiCopyButton from '@/components/ai/AiCopyButton.vue'
 import AiDraftCard from '@/components/ai/AiDraftCard.vue'
 import AiLimitNotice from '@/components/ai/AiLimitNotice.vue'
@@ -9,39 +12,62 @@ import AiMessage from '@/components/ai/AiMessage.vue'
 import AiRecordCards from '@/components/ai/AiRecordCards.vue'
 import AiSuggestionChips from '@/components/ai/AiSuggestionChips.vue'
 import AiToolTrace from '@/components/ai/AiToolTrace.vue'
-import { followSharedConversation } from '@/composables/useAiConversation'
-import { useAiNowSection } from '@/composables/useAiNowSection'
+import { followSharedConversation, useAiConversation } from '@/composables/useAiConversation'
 import { isBlockingLimit, useAiRun } from '@/composables/useAiRun'
+import { useAiRuns } from '@/composables/useAiRuns'
 import { assistantContext, useAssistantSheet } from '@/composables/useAssistantSheet'
-import { useAttention } from '@/composables/useAttention'
 import { useShellModel } from '@/composables/useShellModel'
 import { parseAiContext } from '@/utils/aiContext'
 import { prepareDraftHandoff, readCreatedId } from '@/utils/aiDraft'
-import { AI_STARTER_KEYS, followUpKeys } from '@/utils/aiSuggestions'
+import { AI_STARTER_KEYS } from '@/utils/aiSuggestions'
 import { itemSummary, latestPendingIndex } from '@/utils/aiThread'
 
-// The assistant sheet's body: the shell draws the title, the page pill, "open full page" and close; this is what sits under
-// them. "In this page now" is read from the page the user is on and replaced when it changes; it is never part of the thread.
-// The conversation below is the full page's own: the same run, the same cards, only smaller.
-const NOW_ROWS = 3
+// The docked AI side panel body: a slim switcher bar, the active conversation (shared with `/ai`), and a compact
+// composer carrying the live page context chip inside its footer toolbar.
+const RECENT_RUNS_LIMIT = 8
 
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
 const hydrated = useHydrated()
 const config = useRuntimeConfig()
+const { me } = useMe()
 const { activeModule } = useShellModel()
-// Home looks across every module; settings, the account and an unknown page have nothing of the kind to show.
-const nowScope = computed(() => (activeModule.value === 'home' ? 'all' : activeModule.value === 'settings' ? null : activeModule.value))
-const { rows, pending, failed, refetch: refetchAttention } = useAttention(nowScope, { limit: NOW_ROWS })
 const sheet = useAssistantSheet()
-// The run and the shared conversation both fetch only while this surface may: a closed sheet stays silent.
+const { currentRunId } = useAiConversation()
+const identity = computed(() => me.value ? `${me.value.company.id}:${me.value.id}` : null)
+// The run, shared conversation and recent runs list fetch only while this surface is open and enabled.
 function canFetch() { return sheet.shown.value && !disabled.value }
 const { runId, status, items, limit, limitResetsAt, error, failedPrompt, unavailable, send, decide, load, stop, reset } = useAiRun({ enabled: canFetch })
-const { hidden, toggle: toggleSection } = useAiNowSection()
 const composerText = ref('')
 const decidingDraftId = ref<string | null>(null)
 const atBottom = ref(true)
+const historyOpen = ref(false)
+const recentRuns = ref<AiRunSummary[]>([])
+const recentLoading = ref(false)
+let refetchRecentRuns: (() => unknown) | undefined
+
+// Headless sync mounted only while `canFetch()` is true so `useAiRuns(false)` stays completely silent when closed/off.
+const SheetRunsSync = defineComponent({
+  setup() {
+    const query = useAiRuns(false)
+    refetchRecentRuns = query.refetch ?? undefined
+    watch(
+      [() => query.data.value, () => query.isLoading?.value ?? false],
+      ([list, loading]) => {
+        recentRuns.value = list?.items ?? []
+        recentLoading.value = loading
+      },
+      { immediate: true, flush: 'sync' },
+    )
+    onScopeDispose(() => {
+      recentRuns.value = []
+      recentLoading.value = false
+      refetchRecentRuns = undefined
+    })
+    return () => null
+  },
+})
 
 const disabled = computed(() => !config.public.aiEnabled || unavailable.value)
 const streaming = computed(() => status.value === 'streaming')
@@ -52,22 +78,46 @@ const contextParam = computed(() => assistantContext(route.path, activeModule.va
 const context = computed(() => parseAiContext(contextParam.value))
 // "Ask about this page": a help conversation on the full page, started with the page the user is on as its context.
 const helpTo = computed(() => ({ path: '/ai', query: { mode: 'help', ...(contextParam.value ? { context: contextParam.value } : {}) } }))
-const suggestion = computed(() => rows.value.find(row => row.suggestion)?.suggestion ?? null)
 const starters = computed(() => AI_STARTER_KEYS.map(key => t(`ai.starters.${key}`)))
-const followUps = computed(() => followUpKeys(context.value?.page ?? null).map(key => t(`ai.followUps.${key}`)))
-const showFollowUps = computed(() => !streaming.value && status.value !== 'waiting_user' && items.value.at(-1)?.kind === 'assistant')
+const visibleRecentRuns = computed(() => recentRuns.value.slice(0, RECENT_RUNS_LIMIT))
+const currentTitle = computed(() => {
+  if (!conversation.value) return t('ai.history.new')
+  const listed = recentRuns.value.find(run => run.run_id === runId.value)?.title
+  const firstQuestion = items.value.find(item => item.kind === 'user')
+  return listed ?? (firstQuestion?.kind === 'user' ? firstQuestion.text : t('ai.history.untitled'))
+})
 const summary = (item: { summaryAr: string | null; summaryEn: string | null }) => itemSummary(item, locale.value)
+const statusHint = (run: AiRunSummary) => (run.status === 'waiting_user' ? t('ai.history.waiting') : run.status === 'failed' ? t('ai.history.failed') : null)
 
-// The sheet stays mounted while closed: opening it again lets a temporary "unavailable" (a provider not set up yet) be tried again,
-// and closing it discards any queued prompt that could not run while blocked so it never fires later on another page.
+// The sheet stays mounted while closed: opening it again lets a temporary "unavailable" be tried again, and closing it
+// clears cached recent runs, closes the history popover, and discards any queued prompt that could not run while blocked.
 watch(sheet.shown, (now) => {
-  if (now) unavailable.value = false
-  else sheet.consumePrompt?.()
+  if (now) {
+    unavailable.value = false
+  } else {
+    historyOpen.value = false
+    recentRuns.value = []
+    sheet.consumePrompt?.()
+  }
+})
+
+// Switching user or company drops any previously cached conversation titles from the popover immediately.
+watch(identity, () => {
+  recentRuns.value = []
+  historyOpen.value = false
+}, { flush: 'sync' })
+
+watch(historyOpen, (isOpen) => {
+  if (isOpen && canFetch()) void refetchRecentRuns?.()
 })
 
 // Follows the conversation the full page (or an earlier visit) has open; its own new run is written back.
-// It is kept mounted while closed, so it follows only while shown: reopening it brings the run up to date.
 const { startNew } = followSharedConversation({ runId, streaming, load, reset }, canFetch)
+
+function selectRun(id: string) {
+  currentRunId.value = id
+  historyOpen.value = false
+}
 
 async function onSend(text: string) {
   const ok = await send(text, context.value)
@@ -134,56 +184,96 @@ watch(items, async (now, before) => {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col" data-testid="ai-sheet">
-    <SharedEmptyState icon="i-lucide-sparkles" v-if="disabled" :title="t('ai.errors.unavailable')" data-testid="ai-sheet-unavailable" />
+    <SharedEmptyState v-if="disabled" icon="i-lucide-sparkles" :title="t('ai.errors.unavailable')" data-testid="ai-sheet-unavailable" />
     <template v-else>
-      <section v-if="nowScope !== null" class="shrink-0 p-3 pb-0" :aria-label="t('ai.sheet.now.title')" data-testid="ai-sheet-now">
-        <div class="flex flex-col gap-2 rounded-control bg-muted p-3">
-          <div class="flex items-center justify-between gap-2">
-            <h3 class="text-sm font-semibold text-highlighted">{{ t('ai.sheet.now.title') }}</h3>
-            <UButton type="button" color="neutral" variant="link" size="xs" class="liwan-touch-target" :label="t(hidden ? 'ai.sheet.now.show' : 'ai.sheet.now.hide')" :aria-expanded="!hidden" data-testid="ai-sheet-now-toggle" @click="toggleSection" />
-          </div>
-          <template v-if="!hidden">
-            <div v-if="pending" class="flex h-9 w-full items-center justify-center" data-testid="ai-sheet-now-skeleton"><SharedSaduLoader class="[&_svg]:size-6" /></div>
-            <div v-else-if="failed" class="flex items-center justify-between gap-2 text-sm text-muted" data-testid="ai-sheet-now-error">
-              <span>{{ t('ai.sheet.now.failed') }}</span>
-              <UButton type="button" color="neutral" variant="outline" size="xs" :disabled="!hydrated" :label="t('ai.sheet.now.retry')" data-testid="ai-sheet-now-retry" @click="refetchAttention?.()" />
-            </div>
-            <template v-else>
-              <ul v-if="rows.length" class="flex flex-col gap-1">
-                <li v-for="row in rows" :key="row.id">
-                  <NuxtLink :to="row.to" class="liwan-touch-target flex items-start gap-2 rounded-control px-1 py-1 text-sm text-highlighted hover:bg-elevated focus-visible:ring-2 focus-visible:ring-primary" data-testid="ai-sheet-now-row">
-                    <span aria-hidden="true" :class="['mt-2 size-2 shrink-0 rounded-full', row.tone === 'urgent' ? 'bg-warning' : 'bg-primary']" />
-                    <span v-if="row.tone === 'urgent'" class="sr-only">{{ t('ai.glance.urgent') }}</span>
-                    <span class="flex min-w-0 flex-col">
-                      <span class="break-words">{{ row.label }}</span>
-                      <span v-if="row.caption" class="text-xs text-muted">{{ row.caption }}</span>
-                    </span>
-                  </NuxtLink>
+      <SheetRunsSync v-if="canFetch()" />
+
+      <div class="flex shrink-0 items-center justify-between gap-2 border-b border-default/60 px-3 py-2" data-testid="ai-sheet-topbar">
+        <UPopover v-model:open="historyOpen" :content="{ align: 'start' }">
+          <UButton
+            type="button"
+            color="neutral"
+            variant="ghost"
+            size="xs"
+            class="liwan-touch-target min-w-0 max-w-full"
+            trailing-icon="i-lucide-chevron-down"
+            :disabled="!hydrated"
+            :aria-label="t('ai.sheet.history')"
+            data-testid="ai-sheet-history"
+          >
+            <span dir="auto" class="truncate text-sm font-medium text-highlighted">{{ currentTitle }}</span>
+          </UButton>
+          <template #content>
+            <div class="flex w-72 max-w-full flex-col gap-1 p-1.5" data-testid="ai-sheet-history-menu">
+              <p class="px-2 py-1 text-xs font-medium text-muted">{{ t('ai.sheet.history') }}</p>
+              <div v-if="recentLoading && !visibleRecentRuns.length" class="flex justify-center py-3">
+                <SharedSaduLoader class="[&_svg]:size-5" />
+              </div>
+              <ul v-else-if="visibleRecentRuns.length" class="flex max-h-64 flex-col gap-0.5 overflow-y-auto" role="list" :aria-label="t('ai.sheet.history')">
+                <li v-for="run in visibleRecentRuns" :key="run.run_id">
+                  <button
+                    type="button"
+                    class="flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-start text-sm hover:bg-elevated focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary data-[selected=true]:bg-(--liwan-nav-active) data-[selected=true]:text-(--liwan-rail-active-ink)"
+                    :data-selected="run.run_id === runId"
+                    data-testid="ai-sheet-history-item"
+                    @click="selectRun(run.run_id)"
+                  >
+                    <span v-if="statusHint(run)" aria-hidden="true" :class="['size-2 shrink-0 rounded-full', run.status === 'failed' ? 'bg-error' : 'bg-warning']" />
+                    <span v-if="statusHint(run)" class="sr-only">{{ statusHint(run) }}</span>
+                    <span dir="auto" class="min-w-0 flex-1 truncate">{{ run.title ?? t('ai.history.untitled') }}</span>
+                  </button>
                 </li>
               </ul>
-              <p v-else class="text-sm text-muted" data-testid="ai-sheet-now-empty">{{ t('ai.sheet.now.empty') }}</p>
-              <div v-if="suggestion" class="rounded-control border border-default bg-default p-3" data-testid="ai-sheet-suggestion">
-                <p class="flex items-center gap-2 text-xs font-medium text-muted">
-                  <span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-primary" />
-                  {{ t('ai.suggestionLabel') }}
-                </p>
-                <p class="mt-1 break-words text-sm text-highlighted">{{ suggestion }}</p>
+              <p v-else class="px-2 py-3 text-center text-xs text-muted">{{ t('ai.history.empty') }}</p>
+              <div class="mt-1 border-t border-default pt-1">
+                <NuxtLink
+                  to="/ai"
+                  class="flex items-center justify-between gap-2 rounded-control px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-elevated focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+                  data-testid="ai-sheet-all-conversations"
+                  @click="historyOpen = false"
+                >
+                  <span>{{ t('ai.sheet.allConversations') }}</span>
+                  <UIcon name="i-lucide-arrow-left" class="size-3.5 shrink-0 ltr:rotate-180" aria-hidden="true" />
+                </NuxtLink>
               </div>
-            </template>
+            </div>
           </template>
-        </div>
-      </section>
+        </UPopover>
 
-      <div class="flex shrink-0 items-center gap-(--liwan-gap-card) px-3 pt-3">
-        <h3 class="text-xs font-semibold text-muted">{{ t('ai.sheet.conversation') }}</h3>
-        <span class="h-px flex-1 bg-accented" aria-hidden="true" />
-        <UButton :to="helpTo" color="neutral" variant="link" size="xs" class="liwan-touch-target" :label="t(context ? 'ai.help.askPage' : 'ai.help.open')" data-testid="ai-sheet-help" />
-        <UButton v-if="conversation" type="button" color="neutral" variant="link" size="xs" class="liwan-touch-target" :label="t('ai.history.new')" data-testid="ai-sheet-new" @click="startNew" />
+        <div class="flex shrink-0 items-center gap-1">
+          <UButton
+            v-if="conversation"
+            type="button"
+            color="neutral"
+            variant="ghost"
+            size="xs"
+            square
+            class="liwan-touch-target"
+            icon="i-lucide-square-pen"
+            :disabled="!hydrated"
+            :aria-label="t('ai.history.new')"
+            :title="t('ai.history.new')"
+            data-testid="ai-sheet-new"
+            @click="startNew"
+          />
+          <UButton
+            :to="helpTo"
+            color="neutral"
+            variant="ghost"
+            size="xs"
+            square
+            class="liwan-touch-target"
+            icon="i-lucide-circle-help"
+            :aria-label="t(context ? 'ai.help.askPage' : 'ai.help.open')"
+            :title="t(context ? 'ai.help.askPage' : 'ai.help.open')"
+            data-testid="ai-sheet-help"
+          />
+        </div>
       </div>
 
       <div class="relative flex min-h-0 flex-1 flex-col">
-        <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto" @scroll="onThreadScroll">
-          <div v-if="!conversation" class="flex flex-col gap-4 px-3 py-4" data-testid="ai-sheet-empty">
+        <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto overscroll-y-contain" @scroll="onThreadScroll">
+          <div v-if="!conversation" class="flex min-h-full flex-col items-center justify-center gap-5 px-4 py-6" data-testid="ai-sheet-empty">
             <div class="flex flex-col items-center gap-2 text-center">
               <AiAvatar />
               <p class="text-sm text-muted">{{ t('ai.prompt') }}</p>
@@ -192,7 +282,7 @@ watch(items, async (now, before) => {
                 <span>{{ t('ai.note') }}</span>
               </p>
             </div>
-            <AiSuggestionChips :items="starters" :label="t('ai.starters.label')" :disabled="composerDisabled" @pick="onSend" />
+            <AiSuggestionChips class="justify-center" :items="starters" :label="t('ai.starters.label')" :disabled="composerDisabled" @pick="onSend" />
           </div>
           <div v-else class="flex flex-col gap-4 px-3 py-4" role="log" aria-live="polite">
             <template v-for="(item, index) in items" :key="index">
@@ -225,8 +315,9 @@ watch(items, async (now, before) => {
             <UButton type="button" color="neutral" variant="outline" size="xs" :disabled="composerDisabled" :label="t('ai.composer.retry')" data-testid="ai-sheet-retry" @click="retryLastPrompt" />
           </template>
         </UAlert>
-        <AiSuggestionChips v-if="conversation && showFollowUps" :items="followUps" :label="t('ai.followUps.label')" :disabled="composerDisabled" @pick="onSend" />
-        <AiComposer v-model="composerText" compact :disabled="composerDisabled" :pending="streaming" stoppable @send="onSend" @stop="stop" />
+        <AiComposer v-model="composerText" compact hide-notice :disabled="composerDisabled" :pending="streaming" stoppable @send="onSend" @stop="stop">
+          <AiContextChip v-if="context" :page="context.page" />
+        </AiComposer>
       </div>
     </template>
   </div>

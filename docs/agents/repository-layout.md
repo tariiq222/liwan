@@ -129,7 +129,7 @@ Unmerged branches and local lanes are not tracked here; check live state with
   provider and use registry (`liwan.integration.registry`), the stored connections with their encrypted secrets
   (`liwan.integration.connection`, `liwan.integration.secret`), the OAuth start, callback and token refresh, the
   webhook accessors, `/api/v1/integrations` and the `integrations.enabled` feature. It defines the providers `meta`,
-  `tiktok`, `twilio` and `unifonic` (SMS from a registered sender name, no delivery receipt); an application registers what it does with a provider (a use) and reads the credentials through the
+  `tiktok`, `twilio`, `unifonic` (SMS from a registered sender name, no delivery receipt) and `turnstile` (human check of public forms); an application registers what it does with a provider (a use) and reads the credentials through the
   connection, never from another application. An `external` provider (`zatca` from `liwan_finance`, the payment
   gateways from `liwan_integrations_payments`) stores nothing here: its owner derives the status at read time. It
   depends on `liwan_api` only. The customer page is `/settings/integrations`.
@@ -387,14 +387,15 @@ Unmerged branches and local lanes are not tracked here; check live state with
   link, paid and cancelled notes). Feature `inbox.catalog`; capabilities `inbox.catalog.manage` and
   `inbox.orders.manage`. It is a base (`inbox.enabled`, which offers the starting packages `reply`, `service`,
   `selling` and `full`) plus per-tenant modules: `inbox.whatsapp` (with templates), `inbox.tiktok`, `inbox.team`
-  (teams, availability and shifts, automatic distribution), `inbox.automation`, `inbox.campaigns`,
+  (teams, availability and shifts, distribution by team), `inbox.automation`, `inbox.campaigns`,
   `inbox.catalog`, `inbox.flows` and `inbox.reports`. Company answering hours are base data, open with automation,
   campaigns or team. A channel kind whose module is off neither receives nor sends; its history stays readable, and what
   TikTok sends by itself (the welcome, suggested questions and chat prompts) is stopped at TikTok by a cron and restored with
   the module, without changing the tenant's own switches (`liwan.inbox.tiktok.pause`). While `inbox.enabled` is on and
   `inbox.team` is off the inbox is one shared box (owner decision 2026-12-31): the `team` visibility hides nothing, new conversations join no team and rules
-  neither assign nor move; stored team links are kept and act again when the module returns. `assigned_only` is not part of
-  the module.
+  neither assign nor move; stored team links are kept and act again when the module returns. The company's `assignment_policy`
+  then distributes over every active user who can reply in the conversation's company, whatever their availability (owner
+  decision 2027-01-01). `assigned_only` is not part of the module.
 - `odoo-addons/liwan_inventory` (Inventory, `/api/v1/inventory`, rank 4) depends on the foundation `liwan_api`,
   the shared service `liwan_products` and stock `stock`/`sale_stock` (delivery of a sale is switched off by default).
   It owns the inventory application over stock's engine: warehouses, locations (archive/restore), stock on hand,

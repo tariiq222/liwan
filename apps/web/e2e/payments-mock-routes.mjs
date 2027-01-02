@@ -15,11 +15,17 @@
 // paid invoice 4, one payment, one saved card (5) and a gateway that saves new ones. The customer's credit of 4,905 is
 // taken off invoices 3 (3,000) and 2 (1,905); its invoice pages answer the invoices above less that credit. Staff read, issue,
 // replace and withdraw any customer's link at `/api/v1/payments/statements/<customer id>`.
+// Staff read the online orders at `/api/v1/payments/orders[/<id>]` (`payments.orders.read`) and record a refund made in
+// the gateway at `/<id>/refunds` (`payments.refund`); a recorded refund stays on the order until the reset. Orders: 101
+// open and unpaid, 102 paid and standing, 103 cancelled with money due (whole amount only), 104 cancelled with money due
+// (partial refunds), 105 needs attention, 106 in OMR with money due, 107 processing, 108-125 paid ones for page 2.
 import { capabilitiesForRequest } from './mock-capabilities.mjs'
 
 export const PAYMENTS_MANAGE = 'payments.providers.manage'
 export const PAYMENTS_SETTINGS_MANAGE = 'payments.settings.manage'
 export const PAYMENTS_LINKS_MANAGE = 'payments.links.manage'
+export const PAYMENTS_ORDERS_READ = 'payments.orders.read'
+export const PAYMENTS_REFUND = 'payments.refund'
 
 const CREDENTIAL_FIELDS = ['paymob_public_key', 'paymob_secret_key', 'paymob_hmac_key', 'paymob_api_key']
 const STATES = ['disabled', 'test', 'enabled']
@@ -383,6 +389,157 @@ async function handleSettings(req, res, { json, readBody }) {
   return false
 }
 
+const ORDERS_PATH = '/api/v1/payments/orders'
+const ORDER_ROUTE = /^\/api\/v1\/payments\/orders\/(\d+)(\/refunds)?$/
+const ORDER_STATE_FILTERS = ['open', 'confirmed', 'cancelled']
+const ORDER_FLAGS = { true: true, false: false }
+const REFUND_FIELDS = ['amount', 'reference']
+const MAX_REFERENCE_LENGTH = 128
+const DEFAULT_PAGE_LIMIT = 50
+const MAX_PAGE_LIMIT = 200
+const CURRENCY_DECIMALS = { OMR: 3 }
+
+/** An amount in the minor units of its currency, so amounts compare as the server's currency does. */
+const minorUnits = (amount, currency) => Math.round(amount * 10 ** (CURRENCY_DECIMALS[currency] ?? 2))
+const roundAmount = (amount, currency) => minorUnits(amount, currency) / 10 ** (CURRENCY_DECIMALS[currency] ?? 2)
+
+const orderDate = daysAgo => new Date(Date.UTC(2026, 11, 30, 9) - daysAgo * 86_400_000).toISOString()
+
+const move = (id, kind, amount, state = 'done') => ({ id, kind, state, amount, provider: 'Paymob', reference: `PMB-${id}`, date: orderDate(0) })
+
+/** One stored order; `state` is the server's order state by its filter name and is not part of any answer. */
+const staffOrder = (id, fields) => ({
+  id,
+  number: `S${String(id).padStart(5, '0')}`,
+  customer: 'شركة العميل',
+  date: orderDate(id - 101),
+  currency: 'SAR',
+  state: 'confirmed',
+  status: 'paid',
+  needs_attention: false,
+  amount_total: 1150,
+  expires_at: null,
+  partial_refunds: false,
+  lines: [{ name: 'خدمة استشارية', quantity: 1, amount: fields.amount_total ?? 1150 }],
+  transactions: [move(id * 10, 'payment', fields.amount_total ?? 1150)],
+  ...fields,
+})
+
+const freshOrders = () => new Map([
+  staffOrder(101, { state: 'open', status: 'payable', expires_at: '2026-12-31T12:00:00Z', transactions: [] }),
+  staffOrder(102, { customer: 'مؤسسة النخيل' }),
+  staffOrder(103, { state: 'cancelled', status: 'cancelled' }),
+  staffOrder(104, { state: 'cancelled', status: 'cancelled', amount_total: 800, partial_refunds: true }),
+  staffOrder(105, { state: 'open', status: 'under_review', needs_attention: true, expires_at: '2026-12-31T12:00:00Z' }),
+  staffOrder(106, { state: 'cancelled', status: 'cancelled', currency: 'OMR', amount_total: 23.625, partial_refunds: true }),
+  staffOrder(107, { state: 'open', status: 'processing', expires_at: '2026-12-31T12:00:00Z', transactions: [move(1070, 'payment', 1150, 'pending')] }),
+  ...Array.from({ length: 18 }, (_, index) => staffOrder(108 + index, {})),
+].map(order => [order.id, order]))
+let orders = freshOrders()
+
+const doneSum = (order, kind) => order.transactions
+  .filter(tx => tx.kind === kind && tx.state === 'done')
+  .reduce((sum, tx) => sum + tx.amount, 0)
+
+/** The payment facts the server derives from the money moves: a standing order keeps its total, a cancelled one nothing. */
+function orderItem(order) {
+  const cancelled = order.state === 'cancelled'
+  const received = roundAmount(doneSum(order, 'payment') - doneSum(order, 'refund'), order.currency)
+  const { id, number, customer, date, status, needs_attention, currency, amount_total, expires_at } = order
+  return {
+    id, number, customer, date, status, needs_attention, currency, amount_total,
+    amount_due: cancelled ? 0 : Math.max(roundAmount(amount_total - received, currency), 0),
+    amount_received: received,
+    amount_to_refund: Math.max(roundAmount(received - (cancelled ? 0 : amount_total), currency), 0),
+    expires_at,
+  }
+}
+
+const orderDetail = order => ({
+  ...orderItem(order),
+  lines: order.lines,
+  transactions: order.transactions.map(({ id, kind, state, amount, provider, reference, date }) => ({ id, kind, state, amount, provider, reference, date })),
+  partial_refunds: order.partial_refunds,
+})
+
+const invalidQuery = (field, message) => refusal('invalid', message, field)
+
+/** The staff list: the server's filters and paging, newest first. A query key it does not read is ignored. */
+function orderList(query) {
+  const filters = {}
+  for (const field of ['refund_due', 'needs_attention']) {
+    if (!query.has(field)) continue
+    if (!Object.hasOwn(ORDER_FLAGS, query.get(field))) return invalidQuery(field, 'must be true or false')
+    filters[field] = ORDER_FLAGS[query.get(field)]
+  }
+  const state = query.get('state')
+  if (state !== null && !ORDER_STATE_FILTERS.includes(state)) return invalidQuery('state', `must be one of ${ORDER_STATE_FILTERS.join(', ')}`)
+  for (const field of ['limit', 'offset']) {
+    if (query.has(field) && !/^\d+$/.test(query.get(field))) return invalidQuery(field, 'limit and offset must be non-negative integers')
+  }
+  const limit = Math.min(Number(query.get('limit') ?? 0) || DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)
+  const offset = Number(query.get('offset') ?? 0)
+  const items = [...orders.values()]
+    .filter(order => state === null || order.state === state)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)
+    .map(orderItem)
+    .filter(item => (filters.refund_due === undefined || (item.amount_to_refund > 0) === filters.refund_due)
+      && (filters.needs_attention === undefined || item.needs_attention === filters.needs_attention))
+  return { status: 200, body: { items: items.slice(offset, offset + limit), total: items.length } }
+}
+
+function parseRefund(body) {
+  const unknown = Object.keys(body).filter(field => !REFUND_FIELDS.includes(field)).sort()[0]
+  if (unknown) return { failure: refusal('invalid', 'field is not writable', unknown) }
+  const { amount, reference } = body
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return { failure: refusal('invalid', 'must be a positive amount', 'amount') }
+  if (typeof reference !== 'string' || !reference.trim() || reference.length > MAX_REFERENCE_LENGTH) {
+    return { failure: refusal('invalid', `must be the gateway refund reference, at most ${MAX_REFERENCE_LENGTH} characters`, 'reference') }
+  }
+  return { amount, reference: reference.trim() }
+}
+
+/** Records a refund of a parsed body on `order`: an exact replay first, then the amount due and the partial rule. */
+function recordRefund(order, { amount, reference }) {
+  const units = value => minorUnits(value, order.currency)
+  const replay = order.transactions.some(tx => tx.kind === 'refund' && tx.reference === reference && units(tx.refundOf) === units(amount))
+  if (replay) return { status: 409, body: { code: 'conflict', message: 'this refund is already recorded' } }
+  const due = orderItem(order).amount_to_refund
+  if (units(amount) <= 0 || units(amount) > units(due)) return refusal('invalid', 'a refund is more than zero and at most the amount due', 'amount')
+  if (!order.partial_refunds && units(amount) !== units(due)) return refusal('invalid', 'the refund rules ask for the whole amount due at once', 'amount')
+  const id = Math.max(...order.transactions.map(tx => tx.id)) + 1
+  const refund = { ...move(id, 'refund', roundAmount(amount, order.currency)), reference, date: new Date().toISOString(), refundOf: amount }
+  orders.set(order.id, { ...order, transactions: [...order.transactions, refund] })
+  return { status: 200, body: orderDetail(orders.get(order.id)) }
+}
+
+/** The staff order routes; a wrong method is not answered here. */
+async function handleOrders(req, res, route, { json, readBody }) {
+  const [, rawId, refunds] = route
+  if (req.method !== (refunds ? 'POST' : 'GET')) return false
+  const granted = capabilitiesForRequest(req.headers.cookie, [PAYMENTS_ORDERS_READ, PAYMENTS_REFUND])
+  const forbidden = { status: 403, body: { code: 'forbidden', message: 'forbidden' } }
+  const answer = () => orders.has(Number(rawId)) ? { order: orders.get(Number(rawId)) } : { failure: notFound() }
+  let result
+  if (refunds) {
+    if (!granted.includes(PAYMENTS_REFUND)) result = forbidden
+    else {
+      let body = {}
+      try { body = JSON.parse(await readBody(req) || '{}') } catch { body = {} }
+      const refund = parseRefund(body)
+      const found = answer()
+      result = refund.failure ?? (granted.includes(PAYMENTS_ORDERS_READ) ? found.failure ?? recordRefund(found.order, refund) : forbidden)
+    }
+  } else if (!granted.includes(PAYMENTS_ORDERS_READ)) result = forbidden
+  else if (rawId === undefined) result = orderList(new URL(req.url, 'http://mock.local').searchParams)
+  else {
+    const found = answer()
+    result = found.failure ?? { status: 200, body: orderDetail(found.order) }
+  }
+  json(res, result.status, result.body)
+  return true
+}
+
 /** Answers a payments request and returns true; any other path is not this stub's and returns false. */
 export async function handlePayments(req, res, path, { json, readBody }) {
   if (path === RESET_PATH && req.method === 'POST') {
@@ -390,10 +547,13 @@ export async function handlePayments(req, res, path, { json, readBody }) {
     settings = freshSettings()
     statementCards = freshCards()
     statementLinks.clear()
+    orders = freshOrders()
     json(res, 200, {})
     return true
   }
   if (path === SETTINGS_PATH) return handleSettings(req, res, { json, readBody })
+  const order = path === ORDERS_PATH ? [path] : ORDER_ROUTE.exec(path)
+  if (order) return handleOrders(req, res, order, { json, readBody })
   const staff = STAFF_STATEMENT_PATH.exec(path)
   if (staff) {
     if (!capabilitiesForRequest(req.headers.cookie, [PAYMENTS_LINKS_MANAGE]).includes(PAYMENTS_LINKS_MANAGE)) {

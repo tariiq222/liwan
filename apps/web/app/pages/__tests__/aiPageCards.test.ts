@@ -19,9 +19,9 @@ async function render(items: unknown[]) {
     '@vueuse/core': { useMediaQuery: () => Vue.ref(true) },
     '@tanstack/vue-query': { useQueryClient: () => ({ invalidateQueries: vi.fn() }) },
     '@/composables/useAiRun': { isBlockingLimit: () => false, useAiRun: () => run },
-    '@/composables/useAiConversation': { useAiConversation: () => ({ currentRunId: Vue.ref('r1') }) },
-    '@/composables/useAttention': { useAttention: () => ({ rows: Vue.ref([]) }) },
+    '@/composables/useAiConversation': { useAiConversation: () => ({ currentRunId: Vue.ref('r1'), newRunTick: Vue.ref(0), requestNew: vi.fn() }) },
     '@/composables/useAiRuns': { aiRunKeys: { all: ['ai-runs'] }, useAiRuns: () => ({ data: Vue.ref({ items: [] }) }) },
+    '@/composables/useAssistantSheet': { useAssistantSheet: () => ({ returnToDocked: vi.fn(), lastNonAiPath: Vue.ref('/') }) },
     '@/utils/aiContext': aiContext, '@/utils/aiSuggestions': aiSuggestions, '@/utils/aiThread': aiThread, '@/utils/aiDraft': aiDraft,
   }
   for (const match of readFileSync(file, 'utf8').matchAll(/from '(@\/components\/ai\/[^']+\.vue)'/g)) {
@@ -30,7 +30,7 @@ async function render(items: unknown[]) {
   }
   return renderShared(file, {}, {}, {
     modules,
-    stubs: { ...DEFAULT_STUBS, SharedPageContainer: box, SharedPageHeader: box, SharedEmptyState: box, AiHandoffLine: box },
+    stubs: { ...DEFAULT_STUBS, SharedPageContainer: box, SharedEmptyState: box, AiHandoffLine: box, AiWithheldLine: box },
     globals: {
       useRoute: () => ({ path: '/ai', query: {} }), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useRuntimeConfig: () => ({ public: { aiEnabled: true } }),
       useMe: () => ({ me: Vue.ref({ id: 7, name: 'سارة', company: { id: 1 } }) }), onMounted: () => undefined,
@@ -49,5 +49,6 @@ describe('the /ai page cards', () => {
     expect(html).toContain('data-confirm data-summary="يعرض مهامي" data-read="true"')
     expect(html).toContain('data-confirm data-summary="null" data-read="false"')
     expect(html).toContain('data-draft data-summary="null"')
+    expect(html).toContain('data-testid="ai-dock-return"')
   })
 })

@@ -186,7 +186,7 @@
       "tax": "Tax"
     },
     "orders": {
-      "title": "Online orders",
+      "title": "Online order settings",
       "hint": "What applies to the orders your customers pay online.",
       "expiry": {
         "label": "Time to pay an unpaid order (minutes)",
@@ -212,6 +212,106 @@
       "statementCards": {
         "label": "Saving customer cards",
         "hint": "Lets customers save a new card from their statement. Listing and removing saved cards always works. Off by default; changed from the root company."
+      }
+    },
+    "onlineOrders": {
+      "title": "Online orders",
+      "hint": "Follow the orders your customers pay online and record what you gave back to them.",
+      "needsAttention": "Needs review",
+      "columns": {
+        "number": "Order number",
+        "customer": "Customer",
+        "date": "Date",
+        "status": "Status",
+        "total": "Total",
+        "received": "Received",
+        "toRefund": "To refund"
+      },
+      "filters": {
+        "all": "All",
+        "refundDue": {
+          "label": "Refund",
+          "yes": "Amount due",
+          "no": "Nothing due"
+        },
+        "attention": {
+          "label": "Review",
+          "yes": "Needs review",
+          "no": "No review needed"
+        },
+        "state": {
+          "label": "Order confirmation",
+          "open": "Unconfirmed",
+          "confirmed": "Confirmed",
+          "cancelled": "Cancelled"
+        }
+      },
+      "empty": "No online orders yet",
+      "noResults": "No orders match the filters",
+      "footer": "{shown} of 1 order | {shown} of {total} orders",
+      "status": {
+        "payable": "Awaiting payment",
+        "processing": "Paying",
+        "paid": "Paid",
+        "not_payable": "Not payable",
+        "under_review": "Under review",
+        "cancelled": "Cancelled"
+      },
+      "transactionState": {
+        "draft": "Not started",
+        "pending": "Pending",
+        "authorized": "Amount held",
+        "done": "Completed",
+        "cancel": "Cancelled",
+        "error": "Failed"
+      },
+      "detail": {
+        "title": "Order {number}"
+      },
+      "lines": {
+        "title": "Order lines",
+        "quantity": "Quantity"
+      },
+      "moves": {
+        "title": "Money movements",
+        "empty": "There are no money movements on this order",
+        "date": "Date",
+        "kind": "Type",
+        "amount": "Amount",
+        "state": "Status",
+        "reference": "Reference",
+        "provider": "Payment gateway",
+        "kinds": {
+          "payment": "Payment",
+          "refund": "Refund"
+        }
+      },
+      "refund": {
+        "title": "Record a refund",
+        "hint": "Record here an amount you refunded to the customer from your gateway dashboard. Recording it moves no money.",
+        "amount": "Refunded amount",
+        "fixedAmount": "The whole amount due is recorded: {amount}",
+        "reference": "Refund reference",
+        "referenceHint": "The number the payment gateway gave the refund.",
+        "submit": "Record refund",
+        "done": "The refund was recorded",
+        "unavailable": {
+          "noPermission": "Recording a refund needs a capability your account does not have.",
+          "readOnly": "A refund cannot be recorded in read-only mode or in a support session.",
+          "nothingDue": "Nothing is due back on this order."
+        },
+        "errors": {
+          "amountInvalid": "Enter an amount above zero.",
+          "amountPrecision": "The amount has more decimals than the currency takes.",
+          "amountAboveDue": "The amount is more than the amount due back.",
+          "amount": "This amount was not accepted. Check what is due back on the order.",
+          "reference": "Enter the refund reference, at most 128 characters.",
+          "conflict": "The refund was not recorded. It may already be recorded, or an operation on the order is not finished yet. Check the money movements and try again.",
+          "forbidden": "The refund was not recorded because your account may not record refunds for this order.",
+          "notFound": "The order could not be found.",
+          "failed": "The refund could not be recorded. Try again.",
+          "uncertain": "The result of recording is unknown. Check the order before trying again."
+        }
       }
     },
     "status": {
@@ -393,7 +493,9 @@
       "priceChanged": "The price changed; review the new total",
       "priceChangedHint": "No order was created at the previous price. Confirm again to continue.",
       "failed": "Unable to continue",
-      "retryHint": "Check the details and try again. If purchase confirmation timed out, retrying opens the same order."
+      "retryHint": "Check the details and try again. If purchase confirmation timed out, retrying opens the same order.",
+      "unavailable": "This product is not available for purchase now",
+      "unavailableHint": "Contact the business that sent you the link."
     },
     "buyLinks": {
       "title": "Product buy links",
@@ -427,6 +529,12 @@
         "expired": "Expired",
         "revoked": "Revoked"
       }
+    }
+  },
+  "errors": {
+    "reasons": {
+      "zatca_not_linked": "The business is registered for VAT and its sales journal is not linked to ZATCA. Link it in the Finance app first, then take online payments.",
+      "tax_invoicing_needs_finance": "The business is registered for VAT, and tax invoicing needs the Finance app. New online payments cannot be taken without it."
     }
   }
 }

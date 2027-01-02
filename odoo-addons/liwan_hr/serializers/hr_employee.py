@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import re
+
 from odoo import fields
 from odoo.tools import email_normalize
 
@@ -6,7 +8,11 @@ from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import ref
 from odoo.addons.liwan_hr.serializers.dates import parse_optional_date
 
-EMPLOYEE_FIELDS = {'name', 'work_email', 'work_phone', 'job_title', 'department_id', 'parent_id', 'nationality_id'}
+EMPLOYEE_FIELDS = {
+    'name', 'work_email', 'work_phone', 'job_title', 'department_id', 'parent_id', 'nationality_id', 'employee_number',
+}
+# What the stock constraint on the badge ID (``barcode``) accepts.
+EMPLOYEE_NUMBER = re.compile(r'[A-Za-z0-9]{1,18}')
 # Writable keys of the PATCH ``contract`` object -> hr.employee field.
 CONTRACT_PATCH_FIELDS = {
     'start_date': 'contract_date_start',
@@ -51,6 +57,17 @@ def _optional_email(value):
     return value.strip()
 
 
+def _optional_employee_number(value):
+    number = _optional_text(value, 'employee_number')
+    if not number:
+        return False
+    if not EMPLOYEE_NUMBER.fullmatch(number):
+        raise ApiError(
+            422, 'invalid', 'employee_number must be at most 18 letters and digits', field='employee_number',
+        )
+    return number
+
+
 def _parse_employee_vals(payload, *, create):
     unknown = set(payload) - EMPLOYEE_FIELDS
     if unknown:
@@ -73,6 +90,8 @@ def _parse_employee_vals(payload, *, create):
     if 'nationality_id' in payload:
         # The stock nationality (``country_id``) that payroll reads for the GOSI class.
         vals['country_id'] = _optional_id(payload['nationality_id'], 'nationality_id')
+    if 'employee_number' in payload:
+        vals['barcode'] = _optional_employee_number(payload['employee_number'])
     return vals
 
 
@@ -137,11 +156,24 @@ def _nationality(employee):
     return ref(country)
 
 
-def dump_employee(employee, *, include_access=True, include_contract=False):
+def _joined_on(employee):
+    """The earliest contract start: what stock ``_get_first_contract_date(no_gap=False)`` answers.
+
+    The stock method first sorts the versions by ``date_start``, whose compute searches once per version: a
+    list page cannot afford that, and the order does not change the minimum.
+    """
+    # ``filtered`` would drop the page's prefetch and read the dates employee by employee.
+    starts = [version.contract_date_start for version in employee.version_ids if version.active]
+    return _date(min(filter(None, starts), default=False))
+
+
+def dump_employee(employee, *, include_access=True, include_contract=False, managed=None):
     """Serialize an hr.employee or hr.employee.public record. ``id`` is the employee id.
 
     ``include_contract`` is the management view: it adds the contract block and the nationality,
     both private to the callers who manage employees (``None`` otherwise).
+    ``managed`` is the ``hr.employee`` record of the same id when the caller manages that employee: it
+    fills the joining date and the employee number, on lists too (``None`` otherwise).
     """
     refs = employee._liwan_relation_refs()
     user = employee.user_id
@@ -172,6 +204,8 @@ def dump_employee(employee, *, include_access=True, include_contract=False):
             'role': role,
             'active': bool(user.active),
         } if user and include_access else None,
+        'joined_on': _joined_on(managed) if managed else None,
+        'employee_number': (managed.barcode or None) if managed else None,
         'nationality': _nationality(employee) if include_contract else None,
         'contract': dump_contract(employee) if include_contract else None,
     }

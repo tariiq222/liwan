@@ -3,7 +3,8 @@
 No network, remote writes or release authorization. The original main
 checkout supplies the trusted verifier; the detached synthetic commit contains
 only accepted release bytes plus the complete approved presentation change.
-The exact --test-copy option adds the reviewed date corrections to tests only.
+The exact --test-copy, --test-cards and --test-browser options select distinct
+reviewed test corrections. They never change the canonical source or publisher receipt.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from typing import Mapping
+from typing import Mapping, NamedTuple
 
 from deploy.ci.lib.web_candidate import HEX40, MAX_ENTRIES, SOURCE_KEYS, _Git, compose_candidate, validate_source
 
@@ -50,6 +51,39 @@ TEST_BLOBS = (
      "496709e01ccdb4acd45ce5246e913b9534a015b9", "e62755755146e0cbb30d1d39a9455e10cf4a9d8d",
      "a37853aab4d5c053dcdfca52ac59b77e9df1caf7", "8a3e4ca478e14de653a88113654d399e9f93138f"),
 )
+
+# A separate test policy: the complete card-readiness correction from #1538.
+# It applies to the original candidate, never on top of the date test copy.
+CARDS_CORRECTION = "95905196b20055c53157d2971e5e0c15fbf30923"
+CARDS_PARENT = "c34755491fca40fadc27589a4c86fd29a19ff084"
+CARDS_PATCH_SHA256 = "58f405ee44eb42ab8f7b11078ee347c862d01e44dbdef026aba08dc640119f87"
+CARDS_TREE = "c13c80eb5851b4671bc0a8576bce7f972bc3684b"
+CARDS_BLOBS = (
+    ("apps/web/app/composables/__tests__/useAppCards.test.ts",
+     "b3c737d256b7127084bfd11cb36306070409af31", "99eddb74a41556d03c1537b44c5b927019d3d5c5",
+     "b3c737d256b7127084bfd11cb36306070409af31", "99eddb74a41556d03c1537b44c5b927019d3d5c5"),
+)
+
+# Browser tests require the verified date tree followed by complete #1624.
+# The final checkout has one synthetic commit directly on the canonical source.
+BROWSER_CORRECTION = "d6d67e44aff521c7e579f81d65f22c937e0cf98c"
+BROWSER_PARENT = "9c31e2df5b81c26fa34131d763a391cc10257712"
+BROWSER_PATCH_SHA256 = "6464fb6c177d6bc5511f59d7ef6cece0eeb61ff273d6822bb70337c9a9ac3951"
+BROWSER_TREE = "1b575084a213caae20193c99729231d3f2f2299a"
+BROWSER_BLOBS = (
+    ("apps/web/e2e/finance-cheques-mocked.spec.ts",
+     "27dfb97ef156a8faefb972d55ee121582377b911", "1464a86e91190cb42a4a7a6e61dc84dd9f379d08",
+     "27dfb97ef156a8faefb972d55ee121582377b911", "1464a86e91190cb42a4a7a6e61dc84dd9f379d08"),
+)
+
+
+class _TestPolicy(NamedTuple):
+    correction: str
+    parent: str
+    patch_sha256: str
+    tree: str
+    blobs: tuple
+    message: str
 
 
 def _fail(reason: str):
@@ -224,18 +258,18 @@ def _bytes(git: _Git, entries: dict[str, tuple[str, str]]):
 
 
 def _test_tree(git: _Git, index_git: _Git, root: Path, source: dict, entries: dict,
-               main_entries: dict) -> tuple[str, dict]:
+               main_entries: dict, policy: _TestPolicy) -> tuple[str, dict]:
     if tuple(source[key] for key in ("baseCommit", "changeCommit", "candidateTree")) != TEST_SOURCE:
         _fail("test copy requires the exact approved source")
-    parents = git.read("rev-list", "--parents", "-n", "1", TEST_CORRECTION, limit=124).split()
-    if (len(parents) != 3 or parents[:2] != [TEST_CORRECTION.encode(), TEST_PARENT.encode()]
-            or git.read("merge-base", TEST_CORRECTION, source["mainCommit"], limit=41).strip()
-            != TEST_CORRECTION.encode()):
+    parents = git.read("rev-list", "--parents", "-n", "1", policy.correction, limit=124).split()
+    if (len(parents) != 3 or parents[:2] != [policy.correction.encode(), policy.parent.encode()]
+            or git.read("merge-base", policy.correction, source["mainCommit"], limit=41).strip()
+            != policy.correction.encode()):
         _fail("test correction requires the reviewed main history")
-    before = git.tree(TEST_PARENT)
-    after = git.tree(TEST_CORRECTION)
+    before = git.tree(policy.parent)
+    after = git.tree(policy.correction)
     expected_entries = dict(entries)
-    for path, reviewed_before, reviewed_after, candidate_before, test_after in TEST_BLOBS:
+    for path, reviewed_before, reviewed_after, candidate_before, test_after in policy.blobs:
         if (before.get(path) != ("100644", reviewed_before)
                 or after.get(path) != ("100644", reviewed_after)
                 or main_entries.get(path) != ("100644", reviewed_after)
@@ -244,19 +278,20 @@ def _test_tree(git: _Git, index_git: _Git, root: Path, source: dict, entries: di
         expected_entries[path] = ("100644", test_after)
     correction = git.read("diff", "--no-ext-diff", "--no-textconv", "--binary", "--full-index",
                           "--no-renames", "--src-prefix=a/", "--dst-prefix=b/",
-                          TEST_PARENT, TEST_CORRECTION, "--", limit=64 * 1024)
-    if hashlib.sha256(correction).hexdigest() != TEST_PATCH_SHA256:
+                          policy.parent, policy.correction, "--", limit=64 * 1024)
+    if hashlib.sha256(correction).hexdigest() != policy.patch_sha256:
         _fail("test correction differs from the complete reviewed diff")
     patch_path = root / "correction.patch"
     patch_path.write_bytes(correction)
     index_git.read("apply", "--cached", "--whitespace=nowarn", "--", str(patch_path))
     tree = index_git.read("write-tree", limit=41).strip().decode("ascii")
-    if tree != TEST_TREE or git.tree(tree) != expected_entries:
+    if tree != policy.tree or git.tree(tree) != expected_entries:
         _fail("test copy differs from the pinned validation tree")
     return tree, expected_entries
 
 
-def _checkout(repo: Path, *, expected: dict, environ: Mapping[str, str], test_copy: bool) -> dict:
+def _checkout(repo: Path, *, expected: dict, environ: Mapping[str, str],
+              test_policies: tuple[_TestPolicy, ...]) -> dict:
     """Verify everything before detaching HEAD; only the disposable runner changes."""
     try:
         git, main = _context(repo, environ)
@@ -298,15 +333,18 @@ def _checkout(repo: Path, *, expected: dict, environ: Mapping[str, str], test_co
             if any(Path(path).name == ".gitattributes" for path in entries):
                 _fail("source attributes are unsupported")
             result = {"source": source, "checkoutCommit": commit}
-            if test_copy:
-                tree, entries = _test_tree(git, index_git, root, source, entries, main_entries)
+            if test_policies:
+                for policy in test_policies:
+                    tree, entries = _test_tree(git, index_git, root, source, entries, main_entries, policy)
                 commit = index_git.read("commit-tree", tree, "-p", commit, "-m",
-                                        "test(ci): materialize reviewed staging date corrections",
+                                        test_policies[-1].message,
                                         limit=41).strip().decode("ascii")
                 if not HEX40.fullmatch(commit):
                     _fail("invalid synthetic test commit")
-                result["testCopy"] = {"correctionCommit": TEST_CORRECTION, "parentCommit": TEST_PARENT,
-                                      "tree": tree, "checkoutCommit": commit}
+                corrections = [{"correctionCommit": policy.correction, "parentCommit": policy.parent}
+                               for policy in test_policies]
+                provenance = corrections[0] if len(corrections) == 1 else {"corrections": corrections}
+                result["testCopy"] = {**provenance, "tree": tree, "checkoutCommit": commit}
             _clean(git)
             _bytes(git, main_entries)
             # This is the sole worktree mutation. Never force/reset or clean away
@@ -324,19 +362,41 @@ def _checkout(repo: Path, *, expected: dict, environ: Mapping[str, str], test_co
 
 def checkout_source(repo: Path, *, expected: dict, environ: Mapping[str, str]) -> dict:
     """Canonical build/publisher contract; never applies test corrections."""
-    return _checkout(repo, expected=expected, environ=environ, test_copy=False)
+    return _checkout(repo, expected=expected, environ=environ, test_policies=())
+
+
+def _date_policy() -> _TestPolicy:
+    return _TestPolicy(TEST_CORRECTION, TEST_PARENT, TEST_PATCH_SHA256, TEST_TREE, TEST_BLOBS,
+                       "test(ci): materialize reviewed staging date corrections")
 
 
 def checkout_test_copy(repo: Path, *, expected: dict, environ: Mapping[str, str]) -> dict:
     """Opted-in tests only, with the same disposable Actions admission boundary."""
-    return _checkout(repo, expected=expected, environ=environ, test_copy=True)
+    return _checkout(repo, expected=expected, environ=environ, test_policies=(_date_policy(),))
+
+
+def checkout_test_cards(repo: Path, *, expected: dict, environ: Mapping[str, str]) -> dict:
+    """Only the fixed card correction, retaining the canonical source identity."""
+    policy = _TestPolicy(CARDS_CORRECTION, CARDS_PARENT, CARDS_PATCH_SHA256, CARDS_TREE, CARDS_BLOBS,
+                         "test(ci): materialize reviewed staging card corrections")
+    return _checkout(repo, expected=expected, environ=environ, test_policies=(policy,))
+
+
+def checkout_test_browser(repo: Path, *, expected: dict, environ: Mapping[str, str]) -> dict:
+    """One fixed browser policy, preserving separate provenance for both patches."""
+    cheque = _TestPolicy(BROWSER_CORRECTION, BROWSER_PARENT, BROWSER_PATCH_SHA256,
+                         BROWSER_TREE, BROWSER_BLOBS,
+                         "test(ci): materialize reviewed staging browser corrections")
+    return _checkout(repo, expected=expected, environ=environ, test_policies=(_date_policy(), cheque))
 
 
 def main() -> int:
     try:
-        if sys.argv[1:] not in ([], ["--test-copy"]):
-            _fail("source checkout accepts only the exact test-copy option")
-        materialize = checkout_test_copy if sys.argv[1:] else checkout_source
+        materialize = {(): checkout_source, ("--test-copy",): checkout_test_copy,
+                       ("--test-cards",): checkout_test_cards,
+                       ("--test-browser",): checkout_test_browser}.get(tuple(sys.argv[1:]))
+        if materialize is None:
+            _fail("source checkout accepts only one exact test-copy, test-cards or test-browser option")
         result = materialize(Path.cwd(), expected=load_source(), environ=os.environ)
     except ValueError as error:
         print(str(error), file=sys.stderr)

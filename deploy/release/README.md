@@ -275,15 +275,28 @@ reconstructs the exact tree in each disposable runner before the selected source
 commit is a deterministic checkout vehicle with the accepted base as parent. GitHub retains the
 controller SHA for the workflow and no remote branch is created for the composed tree.
 
-Four [test jobs](../../docs/testing.md#what-each-event-runs) also materialize a disposable
-test commit whose parent is that canonical checkout. The only delta is the complete date-test
-correction from merged PR #1653 applied to the original meetings calendar, finance closing and
-payroll settlement tests. The original HR test lacks later features on main, so copying whole
-files from main would introduce unrelated tests. The helper pins both sets of blobs, their
-modes, the complete patch digest and the resulting Git tree. It checks every file on disk.
-The test jobs report the extra commit and tree under `testCopy`. Their `checkoutCommit` always
-identifies the canonical parent. There is no input for an operator-supplied patch. A change to
-the source, the reviewed tests or any pin requires fresh review and verification.
+The [designated test jobs](../../docs/testing.md#what-each-event-runs) each materialize one
+disposable test commit directly on the canonical checkout. Each job selects a fixed set of
+reviewed changes through a single option.
+
+- Four jobs use the complete date-test correction from merged PR #1653 for the meetings
+  calendar, finance closing and payroll settlement tests. Copying the entire HR test from
+  main would introduce unrelated tests for later features.
+- Among those four, only `e2e-mock` also applies the complete correction from merged PR #1624
+  to `finance-cheques-mocked.spec.ts`. It sets the Playwright page clock before the sample
+  cheque matures and waits for the form state in the partial payment test. The browser
+  checkout must match the pinned four-file tree. The host clock and application remain unchanged.
+- Only `static (tests)` uses the complete correction from merged PR #1538 for
+  `useAppCards.test.ts`. It waits for all 14 figures and the original badges before mounting
+  the phone badges. The expected values, request counts and filters remain enforced.
+
+For each correction the helper pins the reviewed blobs and modes, the complete patch digest
+and the resulting Git tree. It checks every file on disk. The jobs report their correction,
+extra commit and tree under `testCopy`. Their `checkoutCommit` always identifies the canonical
+parent. For the browser job, verify both merge and parent pairs in `testCopy.corrections`
+in application order (#1653, then #1624). The other test checkouts each report their single
+pair directly in `testCopy`. There is no input for an operator-supplied patch. A change to the
+source, the reviewed tests or any pin requires fresh review and verification.
 
 The image job, fixture comparison and publisher always consume the canonical checkout.
 The signer binds the controller commit that selects this fixed test policy, the original
@@ -320,6 +333,78 @@ requires current signed delivery evidence. Neither command switches the serving 
 claims a deployment or consumes the operator permit. A hook acknowledgement records a job
 request only. Verify the serving route, returned web generation and independent rollback
 readiness before reporting deployment. Never attach a hook to a lab command.
+
+Admission preserves the complete registry row and its raw snapshot digest. The optional
+`retired` field must be absent or exactly false. An ordinary restore registry must contain
+no targets. For the [disabled staging restore site](../security/edge-rate-limit.md), a
+never-published registry can be absent only when both the configured and running proxy
+allowlists are explicitly empty, the default read-only restore mounts point to the verified
+empty release directory, the worker directory is trusted and empty, and both restore tables
+have zero entries. Recheck these observations under the release locks. Never manufacture a
+registry file to satisfy this check.
+
+Docker can omit the health field for a service without a healthcheck. Only the named egress
+services may be running without health data. A classic Docker image ID identifies the image
+configuration. On the staging containerd store, the image ID and its single-image descriptor
+must both match the pinned manifest digest. An inconsistent descriptor blocks the switch
+even if the configuration digest matches.
+
+### First internal web activation
+
+The separate [staging-only entry](staging-web/) is for the operator-approved internal name on
+baseline 30. It never changes the wildcard or the OpenShip project deployment. The public
+edge continues to own TLS. The proposed internal name gets its own managed route, with the
+existing A2.3a limits and a fixed target of `http://127.0.0.1:18180`. Never put the token,
+an operator approval file, a command or a host name in a webhook body.
+
+The stock systemd front relay resolves the protected `selected.sock` link for every new
+connection. Its three fixed UNIX listeners lead to the original proxy on loopback port 18080,
+the qualified candidate on 18181, or the recovery proxy on 18182. Existing connections keep
+their original peer. The recovery proxy reaches the original guard and serves its generation,
+with the same read-only retained asset set as the candidate. A browser that already saw
+the new page must still be able to load its chunks through a fresh connection after a reversal.
+Keep the required endpoints and assets until drain is independently proven.
+Do not unlink the registered name or force certificate issuance as a rollback procedure.
+
+After the first signed verification, [the preparer](web_prepare.py) reserves the run ID,
+checks the operator's pinned origin and prepares only the isolated `liwan-staging-web` slot.
+[The plan renderer](web_slot.py) consumes the trusted normalized Compose model with the baseline
+images resolved to approved digests. The in-memory model contains secrets. Only its allowlisted
+projection may appear in evidence. Verify isolated Docker names, network memberships, the exact
+gateway, forwarded client address and scoped Caddy policy. The only asset fallback is for a
+canonical immutable URL on an eligible 404 response from the guard. The upstream response is
+preserved when it sets a cookie. The activation refuses ambiguous static assets or changed authority.
+
+The same job verifies the delivery again and rechecks capacity, host identities, trials and
+the candidate before switching. It cannot renew an expired signature. A failure before any
+possible selection can remove only this attempt's proven objects. If even one request could
+have reached the candidate, keep its assets, network and containers for drain and reconcile
+with the journal. No global cleanup is appropriate. Candidate preparation and activation
+each have a monotonic run record. Do not reset either one to manufacture a retry.
+
+Install the reviewed controller under its full commit ID. Render the one placeholder in the
+activation unit with that ID. Run systemd verification before enabling any socket. Require
+the original destination to be selected and healthy before the first managed route is added.
+Validate the generated vhost, both incumbent vhosts, the unchanged wildcard and TLS through
+the exact host. Record the operator evidence in the [bring-up procedure](../../docs/operations/environment-bringup.md#internal-staging-web-job).
+
+The sole incoming job starts `liwan-staging-web-activate.service`. It has no retry or schedule.
+The one-shot receives the encrypted staging reader, which exists as Docker JSON only under the
+unit's private runtime directory during the run. The service checks the signed delivery, holds
+the release locks, verifies both destinations and records the intent and consumed run before
+the selector changes. Check the real response path and the final journal as well as the job's
+exit code. A reversal counts as a failed activation.
+
+For operator recovery on that same verified host and controller, the fixed command is
+`/usr/bin/python3 -I -B /opt/liwan/release-engine/<commit>/deploy/release/web_activate.py restore`.
+It acquires the locks separately and only returns to the original generation. After possible
+exposure, probe recovery directly before selecting it. Require both generations' assets over
+the active name. Emergency return to the direct origin during a recovery fault is still
+an incomplete result. Preserve the journal and reconcile it. Authorization
+expiry cannot grant a forward switch. Recovery must still verify the original signed release,
+its live services and its served generation. A changed socket identity or an uncertain journal
+requires independent reconciliation. Do not delete the journal or reset the last accepted run ID.
+Keep other releases blocked for this host while the internal override is active.
 
 ## Who builds and how each environment starts
 

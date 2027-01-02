@@ -4,6 +4,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import requests
+from psycopg2.errors import SerializationFailure
 
 from odoo import Command, fields
 from odoo.exceptions import ValidationError
@@ -15,6 +16,7 @@ from .health_common import meta, process
 from .media_samples import PNG
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_inbox.models import batch
 
 Message = 'liwan.inbox.message'
 
@@ -99,6 +101,14 @@ class TestCampaignSendClaim(CampaignCase):
             mock = self.run_outbox()
         self.assertEqual(len(mock.calls), 1)
         self.assertEqual(second.state, 'queued')
+
+    def test_a_conflict_after_the_provider_answered_never_sends_the_message_again(self):
+        _campaign, (recipient,) = self.queued()
+        with patch.object(type(self.env[Message]), '_liwan_mark_sent', side_effect=SerializationFailure):
+            mock = self.run_outbox()
+        self.run_outbox(mock)
+        self.assertEqual(len(mock.calls), 1)
+        self.assertEqual((recipient.message_id.delivery_state, recipient.message_id.unconfirmed), ('failed', True))
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -738,6 +748,12 @@ class TestCampaignRetention(CampaignCase):
 @tagged('post_install', '-at_install', 'liwan')
 class TestCampaignRobustness(CampaignCase):
 
+    def setUp(self):
+        super().setUp()
+        patcher = patch.object(batch, 'CONFLICT_WAIT_SECONDS', 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_an_unknown_dispatch_error_is_retried_then_the_recipient_is_skipped(self):
         contact = self.make_contact()
         campaign = self.launched()
@@ -747,6 +763,54 @@ class TestCampaignRobustness(CampaignCase):
             self.assertEqual((recipient.state, recipient.dispatch_attempts), ('pending', 1))
             self.run_campaigns(2)
         self.assertEqual((recipient.state, recipient.skip_reason, recipient.dispatch_attempts), ('skipped', 'invalid_number', 3))
+
+    def test_a_recipient_that_keeps_losing_conflicts_stays_pending_with_no_attempt_counted(self):
+        contact = self.make_contact()
+        campaign = self.launched()
+        with patch.object(type(campaign), '_liwan_queue', side_effect=SerializationFailure) as queue:
+            self.run_campaigns()
+            self.assertEqual(queue.call_count, 1 + batch.CONFLICT_REPLAYS)
+            self.run_campaigns(2)
+        recipient = self.recipient_of(campaign, contact)
+        self.assertEqual((recipient.state, recipient.skip_reason, recipient.dispatch_attempts), ('pending', False, 0))
+        self.run_campaigns()
+        self.assertEqual((recipient.state, recipient.dispatch_attempts), ('queued', 0))
+
+    def test_a_recipient_that_loses_one_conflict_is_queued_once_in_the_same_run(self):
+        contact = self.make_contact()
+        campaign = self.launched()
+        original, calls = type(campaign)._liwan_queue, []
+
+        def queue(model, *args, **kwargs):
+            message = original(model, *args, **kwargs)
+            calls.append(message)
+            if len(calls) == 1:
+                raise SerializationFailure
+            return message
+
+        with patch.object(type(campaign), '_liwan_queue', queue):
+            self.run_campaigns()
+        recipient = self.recipient_of(campaign, contact)
+        self.assertEqual((recipient.state, recipient.dispatch_attempts), ('queued', 0))
+        conversation = recipient.message_id.conversation_id
+        self.assertEqual(conversation.message_ids.filtered(lambda row: row.direction == 'out'), recipient.message_id)
+
+    def test_a_conflict_while_preparing_never_pauses_the_campaign_nor_stops_the_others(self):
+        contact = self.make_contact()
+        held, other = self.launched(), self.launched()
+        original = type(held)._liwan_prepare
+
+        def prepare(campaign, run):
+            if campaign == held:
+                raise SerializationFailure
+            return original(campaign, run)
+
+        with patch.object(type(held), '_liwan_prepare', prepare):
+            self.run_campaigns(3)
+        self.assertEqual((held.state, held.prepare_failures), ('running', 0))
+        self.assertEqual(self.recipient_of(other, contact).state, 'queued')
+        self.run_campaigns()
+        self.assertEqual(self.recipient_of(held, contact).state, 'queued')
 
     def test_a_known_refusal_skips_the_recipient_at_once(self):
         contact = self.make_contact()

@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
 
+from .constants import CATALOG_FEATURE, WHATSAPP_FEATURE
 from odoo.addons.liwan_products.models.access_service import (
     PRODUCTS_MANAGE,
     PRODUCTS_PRICES_MANAGE,
@@ -47,6 +48,9 @@ ROLE_GRANTS = {
     'liwan_core.role_vendor_support': VENDOR_SUPPORT_PERMISSIONS,
 }
 
+# The sub-feature of a key whose routes need one that the key itself does not begin with.
+PERMISSION_FEATURES = {MANAGE_TEMPLATES: WHATSAPP_FEATURE, ORDERS_MANAGE: CATALOG_FEATURE}
+
 
 class LiwanInboxAccessService(models.AbstractModel):
     _inherit = 'liwan.access.service'
@@ -54,7 +58,7 @@ class LiwanInboxAccessService(models.AbstractModel):
     @api.model
     def _liwan_capability_definitions(self):
         return super()._liwan_capability_definitions() + tuple(
-            {'key': key, 'owner': 'liwan_inbox'} for key in sorted(PERMISSIONS)
+            {'key': key, 'owner': 'liwan_inbox', 'feature': PERMISSION_FEATURES.get(key)} for key in sorted(PERMISSIONS)
         )
 
     @api.model

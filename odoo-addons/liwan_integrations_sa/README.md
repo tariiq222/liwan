@@ -7,13 +7,13 @@ account. No application is imported; applications register through `liwan.integr
 ## Model
 
 - `liwan.integration.registry` (abstract): providers and uses, composed through `super()`.
-  `meta` (auth `keys`) and `tiktok` (auth `oauth`) are defined here. An application or bridge adds an
-  `external` provider (its owner derives the status in `_liwan_external_status`, no row is stored) and its uses
+  `meta`, `twilio`, `unifonic` and `turnstile` (auth `keys`) and `tiktok` (auth `oauth`) are defined here. An
+  application or bridge adds an `external` provider (its owner derives the status in `_liwan_external_status`, no row is stored) and its uses
   (`_liwan_use_definitions`), and extends `_liwan_connection_uses` so a connection that a use holds cannot be deleted.
 - `liwan.integration.connection`: one row per connected account of a company, unique on
   `(company_id, provider, external_id)`.
 - `liwan.integration.secret`: one `secret_box` ciphertext per name (purpose `liwan_integrations`). Only
-  `integrations.manage` has an ACL row. A consuming addon grants its own capability groups read access with its own
+  `integrations.manage` and the machine identity of the integration keys (see Turnstile) have an ACL row. A consuming addon grants its own capability groups read access with its own
   ACL rows, and write access too when it refreshes an oauth token. The secret names are readable through
   `connection.secret_names`; a value is never serialized, except the answer of the rotate route, once.
 
@@ -69,6 +69,21 @@ Provider network calls live in `providers/` as pure functions; tests patch them 
 TikTok keys are operator configuration: `LIWAN_TIKTOK_CLIENT_KEY`, `LIWAN_TIKTOK_CLIENT_SECRET`,
 `LIWAN_TIKTOK_REDIRECT_URI`.
 
+## Turnstile
+
+The provider `turnstile` (Cloudflare) and its use `turnstile.human_check` serve the human check of a public form of any
+application, behind `integrations.enabled`. The site key is the account id of the connection (it is public and names the
+widget), the secret key its one secret (encrypted, write-only); the connection test asks Cloudflare whether the secret is
+accepted (`providers/turnstile.py`). Nothing of Turnstile is in the repository or the environment.
+
+An application route of a publishable key calls `verify_human(key, token, connection)` (`controllers/human_check.py`)
+before it charges the key. It raises 422 `invalid` with field `human_check` unless Cloudflare accepts the token for a
+host the key allows. It fails closed, and the verdict is asked once per request, replays included.
+
+The machine identity of the integration keys reads `liwan.integration.connection` and `liwan.integration.secret`, limited
+by a group rule to the connected Turnstile connection of the request's company and its secrets
+(`security/integrations_rules.xml`), and nothing of any other provider.
+
 ## Integration keys
 
 Machine credentials of the `integration_key` auth method on `/api/v1/integration/*` (owner decision F, spec
@@ -103,8 +118,9 @@ country-neutral and names no application: it defines no scope.
   `integrations.manage` capability group. Every use and refusal of a key is the audit log line below, not a row.
 
 The settings routes are the only writers of keys. The machine identity `user_integration_key` (inactive, no
-password, group `group_integration_key`) reads keys, usage rows and buckets, and nothing else of this addon. It is a member of every company (the data file sets it, `res.company.create` links new ones) so a
-request can run in its key's company alone; membership gives it nothing without an ACL row. It is a protected technical
+password, group `group_integration_key`) reads keys, usage rows, buckets and the connected Turnstile connection with its
+secrets (see Turnstile), and nothing else of this addon. It is a member of every company (the data file sets it,
+`res.company.create` links new ones) so a request can run in its key's company alone; membership gives it nothing without an ACL row. It is a protected technical
 account (`_liwan_technical_user_ids`): no administrator can see, scope or reactivate it. While it acts as itself, the
 company fence of `liwan_core` applies its group's ACL rows in `env.companies` (every company for the key lookup, then
 the key's company alone), not in its home company only (`models/access_service.py`).
@@ -352,3 +368,7 @@ The service knows no customer model; the bridge `liwan_integrations_customers` o
 ## Upgrade
 
 `migrations/19.0.1.1.0/pre-connection-shape.py` deletes the old status-only rows and drops the `kind` column.
+`migrations/19.0.1.7.0/pre-take-over-turnstile-access.py` takes the xml ids of the Turnstile access rows and rules over
+from `liwan_crm` before the data files load, so the same rows are updated. Upgrade `liwan_integrations_sa` and
+`liwan_crm` in the same run: upgrading `liwan_crm` alone removes the access rows and rules it no longer declares before
+this addon's pre-migration has taken them over, and the human check then fails closed until this addon is upgraded.

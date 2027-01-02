@@ -1420,6 +1420,7 @@ VALID = [
     ('subscription_effect', subscription_request(previous_revision_id=UUID_A, trial_ends_at=None, ai_push=True, ai_expected_post_trial_digest=DIGEST,
                                                  recoverable_predecessors=[{'revision_id': UUID_A, 'digest': DIGEST}])),
     ('subscription_effect', subscription_observe()),
+    ('subscription_effect', subscription_observe(quiet=True)),
     ('subscription_effect', subscription_observe(restore=subscription_request()['restore'])),
     ('admin_password_effect', password_request()),
     ('tenant_status_effect', status_request()),
@@ -1872,6 +1873,12 @@ class GateRequestSchemaTests(GateCase):
 
     def test_an_unknown_key_is_refused(self):
         self.refused({'effect': 'tenant_status_effect'}, {**status_request(), 'composeFile': '/tmp/evil.yml'})
+
+    def test_quiet_belongs_to_an_observation_and_is_only_ever_true(self):
+        self.refused({'effect': 'subscription_effect'}, drop_marked(subscription_request(quiet=True)))
+        for value in (False, None, 1, 'true'):
+            with self.subTest(value=value):
+                self.refused({'effect': 'subscription_effect'}, subscription_observe(quiet=value))
 
     def test_the_schema_runs_before_the_deletion_switch(self):
         self.refused({'effect': 'tenant_drop_effect'}, {**drop_request(), 'x': 1})

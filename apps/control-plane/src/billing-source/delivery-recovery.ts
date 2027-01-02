@@ -39,11 +39,16 @@ async function subscriptionOf(client: PoolClient, tenantId: string): Promise<str
 /**
  * Closes a job whose revision the tenant does not run, or whose workspace has ended, as `failed`, so it no longer blocks the
  * tenant, and asks for the next evaluation of its subscription: step 6 of `evaluateSubscription` then authors a fresh revision
- * under its own backoff. Nobody waits for the delivery of an ended workspace any more, so its issue goes.
+ * under its own backoff.
  */
-async function closeJob(client: PoolClient, job: FailedDelivery): Promise<void> {
+export async function closeForFreshRelease(client: PoolClient, job: { id: string; control_tenant_id: string }): Promise<void> {
   await client.query("UPDATE shared_jobs SET state='failed',lease_until=NULL WHERE id=$1", [job.id])
   await client.query('UPDATE billing_source_subscriptions SET evaluated_at=NULL WHERE control_tenant_id=$1', [job.control_tenant_id])
+}
+
+/** Nobody waits for the delivery of an ended workspace any more, so its issue goes with its job. */
+async function closeJob(client: PoolClient, job: FailedDelivery): Promise<void> {
+  await closeForFreshRelease(client, job)
   const subscriptionId = job.ended ? await subscriptionOf(client, job.control_tenant_id) : undefined
   if (subscriptionId) await resolveIssue(client, 'delivery_failed', `subscription:${subscriptionId}`)
 }

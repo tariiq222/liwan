@@ -1,10 +1,14 @@
 <script setup lang="ts">
 export type BranchRoleRow = { id: number; name: string; inherit?: boolean; role_ids: number[] }
-type Role = { id: number; key: string; name: { ar: string; en: string | null }; company_id?: number | null; active?: boolean }
+type Role = { id: number; key: string; name: { ar: string; en: string | null }; company_id?: number | null; active?: boolean; offered?: boolean }
 const props = defineProps<{ modelValue: BranchRoleRow[]; roles: Role[]; inherited?: boolean; disabled?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: BranchRoleRow[]] }>()
 const { t, locale } = useI18n()
 const availableRoles = (branch: BranchRoleRow) => props.roles.filter(role => role.company_id == null || role.company_id === branch.id)
+const roleWarning = (role: Role) => {
+  if (role.offered === false) return t('access.roles.closedApplication')
+  return role.active === false ? t('access.roles.disabledExistingAssignments') : undefined
+}
 function change(branchId: number, patch: Partial<Pick<BranchRoleRow, 'inherit' | 'role_ids'>>) {
   emit('update:modelValue', props.modelValue.map(branch => branch.id === branchId ? { ...branch, ...patch } : branch))
 }
@@ -25,7 +29,7 @@ function toggleRole(branch: BranchRoleRow, roleId: number, enabled: boolean) {
       <fieldset :disabled="disabled || (inherited && !branch.inherit)" class="grid gap-3">
         <legend class="sr-only">{{ branch.name }}</legend>
         <p v-if="!availableRoles(branch).length" class="text-sm text-muted">{{ t('access.branches.rolesEmpty') }}</p>
-        <UCheckbox v-for="role in availableRoles(branch)" :key="role.id" :model-value="branch.role_ids.includes(role.id)" :disabled="disabled || (inherited && !branch.inherit) || (role.active === false && !branch.role_ids.includes(role.id))" :description="role.active === false ? t('access.roles.disabledExistingAssignments') : undefined" :label="role.name[locale === 'ar' ? 'ar' : 'en'] ?? role.name.ar" @update:model-value="toggleRole(branch, role.id, Boolean($event))" />
+        <UCheckbox v-for="role in availableRoles(branch)" :key="role.id" :model-value="branch.role_ids.includes(role.id)" :disabled="disabled || (inherited && !branch.inherit) || (!!roleWarning(role) && !branch.role_ids.includes(role.id))" :description="roleWarning(role)" :label="role.name[locale === 'ar' ? 'ar' : 'en'] ?? role.name.ar" @update:model-value="toggleRole(branch, role.id, Boolean($event))" />
       </fieldset>
     </SharedSubCard>
   </div>

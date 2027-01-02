@@ -8,12 +8,19 @@ import { listBranches } from '../commercial/branches.js'
 import { aiValuesCurrent, deliveredEntitlement } from '../commercial/ai-ledger.js'
 import { sourceOf } from '../entitlements/source.js'
 
-export type ObserveRunner = (input: {tenant_id:string;database:string;restore_id?:string;signal?:AbortSignal}) => Promise<{
+export type ObserveRunner = (input: {tenant_id:string;database:string;restore_id?:string;signal?:AbortSignal
+  /** Refuse (`runtime_writer_present`) while any container of an effect still runs on the host, a stopped attempt's orphan included. */
+  quiet?:true}) => Promise<{
   commercial_revision_id:string|null;commercial_digest:string|null;
   status:'active'|'suspended';suspension_reason?:'vendor'|'non_payment'|null;commercial_valid_until:string|null;
   branches:{branch_id:string;odoo_company_id:number|null;active:boolean}[]
   /** The tenant's current feature values, when the observation carries them (the Odoo observation does). */
   features?:Record<string,boolean|number|null>
+  /** The installed modules and the revision of `commercial_valid_until`, when the observation carries them (the Odoo observation does). */
+  modules?:string[]
+  commercial_valid_until_revision?:number
+  /** False for a tenant too old to store an expiry: its two values above are then always null and 0. */
+  commercial_expiry_supported?:boolean
   trial_ends_at?:string|null
   post_trial_digest?:string|null
 }>

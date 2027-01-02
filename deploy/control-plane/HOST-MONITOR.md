@@ -22,6 +22,7 @@ and SELECT on these exact columns. The monitor is a member of no role:
 | `liwan_ai.ai_knowledge_queue` (optional) | `created_at` |
 | `public.payment_transaction` (optional) | `provider_id`, `operation`, `source_transaction_id`, `provider_reference`, `state`, `create_date` |
 | `public.payment_provider` (required when transactions exist) | `id`, `code` |
+| `public.liwan_login_code_alert` (once the workspace holds `purpose`) | `day`, `purpose`, `level` |
 
 These column grants permit reading those operational values, not only their
 aggregates. The connection probe counts sessions from columns every role may
@@ -29,6 +30,11 @@ read, so it needs no membership; parallel workers are counted too.
 No SELECT on another column, table, sequence or default privilege is granted.
 There is no future-table grant. Re-run after registry/schema changes, and once
 after a release on a host provisioned with an earlier helper (step 1 below).
+
+A workspace not yet upgraded to `liwan_core` 19.0.1.28.0 has the SMS budget alert
+table without `purpose` and `level`. The helper skips that table there and still
+grants every other workspace. Its `sms_budget_high` checks report `check_failed`,
+never a clean result, until it is upgraded and the helper is run again.
 
 The runtime roles `odoo` and `liwan_ai` own the probed tables. The probe session
 refuses a view or a row policy in place of a table and resolves functions and
@@ -76,6 +82,10 @@ are not treated as workspace databases.
    membership and the search path this helper removes: most of its checks then
    report `check_failed`, but its checkout check finds no payment table and reports
    nothing. After a rollback, repeat this procedure with the older release's helper.
+   A helper without the SMS budget grant refuses that column ACL as unexpected:
+   first revoke `SELECT (day, purpose, level)` on `public.liwan_login_code_alert`
+   from `liwan_host_monitor` in each workspace that still holds those columns
+   (only `day` where the rollback removed the other two).
 2. Freeze workspace provisioning/retirement and schema changes for this operation;
    capture the published registry and database/role ACLs in the private operator
    evidence location. Verify the snapshot belongs to this staging PostgreSQL

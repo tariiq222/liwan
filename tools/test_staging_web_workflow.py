@@ -19,7 +19,11 @@ SOURCE_JOBS = (
 FULL_DEPTH_JOBS = {'scope', 'static', 'upgrade'}
 CHECKOUT = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
 PREPARE = 'python3 -B -m deploy.ci.lib.web_checkout'
-TEST_COPY_JOBS = {'odoo', 'odoo-app-standalone', 'contract-fixtures-record', 'e2e-mock'}
+TEST_COPY_JOBS = {'odoo', 'odoo-app-standalone', 'contract-fixtures-record'}
+TEST_FLAGS = ('--test-copy', '--test-cards', '--test-browser')
+STATIC_PARTS = ('policies', 'deploy', 'deploy-restore', 'deploy-restore-upgrade', 'deploy-slow', 'tests')
+STATIC_SOURCE_GUARD = "inputs.staging_web && matrix.part != 'tests'"
+STATIC_CARDS_GUARD = "inputs.staging_web && matrix.part == 'tests'"
 
 
 def context(*, staging=False, full=False, event='workflow_dispatch', ref='refs/heads/main', draft=False):
@@ -130,10 +134,23 @@ class StagingWebWorkflowTest(unittest.TestCase):
                 self.assertEqual(expression(field(checkout, 'ref', 10), values), 'a' * 40 if staging else '')
                 self.assertEqual(expression(field(checkout, 'persist-credentials', 10), values), not staging)
                 self.assertEqual(expression(field(checkout, 'fetch-tags', 10), values), staging)
-            self.assertEqual(field(selected[1], 'if', 8), 'inputs.staging_web')
-            command = PREPARE + (' --test-copy' if name in TEST_COPY_JOBS else '')
-            self.assertEqual(field(selected[1], 'run', 8), command)
-            self.assertEqual(sum(PREPARE in step for step in selected), 1)
+            default_command = PREPARE + (' --test-copy' if name in TEST_COPY_JOBS
+                                         else ' --test-browser' if name == 'e2e-mock' else '')
+            expected = [(STATIC_SOURCE_GUARD, PREPARE),
+                        (STATIC_CARDS_GUARD, PREPARE + ' --test-cards')] if name == 'static' else [
+                            ('inputs.staging_web', default_command)]
+            self.assertEqual(sum(PREPARE in step for step in selected), len(expected))
+            for step, (guard, command) in zip(selected[1:], expected):
+                self.assertEqual(field(step, 'if', 8), guard)
+                self.assertEqual(field(step, 'run', 8), command)
+            for staging, part, event in itertools.product(
+                    (False, True), STATIC_PARTS, ('workflow_dispatch', 'push', 'pull_request', 'merge_group')):
+                values = context(staging=staging, full=True, event=event) | {'matrix.part': part}
+                active = [field(step, 'run', 8) for step in selected[1:1 + len(expected)]
+                          if expression(field(step, 'if', 8), values)]
+                active_command = PREPARE + ' --test-cards' if name == 'static' and part == 'tests' else default_command
+                with self.subTest(job=name, staging=staging, part=part, event=event):
+                    self.assertEqual(active, [active_command] if staging else [])
 
     def test_every_source_job_checks_out_trusted_main_then_switches_before_any_other_command(self):
         self.assert_source_switch(self.workflow)
@@ -141,39 +158,63 @@ class StagingWebWorkflowTest(unittest.TestCase):
                          if CHECKOUT in job(self.workflow, name)}
         self.assertEqual(all_checkouts, set(SOURCE_JOBS) | {'main-alert'})
 
-    def test_test_copy_is_limited_to_the_four_opted_in_test_jobs(self):
+    def test_each_test_checkout_is_limited_to_its_opted_in_jobs(self):
         opted_in = {name for name in SOURCE_JOBS
                     if field(steps(job(self.workflow, name))[1], 'run', 8) == PREPARE + ' --test-copy'}
         self.assertEqual(opted_in, TEST_COPY_JOBS)
         self.assertEqual(self.workflow.count('--test-copy'), len(TEST_COPY_JOBS))
-        for name in SOURCE_JOBS:
-            guard = field(steps(job(self.workflow, name))[1], 'if', 8)
-            for event in ('workflow_dispatch', 'push', 'pull_request', 'merge_group'):
-                for staging in (False, True):
-                    with self.subTest(job=name, event=event, staging=staging):
-                        self.assertEqual(expression(guard, context(staging=staging, event=event)), staging)
+        self.assertEqual(self.workflow.count('--test-cards'), 1)
+        browser = {name for name in SOURCE_JOBS
+                   if field(steps(job(self.workflow, name))[1], 'run', 8) == PREPARE + ' --test-browser'}
+        self.assertEqual(browser, {'e2e-mock'})
+        self.assertEqual(self.workflow.count('--test-browser'), 1)
+        self.assert_source_switch(self.workflow)
 
     def test_wrong_partition_and_malformed_or_extra_checkout_options_are_detected(self):
         for name in SOURCE_JOBS:
-            prepare = steps(job(self.workflow, name))[1]
-            correct = field(prepare, 'run', 8)
-            wrong_partition = PREPARE if name in TEST_COPY_JOBS else PREPARE + ' --test-copy'
-            for command in (wrong_partition, PREPARE + ' --test-copy=true',
-                            PREPARE + ' --test-copy --test-copy', correct + ' --extra',
-                            correct + ' && echo untrusted'):
-                body = job(self.workflow, name)
-                mutated_body = body.replace('        run: ' + correct + '\n',
-                                            '        run: ' + command + '\n', 1)
-                mutated = self.workflow.replace(body, mutated_body, 1)
-                with self.subTest(job=name, command=command), self.assertRaises(AssertionError):
+            body = job(self.workflow, name)
+            preparations = steps(body)[1:3] if name == 'static' else steps(body)[1:2]
+            for prepare in preparations:
+                correct = field(prepare, 'run', 8)
+                alternatives = {PREPARE, *(PREPARE + ' ' + flag for flag in TEST_FLAGS)} - {correct}
+                alternatives.update(PREPARE + ' ' + flag + '=true' for flag in TEST_FLAGS)
+                alternatives.update(PREPARE + ' ' + left + ' ' + right
+                                    for left, right in itertools.product(TEST_FLAGS, repeat=2))
+                alternatives.update({correct + ' --extra', correct + ' && echo untrusted'})
+                for command in alternatives:
+                    changed = prepare.replace('run: ' + correct, 'run: ' + command, 1)
+                    mutated = self.workflow.replace(body, body.replace(prepare, changed, 1), 1)
+                    self.assertNotEqual(mutated, self.workflow)
+                    with self.subTest(job=name, command=command), self.assertRaises(AssertionError):
+                        self.assert_source_switch(mutated)
+                guard = field(prepare, 'if', 8)
+                for wrong in ('true', '!inputs.staging_web', 'inputs.full', 'inputs.staging_web',
+                              "inputs.staging_web && matrix.part == 'policies'",
+                              "inputs.staging_web && matrix.part != 'policies'",
+                              STATIC_SOURCE_GUARD, STATIC_CARDS_GUARD):
+                    if wrong == guard:
+                        continue
+                    changed = prepare.replace('if: ' + guard, 'if: ' + wrong, 1)
+                    mutated = self.workflow.replace(body, body.replace(prepare, changed, 1), 1)
+                    self.assertNotEqual(mutated, self.workflow)
+                    with self.subTest(job=name, guard=wrong), self.assertRaises(AssertionError):
+                        self.assert_source_switch(mutated)
+                changed = prepare.replace('        if: ' + guard + '\n', '', 1)
+                mutated = self.workflow.replace(body, body.replace(prepare, changed, 1), 1)
+                self.assertNotEqual(mutated, self.workflow)
+                with self.subTest(job=name, guard='missing'), self.assertRaises(AssertionError):
                     self.assert_source_switch(mutated)
-            for guard in ('true', '!inputs.staging_web', 'inputs.full'):
-                body = job(self.workflow, name)
-                mutated_body = body.replace('        if: inputs.staging_web\n',
-                                            '        if: ' + guard + '\n', 1)
-                mutated = self.workflow.replace(body, mutated_body, 1)
-                with self.subTest(job=name, guard=guard), self.assertRaises(AssertionError):
-                    self.assert_source_switch(mutated)
+
+    def test_static_source_partition_cannot_be_removed_reordered_or_moved_after_setup(self):
+        body = job(self.workflow, 'static')
+        selected = steps(body)
+        source, cards = ('      - ' + step for step in selected[1:3])
+        for changed in (body.replace(source, '', 1), body.replace(cards, '', 1),
+                        body.replace(source + cards, cards + source, 1),
+                        body.replace(cards, '      - uses: ./.github/actions/setup\n' + cards, 1)):
+            self.assertNotEqual(changed, body)
+            with self.subTest(body=changed), self.assertRaises(AssertionError):
+                self.assert_source_switch(self.workflow.replace(body, changed, 1))
 
     def test_omitting_checkout_or_running_setup_before_the_switch_is_detected(self):
         first = steps(job(self.workflow, 'scope'))[0]

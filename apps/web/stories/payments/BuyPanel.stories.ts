@@ -15,6 +15,7 @@ const handlers = [
   }),
   http.post(`${prefix}/order`, () => HttpResponse.json({ path: '/pay/order/9?access_token=order-token-1234567890' })),
 ]
+const notSold = () => HttpResponse.json({ code: 'invalid', message: 'This product is not available for purchase.', details: { reason: 'buy_link_unavailable' } }, { status: 422 })
 const meta = {
   title: 'Payments/BuyPanel', component: BuyPanel,
   parameters: {
@@ -31,3 +32,5 @@ export const PriceChanged: Story = { parameters: { msw: { handlers: { api: [...h
 export const PublicLink: Story = { parameters: { msw: { handlers: { api: [http.post(`${prefix}/preview`, () => HttpResponse.json({ ...preview, customer_bound: false })), ...handlers.slice(1)] } } } }
 export const Expired: Story = { parameters: { msw: { handlers: { api: [http.post(`${prefix}/preview`, () => HttpResponse.json({ code: 'not_found', message: 'Not found' }, { status: 404 }))] } } } }
 export const Unavailable: Story = { parameters: { msw: { handlers: { api: [http.post(`${prefix}/preview`, () => HttpResponse.json({ code: 'unavailable', message: 'Unavailable' }, { status: 503 }))] } } } }
+export const NotSoldNow: Story = { parameters: { msw: { handlers: { api: [http.post(`${prefix}/preview`, notSold)] } } } }
+export const NotSoldAtConfirmation: Story = { parameters: { msw: { handlers: { api: [...handlers.slice(0, -1), http.post(`${prefix}/order`, notSold)] } } } }

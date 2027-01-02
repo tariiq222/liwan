@@ -39,6 +39,8 @@ MESSAGE_CLEARED_VALUES = {
     **{name: False for name in MESSAGE_TEXT_FIELDS}, 'template_params': False, 'latitude': 0.0, 'longitude': 0.0,
     'customer_reaction': False, 'agent_reaction': False, 'agent_reaction_pending': False, 'read_receipt': False,
     'next_attempt_at': False,
+    # The reference to the file at the provider goes with the file, and a fetch still waiting is cancelled.
+    'media_id': False, 'media_filename': False, 'media_mimetype': False, 'media_fetch_attempts': 0, 'media_fetch_next_at': False,
     # The interactive block and the choice made in it: their text and options go, so the block goes with them.
     'interactive_type': False, 'flow_id': False, 'flow_cta': False, 'selected_option_id': False,
     # No header is left to fill: its text, file and map pin are cleared or deleted.

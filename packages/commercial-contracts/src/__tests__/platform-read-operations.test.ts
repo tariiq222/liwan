@@ -26,7 +26,7 @@ describe('platform read contracts: operations', () => {
   it('accepts the detail and refuses an extra key in it or in its parts', () => {
     expect(platformOperationDetailSchema.safeParse(detail).success).toBe(true)
     expect(platformOperationDetailSchema.safeParse({ ...detail, extra: 1 }).success).toBe(false)
-    for (const state of ['requeued', 'cleaned']) expect(platformOperationDetailSchema.safeParse({ ...detail, recovery: { state, requested_at: at } }).success).toBe(true)
+    for (const state of ['requeued', 'cleaned', 'not_applied']) expect(platformOperationDetailSchema.safeParse({ ...detail, recovery: { state, requested_at: at } }).success).toBe(true)
     expect(platformOperationDetailSchema.safeParse({ ...detail, recovery: { state: 'pending', requested_at: at, error: 'x' } }).success).toBe(false)
     expect(platformOperationDetailSchema.safeParse({ ...detail, publication: { status: 'published', code: null, host: 'h' } }).success).toBe(false)
     expect(platformOperationDetailSchema.safeParse({ ...detail, events: [{ stage: 's', status: 's', at, extra: 1 }] }).success).toBe(false)

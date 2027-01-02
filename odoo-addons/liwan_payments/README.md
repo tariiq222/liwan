@@ -16,8 +16,19 @@ An online order is a stock quotation that a selling application opens for its cu
 `_liwan_request_cancel(orders, requested_by_customer, service_start)`, `_liwan_summary(order)`,
 `_liwan_payment_path(document)`, and the refund rules of a product it sells: `_liwan_refund_rules(product)`
 and `_liwan_set_refund_rules(product, refund_policy, refund_amounts, refund_tiers)`. No method takes a price or an amount:
-the product's price and the stock order computation decide them. The order asks to be paid online
-(all of it, or a deposit), asks for no signature, and stock confirms it once paid (and invoices it
+the product's price and the stock order computation decide them. Before it makes anything, `_liwan_new_order` asks
+`_liwan_require_order_invoicing(company, partner)`, as a buy link does before it is issued and on every step of its buyer. It
+allows everything here; an addon overrides it to refuse, with `InvoicingRefused(reason, message)`, an order whose payment could
+not be invoiced. `liwan_finance` refuses a company registered for VAT whose sales journal is not linked to ZATCA. Staff read
+422 `invalid` with `details.reason`; a public route answers its own generic refusal, because the reason describes the
+tenant's tax setup. An order that already exists keeps its pay page (`/pay/order/<id>`), and its payments are recorded; the
+buy link it came from still leads its buyer back to it until its deadline, and confirming the same quote again answers its
+order, paid or not, while the product is still sold. While the buyer is unknown, invoicing closes a buy link only when no buyer
+could be invoiced and no order of the link may still be paid. On the public routes of a buy link, a product no longer sold and a
+tenant that can take no payment for it (invoicing refused, no live gateway, no sales journal) answer alike: 422 `invalid` with
+`details.reason` `buy_link_unavailable`, and no word of the setup, which staff read when they issue a link. `liwan_sales` asks
+`_liwan_require_order_invoicing` too before it sends or shares a quotation that asks for payment.
+The order asks to be paid online (all of it, or a deposit), asks for no signature, and stock confirms it once paid (and invoices it
 when the tenant keeps "invoice when paid" on). The application keeps a link to the order line it
 added; this addon has no field pointing at any application.
 
