@@ -85,6 +85,19 @@ class FingerprintTest(RepoTestCase):
         for stage in stages:
             self.assertNotEqual(before[stage], after[stage], stage)
 
+    def test_addon_file_is_an_input_of_the_release_install_stages_only(self):
+        path = 'odoo-addons/liwan_core/migrations/19.0.1.0.1/post-migrate.py'
+        stages = ('upgrade', 'restore-drill', 'image')
+        for stage in ('control-plane', 'vendor-admin'):
+            self.assertIn(stage, ci_scope.matching_rule(path)[1])
+            self.assertFalse(ci_stage_cache.is_input(path, stage), stage)
+        for stage in stages:
+            self.assertIn(stage, ci_scope.matching_rule(path)[1])
+            self.assertTrue(ci_stage_cache.is_input(path, stage), stage)
+        before, after = self.keys_after_change(path, stages)
+        for stage in stages:
+            self.assertNotEqual(before[stage], after[stage], stage)
+
     def test_input_file_changes_the_key(self):
         before, after = self.keys_after_change('apps/web/app/a.vue', ('e2e-mock',))
         self.assertNotEqual(before, after)
