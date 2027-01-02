@@ -8,6 +8,7 @@ from odoo.exceptions import AccessDenied, AccessError, UserError, ValidationErro
 from odoo.http import request
 
 from odoo.addons.liwan_core.models.access_service import (
+    SUBSCRIPTION_PERMISSION,
     SYSTEM_PERMISSIONS,
     LiwanAccessRule,
 )
@@ -895,13 +896,18 @@ class LiwanEntitlementService(models.AbstractModel):
     def _liwan_listed_permissions(self):
         """The permissions that can still grant something: those whose gates are all readable.
 
+        The workspace subscription is commercial, so outside SaaS its permission is not listed at all.
+
         A closed application kept for reading still serves its reads to whoever holds the permission, so an administrator
         must see it and be able to take it away.
         """
         readable = set(self._liwan_readable_features())
         permissions = self.env['liwan.access.permission'].search([], order='key')
         gates = self._liwan_permission_gates(permissions)
-        return permissions.filtered(lambda permission: gates[permission] <= readable)
+        commercial = self._liwan_profile().commercial_mode == 'saas'
+        return permissions.filtered(
+            lambda permission: gates[permission] <= readable and (commercial or permission.key != SUBSCRIPTION_PERMISSION),
+        )
 
     @api.model
     def _liwan_legacy_features_for(self, selected_modules):

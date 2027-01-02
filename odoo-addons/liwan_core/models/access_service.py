@@ -32,12 +32,14 @@ SELF_GRANT_POLICIES = ('restricted', 'allowed')
 # Registering the company for VAT decides whether tax shows anywhere: the system administrator role only,
 # never a custom role and never the vendor support role.
 VAT_PERMISSION = 'settings.company.vat.manage'
+# Plans, add-ons, paid branches, invoices and renewal of the workspace subscription: never implied by branding.
+SUBSCRIPTION_PERMISSION = 'settings.subscription.manage'
 SUPPORT_ROLE = 'liwan_core.role_vendor_support'
 SYSTEM_PERMISSIONS = {
     'access.users.read', 'access.users.grant', 'access.users.assign_roles',
     'access.users.disable', 'access.users.reset_password', 'access.roles.read',
     'access.roles.manage', 'access.audit.read', 'settings.branding.manage',
-    'settings.company.read', 'settings.company.manage', VAT_PERMISSION,
+    'settings.company.read', 'settings.company.manage', VAT_PERMISSION, SUBSCRIPTION_PERMISSION,
 }
 # Adding people and changing accounts, roles or memberships belongs to the customer's own administrators: vendor support
 # reads users and roles and holds none of these (owner decision 2026-12-24).

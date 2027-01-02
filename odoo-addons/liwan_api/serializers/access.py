@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import fields
 
+from odoo.addons.liwan_core.models.access_service import SUBSCRIPTION_PERMISSION
+
 
 def localized(ar, en):
     return {'ar': ar or '', 'en': en or None}
@@ -64,7 +66,10 @@ def dump_role(role, detail=False, actor=None, user_count=None):
             actions.append('disable' if role.active else 'enable')
             if not user_count:
                 actions.append('delete')
-        closed = role.permission_ids - role.env['liwan.entitlement.service']._liwan_listed_permissions()
+        # No gate closes the subscription permission: unlisted means outside SaaS, where it is not shown at all.
+        closed = (role.permission_ids - role.env['liwan.entitlement.service']._liwan_listed_permissions()).filtered(
+            lambda permission: permission.key != SUBSCRIPTION_PERMISSION,
+        )
         scope_kinds = service._liwan_scope_kind_map()
         result.update({
             'permissions': sorted(role.permission_ids.mapped('key')),

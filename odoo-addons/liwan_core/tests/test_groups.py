@@ -38,8 +38,15 @@ class TestLiwanGroups(TransactionCase):
         for xmlid in (
             'liwan_core.group_cap_settings_company_manage', 'liwan_core.group_cap_access_users_read',
             'liwan_core.group_cap_access_roles_read', 'liwan_core.group_cap_access_audit_read',
+            'liwan_core.group_cap_settings_subscription_manage',
         ):
             self.assertIn(self.env.ref(xmlid), vendor.all_implied_ids, xmlid)
+
+    def test_only_the_system_administrator_group_and_support_imply_the_subscription_group(self):
+        subscription = self.env.ref('liwan_core.group_cap_settings_subscription_manage')
+        self.assertIn(subscription, self.env.ref('liwan_core.group_access_admin').all_implied_ids)
+        self.assertNotIn(subscription, self.env.ref('liwan_core.group_cap_settings_branding_manage').all_implied_ids)
+        self.assertNotIn(subscription, self.env.ref('liwan_core.group_employee').all_implied_ids)
 
     def test_core_depends_on_base_only(self):
         module = self.env['ir.module.module']._get('liwan_core')

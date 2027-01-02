@@ -4,11 +4,14 @@ import unittest
 from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.tools import convert_file
 
+from odoo.addons.liwan_api.serializers.access import dump_role
+
 SYSTEM = frozenset({
     'access.users.read', 'access.users.grant', 'access.users.assign_roles',
     'access.users.disable', 'access.users.reset_password', 'access.roles.read',
     'access.roles.manage', 'access.audit.read', 'settings.branding.manage',
     'settings.company.read', 'settings.company.manage', 'settings.company.vat.manage',
+    'settings.subscription.manage',
 })
 HR = frozenset({
     'hr.employees.read', 'hr.employees.manage', 'hr.employees.archive',
@@ -191,10 +194,10 @@ class TestAccessComposition(TransactionCase):
     def _group(self, key):
         return self.env.ref(self.Permission.search([('key', '=', key)]).group_xmlid)
 
-    def test_catalog_has_the_approved_61_keys_each_owned_by_one_addon(self):
+    def test_catalog_has_the_approved_62_keys_each_owned_by_one_addon(self):
         catalog = self.service._liwan_capability_map()
         self.assertEqual(self._release(catalog), CATALOG)
-        self.assertEqual(len(self._release(catalog)), 61)
+        self.assertEqual(len(self._release(catalog)), 62)
         permissions = self.Permission.search([])
         self.assertEqual(sorted(permissions.mapped('key')), sorted(catalog))
         installed = set(self.env['ir.module.module'].search([('state', '=', 'installed')]).mapped('name'))
@@ -230,11 +233,29 @@ class TestAccessComposition(TransactionCase):
         keys = self.service._liwan_capability_keys(support, company=self.env.company)
         self.assertEqual(keys, self.support_keys)
         self.assertEqual(CATALOG - keys, ACCOUNT_ADMINISTRATION | {'settings.company.vat.manage', 'hr.expenses.submit'})
+        self.assertIn('settings.subscription.manage', keys)
         self.assertNotIn('tenant.export', keys)
         self.assertFalse({key for key in keys if key.startswith('documents.')})
         self.assertFalse(support.has_group('liwan_platform.group_maintenance_manager'))
         self.assertFalse(support.has_group('liwan_core.group_customer_admin'))
         self.assertEqual(self.service._liwan_capability_keys(self.env.ref('base.user_root'), company=self.env.company), catalog)
+
+    def test_the_subscription_permission_is_shown_in_saas_only(self):
+        entitlements = self.env['liwan.entitlement.service']
+        profile = entitlements._liwan_profile()
+        permission = self.env.ref('liwan_core.permission_settings_subscription_manage')
+        role = self.env.ref('liwan_core.role_system_admin')
+        for mode, source, listed in (('saas', 'control_plane', True), ('non_saas', 'local_policy', False)):
+            with self.subTest(mode=mode):
+                # Fixture-only conversion; production ORM conversion is deliberately forbidden.
+                self.env.cr.execute(
+                    'UPDATE liwan_tenant_profile SET commercial_mode=%s, entitlement_source=%s, valid_until=NULL, '
+                    'commercial_valid_until=NULL WHERE id=%s', [mode, source, profile.id],
+                )
+                profile.invalidate_recordset()
+                self.assertEqual(permission in entitlements._liwan_listed_permissions(), listed)
+                closed = [item['key'] for item in dump_role(role, detail=True)['closed_permissions']]
+                self.assertNotIn(permission.key, closed)
 
     def test_permission_dependencies_are_unchanged(self):
         actual = {
