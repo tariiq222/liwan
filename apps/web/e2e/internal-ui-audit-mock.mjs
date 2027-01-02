@@ -21,7 +21,7 @@ import { handleProducts, PRODUCTS_CAPABILITIES } from './products-mock-routes.mj
 import { handleIntegrations, INTEGRATIONS_MANAGE, INTEGRATIONS_READ } from './integrations-mock-routes.mjs'
 import { handlePublicSales, handleSales, SALES_CAPABILITIES } from './sales-mock-routes.mjs'
 import { handleInventory, INVENTORY_CAPABILITIES } from './inventory-mock-routes.mjs'
-import { handlePayments, handlePublicPayments, PAYMENTS_LINKS_MANAGE, PAYMENTS_MANAGE, PAYMENTS_SETTINGS_MANAGE } from './payments-mock-routes.mjs'
+import { handlePayments, handlePublicPayments, PAYMENTS_LINKS_MANAGE, PAYMENTS_MANAGE, PAYMENTS_ORDERS_READ, PAYMENTS_REFUND, PAYMENTS_SETTINGS_MANAGE } from './payments-mock-routes.mjs'
 import { handleMessageTemplates, MAIL_TEMPLATES_MANAGE } from './message-templates-mock-routes.mjs'
 import { branchSessionOverrides, handleHealthcare } from './healthcare-mock-routes.mjs'
 import { handleSsrFixtures, hasFixtureSession } from './ssr-fixture-sessions.mjs'
@@ -46,7 +46,7 @@ const CAPABILITIES = [
   'hr.departments.read', 'hr.departments.manage', 'documents.items.read', 'documents.items.manage',
   'pmo.projects.read', 'pmo.projects.create', 'pmo.projects.manage', 'pmo.settings.manage',
   'pmo.tasks.read', 'pmo.tasks.create', 'pmo.tasks.write', 'pmo.tasks.approve',
-  'settings.branding.manage', 'settings.company.read', 'settings.company.manage', 'settings.company.vat.manage', 'ai.use', MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE,
+  'settings.branding.manage', 'settings.company.read', 'settings.company.manage', 'settings.company.vat.manage', 'ai.use', MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, PAYMENTS_ORDERS_READ, PAYMENTS_REFUND, INTEGRATIONS_READ, INTEGRATIONS_MANAGE,
   ...INBOX_CAPABILITIES,
   ...CUSTOMERS_CAPABILITIES,
   ...PRODUCTS_CAPABILITIES,
@@ -744,7 +744,7 @@ async function handle(req, res) {
           }
         : closedPlatform
       const withGrant = { ...base, entitlements: { ...base.entitlements, ...grantFeatures }, modules: grant ? [...base.modules, ...grant.modules] : base.modules }
-      return json(res, 200, { ...withGrant, ...branchSessionOverrides(cookie), ...(noPolicy ? {} : { platform: grantPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES, ...INVENTORY_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
+      return json(res, 200, { ...withGrant, ...branchSessionOverrides(cookie), ...(noPolicy ? {} : { platform: grantPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, PAYMENTS_ORDERS_READ, PAYMENTS_REFUND, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES, ...INVENTORY_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
     }
     const preview = moduleUiPreviewData(path, url)
     if (preview?.refusal) return json(res, preview.refusal.status, preview.refusal.body)

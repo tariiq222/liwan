@@ -19,7 +19,7 @@ const hydrated = useHydrated()
 const { t } = useI18n()
 const { can } = useAccess()
 const { parts, shows } = useSettingsPage('integrations')
-const { title, description, icon, hasPage, buildTabs } = useSettingsDomain('integrations')
+const { title, description, icon, hasPage, pageTarget, buildTabs } = useSettingsDomain('integrations')
 const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
 const isRecordPage = computed(() => /^\/settings\/integrations\/(?:connections|communications)(?:\/|$)|^\/settings\/integrations\/(?:sites|keys|endpoints)\/(?!new(?:\/|$))/.test(normalizedPath.value))
 
@@ -37,7 +37,7 @@ const domainTabs = computed(() => buildTabs([
   {
     id: 'payments',
     labelKey: 'settings.domains.integrations.tabs.payments',
-    to: '/settings/apps/payments',
+    to: pageTarget('payments') ?? '/settings/apps/payments',
     visible: hasPage('payments'),
     active: false,
   },
