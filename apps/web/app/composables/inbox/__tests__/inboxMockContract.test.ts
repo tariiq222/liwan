@@ -13,6 +13,7 @@ import {
   InboxTikTokShortcutEnableResultSchema, InboxTikTokShortcutListSchema, InboxTikTokSyncAnswerSchema,
   InboxEventListSchema, InboxEventSchema, InboxPresetPreviewSchema, ApiErrorSchema, CustomerConflictDetailsSchema,
   ConversationOpportunityAnswerSchema, CrmOpportunityRefSchema, InboxChannelCrmSettingsSchema,
+  InboxAgentShiftSourceSchema, InboxShiftOwnershipSchema, InboxShiftRequestSchema,
 } from '@liwan/contracts'
 import { inboxPreviewData, resetInboxPreview, setInboxConnectionAppId } from '../../../../e2e/inbox-ui-preview-data.mjs'
 import { crmPreviewData, crmPreviewWrite } from '../../../../e2e/crm-ui-preview-data.mjs'
@@ -327,6 +328,20 @@ describe('inbox audit mock', () => {
       expect(InboxAgentSchema.parse(call('GET', '/api/v1/inbox/agents/5').body).id).toBe(5)
       expect(call('GET', '/api/v1/inbox/agents/999').status).toBe(404)
       expect(call('PATCH', '/api/v1/inbox/agents/5', {}).status).toBe(422)
+    })
+
+    it('serves the four routes of the bridge to HR in the contract shape', () => {
+      const source = (id: number) => InboxAgentShiftSourceSchema.parse(call('GET', `/api/v1/inbox/agents/${id}/shift-source`).body)
+      expect(source(5)).toEqual({ managed_by: 'inbox', week: [], request: null, can_request: false })
+      expect(source(6).week).toHaveLength(7)
+      expect(InboxShiftOwnershipSchema.parse(call('GET', '/api/v1/inbox/hr/shift-ownership').body).managed_by_hr).toBe(1)
+      expect(call('POST', '/api/v1/inbox/agents/5/shift-requests', { date_start: '2026-11-08', note: 'x' })).toMatchObject({ status: 422, body: { code: 'agent_not_employee' } })
+      const raised = InboxShiftRequestSchema.parse(call('POST', '/api/v1/inbox/agents/6/shift-requests', { date_start: '2026-11-08', note: 'Mornings' }).body)
+      expect(source(6).request).toEqual(raised)
+      expect(call('POST', '/api/v1/inbox/agents/6/shift-requests', { date_start: '2026-11-09', note: 'x' })).toMatchObject({ status: 409, body: { code: 'shift_request_pending' } })
+      const withdrawn = InboxShiftRequestSchema.parse(call('POST', `/api/v1/inbox/agents/6/shift-requests/${raised.id}/withdraw`).body)
+      expect(withdrawn).toMatchObject({ state: 'withdrawn', can_withdraw: false })
+      expect(call('PUT', '/api/v1/inbox/agents/6/shifts', { ranges: [] })).toMatchObject({ status: 409, body: { code: 'shifts_managed_by_hr' } })
     })
 
     it('serves the settings, hours, automatic messages and rules in the contract shape', () => {

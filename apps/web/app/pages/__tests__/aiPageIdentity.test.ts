@@ -17,7 +17,7 @@ const settle = async () => { for (let i = 0; i < 4; i++) { await new Promise(res
 const textOf = (node: HostNode): string => (node.type === 'comment' ? '' : node.text ?? '') + node.children.map(textOf).join('')
 const responseBody = { mode: 'assistant', run_id: 'identity-a-run', status: 'done', messages: [{ role: 'assistant', content: 'Identity A private transcript' }], pending: null }
 
-function mountActualPage(fetch: typeof globalThis.fetch) {
+function mountActualPage(fetch: typeof globalThis.fetch, options: { isDesktop?: boolean } = {}) {
   const me = Vue.ref<{ id: number; name: string; company: { id: number } } | null>({ id: 7, name: 'A', company: { id: 1 } })
   const states = new Map<string, ReturnType<typeof Vue.ref>>()
   vi.stubGlobal('useState', (key: string, init: () => unknown) => {
@@ -31,19 +31,18 @@ function mountActualPage(fetch: typeof globalThis.fetch) {
   const route = Vue.reactive({ path: '/ai', query: { run: 'identity-a-run' } as Record<string, string> })
   const router = { replace: vi.fn(async (to: { path: string; query: Record<string, string> }) => { await Vue.nextTick(); route.path = to.path; route.query = to.query }), push: vi.fn() }
   const shown = Vue.ref(true)
+  const returnToDocked = vi.fn(async () => {})
   const runs: ReturnType<typeof useAiRun>[] = []
   const box = Vue.defineComponent({ inheritAttrs: false, setup: (_, { slots }) => () => Vue.h('div', Object.values(slots).flatMap(slot => slot?.() ?? [])) })
   const message = Vue.defineComponent({ props: ['text'], setup: props => () => Vue.h('p', props.text) })
   const runList = Vue.defineComponent({ emits: ['new'], setup: (_, { emit }) => () => Vue.h('button', { 'data-testid': 'ai-new-run', onClick: () => emit('new') }) })
   const modules: Record<string, unknown> = {
-    '@vueuse/core': { useMediaQuery: () => Vue.ref(true) },
+    '@vueuse/core': { useMediaQuery: () => Vue.ref(options.isDesktop ?? true) },
     '@tanstack/vue-query': { useQueryClient: () => ({ invalidateQueries: vi.fn() }) },
     '@/composables/useAiRun': { isBlockingLimit, useAiRun: () => { const run = useAiRun(); runs.push(run); return run } },
     '@/composables/useAiConversation': aiConversation,
-    '@/composables/useAttention': { useAttention: () => ({ rows: Vue.ref([]), pending: Vue.ref(false), failed: Vue.ref(false) }) },
-    '@/composables/useAiRuns': { aiRunKeys: { all: ['ai-runs'] }, useAiRuns: () => ({ data: Vue.ref({ items: [] }) }) },
-    '@/composables/useAiNowSection': { useAiNowSection: () => ({ hidden: Vue.ref(false), toggle: vi.fn() }) },
-    '@/composables/useAssistantSheet': { assistantContext: () => null, useAssistantSheet: () => ({ shown }) },
+    '@/composables/useAiRuns': { aiRunKeys: { all: ['ai-runs'] }, useAiRuns: () => ({ data: Vue.ref({ items: [] }), isLoading: Vue.ref(false) }) },
+    '@/composables/useAssistantSheet': { assistantContext: () => null, useAssistantSheet: () => ({ shown, returnToDocked, lastNonAiPath: Vue.ref('/') }) },
     '@/composables/useShellModel': { useShellModel: () => ({ activeModule: Vue.ref('home') }) },
     '@/utils/aiContext': aiContext, '@/utils/aiSuggestions': aiSuggestions, '@/utils/aiThread': aiThread,
     '@/utils/aiDraft': { forgetCreatedId: vi.fn(), parseCreatedId: () => null, prepareDraftHandoff: vi.fn(), readCreatedId: () => null, rememberCreatedId: vi.fn() },
@@ -53,15 +52,15 @@ function mountActualPage(fetch: typeof globalThis.fetch) {
       modules[match[1]!] = { __esModule: true, default: match[1]!.endsWith('/AiMessage.vue') ? message : match[1]!.endsWith('/AiRunList.vue') ? runList : box }
     }
   }
-  const options = { modules, globals: { useRoute: () => route, useRouter: () => router, useMe: () => ({ me }), useRuntimeConfig: () => ({ public: { aiEnabled: true } }) } }
-  const page = loadShared(resolve(appRoot, 'pages/ai/index.vue'), options)
-  const sheet = loadShared(resolve(appRoot, 'components/ai/AiSheet.vue'), options)
+  const loadOptions = { modules, globals: { useRoute: () => route, useRouter: () => router, useMe: () => ({ me }), useRuntimeConfig: () => ({ public: { aiEnabled: true } }) } }
+  const page = loadShared(resolve(appRoot, 'pages/ai/index.vue'), loadOptions)
+  const sheet = loadShared(resolve(appRoot, 'components/ai/AiSheet.vue'), loadOptions)
   const root = createHostNode()
   const app = hostRenderer.createApp({ render: () => Vue.h('main', [Vue.h(page), Vue.h(sheet)]) })
-  for (const [name, component] of Object.entries({ ...DEFAULT_STUBS, SharedPageContainer: box, SharedListCard: box, SharedEmptyState: box })) app.component(name, component)
+  for (const [name, component] of Object.entries({ ...DEFAULT_STUBS, UPopover: box, SharedPageContainer: box, SharedListCard: box, SharedEmptyState: box, SharedSaduLoader: box })) app.component(name, component)
   app.mount(root)
   mounted.push(app)
-  return { me, route, router, shown, runs, root, shared: states.get('ai-current-run')! }
+  return { me, route, router, shown, returnToDocked, runs, root, shared: states.get('ai-current-run')!, requestNew: () => aiConversation.useAiConversation().requestNew() }
 }
 
 describe('actual full AI page and sheet identity lifecycle', () => {
@@ -105,17 +104,26 @@ describe('actual full AI page and sheet identity lifecycle', () => {
     expect(view.runs[0]!.items.value).toEqual([])
   })
 
-  it('starts a fresh conversation from the new action on a bare /ai, clearing a failed run that has no run id', async () => {
+  it('starts a fresh conversation on a bare /ai via requestNew (desktop sidebar) and via inline disclosure (mobile)', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => new Response(JSON.stringify(responseBody)))
-    const view = mountActualPage(fetch)
+    const desktop = mountActualPage(fetch, { isDesktop: true })
     await settle()
-    view.route.query = {}
+    desktop.route.query = {}
     await settle()
-    view.runs[0]!.status.value = 'failed'
+    desktop.runs[0]!.status.value = 'failed'
+    desktop.requestNew()
+    await settle()
+    expect([desktop.runs[0]!.status.value, desktop.shared.value]).toEqual(['idle', null])
+
+    const mobile = mountActualPage(fetch, { isDesktop: false })
+    await settle()
+    mobile.route.query = {}
+    await settle()
+    mobile.runs[0]!.status.value = 'failed'
     const button = (node: HostNode): HostNode | null => node.props['data-testid'] === 'ai-new-run' ? node : node.children.map(button).find(Boolean) ?? null
-    ;(button(view.root)!.props.onClick as () => void)()
+    ;(button(mobile.root)!.props.onClick as () => void)()
     await settle()
-    expect([view.runs[0]!.status.value, view.shared.value]).toEqual(['idle', null])
+    expect([mobile.runs[0]!.status.value, mobile.shared.value]).toEqual(['idle', null])
   })
 
   it('keeps a history destination while its response body is pending', async () => {
@@ -173,13 +181,16 @@ describe('actual full AI page and sheet identity lifecycle', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
-  it('mounts exactly one AiRunList instance on the page (never duplicated across breakpoints)', async () => {
+  it('mounts the inline AiRunList only below desktop width so AiSidebar owns the single desktop instance', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => new Response(JSON.stringify(responseBody)))
-    const view = mountActualPage(fetch)
-    await settle()
     const countTestId = (node: HostNode, id: string): number =>
       (node.props['data-testid'] === id ? 1 : 0) + node.children.reduce((sum, child) => sum + countTestId(child, id), 0)
-    expect(countTestId(view.root, 'ai-new-run')).toBe(1)
+    const desktop = mountActualPage(fetch, { isDesktop: true })
+    await settle()
+    expect(countTestId(desktop.root, 'ai-new-run')).toBe(0)
+    const mobile = mountActualPage(fetch, { isDesktop: false })
+    await settle()
+    expect(countTestId(mobile.root, 'ai-new-run')).toBe(1)
   })
 })
 

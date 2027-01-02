@@ -190,6 +190,7 @@ SHIFT_REQUEST_FIELDS = (
     'decided_at',
     'rejection_reason',
     'assignment_id',
+    'schedule_id',
     'create_date',
     'write_date',
 )

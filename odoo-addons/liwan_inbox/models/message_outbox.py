@@ -51,7 +51,7 @@ class LiwanInboxMessageOutbox(models.Model):
                 *self._liwan_open_channel_domain(),
                 ('direction', '=', 'out'), ('delivery_state', '=', 'queued'), ('send_token', '=', False),
                 ('next_attempt_at', '<=', fields.Datetime.now()),
-                *([('campaign_recipient_ids.campaign_id.state', '=', 'running')] if campaign else [('campaign_recipient_ids', '=', False)]),
+                ('campaign_id.state', '=', 'running') if campaign else ('campaign_id', '=', False),
             ], order='next_attempt_at, id', limit=OUTBOX_BATCH)
             drained = process_each(
                 due, lambda message: message._liwan_deliver(answered),
@@ -188,7 +188,7 @@ class LiwanInboxMessageOutbox(models.Model):
 
     def _liwan_campaign_held(self):
         """Whether this is a campaign message that may not leave now: the campaigns module is off, or its claim is refused."""
-        return bool(self.campaign_recipient_ids) and not (
+        return bool(self.campaign_id) and not (
             self.env['liwan.entitlement.service']._liwan_feature_included(CAMPAIGNS_FEATURE) and self._liwan_claim_campaign_send()
         )
 

@@ -1,13 +1,16 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Roster reading and shift planning over the planning rows of hr_employee_calendar_planning."""
-from datetime import timedelta
+from datetime import date, timedelta
 
 from odoo import api, fields, models
 
 from odoo.addons.liwan_hr.rules import LiwanHrRule
 
 ASSIGNMENT_OVERLAP_CODE = 'assignment_overlap'
+INVALID_CODE = 'invalid'
 BREAK_PERIOD = 'lunch'
+# The days a shift may be planned on: planning also writes the day before a period and the day after it.
+FIRST_DAY, LAST_DAY = date(1900, 1, 1), date(2999, 12, 31)
 
 
 def _week_type(day):
@@ -100,6 +103,14 @@ class HrEmployeeCalendar(models.Model):
             )
 
     @api.model
+    def _liwan_require_plannable(self, date_start, date_end):
+        """Refuse a period that leaves the days a shift may be planned on; an open end is fine."""
+        for field, day in (('date_start', date_start), ('date_end', date_end)):
+            if day and not FIRST_DAY <= day <= LAST_DAY:
+                message = f'{field} must be from {FIRST_DAY} to {LAST_DAY}'
+                raise LiwanHrRule(INVALID_CODE, message, field=field)
+
+    @api.model
     def _liwan_plan(self, employee, schedule, date_start, date_end):
         """Plan ``schedule`` for the period and return the new row; a refusal leaves every row as it was.
 
@@ -108,6 +119,7 @@ class HrEmployeeCalendar(models.Model):
         before the new period starts; when the new period has an end, the remainder continues as
         a row of the same calendar. A row with an end date is a planned period and is never cut.
         """
+        self._liwan_require_plannable(date_start, date_end)
         with self.env.cr.savepoint():
             open_ended = self.search([
                 ('employee_id', '=', employee.id),

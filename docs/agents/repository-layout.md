@@ -430,6 +430,12 @@ Unmerged branches and local lanes are not tracked here; check live state with
   `helpdesk.ticket.liwan_conversation_id` and `GET`/`POST /api/v1/inbox/conversations/<id>/tickets`. One
   conversation has one open ticket at a time (409 `open_ticket_exists`); the open-ticket count is the bridge's
   single documented `sudo()` in `tools/arch_documented_sudo.json`.
+- `odoo-addons/liwan_hr_inbox` (bridge, rank 5, `auto_install` on `liwan_hr` and `liwan_inbox`) reads the working
+  time of a reply agent who is an active employee from HR's roster while `hr.enabled`, `hr.shifts` and `inbox.team`
+  are included, deletes those agents' stored inbox ranges, and asks HR for a change. It owns
+  `GET /api/v1/inbox/agents/<id>/shift-source`, `POST /api/v1/inbox/agents/<id>/shift-requests` and its
+  `/<request_id>/withdraw`, `GET /api/v1/inbox/hr/shift-ownership` and the bell kind `inbox.shift_request_decided`.
+  The request itself is `liwan.hr.shift.request` of `liwan_hr`. Its one documented `sudo()` reads the roster.
 - `odoo-addons/liwan_helpdesk_sales` (bridge, rank 5, `auto_install` on `liwan_helpdesk` and `liwan_sales`) owns
   `sale.order.helpdesk_ticket_id` and `GET`/`POST /api/v1/helpdesk/tickets/<id>/quotations`; quotations bill a
   ticket in the ticket's own company and use Sales pricing, visibility and creation rules. It has no `sudo()`.

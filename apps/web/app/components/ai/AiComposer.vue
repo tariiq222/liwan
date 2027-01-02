@@ -1,13 +1,14 @@
 <script setup lang="ts">
-// The prompt box (24px surface, 1.5px border, no rest-state shadow): the field, then a row with the default slot (the starter
-// chips of an empty conversation) and the send/stop button at the inline-end. Enter sends, Shift+Enter inserts a newline;
-// the full prompt has two rows; `compact` (the sheet and an open conversation) is one row in a smaller box. The line under the
-// field reminds users not to type sensitive data: free text cannot be fully scanned (spec 2026-11-04 §6.12).
+// The prompt box (no rest-state shadow): the field, then a toolbar row with the default slot (context pill or mode toggle)
+// at inline-start and the send/stop button at inline-end. Enter sends, Shift+Enter inserts a newline; the full prompt has
+// two rows, while `compact` (the side panel and an open conversation) is one row. The quiet notice below reminds users not
+// to type sensitive data unless `hideNotice` is set (spec 2026-11-04 §6.12).
 const props = defineProps<{
   disabled: boolean
   pending: boolean
   compact?: boolean
   stoppable?: boolean
+  hideNotice?: boolean
 }>()
 const emit = defineEmits<{ send: [text: string]; stop: [] }>()
 const { t } = useI18n()
@@ -34,7 +35,7 @@ function onKeydown(event: KeyboardEvent) {
 <template>
   <div class="grid gap-1.5">
     <form
-      class="flex flex-col gap-3 border-[1.5px] border-default bg-default focus-within:border-(--primary-solid)"
+      class="flex flex-col gap-3 border border-default bg-muted/60 transition-colors focus-within:border-(--primary-solid) focus-within:bg-default"
       :class="props.compact ? 'rounded-card p-3' : 'rounded-surface p-4'"
       @submit.prevent="submit"
     >
@@ -48,7 +49,7 @@ function onKeydown(event: KeyboardEvent) {
         :disabled="blocked"
         :placeholder="t('ai.composer.placeholder')"
         :aria-label="t('ai.composer.placeholder')"
-        :aria-describedby="noticeId"
+        :aria-describedby="props.hideNotice ? undefined : noticeId"
         :ui="{ base: props.compact ? 'w-full resize-none px-1 py-1' : 'w-full resize-none px-1 py-1 text-(length:--liwan-fs-conversation-title)' }"
         data-testid="ai-composer"
         @keydown="onKeydown"
@@ -83,6 +84,6 @@ function onKeydown(event: KeyboardEvent) {
         />
       </div>
     </form>
-    <p :id="noticeId" class="px-1 text-xs text-muted" data-testid="ai-composer-notice">{{ t('ai.composer.notice') }}</p>
+    <p v-if="!props.hideNotice" :id="noticeId" class="px-1 text-center text-xs text-muted" data-testid="ai-composer-notice">{{ t('ai.composer.notice') }}</p>
   </div>
 </template>

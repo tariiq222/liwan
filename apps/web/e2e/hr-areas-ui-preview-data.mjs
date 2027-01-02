@@ -45,12 +45,12 @@ const shiftAssignments = [
 ]
 const shiftRequest = (id, employee, state, decision = {}) => ({
   id, employee, requested_by: AHMAD, date_start: '2027-01-03', date_end: null, note: 'دوام مسائي من الأحد إلى الخميس', state,
-  rejection_reason: null, decided_by: null, decided_at: null, assignment_id: null, can_withdraw: false, created_at: '2026-12-20T09:00:00Z', ...decision,
+  rejection_reason: null, decided_by: null, decided_at: null, assignment_id: null, schedule: null, can_withdraw: false, created_at: '2026-12-20T09:00:00Z', ...decision,
 })
 const decided = { decided_by: PEOPLE_MANAGER, decided_at: '2026-12-21T09:00:00Z' }
 const shiftRequests = [
   shiftRequest(1, SARA, 'pending', { can_withdraw: true }),
-  shiftRequest(2, KHALID, 'applied', { ...decided, assignment_id: 2 }),
+  shiftRequest(2, KHALID, 'applied', { ...decided, assignment_id: 2, schedule: shiftAssignments[1].schedule }),
   shiftRequest(3, MONA, 'rejected', { ...decided, rejection_reason: 'لا يوجد بديل في هذه الفترة' }),
   shiftRequest(4, LAILA, 'withdrawn'),
 ]
@@ -125,7 +125,7 @@ export function hrShiftRequestsPreviewWrite(method, route, body) {
     return { status: 200, body: { ...row, state: 'withdrawn', can_withdraw: false } }
   }
   const change = decision[2] === 'apply'
-    ? { state: 'applied', assignment_id: 1 }
+    ? { state: 'applied', assignment_id: 1, schedule: shiftAssignments[0].schedule }
     : { state: 'rejected', rejection_reason: String(body.reason ?? '') }
   return { status: 200, body: { ...row, ...decided, ...change, can_withdraw: false } }
 }

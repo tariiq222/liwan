@@ -1,4 +1,4 @@
-import { computed, defineAsyncComponent, ref, watch, type Component } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch, type Component } from 'vue'
 // Relative imports: this module is unit-tested directly, where the `@/` alias does not resolve for values.
 import { canReach } from '../utils/accessPolicy'
 import { normalizedPath } from '../utils/routePath'
@@ -40,8 +40,20 @@ export function assistantBodyView(surface: AppAssistantSurface): Component {
   return view
 }
 
+const sidebarViews = new WeakMap<AppAssistantSurface, Component>()
+/** The surface's optional unified sidebar for its own pages, loaded lazily on first use (R3). */
+export function assistantSidebarView(surface: AppAssistantSurface): Component | null {
+  if (!surface.loadSidebar) return null
+  let view = sidebarViews.get(surface)
+  if (!view) {
+    view = defineAsyncComponent(() => surface.loadSidebar!())
+    sidebarViews.set(surface, view)
+  }
+  return view
+}
+
 /**
- * The assistant's top-bar state: whether this identity and page may show it, and whether its slide-over is open
+ * The assistant's top-bar state: whether this identity and page may show it, and whether its docked panel is open
  * (the panel itself is one of the slide-over host's panels, so opening and closing go through `useSlideOver`).
  */
 export function useAssistantSheet() {
@@ -49,6 +61,9 @@ export function useAssistantSheet() {
   const { me } = useMe()
   const slideOver = useSlideOver()
   const pendingPrompt = useState<string | null>('ai-sheet-prompt', () => null)
+  const lastNonAiPath = useState<string>('ai-return-path', () => '/')
+  const returnOwner = useState<string | null>('ai-return-owner', () => null)
+  const identityKey = () => (me.value?.company?.id != null && me.value?.id != null ? `${me.value.company.id}:${me.value.id}` : null)
 
   /** The declared surface, only when this user may use it (capability plus its application feature). */
   const surface = computed<AppAssistantSurface | undefined>(() => {
@@ -60,6 +75,19 @@ export function useAssistantSheet() {
   const showButton = computed(() => !!surface.value && !onSurfacePage.value)
   const shown = computed(() => slideOver.open.value === ASSISTANT_PANEL && showButton.value)
   watch(shown, (isShown) => { if (!isShown) pendingPrompt.value = null }, { flush: 'sync' })
+  watch(identityKey, (identity) => {
+    if (returnOwner.value !== identity) lastNonAiPath.value = '/'
+    returnOwner.value = identity
+  }, { immediate: true, flush: 'sync' })
+  watch(
+    [() => route.fullPath ?? route.path, surface],
+    ([fullPath, activeSurface]) => {
+      if (activeSurface && !isSurfacePath(route.path, activeSurface.to) && normalizedPath(route.path) !== '/login') {
+        lastNonAiPath.value = fullPath || '/'
+      }
+    },
+    { immediate: true },
+  )
 
   /** The full page link: the current record or module rides along as `?context=`. */
   function fullPageTo(moduleId: string | null) {
@@ -67,7 +95,16 @@ export function useAssistantSheet() {
     return { path: surface.value?.to ?? '/', ...(context ? { query: { context } } : {}) }
   }
 
-  /** Opens the assistant slide-over, optionally queuing a contextual prompt for the sheet to run immediately. */
+  /** Navigates back to the last non-AI page and reopens the assistant in docked side-panel mode. */
+  async function returnToDocked() {
+    const target = lastNonAiPath.value || '/'
+    await navigateTo(target)
+    await nextTick()
+    const trigger = typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('[data-testid="assistant-button"]')
+    slideOver.show(ASSISTANT_PANEL, trigger)
+  }
+
+  /** Opens the assistant panel, optionally queuing a contextual prompt for the sheet to run immediately. */
   function openWithPrompt(prompt?: string, from?: HTMLElement | null) {
     const cleaned = prompt?.trim()
     slideOver.show(ASSISTANT_PANEL, from)
@@ -81,7 +118,7 @@ export function useAssistantSheet() {
   }
 
   return {
-    surface, showButton, shown, onSurfacePage, bodyLoaded, fullPageTo, pendingPrompt, openWithPrompt, consumePrompt,
+    surface, showButton, shown, onSurfacePage, bodyLoaded, fullPageTo, pendingPrompt, lastNonAiPath, returnToDocked, openWithPrompt, consumePrompt,
     toggle: (from?: HTMLElement | null) => slideOver.toggle(ASSISTANT_PANEL, from),
     close: (options?: { restoreFocus?: boolean }) => {
       pendingPrompt.value = null

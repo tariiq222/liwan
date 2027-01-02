@@ -26,6 +26,8 @@ TABLE = {
     131042: ('pending', None, 'payment', 'opted_in'),
     190: ('pending', None, 'token', 'opted_in'),
     131063: ('pending', None, 'template_unavailable', 'opted_in'),
+    131052: ('pending', None, None, 'opted_in'),
+    131053: ('pending', None, None, 'opted_in'),
     999999: ('failed', 'other', None, 'opted_in'),
 }
 

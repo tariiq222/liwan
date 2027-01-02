@@ -219,6 +219,8 @@ export interface AppAssistantSurface {
   /** The full page the sheet's "open full page" link goes to. */
   to: string
   load: () => Promise<{ default: Component }>
+  /** Optional unified sidebar rendered on the assistant's own pages, loaded lazily (R3). */
+  loadSidebar?: () => Promise<{ default: Component }>
 }
 
 /**
