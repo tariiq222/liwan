@@ -334,6 +334,21 @@ claims a deployment or consumes the operator permit. A hook acknowledgement reco
 request only. Verify the serving route, returned web generation and independent rollback
 readiness before reporting deployment. Never attach a hook to a lab command.
 
+Admission preserves the complete registry row and its raw snapshot digest. The optional
+`retired` field must be absent or exactly false. An ordinary restore registry must contain
+no targets. For the [disabled staging restore site](../security/edge-rate-limit.md), a
+never-published registry can be absent only when both the configured and running proxy
+allowlists are explicitly empty, the default read-only restore mounts point to the verified
+empty release directory, the worker directory is trusted and empty, and both restore tables
+have zero entries. Recheck these observations under the release locks. Never manufacture a
+registry file to satisfy this check.
+
+Docker can omit the health field for a service without a healthcheck. Only the named egress
+services may be running without health data. A classic Docker image ID identifies the image
+configuration. On the staging containerd store, the image ID and its single-image descriptor
+must both match the pinned manifest digest. An inconsistent descriptor blocks the switch
+even if the configuration digest matches.
+
 ### First internal web activation
 
 The separate [staging-only entry](staging-web/) is for the operator-approved internal name on

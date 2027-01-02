@@ -27,16 +27,18 @@ class ActivationTests(unittest.TestCase):
         self.guard._verified_delivery = copy.deepcopy(self.delivery)
         self.guard._snapshot['project'] = 'main-stack'
         self.guard._snapshot['serviceImages'] = {
-            name: {'reference': 'baseline-tag-' + name, 'digest': 'baseline-' + name}
-            for name in ('proxy', 'guard', 'web')}
+            name: {'reference': 'baseline-tag-' + name, 'digest': 'ghcr.io/tariiq222/liwan-' + ('caddy' if name == 'proxy' else name) + '@sha256:' + str(index) * 64}
+            for index, name in enumerate(('proxy', 'guard', 'web'), 4)}
         self.image_id = 'sha256:' + 'd' * 64
+        self.local_image_id = self.image_id
+        self.image_descriptor = None
         self.ids = dict(zip(('proxy', 'guard', 'web'), ('1' * 64, '2' * 64, '3' * 64)))
         self.rows = {}
         for name, identifier in self.ids.items():
             self.rows[identifier] = {'id': identifier, 'service': {'proxy': 'internal-web-proxy', 'guard': 'internal-web-guard', 'web': 'internal-web-ui'}[name], 'project': 'liwan-staging-web',
                 'oneoff': 'False', 'state': 'running', 'health': 'healthy', 'memory': 128 * 1024 ** 2,
                 'image': self.image_id if name == 'web' else 'sha256:' + ('4' if name == 'proxy' else '5') * 64,
-                'configHash': '7' * 64, 'configuredImage': self.delivery['images']['linux/amd64'] if name == 'web' else 'baseline-' + name,
+                'configHash': '7' * 64, 'configuredImage': self.delivery['images']['linux/amd64'] if name == 'web' else self.guard._snapshot['serviceImages'][name]['digest'],
                 'ports': {'80/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '18181'}]} if name == 'proxy' else {},
                 'networkMode': 'liwan-staging-web_default', 'networks': {'liwan-staging-web_default': {}}}
         names = {'proxy': 'internal-web-proxy', 'guard': 'internal-web-guard', 'web': 'internal-web-ui'}
@@ -131,8 +133,12 @@ class ActivationTests(unittest.TestCase):
             return json.dumps(self.incumbent if args[-1] == '9'*64 else self.rows[args[-1]])
         if args[:2] == ['image', 'inspect']:
             reference = args[-1]
-            return json.dumps({'baseline-proxy': 'sha256:' + '4' * 64,
-                'baseline-guard': 'sha256:' + '5' * 64, 'baseline-web': 'sha256:' + '6' * 64}[reference])
+            if reference == self.delivery['images']['linux/amd64']:
+                return json.dumps({'id': self.local_image_id, 'os': 'linux', 'architecture': 'amd64',
+                    'descriptor': self.image_descriptor})
+            role = next(role for role, pin in self.guard._snapshot['serviceImages'].items() if pin['digest'] == reference)
+            return json.dumps({'id': 'sha256:' + {'proxy': '4', 'guard': '5', 'web': '6'}[role] * 64,
+                               'os': 'linux', 'architecture': 'amd64', 'descriptor': None})
         raise AssertionError(argv)
 
     def authority(self):
@@ -147,6 +153,83 @@ class ActivationTests(unittest.TestCase):
         authority = self.authority()
         authority('before')
         authority('after')
+
+    def test_manifest_backed_docker_identity_binds_attestation_and_runtime(self):
+        self.local_image_id = self.delivery['images']['linux/amd64'].split('@')[1]
+        self.image_descriptor = {'mediaType': 'application/vnd.docker.distribution.manifest.v2+json',
+                                 'digest': self.local_image_id, 'size': 1024}
+        self.rows[self.ids['web']]['image'] = self.local_image_id
+        self.attestation['imageId'] = self.local_image_id
+        self.save_attestation()
+        authority = self.authority()
+        authority('before')
+        authority('after')
+
+    def test_descriptor_cannot_authorize_a_third_image_or_a_config_fallback(self):
+        manifest = self.delivery['images']['linux/amd64'].split('@')[1]
+        for identifier, descriptor in (
+            (manifest, None),
+            ('sha256:' + '0' * 64, {'mediaType': 'application/vnd.docker.distribution.manifest.v2+json', 'digest': manifest}),
+            (self.image_id, {'mediaType': 'application/vnd.docker.distribution.manifest.v2+json', 'digest': 'sha256:' + '0' * 64}),
+            (manifest, {'mediaType': 'application/vnd.oci.image.index.v1+json', 'digest': manifest}),
+            (manifest, {'mediaType': [], 'digest': manifest}),
+            (self.image_id, {'mediaType': 'application/vnd.docker.distribution.manifest.v2+json', 'digest': manifest}),
+            (manifest, {}), (manifest, False), (manifest, []),
+        ):
+            with self.subTest(identifier=identifier, descriptor=descriptor):
+                self.local_image_id, self.image_descriptor = identifier, descriptor
+                self.rows[self.ids['web']]['image'] = identifier
+                self.attestation['imageId'] = identifier
+                self.save_attestation()
+                with self.assertRaises(ReleaseError):
+                    self.authority()('before')
+
+    def test_live_candidate_inspection_cannot_drift_after_authority_construction(self):
+        authority = self.authority()
+        authority('before')
+        self.local_image_id = 'sha256:' + '0' * 64
+        with self.assertRaises(ReleaseError):
+            authority('after')
+
+    def test_local_image_platform_is_checked_for_every_pinned_role(self):
+        original = self.daemon_run
+        for role in ('web', 'proxy', 'guard'):
+            reference = (self.delivery['images']['linux/amd64'] if role == 'web'
+                         else self.guard._snapshot['serviceImages'][role]['digest'])
+            for field, value in (('os', 'windows'), ('architecture', 'arm64')):
+                def wrong_platform(argv):
+                    raw = original(argv)
+                    if argv[1:3] == ['image', 'inspect'] and argv[-1] == reference:
+                        row = json.loads(raw)
+                        row[field] = value
+                        return json.dumps(row)
+                    return raw
+                with self.subTest(role=role, field=field), self.assertRaises(ReleaseError):
+                    self.activate.Authority(self.guard, registry_identity=lambda reference:
+                        {'platform': 'linux/amd64', 'imageId': self.image_id}, run=wrong_platform)('before')
+
+    def test_candidate_attestation_cannot_substitute_config_for_manifest_identity(self):
+        self.local_image_id = self.delivery['images']['linux/amd64'].split('@')[1]
+        self.image_descriptor = {'mediaType': 'application/vnd.oci.image.manifest.v1+json',
+                                 'digest': self.local_image_id}
+        self.rows[self.ids['web']]['image'] = self.local_image_id
+        with self.assertRaises(ReleaseError):
+            self.authority()('before')
+
+    def test_activation_uses_shared_optional_health_projection(self):
+        self.authority()('before')
+        templates = [argv[3] for argv in self.commands if argv[1] == 'inspect']
+        self.assertTrue(templates)
+        for template in templates:
+            self.assertIn(self.activate.web_staging.HEALTH_FIELD, template)
+            self.assertNotIn('.State.Health', template)
+
+    def test_activation_refuses_missing_and_malformed_projected_health(self):
+        row = self.rows[self.ids['web']]
+        for health in (None, False, True, 0, 1, '', [], {}, ['healthy'], {'Status': 'healthy'}):
+            row['health'] = health
+            with self.subTest(health=health), self.assertRaises(ReleaseError):
+                self.authority()('before')
 
     def test_recovery_rejects_candidate_guard_network_and_wrong_proxy_trust(self):
         plan = copy.deepcopy(self.plan)
@@ -439,7 +522,7 @@ class OriginalRuntimeTests(unittest.TestCase):
                 role = argv[-1].split('=')[-1]
                 return {'proxy': '1', 'guard': '2', 'web': '3'}[role] * 64
             if argv[1:3] == ['image', 'inspect']:
-                return json.dumps('sha256:' + 'a' * 64)
+                return json.dumps({'id': 'sha256:' + 'a' * 64, 'os': 'linux', 'architecture': 'amd64', 'descriptor': None})
             role = {'1': 'proxy', '2': 'guard', '3': 'web'}[argv[-1][0]]
             return json.dumps({'id': argv[-1], 'project': fixture.config['LIWAN_RELEASE_PROJECT'], 'service': role,
                 'oneoff': 'False', 'state': 'running', 'health': 'healthy', 'memory': 1024,

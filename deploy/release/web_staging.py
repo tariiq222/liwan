@@ -49,6 +49,10 @@ MAIN_OPTIONAL = frozenset({'ai', 'ai-egress', 'tenant-storage-egress', 'pgbounce
 CONTROL_REQUIRED = frozenset({'control-db', 'control-api', 'vendor-console'})
 TERMINAL_HELPERS = frozenset({'control-migrate', 'control-admin', 'control-worker'})
 NO_HEALTH = frozenset({'ai-egress', 'odoo-egress', 'tenant-storage-egress', 'web-egress'})
+# Docker omits Health when no healthcheck exists. Keep malformed present values
+# distinct from absence: a null/empty Status projects false and admission refuses it.
+HEALTH_FIELD = ('"health":{{if eq (index .State "Health") nil}}null{{else}}'
+                '{{json (or (index .State "Health").Status false)}}{{end}}')
 INVENTORY_SQL = """BEGIN READ ONLY;
 SET LOCAL statement_timeout = '5000ms';
 SET LOCAL lock_timeout = '1000ms';
@@ -59,6 +63,13 @@ SELECT (SELECT count(*) FROM demo_sessions WHERE dropped_at IS NULL OR state IN 
        (SELECT count(*) FROM demo_handoffs WHERE state IN ('pending','ready','sealed') AND status_expires_at>now()),
        (SELECT count(*) FROM shared_jobs WHERE state IN ('queued','running','needs_intervention')),
        (SELECT count(*) FROM operations WHERE status IN ('queued','running','needs_intervention'));
+ROLLBACK;
+"""
+RESTORE_INVENTORY_SQL = """BEGIN READ ONLY;
+SET LOCAL statement_timeout = '5000ms';
+SET LOCAL lock_timeout = '1000ms';
+SELECT (SELECT count(*) FROM shared_restore_publications),
+       (SELECT count(*) FROM shared_odoo_restore_targets);
 ROLLBACK;
 """
 DATABASES_SQL = """BEGIN READ ONLY;
@@ -116,6 +127,13 @@ def _hex(value, length=64):
 
 def _integer(value, minimum=0):
     return type(value) is int and minimum <= value <= 2 ** 53 - 1
+
+
+def _tenant_shape(value):
+    """Admit the registry's optional default-false retirement field without rewriting it."""
+    return (type(value) is dict and set(value) in (TENANT_FIELDS, TENANT_FIELDS | {'retired'})
+            and value.get('retired', False) is False and type(value['enabled']) is bool
+            and _integer(value['registryRevision'], 1))
 
 
 def _json(raw):
@@ -208,6 +226,26 @@ class _Layout:
             _require(len(raw) == before.st_size and (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
                      == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns))
             return raw
+
+    def empty_directory(self, path, *, mode, delegated=None):
+        """Pin a trusted empty directory, including a fresh path-based descriptor."""
+        def identity(descriptor):
+            info = os.fstat(descriptor)
+            return (info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_mode,
+                    info.st_nlink, info.st_mtime_ns, info.st_ctime_ns)
+        descriptor = self.open(path, directory=True, mode=mode, delegated=delegated)
+        try:
+            before = identity(descriptor)
+            _require(not os.listdir(descriptor) and identity(descriptor) == before)
+            current = self.open(path, directory=True, mode=mode, delegated=delegated)
+            try:
+                _require(identity(current) == before and not os.listdir(current)
+                         and identity(current) == before and identity(descriptor) == before)
+            finally:
+                os.close(current)
+            return before
+        finally:
+            os.close(descriptor)
 
     def absent(self, path, *, delegated=None):
         descriptor = self.open(path.parent, directory=True, delegated=delegated)
@@ -318,7 +356,7 @@ class _HostProbes:
         services = {}
         # Ask only selected non-secret fields; never capture Docker environment.
         template = ('{"id":{{json .Id}},"state":{{json .State.Status}},'
-                    '"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},'
+                    + HEALTH_FIELD + ','
                     '"exitCode":{{json .State.ExitCode}},'
                     '"service":{{json (index .Config.Labels "com.docker.compose.service")}},'
                     '"project":{{json (index .Config.Labels "com.docker.compose.project")}},'
@@ -368,6 +406,38 @@ class _HostProbes:
             _require(re.fullmatch(r'[0-9]{1,19}(?:\|[0-9]{1,19}){' + str(fields - 1) + r'}\n?', raw)
                      and not any(int(value) for value in raw.strip().split('|')))
         return {'services': services, 'memoryBytes': web['memory'], 'imageBytes': image_size}
+
+    def verify_disabled_restore(self, project, source):
+        """Prove the served stack has never published its explicitly disabled restore site."""
+        containers = {}
+        for service in ('proxy', 'guard', 'web', 'control-db'):
+            wanted = CONTROL_PROJECT if service == 'control-db' else project
+            ids = self.run(['/usr/bin/docker', 'ps', '-aq', '--no-trunc', '--filter',
+                            'label=com.docker.compose.project=' + wanted, '--filter',
+                            'label=com.docker.compose.service=' + service]).splitlines()
+            _require(len(ids) == 1 and _hex(ids[0], 64))
+            containers[service] = ids[0]
+        # Emit only classification, never an environment value or other variable.
+        allow_template = ('{{range .Config.Env}}{{if eq (index (split . "=") 0) "LIWAN_RESTORE_ALLOW"}}'
+                          '{{if eq . "LIWAN_RESTORE_ALLOW="}}empty{{else}}nonempty{{end}}{{end}}{{end}}')
+        allow = self.run(['/usr/bin/docker', 'inspect', '--format', allow_template, containers['proxy']])
+        _require(allow in ('empty', 'empty\n'))
+        mounts = {}
+        mount_template = ('{{range .Mounts}}{{if eq .Destination "/etc/liwan-restore"}}'
+                          '{"id":{{json $.Id}},"type":{{json .Type}},"source":{{json .Source}},'
+                          '"destination":{{json .Destination}},"rw":{{json .RW}}}{{end}}{{end}}')
+        for service in ('guard', 'web'):
+            row = _json(self.run(['/usr/bin/docker', 'inspect', '--format', mount_template, containers[service]]))
+            _require(type(row) is dict and set(row) == {'id', 'type', 'source', 'destination', 'rw'}
+                     and row['id'] == containers[service] and row['type'] == 'bind'
+                     and row['source'] == str(source) and row['destination'] == '/etc/liwan-restore'
+                     and row['rw'] is False)
+            mounts[service] = row
+        counts = self.run(['/usr/bin/docker', 'exec', '-i', containers['control-db'], 'psql', '-X',
+                           '-U', 'liwan_control', '-d', 'liwan_control', '-v', 'ON_ERROR_STOP=1', '-qAt', '-f', '-'],
+                          stdin=RESTORE_INVENTORY_SQL)
+        _require(counts in ('0|0', '0|0\n'))
+        return {'containers': containers, 'mounts': mounts}
 
     def capacity(self, disk):
         """Measure the host CPU over 120 seconds; refreshed resource values, no sample file."""
@@ -520,8 +590,7 @@ class StagingGuard:
                  and 0 < len(registry['targets']) <= MAX_REGISTERED_DATABASES)
         unique = {field: set() for field in ('host', 'tenantId', 'database', 'filestore')}
         for row in registry['targets']:
-            _require(type(row) is dict and set(row) == TENANT_FIELDS
-                     and type(row['enabled']) is bool and _integer(row['registryRevision'], 1))
+            _require(_tenant_shape(row))
             for field in unique:
                 value = row[field]
                 pattern = (r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+'
@@ -574,18 +643,27 @@ class StagingGuard:
         finally:
             os.close(descriptor)
         _require(not demo_state.staging_databases(demo_dir))
-        restore_path = control_state / 'restore-registry/registry.json'
-        paths.absent(restore_path.with_name('registry.json.pending'), delegated=delegated)
-        restore_raw = paths.read(restore_path, delegated=delegated)
-        restores = _json(restore_raw)
-        _require(type(restores) is dict and set(restores) == {'schemaVersion', 'snapshotRevision', 'targets'}
-                 and type(restores['schemaVersion']) is int and restores['schemaVersion'] == 1
-                 and _integer(restores['snapshotRevision']) and restores['targets'] == [])
-        service_images = baseline['serviceImages']
-        release_record_raw, catalog_raw, compose_raw = baseline['releaseRecordRaw'], baseline['catalogRaw'], baseline['composeRaw']
         os.close(paths.open(paths.docker_config, directory=True, mode=0o700))
         docker_raw = paths.read(paths.docker_config / 'config.json', mode=0o600, maximum=16384)
         Registry(paths.docker_config)  # constructor validates auth-only configuration; no Docker/registry operation
+        restore_path = control_state / 'restore-registry/registry.json'
+        paths.absent(restore_path.with_name('registry.json.pending'), delegated=delegated)
+        try:
+            restore_raw = paths.read(restore_path, delegated=delegated)
+        except FileNotFoundError:
+            _require(shared.get('LIWAN_RESTORE_ALLOW') == '' and 'LIWAN_RESTORE_REGISTRY_DIR' not in shared)
+            mounted_restore = baseline['current'] / 'deploy/data/restore-registry'
+            restore_raw = {'disabledDirectories': [
+                paths.empty_directory(restore_path.parent, mode=0o775, delegated=delegated),
+                paths.empty_directory(mounted_restore, mode=0o755)],
+                'live': self._probes.verify_disabled_restore(project, mounted_restore)}
+        else:
+            restores = _json(restore_raw)
+            _require(type(restores) is dict and set(restores) == {'schemaVersion', 'snapshotRevision', 'targets'}
+                     and type(restores['schemaVersion']) is int and restores['schemaVersion'] == 1
+                     and _integer(restores['snapshotRevision']) and restores['targets'] == [])
+        service_images = baseline['serviceImages']
+        release_record_raw, catalog_raw, compose_raw = baseline['releaseRecordRaw'], baseline['catalogRaw'], baseline['composeRaw']
         disk = Path(config['LIWAN_RELEASE_DISK_PATH'])
         os.close(paths.open(disk, directory=True))
         return {'permit': permit, 'replay': replay, 'project': project, 'disk': str(disk), 'serviceImages': service_images, 'bound': sorted(unique['database']),

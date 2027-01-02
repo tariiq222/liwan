@@ -58,6 +58,7 @@ class RuntimeTests(unittest.TestCase):
         self.write(self.shared, 'LIWAN_SHARED_COMPOSE_FILE=' + str(self.compose) + '\n')
         self.save_baseline()
         self.calls, self.objects, self.networks = [], {}, {}
+        self.image_descriptors = {}
         self.conflict = False
         self.hash_mismatch = False
         self.fail_start = False
@@ -92,7 +93,10 @@ class RuntimeTests(unittest.TestCase):
         command = arguments
         if command[:2] == ['image', 'inspect']:
             ref = command[-1]
-            return json.dumps({'id': self.image_ids[ref], 'os': 'linux', 'architecture': 'amd64'})
+            result = {'id': self.image_ids[ref], 'os': 'linux', 'architecture': 'amd64', 'descriptor': None}
+            if ref in self.image_descriptors:
+                result['descriptor'] = self.image_descriptors[ref]
+            return json.dumps(result)
         if command[0] == 'pull':
             return ''
         if command[:2] == ['ps', '-aq']:
@@ -169,6 +173,21 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.objects, {})
         self.assertEqual(self.networks, {})
 
+    def test_manifest_backed_docker_images_preserve_exact_pins_and_config_proof(self):
+        for role, pin in self.guard._snapshot['serviceImages'].items():
+            identifier = pin['digest'].split('@')[1]
+            descriptor = {'mediaType': 'application/vnd.docker.distribution.manifest.v2+json',
+                          'digest': identifier, 'size': 1024}
+            for reference in (pin['reference'], pin['digest']):
+                self.image_ids[reference] = identifier
+                self.image_descriptors[reference] = descriptor
+        reference = self.delivery['images']['linux/amd64']
+        candidate = reference.split('@')[1]
+        self.image_ids[reference] = candidate
+        self.image_descriptors[reference] = {'mediaType': 'application/vnd.docker.distribution.manifest.v2+json',
+                                           'digest': candidate, 'size': 1024}
+        self.assertEqual(self.runtime.images(), ('sha256:' + '3' * 64, candidate))
+
     def test_recovery_collision_and_wrong_original_guard_refuse_before_create(self):
         self.runtime.images()
         for changes in ({'project': 'foreign'}, {'image': 'sha256:' + '0' * 64},
@@ -236,6 +255,37 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaises(ReleaseError):
             self.runtime.images()
         self.assertFalse(any(args[0] in ('pull', 'compose') for args, _ in self.calls))
+
+    def test_invalid_remote_identity_refuses_before_pull(self):
+        for identity in (
+            {'platform': 'linux/arm64', 'imageId': 'sha256:' + '9' * 64},
+            {'platform': 'linux/amd64', 'imageId': 'sha256:' + '9' * 64, 'extra': True},
+            {'platform': 'linux/amd64', 'imageId': 'arbitrary'},
+        ):
+            self.calls.clear()
+            with self.subTest(identity=identity), patch.object(self.module.Registry, 'image_identity', return_value=identity):
+                with self.assertRaises(ReleaseError):
+                    self.runtime.images()
+                self.assertFalse(any(args[0] == 'pull' for args, _ in self.calls))
+
+    def test_classic_local_candidate_must_match_verified_config(self):
+        reference = self.delivery['images']['linux/amd64']
+        self.image_ids[reference] = 'sha256:' + '0' * 64
+        with self.assertRaises(ReleaseError):
+            self.runtime.images()
+        self.assertIsNone(self.runtime.identities)
+        self.assertEqual(self.objects, {})
+
+    def test_manifest_identity_cannot_hide_a_changed_baseline_tag_descriptor(self):
+        pin = self.guard._snapshot['serviceImages']['web']
+        for reference in (pin['digest'], pin['reference']):
+            self.image_ids[reference] = pin['digest'].split('@')[1]
+            self.image_descriptors[reference] = {'mediaType': 'application/vnd.oci.image.manifest.v1+json',
+                                               'digest': pin['digest'].split('@')[1]}
+        self.image_descriptors[pin['reference']]['digest'] = 'sha256:' + '0' * 64
+        with self.assertRaises(ReleaseError):
+            self.runtime.images()
+        self.assertFalse(any(args[0] == 'pull' for args, _ in self.calls))
 
     def test_tag_digest_identity_mismatch_refuses_before_candidate_pull(self):
         self.image_ids[self.guard._snapshot['serviceImages']['web']['reference']] = 'sha256:' + '0' * 64
