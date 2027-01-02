@@ -76,6 +76,20 @@ root company.
 | --- | --- | --- | --- | --- | --- | --- |
 | PAY-86 | Settings with the feature off or read-only tenant | it_admin | GET and PATCH answer 403 `feature_not_included`; on a read-only tenant GET reads and PATCH answers 403 `tenant_read_only` | `GET /api/v1/payments/settings` `PATCH /api/v1/payments/settings` | planned | exclusive phase (feature off / read-only tenant) |
 
+## Online orders: staff list and record
+
+Reading needs `payments.orders.read`; recording a refund made at the gateway needs `payments.refund`. Recording moves no money.
+
+| ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| PAY-98 | List the online orders, filter and page them | it_admin | Twenty per page with number, customer, date, status, total, received and amount to give back; the three filters and `?page=` are written in the address and survive refresh and back | `page /settings/apps/payments/orders` `GET /api/v1/payments/orders` | automated | `apps/web/e2e/payments-orders-mocked.spec.ts`; mock stack only |
+| PAY-99 | Open an order and come back; open by address; unknown id | it_admin | The record returns to the list with its filters, opens from a direct link and a refresh; an unknown id shows «هذا السجل غير متاح أو لم يعد موجودًا.» | `page /settings/apps/payments/orders/[id]` `GET /api/v1/payments/orders/<id>` | automated | `apps/web/e2e/payments-orders-mocked.spec.ts`; mock stack only |
+| PAY-100 | Record the whole amount due (partial refunds off) | it_admin | The amount is fixed text; after recording, the refund is among the money moves and the refund block is gone | `page /settings/apps/payments/orders/[id]` `POST /api/v1/payments/orders/<id>/refunds` | automated | `apps/web/e2e/payments-orders-mocked.spec.ts`; mock stack only |
+| PAY-101 | Partial refund: above the due amount, a valid part, then a replay | it_admin | Above the due amount is refused with no request; a valid part is recorded (three decimals in OMR); the same amount and reference again answers 409 `conflict`, shows its message and records nothing | `page /settings/apps/payments/orders/[id]` `POST /api/v1/payments/orders/<id>/refunds` | automated | `apps/web/e2e/payments-orders-mocked.spec.ts`; mock stack only |
+| PAY-102 | Read an order without the refund capability | custom role (payments.orders.read) | The reason shows and there is no form | `page /settings/apps/payments/orders/[id]` `GET /api/v1/payments/orders/<id>` | automated | `apps/web/e2e/payments-orders-mocked.spec.ts`; mock stack only (`mock_caps=no_refund`) |
+| PAY-103 | Reach the list from the payment settings and from the integrations tab | it_admin | The settings row opens the list; the payments tab of `/settings/integrations` opens the payment settings | `page /settings/apps/payments` `page /settings/integrations` | automated | `apps/web/e2e/payments-orders-mocked.spec.ts`; mock stack only |
+| PAY-104 | Open the list from the inbox order card alert | agent | A refund or review alert on the order card links to the list filtered by it | `page /settings/apps/payments/orders` | planned | the mock inbox has no order with `refund_due` or `needs_attention`; the link targets are unit-tested in `InboxCommerceComponents.test.ts` |
+
 ## Online orders: public pay page
 
 Online orders are created by a selling application (today the paid booking types of Appointments, APT-91);
