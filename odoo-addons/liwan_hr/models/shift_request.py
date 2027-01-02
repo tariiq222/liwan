@@ -1,11 +1,15 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from psycopg2.errors import UniqueViolation
+
 from odoo import api, fields, models
 from odoo.exceptions import ConcurrencyError, LockError, ValidationError
 
 from .notification_types import SHIFT_DECISION_KIND, SHIFT_REQUEST_KIND
 from odoo.addons.liwan_hr.rules import LiwanHrRule
 
+SHIFT_FEATURES = ('hr.enabled', 'hr.shifts')
 SHIFTS_MANAGE = 'hr.shifts.manage'
+PENDING_CODE = 'shift_request_pending'
 DECIDED_CODE = 'shift_request_decided'
 OWN_DECISION_CODE = 'shift_request_own_decision'
 NOT_REQUESTER_CODE = 'shift_request_not_requester'
@@ -16,7 +20,8 @@ class LiwanHrShiftRequest(models.Model):
     """A change of one employee's shifts that someone asks for and the company's shift managers apply or reject.
 
     The requester names the period and says why; the shift manager who applies it picks the schedule. Until then the
-    requester may withdraw it.
+    requester may withdraw it. An employee has one pending request at a time, and an applied request keeps the schedule it
+    was applied with, whatever becomes of its assignment.
     """
 
     _name = 'liwan.hr.shift.request'
@@ -40,9 +45,13 @@ class LiwanHrShiftRequest(models.Model):
     decided_at = fields.Datetime(readonly=True)
     rejection_reason = fields.Text(readonly=True)
     assignment_id = fields.Many2one('hr.employee.calendar', readonly=True, ondelete='set null')
+    schedule_id = fields.Many2one('resource.calendar', readonly=True, ondelete='restrict')
 
     _dates_ordered = models.Constraint(
         'CHECK(date_end IS NULL OR date_end >= date_start)', 'a shift request cannot end before it starts',
+    )
+    _one_pending_per_employee = models.UniqueIndex(
+        "(employee_id) WHERE state = 'pending'", 'an employee has one pending shift request',
     )
     _note_filled = models.Constraint("CHECK(TRIM(note) != '')", 'a shift request needs a note')
     _pending_undecided = models.Constraint(
@@ -61,15 +70,29 @@ class LiwanHrShiftRequest(models.Model):
 
     @api.model
     def _liwan_submit(self, employee_id, date_start, date_end, note):
-        """Ask the current company's shift managers for a change of the employee's shifts; the caller is the requester."""
-        request = self.create({
-            'company_id': self.env.company.id,
-            'employee_id': employee_id,
-            'requested_by_id': self.env.uid,
-            'date_start': date_start,
-            'date_end': date_end or False,
-            'note': note,
-        })
+        """Ask the current company's shift managers for a change of the employee's shifts; the caller is the requester.
+
+        The caller's relation to the employee is the producer's to check. Vendor support may not withdraw a request, so it
+        raises none: the employee's one pending request would wait for a decision.
+        """
+        self.env['liwan.access.service']._liwan_require_decider()
+        for feature in SHIFT_FEATURES:
+            self.env['liwan.entitlement.service'].require(feature)
+        self.env['hr.employee.calendar']._liwan_require_plannable(date_start, date_end)
+        try:
+            with self.env.cr.savepoint():
+                request = self.create({
+                    'company_id': self.env.company.id,
+                    'employee_id': employee_id,
+                    'requested_by_id': self.env.uid,
+                    'date_start': date_start,
+                    'date_end': date_end or False,
+                    'note': note,
+                })
+        except UniqueViolation as error:
+            raise LiwanHrRule(
+                PENDING_CODE, 'a shift request of this employee is already pending', status=409,
+            ) from error
         request._liwan_notify_managers()
         return request
 
@@ -96,19 +119,25 @@ class LiwanHrShiftRequest(models.Model):
         """One bell row for the requester once the request is applied or rejected; none for vendor support.
 
         The decider may not read an account homed in another company, so the account is read through ``with_user``: that
-        ``env.user`` record is elevated (superuser mode), and only the vendor support check and ``partner_id`` use it.
+        ``env.user`` record is elevated (superuser mode), and only the vendor support check, the capability checks a bridge
+        makes to choose the kind (``_liwan_decision_bell_kind``) and ``partner_id`` use it.
         The row keeps the employee's name, which the requester may not read.
         """
         self.ensure_one()
         requester = self.with_user(self.requested_by_id).env.user
         if self.env['liwan.access.service']._liwan_is_vendor_support(requester):
             return
+        kind = self._liwan_decision_bell_kind(requester)
         self.env['liwan.notify.service']._liwan_deliver(
-            self._name, self.id, SHIFT_DECISION_KIND, requester.partner_id,
+            self._name, self.id, kind, requester.partner_id,
             self.env._('Your shift change request was decided'),
-            key=f'{SHIFT_DECISION_KIND}:{self.id}:{requester.partner_id.id}',
+            key=f'{kind}:{self.id}:{requester.partner_id.id}',
             values={'subject': self.employee_id.name},
         )
+
+    def _liwan_decision_bell_kind(self, requester):
+        """The notification kind that tells ``requester`` the outcome; a bridge names its own for people who do not open HR."""
+        return SHIFT_DECISION_KIND
 
     def _liwan_can_withdraw(self):
         """Whether the caller may withdraw the request now: it waits, it is theirs, and they are not vendor support."""
@@ -139,7 +168,7 @@ class LiwanHrShiftRequest(models.Model):
         if not employee.active:
             raise LiwanHrRule(EMPLOYEE_UNAVAILABLE_CODE, 'the employee of the request is archived', field='employee_id')
         assignment = self.env['hr.employee.calendar']._liwan_plan(employee, schedule, self.date_start, self.date_end)
-        self._liwan_close({'state': 'applied', 'assignment_id': assignment.id})
+        self._liwan_close({'state': 'applied', 'assignment_id': assignment.id, 'schedule_id': schedule.id})
 
     def _liwan_reject(self, reason):
         """Close the request without a change; ``reason`` tells the requester why."""

@@ -5675,6 +5675,23 @@
       "handler": "get_agent",
       "no_capability_reason": null
     },
+    "GET /api/v1/inbox/agents/{user_id}/shift-source": {
+      "addon": "liwan_hr_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled",
+        "inbox.team",
+        "hr.enabled",
+        "hr.shifts"
+      ],
+      "handler": "get_shift_source",
+      "no_capability_reason": null
+    },
     "GET /api/v1/inbox/agents/{user_id}/shifts": {
       "addon": "liwan_inbox",
       "auth": "user",
@@ -6375,6 +6392,23 @@
       ],
       "handler": "verify",
       "no_capability_reason": "WhatsApp machine callbacks run as the restricted inbox hook identity without a user session. Meta signs the raw JSON and verifies the GET handshake with a token. Twilio signs the configured URL and form fields with the auth token of the account matching the WhatsApp number."
+    },
+    "GET /api/v1/inbox/hr/shift-ownership": {
+      "addon": "liwan_hr_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled",
+        "inbox.team",
+        "hr.enabled",
+        "hr.shifts"
+      ],
+      "handler": "get_shift_ownership",
+      "no_capability_reason": null
     },
     "GET /api/v1/inbox/messages/{message_id}/attachments/{attachment_id}/download": {
       "addon": "liwan_inbox",
@@ -16744,6 +16778,40 @@
         "hr.warnings"
       ],
       "handler": "withdraw_warning",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inbox/agents/{user_id}/shift-requests": {
+      "addon": "liwan_hr_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled",
+        "inbox.team",
+        "hr.enabled",
+        "hr.shifts"
+      ],
+      "handler": "create_shift_request",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inbox/agents/{user_id}/shift-requests/{request_id}/withdraw": {
+      "addon": "liwan_hr_inbox",
+      "auth": "user",
+      "capability_keys": [
+        "inbox.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inbox.enabled",
+        "inbox.team",
+        "hr.enabled",
+        "hr.shifts"
+      ],
+      "handler": "withdraw_shift_request",
       "no_capability_reason": null
     },
     "POST /api/v1/inbox/audiences": {

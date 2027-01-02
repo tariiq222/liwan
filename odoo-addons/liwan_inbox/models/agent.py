@@ -39,16 +39,29 @@ class LiwanInboxAgent(models.Model):
             return {user.id: (True, True) for user in users}
         settings = self.env['liwan.inbox.settings']._liwan_read_for_company(company)
         at = at or fields.Datetime.now()
-        hours = self.env['liwan.inbox.working.hours']
         rows = {row.user_id.id: row for row in self.search([('company_id', '=', company.id), ('user_id', 'in', users.ids)])}
+        in_shift = self._liwan_in_shift(users, company, at) if settings.agent_shifts_enabled else {}
         state = {}
         for user in users:
             row = rows.get(user.id)
-            in_shift = not (row and settings.agent_shifts_enabled) or hours._liwan_in_ranges(
-                row.hours_range_ids, settings.hours_timezone, (), at,
-            )
-            state[user.id] = (row.available if row else True, in_shift)
+            state[user.id] = (row.available if row else True, in_shift.get(user.id, True))
         return state
+
+    @api.model
+    def _liwan_in_shift(self, users, company, at):
+        """{user id: in shift} of `users` in `company` at the UTC moment `at`, read from the stored ranges.
+
+        A user without a row or without ranges is in shift.
+        """
+        settings = self.env['liwan.inbox.settings']._liwan_read_for_company(company)
+        hours = self.env['liwan.inbox.working.hours']
+        rows = {row.user_id.id: row for row in self.search([('company_id', '=', company.id), ('user_id', 'in', users.ids)])}
+        return {
+            user.id: user.id not in rows or hours._liwan_in_ranges(
+                rows[user.id].hours_range_ids, settings.hours_timezone, (), at,
+            )
+            for user in users
+        }
 
     @api.model
     def _liwan_available_agents(self, users, company, at=None):
