@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import type { Browser, BrowserContext, Page, Route } from '@playwright/test'
 import type { SeededAccount } from '../support/realOdooSession'
 
-// Runs one case of the plan tools/daily_qa.py built: a finite set of declarative steps over closed values. Nothing in
+// Runs one case of the plan tools/daily_qa_cases.py built: a finite set of declarative steps over closed values. Nothing in
 // the plan is evaluated as code or used as a selector expression, and the browser reaches the scratch stack only.
 
 export type Step =
@@ -16,7 +16,10 @@ export type Step =
 export interface QaCase {
   id: string
   area: string
-  source: 'smoke' | 'ai'
+  /** checked in, permanent, stored and awaiting a second clean run, or the model's of today */
+  source: 'smoke' | 'regression' | 'pending' | 'ai'
+  /** Further areas the same behaviour covers; it runs once. */
+  also?: string[]
   requirement: string | null
   account: SeededAccount | 'anonymous'
   steps: Step[]
@@ -41,12 +44,15 @@ interface Attempt {
   status: 'ok' | 'error' | 'unmet' | 'blocked'
   reason: string
   path: string
+  /** A case that may be stored saw its last expectation already met before it acted, so it proves nothing. */
+  vacuous?: true
 }
 
 export interface Outcome {
   status: 'pass' | 'fail' | 'review' | 'flaky' | 'blocked'
   reason: string
   path: string
+  vacuous?: true
 }
 
 const VALUES = {
@@ -70,6 +76,7 @@ const LOCAL_HOSTS = ['localhost', '127.0.0.1']
 const READ_METHODS = ['GET', 'HEAD', 'OPTIONS']
 /** A step whose own failure says something about the page; any other step that cannot run leaves the case unexercised. */
 const PAGE_STEPS = ['goto', 'reload', 'back', 'see', 'not_see', 'path_is', 'rendered', 'fits']
+const ACTION_STEPS = ['click', 'double_click', 'fill', 'press']
 
 // The titles of app/error.vue.
 const errorTitles = (JSON.parse(readFileSync('i18n/locales/ar/common.json', 'utf8')) as {
@@ -150,6 +157,12 @@ async function perform(page: Page, step: Step, timeout: number) {
   }
 }
 
+/** Whether the positive expectation STEP is met right now, without waiting for it. */
+async function holds(page: Page, step: Step) {
+  if (step.do === 'see') return page.getByText(step.name).filter({ visible: true }).first().isVisible()
+  return step.do === 'path_is' && new URL(page.url()).pathname === step.path
+}
+
 async function exercise(context: BrowserContext, qaCase: QaCase, harness: Harness): Promise<Attempt> {
   const timeout = harness.stepTimeout ?? STEP_TIMEOUT
   context.setDefaultTimeout(CALL_TIMEOUT)
@@ -172,13 +185,15 @@ async function exercise(context: BrowserContext, qaCase: QaCase, harness: Harnes
   let path = '/'
   let faults = 0
   let dropped = 0
+  const storable = qaCase.source === 'ai' || qaCase.source === 'pending'
+  let vacuous: boolean | undefined
   const end = (status: Attempt['status'], reason: string): Attempt => {
     const error = errors[0]
     if (error) return { status: 'error', reason: error, path }
     if (assistantAbsent) return { status: 'blocked', reason: 'assistant_not_running', path }
     // A write fault that never hit a write tested nothing, whatever the later steps saw.
     if (dropped < faults) return { status: 'blocked', reason: 'no_write_dropped', path }
-    return { status, reason, path }
+    return { status, reason, path, ...(vacuous && { vacuous }) }
   }
   if (qaCase.account !== 'anonymous') {
     try {
@@ -192,6 +207,7 @@ async function exercise(context: BrowserContext, qaCase: QaCase, harness: Harnes
     const page = tabs[active]!
     if (step.do === 'goto') path = step.path
     try {
+      if (storable && vacuous === undefined && ACTION_STEPS.includes(step.do)) vacuous = await holds(page, qaCase.steps.at(-1)!)
       if (step.do === 'new_tab') {
         const tab = await context.newPage()
         await tab.goto(page.url())
@@ -236,20 +252,23 @@ async function attempt(browser: Browser, qaCase: QaCase, harness: Harness): Prom
 }
 
 /**
- * Runs a case, and once more when the page failed it. A checked-in case failing twice is confirmed. A model's
- * expectation can be wrong, so its case is confirmed only by a repeated server or page error, or by a repeated
- * contradiction of the checked-in access expectations.
+ * Runs a case, and once more when the page failed it. A checked-in or permanent case failing twice is confirmed. A
+ * model's expectation can be wrong, so its case, and one still awaiting promotion, is confirmed only by a repeated server
+ * or page error, or by a repeated contradiction of the checked-in access expectations. A permanent case proved that its
+ * steps can be done, so a step it can no longer do is a failure of the page too.
  */
 export async function runCase(browser: Browser, qaCase: QaCase, harness: Harness): Promise<Outcome> {
   try {
+    const unexercised = (run: Attempt) => run.status === 'blocked'
+      && !(qaCase.source === 'regression' && run.reason.startsWith('step_'))
     const first = await attempt(browser, qaCase, harness)
     if (first.status === 'ok') return { ...first, status: 'pass' }
-    if (first.status === 'blocked') return { ...first, status: 'blocked' }
+    if (unexercised(first)) return { ...first, status: 'blocked' }
     const second = await attempt(browser, qaCase, harness)
-    if (second.status === 'blocked') return { ...second, status: 'blocked' }
+    if (unexercised(second)) return { ...second, status: 'blocked' }
     if (second.status === 'ok') return { ...first, status: 'flaky' }
     const both = [first, second]
-    const confirmed = qaCase.source === 'smoke' || both.every(run => run.status === 'error')
+    const confirmed = qaCase.source === 'smoke' || qaCase.source === 'regression' || both.every(run => run.status === 'error')
       || both.every(run => run.reason.startsWith('unexpected_'))
     return { ...first, status: confirmed ? 'fail' : 'review' }
   }

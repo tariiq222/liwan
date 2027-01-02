@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import daily_qa
+import daily_qa_cases
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = (ROOT / '.github/workflows/daily-qa.yml').read_text(encoding='utf-8')
@@ -19,7 +20,7 @@ AREAS = {item['id']: item for item in daily_qa.load_manifest()['areas']}
 def planned() -> list[dict]:
     with tempfile.TemporaryDirectory() as folder:
         out = Path(folder) / 'plan.json'
-        daily_qa.main(['plan', '--out', str(out)])
+        daily_qa_cases.main(['plan', '--out', str(out)])
         return json.loads(out.read_text(encoding='utf-8'))['cases']
 
 
@@ -36,8 +37,8 @@ class AccessTest(unittest.TestCase):
 
     def test_the_plan_visits_every_account_page_pair_and_each_area_on_a_phone(self):
         cases = planned()
-        visited = [(case['area'], case['account'], case['steps'][0]['path'])
-                   for case in cases if case['steps'][0]['do'] == 'goto']
+        visited = [(area_id, case['account'], case['steps'][0]['path']) for case in cases
+                   if case['steps'][0]['do'] == 'goto' for area_id in (case['area'], *case['also'])]
         pairs = [(area_id, account, page) for area_id, area in AREAS.items()
                  for page in area['pages'] for account in area['accounts']]
         self.assertCountEqual(visited, pairs)
@@ -45,8 +46,26 @@ class AccessTest(unittest.TestCase):
                   for case in cases if case['steps'][0]['do'] == 'phone']
         self.assertCountEqual(phones, [(area_id, area['accounts'][0], ['phone', 'goto', 'fits'])
                                        for area_id, area in AREAS.items()])
-        self.assertEqual(len(cases), len(pairs) + len(AREAS))
+        self.assertEqual(len(cases) + sum(len(case['also']) for case in cases), len(pairs) + len(AREAS))
         self.assertEqual(len({case['id'] for case in cases}), len(cases))
+
+    def test_a_behaviour_two_areas_declare_is_planned_once_and_covers_both(self):
+        cases = planned()
+        behaviours = [(case['account'], json.dumps(daily_qa.canonical_steps(case['steps']), sort_keys=True),
+                       tuple(case['access'][step['path']] for step in case['steps'] if step['do'] == 'goto'))
+                      for case in cases]
+        self.assertEqual(len(set(behaviours)), len(behaviours))
+        shared = {(case['account'], case['steps'][0]['path']): {case['area'], *case['also']} for case in cases if case['also']}
+        self.assertEqual(shared, {('inbox_manager', '/inbox'): {'inbox', 'inbox_crm'},
+                                  ('crm_manager', '/crm'): {'crm', 'inbox_crm'}})
+
+    def test_areas_sharing_a_page_expect_the_same_of_an_account(self):
+        verdicts: dict[tuple, set] = {}
+        for area in AREAS.values():
+            for page, accounts in area['pages'].items():
+                for account, verdict in accounts.items():
+                    verdicts.setdefault((page, account), set()).add(verdict)
+        self.assertEqual({key: value for key, value in verdicts.items() if len(value) > 1}, {})
 
     def test_only_the_operations_manager_opens_the_processes_page_and_is_offered_a_new_one(self):
         page = '/settings/apps/operations/processes'
