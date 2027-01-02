@@ -3,6 +3,7 @@ name: daily-qa
 # Daily QA of main on GitHub's runners (e2e/daily-qa/README.md): the deterministic stages of ci.yml that cover the
 # priority areas, plus a bounded set of exploratory browser cases that Claude proposes on the owner's subscription.
 # Only the `discover` job holds the subscription token; only the `report` job can write (issues).
+# The job logs are public: every test command runs through `daily_qa_report.py quiet`, and service containers keep no log.
 on:
   schedule:
     - cron: '0 2 * * *'  # 05:00 Asia/Riyadh (UTC+3, no daylight saving)
@@ -105,6 +106,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --log-driver none
           --health-cmd "pg_isready -U odoo"
           --health-interval 5s
           --health-timeout 5s
@@ -126,7 +128,7 @@ jobs:
           set -euo pipefail
           export LIWAN_TEST_REPORT_DIR="$RUNNER_TEMP/reports"
           mkdir -p "$LIWAN_TEST_REPORT_DIR"
-          deploy/ci/odoo.sh --shard "$SHARD"
+          python3 -B tools/daily_qa_report.py quiet deploy/ci/odoo.sh --shard "$SHARD"
       - name: Collect the outcomes
         if: always()
         run: >-
@@ -159,7 +161,9 @@ jobs:
         id: stage
         env:
           SHARD: ${{ matrix.shard }}/3
-        run: E2E_REPORT_DIR="$RUNNER_TEMP/reports" deploy/ci/e2e-mock.sh --shard "$SHARD"
+        run: >-
+          E2E_REPORT_DIR="$RUNNER_TEMP/reports"
+          python3 -B tools/daily_qa_report.py quiet deploy/ci/e2e-mock.sh --shard "$SHARD"
       - name: Collect the outcomes
         if: always()
         run: >-
@@ -188,8 +192,8 @@ jobs:
         id: stage
         run: |
           set -euo pipefail
-          npm -w apps/web run postinstall
-          npm -w apps/web test -- --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/reports/web-unit.json"
+          python3 -B tools/daily_qa_report.py quiet npm -w apps/web run postinstall
+          python3 -B tools/daily_qa_report.py quiet npm -w apps/web test -- --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/reports/web-unit.json"
       - name: Collect the outcomes
         if: always()
         run: >-
@@ -222,7 +226,7 @@ jobs:
         id: stage
         env:
           SHARD: ${{ matrix.shard }}/2
-        run: deploy/ci/rtl-stories.sh --shard "$SHARD"
+        run: python3 -B tools/daily_qa_report.py quiet deploy/ci/rtl-stories.sh --shard "$SHARD"
       - name: Collect the outcome
         if: always()
         run: >-
@@ -249,6 +253,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --log-driver none
           --health-cmd "pg_isready -U odoo"
           --health-interval 5s
           --health-timeout 5s
@@ -258,6 +263,7 @@ jobs:
         ports:
           - 1025:1025
           - 8025:8025
+        options: --log-driver none
     env:
       LIWAN_MAILPIT_SMTP_PORT: '1025'
       LIWAN_MAILPIT_API_PORT: '8025'
@@ -274,7 +280,7 @@ jobs:
           set -euo pipefail
           export LIWAN_TEST_REPORT_DIR="$RUNNER_TEMP/reports"
           mkdir -p "$LIWAN_TEST_REPORT_DIR"
-          deploy/ci/control-plane.sh
+          python3 -B tools/daily_qa_report.py quiet deploy/ci/control-plane.sh
       # The Liwan team's side of a managed registration: its console layer, then the guarded effects that build the
       # workspace and set the first administrator's password (Odoo and Docker are doubles there).
       - name: Team console tests
@@ -282,13 +288,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
-          npm -w apps/web run postinstall
-          npm -w vendor/web-layer run test -- --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/team-reports/team-console.json"
+          python3 -B tools/daily_qa_report.py quiet npm -w apps/web run postinstall
+          python3 -B tools/daily_qa_report.py quiet npm -w vendor/web-layer run test -- --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/team-reports/team-console.json"
       - name: Workspace setup effect tests
         id: effects
         if: ${{ !cancelled() }}
         run: >-
-          python3 -B -m unittest
+          python3 -B tools/daily_qa_report.py quiet python3 -B -m unittest
           tools/shared_saas_lifecycle/test_effect_gate.py
           tools/shared_saas_lifecycle/test_odoo_effect.py
           tools/shared_saas_lifecycle/test_subscription_effect.py
@@ -297,7 +303,7 @@ jobs:
       - name: Vendor console tests
         id: vendor
         if: ${{ !cancelled() }}
-        run: deploy/ci/vendor-admin.sh
+        run: python3 -B tools/daily_qa_report.py quiet deploy/ci/vendor-admin.sh
       - name: Collect the outcomes
         if: always()
         run: |
@@ -334,6 +340,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --log-driver none
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
@@ -348,7 +355,7 @@ jobs:
           python: 'true'
       - name: Assistant service tests
         id: stage
-        run: deploy/ci/ai-service.sh
+        run: python3 -B tools/daily_qa_report.py quiet deploy/ci/ai-service.sh
       - name: Collect the outcome
         if: always()
         run: >-
@@ -376,6 +383,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --log-driver none
           --health-cmd "pg_isready -U odoo"
           --health-interval 5s
           --health-timeout 5s
@@ -403,7 +411,7 @@ jobs:
           set -euo pipefail
           export E2E_REPORT_DIR="$RUNNER_TEMP/reports" E2E_QA_PLAN="$RUNNER_TEMP/plan.json"
           export E2E_QA_RESULTS="$RUNNER_TEMP/explore/results.jsonl"
-          deploy/ci/e2e-odoo.sh
+          python3 -B tools/daily_qa_report.py quiet deploy/ci/e2e-odoo.sh
       - name: Collect the outcomes
         if: always()
         run: |

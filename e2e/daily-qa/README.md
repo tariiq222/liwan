@@ -27,6 +27,10 @@ Exploration, in a browser against scratch Odoo:
   each run (success, rejection, invalid, boundary, roles, isolation, concurrency, retry, persistence, lifecycle, limits,
   journey). It also proposes new scenarios; they appear in the report and never edit the register.
 
+A page probe fails on a server error (500 or higher), a page error, or what the page itself shows (an error page, a
+refusal, unexpected access or a wrong redirect). It does not assert on a background API request answered 403: many pages
+make unrelated background requests that are refused. Whether the server refuses an action needs its own behaviour test.
+
 The model returns data only. A case is kept when its steps are in the finite set of `tools/daily_qa.py` and its pages,
 accounts, element names and values come from closed lists. Names are literal strings of the Arabic locale files, values
 are chosen by kind, and the browser reaches localhost only.
@@ -57,12 +61,13 @@ The job summary is in Arabic; the `daily-qa-report` artifact adds `coverage.md` 
   only. Exploration is never counted as a passing scenario.
 - A run is incomplete and red when a source reported nothing, was skipped or cancelled, executed no test (an empty report
   or everything skipped), left any exploratory case blocked or without a result, or when discovery failed (token, usage
-  limit or any other reason). None of these opens an issue. A stage that only has a pass or fail outcome (story, vendor
-  console, workspace effect and assistant tests) counts that outcome as its evidence.
-- A confirmed failure is a failed deterministic test (browser tests after one retry), a stage that ran and failed without
-  naming a test, or an exploratory case that hit a server or page error twice (a checked-in case: any failure twice; a
-  model's case also when it contradicts the checked-in access expectations twice). A model's other unmet expectation is
-  only listed for review.
+  limit or any other reason). It is also incomplete when a stage failed without a specific failing test: a stage with only
+  a pass or fail outcome (story, vendor console, workspace effect and assistant tests), a class setup or suite that did
+  not load, or a failure around tests that all passed (for example the assistant not starting after the journeys). None of
+  these opens an issue. A passing outcome-only stage counts that outcome as its evidence.
+- A confirmed failure is a specific failed deterministic test (browser tests after one retry), or an exploratory case
+  that hit a server or page error twice (a checked-in case: any failure twice; a model's case also when it contradicts
+  the checked-in access expectations twice). A model's other unmet expectation is only listed for review.
 - Each confirmed public failure gets one issue with Arabic reproduction steps, under the existing labels `bug`,
   `priority:P2`, `area:quality` and `state:triage`; the run creates no label. At most ten new issues open per run. The
   rest are listed as not yet filed and kept in the history backlog, so a later run files them even if they do not recur.
@@ -76,19 +81,32 @@ method, register ID, page path): no browser or unit test title, exception, messa
 
 Each result is screened in the job that produced it, on its whole original strings (module, file, class, test, suite and
 test titles, cited scenario titles; for exploration the reason, path and requirement title), in English and Arabic.
-The uploaded results keep no free-text title, and for a sensitive result no file, test, account or path: only status,
-area and opaque marks. The policy is deliberately broad and fails closed, so ordinary failures can be withheld too:
+The policy is deliberately broad and fails closed, so ordinary failures can be withheld too:
 
 - everything in the onboarding and access areas, including faults that have nothing to do with security, such as paging;
 - any result whose strings contain a security, permission, membership, visibility, ownership or download term;
 - a `no_roles`, `reader` or `anonymous` exploratory case, except on the area's first listed account (`reader` on tasks).
   When an unrestricted account hits the same server error, its evidence is published whatever the order of the cases.
 
+The uploaded results keep no free-text title. A sensitive result has no record of its own: no file, test, case ID,
+account, path, reason, hash or position, only a count per area and status. Passed exploratory cases are counted the same
+way, so a case missing from a list does not show that it was withheld, and nothing in the results joins to the planned
+cases in the discovery artifact. The list of explored register rows takes a model case whatever it ended with, unless it
+was blocked or its area, account or requirement is sensitive.
+
 A withheld failure opens no issue, stays out of the backlog and is only counted: check the run and open a private security
-advisory. A register row that reads as sensitive shows the same label whether its test passed or failed. Queued issues
-are screened again, and those queued under an older screening rule are dropped and counted. The screening is a keyword
-match, not a guarantee, and the marks of a public repository's identifiers can be recomputed. Job logs and the one-day
-result artifacts are public, as for ordinary CI. Exploratory runs do not capture or upload screenshots.
+advisory. A register row that reads as sensitive shows the same label whether its test passed or failed, and in an area
+with a withheld deterministic failure no row claims passing evidence. Queued issues are screened again, and those queued
+under an older screening rule are dropped and counted.
+
+Every command that runs tests goes through `daily_qa_report.py quiet`, which discards its output and its job summary and
+prints only the exit status; service containers keep no log. Runner output, server logs and SQL errors therefore never
+reach the public job log. To see why a stage failed, run it locally. Job logs (status and counts) and the one-day result
+artifacts are public. Exploratory runs do not capture or upload screenshots.
+
+The screening is a keyword match, not a guarantee. The counts still show which area a withheld failure is in, and if
+every other case of a small area were listed as failed, the remaining one could be inferred. The marks of listed tests,
+built from a public repository's identifiers, can be recomputed.
 
 ## Limits
 

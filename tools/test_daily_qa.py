@@ -218,7 +218,7 @@ ODOO_LOG = """\
 
 
 def finding(mark, **changes):
-    return {'fingerprint': mark * 16, 'area': 'crm', 'kind': 'odoo', 'sensitive': False, 'screen': daily_qa_report.SCREEN,
+    return {'fingerprint': mark * 16, 'area': 'crm', 'kind': 'odoo', 'screen': daily_qa_report.SCREEN,
             'evidence': {'file': 'odoo-addons/liwan_crm/tests/test_leads.py', 'test': 'TestLeads.test_limit',
                          'scenarios': ['CRM-01']}, **changes}
 
@@ -251,9 +251,8 @@ class ReportTest(unittest.TestCase):
         test = {'module': 'liwan_platform_center', 'file': 'test_platform_subject.py', 'name': 'TestSubject.test_read'}
         self.assertEqual(daily_qa_report.area_of(stage, test, AREAS, {}), 'onboarding')
         record = daily_qa_report.screen_test(stage, {**test, 'status': 'fail'}, AREAS, {}, ROOT)
-        path = 'vendor/odoo-addons/liwan_platform_center/tests/test_platform_subject.py'
-        self.assertIn(daily_qa_report.cite(path), record['cites'])
-        self.assertTrue(record['sensitive'], 'the whole onboarding area is withheld')
+        self.assertEqual(record, {'status': 'fail', 'area': 'onboarding', 'sensitive': True},
+                         'the whole onboarding area is withheld')
 
     def result(self, source, kind, tests=(), outcome='success'):
         return {'source': source, 'kind': kind, 'outcome': outcome, 'tests': list(tests)}
@@ -275,8 +274,9 @@ class ReportTest(unittest.TestCase):
 
     def test_a_security_looking_failure_is_counted_but_never_published_as_an_issue(self):
         built = self.build([self.result('odoo-1', 'odoo', daily_qa_report.odoo_tests([ODOO_LOG]), 'failure')], ['odoo-1'])
-        self.assertEqual([f['evidence'] for f in built['findings'] if f['sensitive']], [{'source': 'odoo-1'}])
-        self.assertEqual([f['evidence']['test'] for f in built['publish']], ['TestLeads.test_limit'])
+        self.assertEqual([f['evidence']['test'] for f in built['findings']], ['TestLeads.test_limit'])
+        self.assertEqual(built['publish'], built['findings'])
+        self.assertIn('- 1 إخفاق قد يمس الأمان', built['summary'])
         self.assertNotIn('test_other_user', built['summary'])
         self.assertIn('test_limit', built['summary'])
         self.assertTrue(built['failed'])
@@ -296,8 +296,9 @@ class ReportTest(unittest.TestCase):
         ]
         tests = [self.odoo_fail(*case) for case in cases]
         built = self.build([self.result('odoo-1', 'odoo', tests, 'failure')], ['odoo-1'])
-        self.assertEqual([f['sensitive'] for f in built['findings']], [True] * len(cases))
-        self.assertEqual(built['publish'], [])
+        self.assertEqual((built['findings'], built['publish'], built['failed']), ([], [], True))
+        self.assertIn(f'- {len(cases)} إخفاق قد يمس الأمان', built['summary'])
+        self.assertNotIn('مصادر لم تكتمل\n- `odoo-1`: تعذّر', built['summary'])
         public = built['summary'] + built['coverage'] + json.dumps(built['history'])
         for _module, _file, name in cases:
             self.assertNotIn(name.split('.')[1], public)
@@ -313,19 +314,19 @@ class ReportTest(unittest.TestCase):
         (folder / 'report.json').write_text(json.dumps(report), encoding='utf-8')
         collected = daily_qa_report.collect('web-1', 'playwright', 'failure', folder)
         written = json.dumps(collected)
-        for private in ('hunter2', 'revoked', 'chat.spec', 'CHAT-01'):
+        for private in ('hunter2', 'revoked', 'chat.spec', 'CHAT-01', daily_qa_report.cite('CHAT-01')):
             self.assertNotIn(private, written)
-        self.assertEqual([(t['status'], t['area'], t['sensitive']) for t in collected['tests']], [('fail', 'chat', True)])
-        self.assertIn(daily_qa_report.cite('CHAT-01'), collected['tests'][0]['cites'])
+        self.assertEqual((collected['tests'], collected['counted']), ([], [{'area': 'chat', 'status': 'fail', 'count': 1}]))
         built = self.build([collected], ['web-1'])
-        self.assertEqual((len(built['findings']), built['publish']), (1, []))
+        self.assertEqual((built['failed'], built['findings'], built['publish']), (True, [], []))
 
         case = {'id': 'smoke-access-1', 'area': 'access', 'source': 'smoke', 'requirement': None, 'account': 'admin',
                 'reason': 'http_500', 'path': '/settings/team/roles', 'fingerprint': 'f', 'status': 'fail'}
         (folder / 'results.jsonl').write_text(json.dumps(case), encoding='utf-8')
         explored = daily_qa_report.collect('explore', 'explore', 'success', folder / 'results.jsonl')
-        for private in ('smoke-access-1', '/settings/team/roles', 'admin'):
+        for private in ('smoke-access-1', '/settings/team/roles', 'admin', 'http_500'):
             self.assertNotIn(private, json.dumps(explored))
+        self.assertEqual(explored['counted'], [{'area': 'access', 'status': 'fail', 'count': 1}])
 
     def test_a_restricted_account_never_replaces_what_an_unrestricted_one_saw(self):
         def case(area_id, path, account, status='fail'):
@@ -441,29 +442,108 @@ class ReportTest(unittest.TestCase):
         failed = self.build([], [], {'evidence': {'success': False, 'reason': 'timeout'}, 'offered': ['crm.md#CRM-01']})
         self.assertEqual(failed['history']['asked'], {})
 
-    def test_a_suite_that_failed_without_naming_a_test_is_still_reported(self):
+    def assert_incomplete_without_issue(self, result):
+        built = self.build([result], [result['source']])
+        self.assertEqual((built['failed'], built['findings'], built['publish'], built['history']['backlog']),
+                         (True, [], [], []), result)
+        self.assertIn(f'## مصادر لم تكتمل\n- `{result["source"]}`', built['summary'])
+        self.assertNotIn('🟢', built['summary'])
+        gh = FakeGh()
+        daily_qa_report.file_issues(built['publish'], 'u', {}, gh)
+        self.assertEqual(gh.calls, [])
+
+    def test_journeys_that_all_passed_in_a_failed_stage_are_incomplete_and_open_nothing(self):
+        passed = {'file': 'apps/web/e2e/board.spec.ts', 'name': 'a', 'status': 'pass'}
+        self.assert_incomplete_without_issue(self.result('journeys', 'playwright', [passed], 'failure'))
+
+    def test_a_failure_without_a_specific_test_is_incomplete_and_opens_nothing(self):
+        for source in ('rtl-1', 'vendor-admin', 'ai-service', 'workspace-effects'):
+            self.assert_incomplete_without_issue(self.result(source, 'stage', outcome='failure'))
         passed = {'file': 'apps/control-plane/test/a.test.ts', 'name': 'a', 'status': 'pass'}
-        for result in (self.result('control-plane', 'vitest', [passed], 'failure'),
-                       self.result('vendor-admin', 'stage', outcome='failure')):
-            built = self.build([result], [result['source']])
-            self.assertEqual([(f['kind'], f['area'], f['sensitive']) for f in built['publish']],
-                             [('stage', 'onboarding', False)])
-            self.assertTrue(daily_qa_report.publishable(built['publish'][0]))
+        self.assert_incomplete_without_issue(self.result('control-plane', 'vitest', [passed], 'failure'))
+        broken = daily_qa_report.vitest_tests({'testResults': [{'name': 'apps/web/x.test.ts', 'status': 'failed'}]})
+        self.assert_incomplete_without_issue(self.result('web-unit', 'vitest', [passed, *broken], 'failure'))
+        setup = daily_qa_report.odoo_tests([
+            ODOO_LOG.splitlines()[0] + '\n2027-01-01 02:00:02,000 7 ERROR db odoo.addons.liwan_crm.tests.test_more: '
+            'ERROR: setUpClass (odoo.addons.liwan_crm.tests.test_more.TestMore)\n'])
+        self.assertEqual(sorted(test['status'] for test in setup), ['error', 'pass'])
+        self.assert_incomplete_without_issue(self.result('odoo-1', 'odoo', setup, 'failure'))
+
+    def planned(self):
+        """Every checked-in case and two model cases of one area, as the discovery artifact plans them."""
+        model = [{**crm_case(account=account), 'source': 'ai', 'id': f'ai-{mark}', 'fingerprint': mark}
+                 for account, mark in (('crm_manager', 'a' * 16), ('reader', 'b' * 16))]
+        model[1]['requirement'] = 'crm.md#CRM-02'
+        return [*daily_qa.smoke_cases(), *model], model
+
+    def explore(self, cases, failing):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        lines = []
+        for case in cases:
+            path = next(step['path'] for step in case['steps'] if 'path' in step)
+            outcome = ('fail', 'unexpected_access') if case['id'] == failing else ('pass', 'ok')
+            row = {key: case[key] for key in ('id', 'area', 'source', 'requirement', 'account', 'fingerprint')}
+            lines.append(json.dumps(row | {'status': outcome[0], 'reason': outcome[1], 'path': path}))
+        (folder / 'results.jsonl').write_text('\n'.join(lines), encoding='utf-8')
+        return daily_qa_report.collect('explore', 'explore', 'success', folder / 'results.jsonl')
+
+    def test_no_artifact_says_which_planned_case_failed_with_a_sensitive_reason(self):
+        cases, model = self.planned()
+        discovery = {'evidence': {'success': True, 'reason': 'ok'}, 'cases': model}
+        for area_id in ('access', 'chat', 'crm', 'inbox_crm', 'payments'):
+            artifacts = set()
+            for case in (case for case in cases if case['area'] == area_id):
+                collected = self.explore(cases, case['id'])
+                built = self.build([collected], ['explore'], discovery)
+                self.assertEqual((built['failed'], built['findings'], built['publish']), (True, [], []))
+                artifacts.add(json.dumps([collected, built['summary'], built['coverage'], built['history']]))
+            # Whichever case of the area failed, every byte published is the same, so none can be joined to the plan.
+            self.assertEqual(len(artifacts), 1, area_id)
+            written = artifacts.pop()
+            self.assertNotIn('unexpected_access', written)
+            for case in cases:
+                self.assertNotIn(case['id'], written)
+        collected = self.explore(cases, model[1]['id'])
+        self.assertEqual(collected['tests'], [])
+        self.assertEqual(sum(row['count'] for row in collected['counted']), len(cases))
+        self.assertEqual(collected['explored'], ['crm.md#CRM-01'], 'a limited account names no requirement')
+        history = self.build([collected], ['explore'], discovery)['history']
+        self.assertEqual(history['cases'], ['a' * 16, 'b' * 16])
+
+    def test_counted_results_keep_blocked_totals_and_module_evidence(self):
+        cases, _model = self.planned()
+        chat = [case for case in cases if case['area'] == 'chat'][:3]
+        rows = [{**case, 'status': 'blocked', 'reason': 'auth_failed', 'path': '/'} for case in chat]
+        built = self.build([self.result('explore', 'explore', rows)], ['explore'])
+        self.assertIn('3 من 3 (دون تفصيل: 3)', built['summary'])
+        self.assertNotIn('auth_failed', built['summary'])
+        test = {'module': 'liwan_core', 'file': 'test_a.py', 'name': 'TestA.test_a', 'status': 'pass'}
+        collected = daily_qa_report.screened(self.result('odoo-1', 'odoo', [test]), AREAS, daily_qa.module_areas())
+        self.assertEqual((collected['tests'], collected['modules']), ([], ['liwan_core']))
+        self.assertEqual(daily_qa_report.screened(collected, AREAS, {}), collected)
+
+    def test_no_row_claims_a_pass_in_an_area_with_an_unnamed_failure(self):
+        row = {'id': 'CRM-999', 'key': 'x', 'area': 'crm', 'title': 'Create a lead', 'status': 'planned', 'text': 'x'}
+        index = {daily_qa_report.cite('CRM-999'): {'pass'}}
+        self.assertEqual(daily_qa_report.row_state(row, index, set()), 'evidence')
+        self.assertEqual(daily_qa_report.row_state(row, index, set(), unnamed=frozenset({'crm'})), 'withheld')
 
     def test_titles_and_exception_text_are_never_published(self):
         title = 'crm save hunter2 mail someone@example.test'
         built = self.build([self.result('web-1', 'playwright', [
-            {'file': 'apps/web/e2e/crm.spec.ts', 'name': 'boundary TypeError: hunter2 at /Users/x', 'status': 'fail'},
+            {'file': 'apps/web/e2e/board.spec.ts', 'name': 'boundary TypeError: hunter2 at /Users/x', 'status': 'fail'},
             {'file': 'apps/web/e2e/hunter2.spec.ts', 'name': title, 'status': 'fail'}], 'failure')], ['web-1'])
         published = [daily_qa_report.issue_of(f, {}, 'https://example.test/run') for f in built['publish']]
-        self.assertEqual(len(published), 2)
+        self.assertEqual(len(published), 1, 'a test whose file is unknown has nowhere to point an issue at')
         for text in (json.dumps(published), json.dumps(built['publish']), built['summary'], json.dumps(built['history'])):
             self.assertNotIn('hunter2', text)
             self.assertNotIn('someone', text)
 
     def test_an_unpublishable_or_sensitive_finding_never_reaches_gh(self):
-        bad = [finding('a', sensitive=True), finding('b', evidence={'test': 'free text'}),
-               finding('c', evidence={'title': 'x'})]
+        bad = [finding('a', area='access'), finding('b', evidence={'test': 'free text'}),
+               finding('c', evidence={'title': 'x'}), finding('d', kind='stage', evidence={'source': 'rtl-1'}),
+               finding('e', evidence={'source': 'web-1'})]
         gh = FakeGh()
         daily_qa_report.file_issues(bad, 'https://example.test/run', {}, gh)
         self.assertEqual(gh.calls, [])
@@ -541,6 +621,26 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual([n for n, body in jobs.items() if ': write' in body], ['report'])
         self.assertEqual(WORKFLOW.count('secrets.'), 1)
         self.assertNotIn('ANTHROPIC_API_KEY', WORKFLOW)
+
+    def test_every_test_command_is_quiet_and_no_service_keeps_a_log(self):
+        commands = re.findall(r'^.*(?:deploy/ci/|npm -w |-m unittest).*$', WORKFLOW, flags=re.M)
+        self.assertEqual(len(commands), 12)
+        for line in commands:
+            # A folded `run: >-` block puts the wrapper on the command's own line.
+            self.assertIn('daily_qa_report.py quiet ', line)
+        self.assertEqual(WORKFLOW.count('image: '), WORKFLOW.count('--log-driver none'))
+
+    def test_a_quiet_command_publishes_only_its_exit_status(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        child = ('import os, sys; print("hunter2 " + sys.argv[-1]); print("hunter2", file=sys.stderr); '
+                 'open(os.environ["GITHUB_STEP_SUMMARY"], "a").write("hunter2"); sys.exit(3)')
+        done = subprocess.run(
+            [sys.executable, '-B', str(ROOT / 'tools/daily_qa_report.py'), 'quiet', sys.executable, '-c', child, '--', 'x'],
+            env={**os.environ, 'GITHUB_STEP_SUMMARY': str(folder / 'summary')}, capture_output=True, text=True, check=False)
+        self.assertEqual((done.returncode, done.stderr), (3, ''))
+        self.assertEqual(done.stdout, f'{sys.executable} exited with status 3; its output is not published\n')
+        self.assertFalse((folder / 'summary').exists())
 
     def test_the_report_expects_every_source_a_job_produces(self):
         expected = set(re.search(r'--expect "\$odoo,([^"]+)"', WORKFLOW).group(1).split(','))
