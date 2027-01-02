@@ -354,7 +354,7 @@ and English product background. Read it before changing addon boundaries, owners
 
 ## Authorization model
 
-`liwan.access.service` composes twelve `liwan_core` system capabilities with application-owned
+`liwan.access.service` composes thirteen `liwan_core` system capabilities with application-owned
 capabilities, built-in/custom roles and company-scoped assignments. `system_admin` manages
 access/settings without implicit HR/PMO write access. Project ownership contributes contextual PMO
 capabilities. Legacy groups support migration/ORM, never replace capability checks. Every resource
