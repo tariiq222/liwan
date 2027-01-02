@@ -28,8 +28,8 @@ const badge = (order: PaymentOrderItem) => {
 // `title` and `numeric` are SharedDataTable's own flags; TanStack's ColumnMeta does not declare them.
 type ColumnMeta = TableColumn<PaymentOrderItem>['meta']
 const columns = computed<TableColumn<PaymentOrderItem>[]>(() => [
-  { id: 'number', header: t('payments.onlineOrders.columns.number'), meta: { title: true } as ColumnMeta },
-  { id: 'customer', header: t('payments.onlineOrders.columns.customer') },
+  { id: 'number', header: t('payments.onlineOrders.columns.number') },
+  { id: 'customer', header: t('payments.onlineOrders.columns.customer'), meta: { title: true } as ColumnMeta },
   { id: 'date', header: t('payments.onlineOrders.columns.date') },
   { id: 'status', header: t('payments.onlineOrders.columns.status') },
   { id: 'total', header: t('payments.onlineOrders.columns.total'), meta: { numeric: true } as ColumnMeta },
@@ -41,6 +41,7 @@ const columns = computed<TableColumn<PaymentOrderItem>[]>(() => [
 <template>
   <SharedDataTable
     bare
+    fill-title
     :rows="props.orders"
     :columns="columns"
     row-key="id"
@@ -54,16 +55,16 @@ const columns = computed<TableColumn<PaymentOrderItem>[]>(() => [
     @retry="$emit('retry')"
   >
     <template #number-cell="{ row }">
-      <NuxtLink :to="orderTo(row.original)" class="block min-w-0 truncate font-semibold text-highlighted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" :data-testid="`payment-orders-row-${row.original.id}`">
+      <NuxtLink :to="orderTo(row.original)" class="whitespace-nowrap font-semibold text-highlighted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" :data-testid="`payment-orders-row-${row.original.id}`">
         <bdi dir="ltr">{{ row.original.number }}</bdi>
       </NuxtLink>
     </template>
-    <template #customer-cell="{ row }">{{ row.original.customer }}</template>
+    <template #customer-cell="{ row }"><span :title="row.original.customer">{{ row.original.customer }}</span></template>
     <template #date-cell="{ row }">
       <time dir="ltr" class="tabular-nums" :datetime="row.original.date">{{ formatLiwanDate(row.original.date) }}</time>
     </template>
     <template #status-cell="{ row }">
-      <div class="flex flex-wrap items-center gap-1">
+      <div class="flex flex-col items-start gap-1">
         <SharedStatusBadge size="sm" v-bind="badge(row.original)" />
         <SharedStatusBadge v-if="row.original.needs_attention" size="sm" tone="warning" variant="outline" icon="i-lucide-triangle-alert" :label="t('payments.onlineOrders.needsAttention')" :data-testid="`payment-orders-attention-${row.original.id}`" />
       </div>
