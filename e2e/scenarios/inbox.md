@@ -19,9 +19,10 @@ policy says. Setup: create the three roles' users through the access API with th
 Stack note: the scratch stack has no Meta account. Provider calls (connection test, template sync, send, media download) need
 either a stub of the Graph API (`graph.facebook.com`) or fake credentials, which end in the provider-error branches. Channel
 secrets are stored encrypted and need the operator master key `LIWAN_INBOX_SECRET_KEY` (urlsafe base64 of 32 bytes) in the
-Odoo environment; without it channel create answers 422 (see «Secret storage not configured» under Channels). The three scheduled jobs do not run on the scratch stack:
+Odoo environment; without it channel create answers 422 (see «Secret storage not configured» under Channels). The four scheduled jobs do not run on the scratch stack:
 trigger them with `tools/e2e_cron.py` using `liwan_inbox.ir_cron_inbox_process_events` (webhook events to messages, every
-minute), `liwan_inbox.ir_cron_inbox_send_outbox` (queued replies, every minute) and `liwan_inbox.ir_cron_inbox_maintenance`
+minute), `liwan_inbox.ir_cron_inbox_fetch_media` (the files of received messages, woken by the events job and every ten minutes),
+`liwan_inbox.ir_cron_inbox_send_outbox` (queued replies, every minute) and `liwan_inbox.ir_cron_inbox_maintenance`
 (auto-close and retention, daily). Inbound traffic is simulated by POSTing a signed Meta payload to the webhook with the
 channel's app secret (HMAC-SHA256 of the raw body, header `X-Hub-Signature-256: sha256=<hex>`). Test data: phone number ids are 5 to
 32 digits and must be unique in the database, so every run uses a timestamped id.
@@ -132,9 +133,9 @@ CSV, download and webhook routes (they are `http` routes).
 
 | ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| INB-161 | Media message | visitor | The file is fetched from the provider and attached to the message (name from the filename or the kind, mime type from the provider); the thread shows the chip | `POST /api/v1/inbox/hooks/whatsapp` `GET /api/v1/inbox/messages/<id>/attachments/<id>/download` | planned | Observed: media message (sticker, fake id): body [sticker] error "Invalid OAuth access token - Cannot parse access token" attachments 0 (no Graph stub: success path not testable); Needs a Graph API stub |
-| INB-162 | Media fetch fails | visitor | The message is kept, without attachment; the API returns `media_failed: true` and never the provider error text, and the thread shows «تعذّر تحميل المرفق» with the kind | `POST /api/v1/inbox/hooks/whatsapp` `GET /api/v1/inbox/conversations/<id>/messages` | automated | `odoo-addons/liwan_inbox/tests/test_messaging_inbound.py::test_an_inbound_media_failure_is_a_flag_and_never_the_provider_text`; `apps/web/app/components/inbox/__tests__/InboxThread.mediaFailed.test.ts` (both files and tests exist 2026-11-20; not re-run) |
-| INB-163 | Media larger than 16 MB | visitor | No attachment is stored and the error «media is too large» is recorded on the message | `POST /api/v1/inbox/hooks/whatsapp` | planned | needs a Graph API stub returning a media file over 16 MB |
+| INB-161 | Media message | visitor | The message appears at once with its placeholder text; `liwan_inbox.ir_cron_inbox_fetch_media` then fetches the file from the provider and attaches it to the message (name from the filename or the kind, mime type from the provider), and the thread shows the chip | `POST /api/v1/inbox/hooks/whatsapp` `GET /api/v1/inbox/messages/<id>/attachments/<id>/download` | planned | Observed: media message (sticker, fake id): body [sticker] error "Invalid OAuth access token - Cannot parse access token" attachments 0 (no Graph stub: success path not testable); Needs a Graph API stub |
+| INB-162 | Media fetch fails | visitor | The message is kept, without attachment. While `liwan_inbox.ir_cron_inbox_fetch_media` still has attempts (five, with a growing wait) the API returns `media_failed: false`; after a permanent refusal or the last attempt it returns `media_failed: true` and never the provider error text, and the thread shows «تعذّر تحميل المرفق» with the kind | `POST /api/v1/inbox/hooks/whatsapp` `GET /api/v1/inbox/conversations/<id>/messages` | automated | `odoo-addons/liwan_inbox/tests/test_messaging_inbound.py::test_an_inbound_media_failure_is_a_flag_and_never_the_provider_text`; `apps/web/app/components/inbox/__tests__/InboxThread.mediaFailed.test.ts` (both files and tests exist 2026-11-20; not re-run) |
+| INB-163 | Media larger than 16 MB | visitor | `liwan_inbox.ir_cron_inbox_fetch_media` stores no attachment, records the error «media is too large» on the message and does not try again | `POST /api/v1/inbox/hooks/whatsapp` | planned | needs a Graph API stub returning a media file over 16 MB |
 | INB-168 | Event batch size | visitor | At most 200 pending events per run; the rest follow in the next run | `POST /api/v1/inbox/hooks/whatsapp` | planned | needs more than 200 pending events; Needs more than 200 events; covered by an Odoo test |
 
 ## Webhook: verification handshake (GET)

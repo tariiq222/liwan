@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+from unittest.mock import patch
 
 import openpyxl
 
@@ -10,8 +11,10 @@ from odoo.tests import new_test_user, tagged
 
 from . import whatsapp_payloads as wa
 from .common import LiwanInboxCase
+from .test_media_fetch import IMAGE, fetch_when_due, files_of
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_customers.models import privacy_hooks
+from odoo.addons.liwan_inbox.adapters import whatsapp
 from odoo.addons.liwan_inbox.models import privacy_hooks as inbox_hooks
 from odoo.addons.liwan_inbox.serializers.campaigns import dump_audience_member
 from odoo.addons.liwan_inbox.serializers.conversation import (
@@ -125,6 +128,21 @@ class TestInboxPrivacy(LiwanInboxCase):
         self.assertEqual(self.conversation.last_message_preview, inbox_hooks.ERASED_MESSAGE)
         self.assertEqual(self.env['mail.message'].search_count([('model', 'like', 'liwan.inbox%')]), messages)
         self.assertEqual(self.customer.with_context(active_test=False).name, privacy_hooks.ERASED_NAME % self.customer.id)
+
+    def test_an_erase_cancels_a_file_that_is_still_to_be_fetched(self):
+        self.store_event(self.channel, wa.inbound_media('wamid.PRIV3', wa_id=WA_ID))
+        self.env['liwan.inbox.event']._liwan_run_events()
+        message = self.env['liwan.inbox.message'].search([('provider_message_id', '=', 'wamid.PRIV3')])
+        message.write({'media_filename': 'id-card.jpg', 'media_mimetype': 'image/jpeg', 'media_fetch_attempts': 1})
+        self.erase()
+        self.env.invalidate_all()
+        self.assertEqual(
+            (message.media_id, message.media_filename, message.media_mimetype, message.media_fetch_attempts, message.media_fetch_next_at),
+            (False, False, False, 0, False),
+        )
+        with patch.object(whatsapp, 'fetch_media', return_value=IMAGE) as provider:
+            fetch_when_due(self.env, message)
+        self.assertEqual((provider.call_count, len(files_of(message))), (0, 0))
 
     def test_every_shape_naming_the_contact_says_whether_it_is_erased(self):
         def flags():

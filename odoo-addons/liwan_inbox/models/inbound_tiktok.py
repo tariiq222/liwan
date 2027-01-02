@@ -10,7 +10,7 @@ import logging
 from odoo import api, models
 from odoo.exceptions import UserError
 
-from .inbound_service import ERROR_TEXT_LENGTH, REOPENED_STATES
+from .inbound_service import REOPENED_STATES
 from odoo.addons.liwan_inbox.adapters import errors, tiktok
 
 _logger = logging.getLogger(__name__)
@@ -70,7 +70,7 @@ class LiwanInboxInbound(models.AbstractModel):
             **self._liwan_tiktok_reply_values(conversation, item),
         })
         if item.media_id:
-            self._liwan_tiktok_attach_media(channel, message, item)
+            message._liwan_expect_media(item.media_id)
         message._liwan_on_ingested()
         if historical:
             return conversation  # imported history never reopens, alerts or answers (D11)
@@ -153,22 +153,6 @@ class LiwanInboxInbound(models.AbstractModel):
         return values
 
     @api.model
-    def _liwan_tiktok_attach_media(self, channel, message, item):
-        """Store the media of an inbound message or an echo; a failure is recorded on the message, never fails the event."""
-        try:
-            with self.env.cr.savepoint():
-                media = tiktok.fetch_media(
-                    channel._liwan_credentials(), message.conversation_id.provider_conversation_id,
-                    item.provider_id, item.media_id, item.media_type,
-                )
-                self.env['ir.attachment'].create({
-                    'name': item.kind, 'raw': media.content, 'mimetype': media.mimetype,
-                    'type': 'binary', 'res_model': message._name, 'res_id': message.id,
-                })
-        except (errors.ProviderError, UserError) as error:
-            message.error = str(error)[:ERROR_TEXT_LENGTH]
-
-    @api.model
     def _liwan_ingest_tiktok_echo(self, channel, item):
         """Store a message the business account sent elsewhere; one that LiwanOS already stored is the same send.
 
@@ -188,7 +172,7 @@ class LiwanInboxInbound(models.AbstractModel):
             'delivery_state': 'sent', 'provider_message_id': item.provider_id, 'external': True,
         })
         if item.media_id:
-            self._liwan_tiktok_attach_media(channel, message, item)
+            message._liwan_expect_media(item.media_id)
         if item.auto:
             Message._liwan_post_system_note(conversation, NOTE_TIKTOK_AUTO_WELCOME)
         return conversation

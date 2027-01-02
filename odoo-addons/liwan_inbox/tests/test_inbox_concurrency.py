@@ -1,5 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Two transactions at once: keywords, TikTok item limits, a relay removal racing a new channel and a deletion racing a restore."""
+"""Two transactions at once: keywords, TikTok item limits, a relay removal racing a new channel, a deletion racing a restore and
+an inbound event racing an outbound message."""
+import json
 import os
 from unittest.mock import patch
 from uuid import uuid4
@@ -10,13 +12,15 @@ from psycopg2.errors import (
     UniqueViolation,
 )
 
-from odoo import SUPERUSER_ID, api
+from odoo import SUPERUSER_ID, api, fields
 from odoo.tests import TransactionCase, tagged
 from odoo.tools import mute_logger
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.adapters import tiktok
-from odoo.addons.liwan_inbox.models import channel_tiktok
+from odoo.addons.liwan_inbox.models import batch, channel_tiktok
+from odoo.addons.liwan_inbox.models.automation import LiwanInboxAutomation
+from odoo.addons.liwan_inbox.models.constants import MESSAGES_OUT_LIMIT
 
 QUESTION = {'kind': 'question', 'question': 'Do you deliver?', 'answer': 'Yes, city-wide.'}
 
@@ -170,3 +174,84 @@ class TestInboxConcurrency(TransactionCase):
                 env['liwan.inbox.channel'].browse(channel_id).unlink()
                 env['liwan.integration.connection'].browse(connection_id).unlink()
                 cleanup.commit()
+
+    def _limited_policy(self):
+        """Every feature included and a numeric monthly limit. A tenant policy is initialised once and cannot be taken back, so it
+        is read through a patch instead of being committed; the profile row the writers meet on is the real one."""
+        service = self.env['liwan.entitlement.service']
+        features = service._liwan_legacy_features_for(self.env['liwan.feature.registry']._liwan_installed_module_ids())
+        payload = {**features, MESSAGES_OUT_LIMIT: 1000}
+        return patch.object(type(service), '_liwan_features_payload', lambda model, profile=None: payload)
+
+    def _greeting_channel(self, phone_id):
+        """A committed WhatsApp channel that answers a new customer with a welcome message, and one delivery waiting for the cron."""
+        body = {
+            'id': 'wamid.' + phone_id, 'from': '966' + phone_id, 'timestamp': str(int(fields.Datetime.now().timestamp())),
+            'type': 'text', 'text': {'body': 'Hello'},
+        }
+        value = {
+            'messaging_product': 'whatsapp', 'metadata': {'phone_number_id': phone_id, 'display_phone_number': '966'},
+            'contacts': [{'wa_id': body['from'], 'profile': {'name': 'Race'}}], 'messages': [body],
+        }
+        delivery = {'object': 'whatsapp_business_account', 'entry': [{'id': '1', 'changes': [{'field': 'messages', 'value': value}]}]}
+        with self.registry.cursor() as setup:
+            env = self._env(setup)
+            connection = env['liwan.integration.connection'].create({
+                'company_id': self.company_id, 'provider': 'meta', 'external_id': phone_id, 'state': 'connected',
+            })
+            channel = env['liwan.inbox.channel'].create({
+                'name': 'WhatsApp race', 'phone_number_id': phone_id, 'state': 'connected', 'connection_id': connection.id,
+            })
+            channel._liwan_set_auto_message('welcome', {'body': 'Welcome!'})
+            channel.welcome_enabled = True
+            event = env['liwan.inbox.event']._liwan_store(channel, json.dumps(delivery).encode())
+            fixture = channel.id, event.id
+            setup.commit()
+        return fixture
+
+    def _remove_greeting_channel(self, channel_id):
+        with self.registry.cursor() as cleanup:
+            channel = self._env(cleanup)['liwan.inbox.channel'].browse(channel_id)
+            contacts, connection = channel.conversation_ids.contact_id, channel.connection_id
+            channel.conversation_ids.unlink()
+            contacts.unlink()
+            channel.unlink()
+            connection.unlink()
+            cleanup.commit()
+
+    def test_an_event_whose_automated_reply_races_an_outbound_message_is_replayed(self):
+        """With a monthly limit every outbound message writes the tenant profile, so the two writers meet on that row."""
+        phone_id = str(uuid4().int)[:12]
+        run_automation = LiwanInboxAutomation._liwan_run
+        runs = []
+
+        def race(automation, conversation, message):
+            runs.append(message.id)
+            if len(runs) == 1:
+                with self.registry.cursor() as sender:
+                    self._env(sender)['liwan.inbox.message']._liwan_require_monthly_room(1)
+                    sender.commit()
+            return run_automation(automation, conversation, message)
+
+        # No worker runs these crons, and a committed wake-up would outlive the test.
+        with (
+            patch.object(type(self.env['ir.cron']), '_trigger'), patch.object(batch, 'CONFLICT_WAIT_SECONDS', 0),
+            self._limited_policy(),
+        ):
+            channel_id, event_id = self._greeting_channel(phone_id)
+            try:
+                with (
+                    self.registry.cursor() as cron, patch.object(LiwanInboxAutomation, '_liwan_run', race),
+                    mute_logger('odoo.sql_db'),
+                ):
+                    self._env(cron)['liwan.inbox.event']._liwan_run_events()
+                with self.registry.cursor() as check:
+                    env = self._env(check)
+                    event = env['liwan.inbox.event'].browse(event_id)
+                    self.assertEqual((event.state, event.attempts, event.error), ('done', 0, False))
+                    messages = env['liwan.inbox.channel'].browse(channel_id).conversation_ids.message_ids
+                    self.assertEqual(messages.filtered(lambda row: row.direction == 'in').mapped('body'), ['Hello'])
+                    self.assertEqual(messages.filtered('automated').mapped('body'), ['Welcome!'])
+                self.assertEqual(len(runs), 2)
+            finally:
+                self._remove_greeting_channel(channel_id)

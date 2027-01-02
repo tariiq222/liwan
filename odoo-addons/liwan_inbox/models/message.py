@@ -94,7 +94,8 @@ class LiwanInboxMessage(models.Model):
     # What the customer chose in answer to an interactive message or template.
     selected_option_id = fields.Char()
     selected_option_title = fields.Char()
-    # The WhatsApp media id of an outbound file once uploaded, kept so a retry never uploads it again.
+    # The provider's reference to this message's file. Outbound: the id of the uploaded file, kept so a retry never uploads it
+    # again. Received: what the file is fetched with (see `_liwan_expect_media`), a media id or Twilio's file URL.
     media_id = fields.Char(copy=False)
     # Read receipt of an inbound message: set to `pending` when an agent opens the conversation.
     read_receipt = fields.Selection([('pending', 'Pending'), ('sent', 'Sent'), ('failed', 'Failed')], copy=False, index=True)

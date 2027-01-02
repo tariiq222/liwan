@@ -63,6 +63,9 @@ RETRYABLE_CODES = frozenset({130429, 80007, 4, 131056, 131057})
 # Meta error codes of a failure that does not say whether Meta acted: "something went wrong", "service unavailable".
 # Repeating a read is safe; a send may already have gone out, so it is left unconfirmed.
 AMBIGUOUS_CODES = frozenset({131000, 131016})
+# Meta error codes of a refused account: the token cannot be authenticated or expired (0, 190), or its permission is missing or
+# was removed (10 and 200 to 299).
+AUTHORIZATION_CODES = frozenset({0, 10, 190, *range(200, 300)})
 MARKETING_ONBOARDING = {'ELIGIBLE': 'eligible', 'ONBOARDED': 'onboarded'}
 NO_REASON = 'NONE'
 NON_DIGITS = re.compile(r'\D')
@@ -800,7 +803,8 @@ def _call(method, url, credentials, timeout=TIMEOUT_SECONDS, scheme='Bearer', he
         if ambiguous and sends_message:
             raise errors.ProviderError(_error_text(response), retryable=False, unconfirmed=True, code=code)
         retryable = ambiguous or response.status_code == 429 or code in RETRYABLE_CODES
-        raise errors.ProviderError(_error_text(response), retryable=retryable, code=code)
+        unauthorized = not retryable and (response.status_code == 401 or code in AUTHORIZATION_CODES)
+        raise errors.ProviderError(_error_text(response), retryable=retryable, code=code, unauthorized=unauthorized)
     return response
 
 

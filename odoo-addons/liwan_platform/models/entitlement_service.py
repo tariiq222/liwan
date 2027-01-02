@@ -25,6 +25,10 @@ POLICY_FIELDS = TRIAL_POLICY_FIELDS | frozenset({
 READ_ONLY_STATES = frozenset({'expired', 'payment_suspended'})
 NOTIFICATION_READ_PATH = re.compile(r'/api/v1/notifications/\d+/read')
 OPERATOR_CONTEXT = 'liwan_platform.operator_policy'
+# A customer's inbound file is stored and counted whatever the tenant's state and storage limit: the code that receives it
+# sets this context key to the token below around that one attachment write. Staff uploads never carry it.
+INBOUND_MEDIA_CONTEXT = 'liwan_platform.inbound_media'
+INBOUND_MEDIA_TOKEN = object()
 # The key of the ordinary role every member of the team holds.
 EMPLOYEE_ROLE = 'employee'
 PROFILE_CACHE_KEY = 'liwan_platform.tenant_profile_id'
@@ -524,25 +528,31 @@ class LiwanEntitlementService(models.AbstractModel):
         """Record ``delta_bytes`` in this transaction, refusing a growth above the limit; no attachment is read.
 
         The limit is exact while uploads overlap and nobody waits for another upload's content: see ``storage_ledger``.
+        An inbound file (``INBOUND_MEDIA_TOKEN``) is recorded in every state and above the limit, reserving nothing.
         """
         if delta_bytes == 0:
             return True
         used = limit_bytes = None
         if delta_bytes > 0:
-            self._liwan_assert_lifecycle(write=True)
+            inbound = self.env.context.get(INBOUND_MEDIA_CONTEXT) is INBOUND_MEDIA_TOKEN
+            if not inbound:
+                self._liwan_assert_lifecycle(write=True)
             limit_mb = self._liwan_limit_value('storage.limit_mb')
             if limit_mb is not None:
                 if not isinstance(limit_mb, int) or isinstance(limit_mb, bool) or limit_mb < 0:
                     code = 'tenant_configuration_invalid'
                     raise LiwanAccessRule(code, 'tenant limit payload is invalid', status=503)
                 limit_bytes = limit_mb * 1048576
-                used = self._liwan_reserve_storage(delta_bytes, limit_bytes)
+                used = self._liwan_storage_used() if inbound else self._liwan_reserve_storage(delta_bytes, limit_bytes)
                 if used is None:
                     code = 'feature_not_included'
                     raise LiwanAccessRule(
                         code, 'this limit has been reached', status=403,
                         details={'reason': 'limit', 'limit_key': 'storage.limit_mb'},
                     )
+                # The warning writes rows as its recipients, which a suspended tenant refuses: it must not lose the file.
+                if inbound and self._liwan_effective_state() != 'active':
+                    used = None
         self._liwan_record_storage(delta_bytes)
         if used is not None:
             self._liwan_storage_claimed(used, used + delta_bytes, limit_bytes)

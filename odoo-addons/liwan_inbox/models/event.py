@@ -2,6 +2,7 @@
 import hashlib
 import json
 import logging
+from datetime import timedelta
 
 from dateutil.relativedelta import relativedelta
 from psycopg2.errors import UniqueViolation
@@ -9,8 +10,9 @@ from psycopg2.errors import UniqueViolation
 from odoo import api, fields, models
 from odoo.exceptions import UserError
 
-from .batch import attempt, process_each
+from .batch import attempt, is_conflict, process_each
 from .constants import (
+    BACKOFF_MINUTES,
     EVENT_BATCH,
     EVENT_CRON,
     MAX_ATTEMPTS,
@@ -50,6 +52,8 @@ class LiwanInboxEvent(models.Model):
     )
     error = fields.Char()
     attempts = fields.Integer(default=0)
+    # A failed event waits until this time for its next attempt; empty means it is due.
+    next_attempt_at = fields.Datetime(copy=False)
     processed_at = fields.Datetime()
 
     _dedupe_unique = models.UniqueIndex('(dedupe_key)', 'A webhook delivery is stored once per channel.')
@@ -89,17 +93,21 @@ class LiwanInboxEvent(models.Model):
 
     @api.model
     def _liwan_run_events(self):
-        """Process a batch of pending (or retryable failed) events, committing after each one.
+        """Process a batch of pending (or retryable failed) events that are due, committing after each one.
 
         A TikTok event younger than `TIKTOK_ECHO_SETTLE` waits for the next run: the outbox may still be sending
         the message TikTok echoes, and processing the echo first would store the same message twice (D6).
+
+        An event that loses a database conflict is replayed: processing one only reads from the providers, and the
+        replies it queues leave through the outbox.
         """
         events = self.search([
             ('state', 'in', ('pending', 'failed')), ('attempts', '<', MAX_ATTEMPTS),
+            '|', ('next_attempt_at', '=', False), ('next_attempt_at', '<=', fields.Datetime.now()),
             '|', ('channel_id.kind', '!=', 'tiktok'),
             ('create_date', '<=', fields.Datetime.now() - TIKTOK_ECHO_SETTLE),
         ], limit=EVENT_BATCH)
-        process_each(events, lambda event: event._liwan_process(), self._liwan_record_failure)
+        process_each(events, lambda event: event._liwan_process(), self._liwan_record_failure, replay_conflicts=True)
 
     @api.model
     def _liwan_record_failure(self, event, error):
@@ -110,10 +118,17 @@ class LiwanInboxEvent(models.Model):
         return str(error) if isinstance(error, UserError) else type(error).__name__
 
     def _liwan_fail(self, text):
-        """Count one failed attempt; the attempt that exhausts the retries tells the channel managers, once."""
+        """Count one failed attempt and wait before the next; the attempt that exhausts the retries tells the channel
+        managers, once.
+        """
         self.ensure_one()
         attempts = self.attempts + 1
-        self.write({'state': 'failed', 'attempts': attempts, 'error': text[:ERROR_TEXT_LENGTH]})
+        retry_at = attempts < MAX_ATTEMPTS and fields.Datetime.now() + timedelta(minutes=BACKOFF_MINUTES[attempts - 1])
+        self.write({
+            'state': 'failed', 'attempts': attempts, 'next_attempt_at': retry_at, 'error': text[:ERROR_TEXT_LENGTH],
+        })
+        if retry_at:
+            self._liwan_wake_events(retry_at)
         if attempts == MAX_ATTEMPTS:
             self.channel_id._liwan_notify_event_failed()
 
@@ -124,7 +139,7 @@ class LiwanInboxEvent(models.Model):
         the same delivery are not applied again.
         """
         failed = self.filtered(lambda event: event.state == 'failed')
-        failed.write({'state': 'pending', 'attempts': 0, 'error': False})
+        failed.write({'state': 'pending', 'attempts': 0, 'next_attempt_at': False, 'error': False})
         if failed:
             self._liwan_wake_events()
         return failed
@@ -132,7 +147,8 @@ class LiwanInboxEvent(models.Model):
     def _liwan_process(self):
         """Apply every item of the delivery in its own savepoint, so one bad item loses none of the others.
 
-        An event with a failed item ends `failed` and names the items; the retry skips what is already stored.
+        An event with a failed item ends `failed` and names the items; the retry skips what is already stored. An item that
+        lost a database conflict did not fail: the conflict is raised, so the whole delivery runs again on a fresh snapshot.
         """
         self.ensure_one()
         channel = self.channel_id
@@ -161,6 +177,8 @@ class LiwanInboxEvent(models.Model):
             # Kept apart until the savepoint has closed: its exit flush can still undo the item.
             changed = []
             error = attempt(self.env, lambda item=item, changed=changed: changed.append(ingest(channel, [item])))
+            if is_conflict(error):
+                raise error
             if error:
                 _logger.warning('%s %s item %d failed: %s', self._name, self.id, number, type(error).__name__)
                 failures.append(f'item {number}: {self._liwan_error_text(error)}')
@@ -170,7 +188,7 @@ class LiwanInboxEvent(models.Model):
         if failures:
             self._liwan_fail('; '.join(failures))
         else:
-            self.write({'state': 'done', 'processed_at': fields.Datetime.now(), 'error': False})
+            self.write({'state': 'done', 'processed_at': fields.Datetime.now(), 'next_attempt_at': False, 'error': False})
         self.env['liwan.inbox.conversation'].union(*applied)._liwan_notify_bus()
 
     @api.model

@@ -10,7 +10,7 @@ from odoo import api, fields, models
 from odoo.exceptions import UserError, ValidationError
 from odoo.fields import Domain
 
-from .batch import process_each
+from .batch import is_conflict, process_each
 from .campaign_constants import (
     DISPATCH_ATTEMPTS,
     MEDIA_MAX_AGE_DAYS,
@@ -49,12 +49,19 @@ class LiwanInboxCampaignDispatch(models.Model):
                 with self.env.cr.savepoint():
                     selected, media_id = campaign._liwan_prepare(run)
             except Exception as error:  # noqa: BLE001 - one campaign's failure must not stop the others
-                campaign._liwan_prepare_failed(error)
+                if is_conflict(error):
+                    _logger.warning('campaign %s lost a conflict and waits for the next run: %s', campaign.id, type(error).__name__)
+                    self.env['ir.cron']._commit_progress()  # the next campaign starts on a fresh snapshot
+                else:
+                    campaign._liwan_prepare_failed(error)
                 continue
             if campaign.prepare_failures:
                 campaign.prepare_failures = 0
             if selected:
-                process_each(selected, partial(campaign._liwan_dispatch_one, media_id=media_id), self._liwan_dispatch_failed)
+                process_each(
+                    selected, partial(campaign._liwan_dispatch_one, media_id=media_id), self._liwan_dispatch_failed,
+                    replay_conflicts=True,
+                )
                 self.env['liwan.inbox.message']._liwan_wake_outbox()
             campaign._liwan_finish_if_done()
 
