@@ -5,6 +5,7 @@ import { z } from 'zod'
 // check). The settings routes manage the intake; the lead route is what the outside caller posts to. Spec:
 // docs/superpowers/specs/2026-12-21-integration-keys-and-events-contract.md sections 8, 9 and 12.
 
+export const CrmIntakeSubmissionPurposeSchema = z.enum(['any', 'registration', 'quote'])
 export const CrmIntakeModeSchema = z.enum(['server', 'web_form'])
 export const CrmIntakeDedupSchema = z.enum(['email', 'phone', 'email_or_phone'])
 export const CrmIntakeHumanCheckSchema = z.enum(['off', 'turnstile'])
@@ -19,13 +20,21 @@ const ID = z.number().int().positive()
 
 const CrmIntakeTagSchema = z.strictObject({ id: ID, name: z.string() })
 
-/** A web form is only safe behind a human check, and a server intake (a secret key) has none: the mode decides. */
-function checkWebFormNeedsHumanCheck(value: { mode?: z.infer<typeof CrmIntakeModeSchema>; human_check?: z.infer<typeof CrmIntakeHumanCheckSchema>; allow_sales_requests?: boolean }, ctx: z.RefinementCtx) {
+/** Mode decides the human check; a restricted purpose also needs server identity review. */
+function checkIntakeConfiguration(value: {
+  mode: z.infer<typeof CrmIntakeModeSchema>
+  human_check: z.infer<typeof CrmIntakeHumanCheckSchema>
+  allow_sales_requests: boolean
+  submission_purpose: z.infer<typeof CrmIntakeSubmissionPurposeSchema>
+}, ctx: z.RefinementCtx) {
   if (value.mode === 'web_form' && value.human_check !== 'turnstile') {
     ctx.addIssue({ code: 'custom', path: ['human_check'], message: 'a web form needs the Turnstile human check' })
   }
   if (value.mode === 'web_form' && value.allow_sales_requests) {
     ctx.addIssue({ code: 'custom', path: ['allow_sales_requests'], message: 'sales requests require a server intake' })
+  }
+  if (value.submission_purpose !== 'any' && (value.mode !== 'server' || !value.allow_sales_requests)) {
+    ctx.addIssue({ code: 'custom', path: ['submission_purpose'], message: 'a restricted purpose requires a server intake with sales requests enabled' })
   }
   if (value.mode === 'server' && value.human_check === 'turnstile') {
     ctx.addIssue({ code: 'custom', path: ['human_check'], message: 'a server intake has no human check' })
@@ -51,6 +60,7 @@ export const CrmIntakeSchema = z.strictObject({
   dedup: CrmIntakeDedupSchema,
   business_email_only: z.boolean(),
   allow_sales_requests: z.boolean(),
+  submission_purpose: CrmIntakeSubmissionPurposeSchema,
   human_check: CrmIntakeHumanCheckSchema,
   /** A usable Turnstile connection exists for the company. */
   human_check_available: z.boolean(),
@@ -60,7 +70,7 @@ export const CrmIntakeSchema = z.strictObject({
   per_client_limit_per_minute: PER_CLIENT_LIMIT,
   /** Optimistic concurrency: a patch carries the revision it was made from; a stale one answers 409. */
   revision: z.number().int().min(1),
-}).superRefine(checkWebFormNeedsHumanCheck)
+}).superRefine(checkIntakeConfiguration)
 
 export const CrmIntakeListSchema = z.strictObject({
   items: z.array(CrmIntakeSchema),
@@ -78,6 +88,7 @@ const writableFields = {
   dedup: CrmIntakeDedupSchema,
   business_email_only: z.boolean(),
   allow_sales_requests: z.boolean(),
+  submission_purpose: CrmIntakeSubmissionPurposeSchema,
   human_check: CrmIntakeHumanCheckSchema,
   rate_limit_per_minute: RATE_LIMIT,
   per_client_limit_per_minute: PER_CLIENT_LIMIT,
@@ -94,15 +105,21 @@ export const CrmIntakeCreateSchema = z.strictObject({
   dedup: writableFields.dedup.default('email_or_phone'),
   business_email_only: writableFields.business_email_only.default(false),
   allow_sales_requests: writableFields.allow_sales_requests.default(false),
+  submission_purpose: writableFields.submission_purpose.default('any'),
   human_check: writableFields.human_check.default('off'),
   rate_limit_per_minute: writableFields.rate_limit_per_minute.default(CRM_INTAKE_RATE_LIMIT_DEFAULT),
   per_client_limit_per_minute: writableFields.per_client_limit_per_minute.default(CRM_INTAKE_PER_CLIENT_LIMIT_DEFAULT),
-}).superRefine(checkWebFormNeedsHumanCheck)
+}).superRefine(checkIntakeConfiguration)
 
 /** Any subset of the writable fields, with the revision the draft was made from; `mode` is not patchable. */
 export const CrmIntakePatchSchema = z.strictObject({
   ...Object.fromEntries(Object.entries(writableFields).map(([key, field]) => [key, field.optional()])) as { [K in keyof typeof writableFields]: z.ZodOptional<(typeof writableFields)[K]> },
   revision: z.number().int().min(1),
+}).superRefine((value, ctx) => {
+  // Other prerequisites depend on the stored intake; the server validates the merged state.
+  if (value.submission_purpose && value.submission_purpose !== 'any' && value.allow_sales_requests === false) {
+    ctx.addIssue({ code: 'custom', path: ['submission_purpose'], message: 'a restricted purpose requires sales requests enabled' })
+  }
 })
 
 // ----- The lead route: what the outside caller posts to `POST /api/v1/integration/crm/leads` -----
@@ -139,6 +156,7 @@ export const CrmLeadIntakeResponseSchema = z.union([
   z.strictObject({ status: z.literal('review') }),
 ])
 
+export type CrmIntakeSubmissionPurpose = z.infer<typeof CrmIntakeSubmissionPurposeSchema>
 export type CrmIntakeMode = z.infer<typeof CrmIntakeModeSchema>
 export type CrmIntakeDedup = z.infer<typeof CrmIntakeDedupSchema>
 export type CrmIntakeHumanCheck = z.infer<typeof CrmIntakeHumanCheckSchema>

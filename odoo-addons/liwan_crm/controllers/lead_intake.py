@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The lead route of integration keys: ``POST /api/v1/integration/crm/leads`` (spec section 12).
+"""CRM lead receivers and readiness under ``/api/v1/integration/crm/leads`` (spec section 12).
 
 The order of the checks is the abuse defence: the guard authenticates, the intake must match the key, the body is
 validated, and only then do the limits and the human check run, so a failed check reaches no counter but the per-client one
@@ -97,23 +97,64 @@ def _check_limits(intake, key, token):
     _charge(INTAKE_CHARGE_SLOT, key, intake, INTAKE)
 
 
+def _require_demo_intake(key, intake):
+    """Live receiver checks shared by readiness and each demo write; never trust a past readiness result."""
+    if (
+        key.kind != 'secret' or key.scopes != [LEADS_CREATE_SCOPE]
+        or intake.company_id != key.company_id or intake.company_id != request.env.company
+        or not intake.active or intake.mode != 'server' or not intake.allow_sales_requests
+        or intake.dedup != 'email_or_phone' or intake.submission_purpose not in ('registration', 'quote')
+    ):
+        raise IntegrationRefused()
+
+
+def _receive_lead(body, *, demo):
+    key = integration_key()
+    intake = key._liwan_require_bound(INTAKE_MODEL, key.bound_res_id)
+    if demo:
+        _require_demo_intake(key, intake)
+    if intake.mode != MODE_OF_KIND[key.kind]:
+        raise IntegrationRefused()
+    submission = parse_lead_body(body)
+    purpose = 'quote' if submission.get('sales_request') else 'registration'
+    if intake.submission_purpose not in ('any', purpose):
+        raise IntegrationRefused()
+    if submission.get('sales_request') and (key.kind != 'secret' or not intake.allow_sales_requests):
+        raise IntegrationRefused()
+    _check_email(intake, submission)
+    token = submission.pop('human_check_token')
+    submission['phone'] = _normalized_phone(submission)
+    _check_limits(intake, key, token)
+    lead_id = intake._liwan_submit(submission)
+    answer = {'status': 'received' if lead_id else 'review'}
+    if key.kind == 'secret' and lead_id:
+        answer['lead_id'] = lead_id
+    return request.make_json_response(answer, status=202)
+
+
 class CrmLeadIntakeController(http.Controller):
 
     @integration_route('/api/v1/integration/crm/leads', scope=LEADS_CREATE_SCOPE, methods=['POST'], cors=True)
     def create_lead(self, **body):
+        return _receive_lead(body, demo=False)
+
+    @integration_route('/api/v1/integration/crm/leads/demo', scope=LEADS_CREATE_SCOPE, methods=['POST'])
+    def create_demo_lead(self, **body):
+        return _receive_lead(body, demo=True)
+
+    @integration_route('/api/v1/integration/crm/leads/readiness', scope=LEADS_CREATE_SCOPE, methods=['POST'])
+    def readiness(self, **body):
+        try:
+            payload = request.get_json_data()
+        except ValueError:
+            raise IntegrationRefused() from None
+        if body or type(payload) is not dict or payload:
+            raise IntegrationRefused()
         key = integration_key()
         intake = key._liwan_require_bound(INTAKE_MODEL, key.bound_res_id)
-        if intake.mode != MODE_OF_KIND[key.kind]:
-            raise IntegrationRefused()
-        submission = parse_lead_body(body)
-        if submission.get('sales_request') and (key.kind != 'secret' or not intake.allow_sales_requests):
-            raise IntegrationRefused()
-        _check_email(intake, submission)
-        token = submission.pop('human_check_token')
-        submission['phone'] = _normalized_phone(submission)
-        _check_limits(intake, key, token)
-        lead_id = intake._liwan_submit(submission)
-        answer = {'status': 'received' if lead_id else 'review'}
-        if key.kind == 'secret' and lead_id:
-            answer['lead_id'] = lead_id
-        return request.make_json_response(answer, status=202)
+        _require_demo_intake(key, intake)
+        return {
+            'company_id': intake.company_id.id,
+            'intake_id': intake.id,
+            'submission_purpose': intake.submission_purpose,
+        }

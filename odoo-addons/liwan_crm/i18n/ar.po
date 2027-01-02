@@ -101,3 +101,29 @@ msgstr "يلزم تصريح توزيع فرص إدارة العملاء."
 #: code:addons/liwan_crm/models/sales_request.py:0
 msgid "Customer erasure permission is required."
 msgstr "يلزم تصريح محو بيانات العميل."
+
+#. module: liwan_crm
+#: model:ir.model.fields,field_description:liwan_crm.field_crm_lead_intake__submission_purpose
+msgid "Submission Purpose"
+msgstr "غرض الإرسال"
+
+#. module: liwan_crm
+#: model:ir.model.fields.selection,name:liwan_crm.selection__crm_lead_intake__submission_purpose__any
+msgid "any"
+msgstr "أي إرسال"
+
+#. module: liwan_crm
+#: model:ir.model.fields.selection,name:liwan_crm.selection__crm_lead_intake__submission_purpose__registration
+msgid "registration"
+msgstr "تسجيل"
+
+#. module: liwan_crm
+#: model:ir.model.fields.selection,name:liwan_crm.selection__crm_lead_intake__submission_purpose__quote
+msgid "quote"
+msgstr "طلب عرض سعر"
+
+#. module: liwan_crm
+#. odoo-python
+#: code:addons/liwan_crm/models/crm_lead_intake.py:0
+msgid "A restricted submission purpose requires a server intake with sales requests enabled."
+msgstr "يتطلب تخصيص غرض الإرسال مدخل خادم مفعّلًا لاستقبال طلبات المبيعات."

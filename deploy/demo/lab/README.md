@@ -13,7 +13,7 @@ node --test deploy/demo/lab/build.test.mjs
 node node_modules/typescript/bin/tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext --skipLibCheck --esModuleInterop deploy/demo/lab/runtime.ts deploy/demo/lab/guards.ts deploy/demo/lab/simulated-effects.ts deploy/demo/lab/restricted-adapters.ts
 ```
 
-Use the repository Node version for development. The bundled runtime targets Node 22 or newer. Transfer only `dist/runtime.mjs` and the separately prepared synthetic schema to the lab; retain `dist/provenance.json` and `dist/bundle-inputs.json` as local evidence. The bundle includes pg and zod; it needs no node_modules or source checkout on the server. Generated files stay ignored.
+Use the repository Node version for development. The bundled runtime targets Node 22 or newer. Transfer only `dist/runtime.mjs` and the separately prepared synthetic schema (including schema 116’s `demo_crm_readiness` table and its runtime grants) to the lab; retain `dist/provenance.json` and `dist/bundle-inputs.json` as local evidence. The bundle includes pg and zod; it needs no node_modules or source checkout on the server. Generated files stay ignored.
 
 The private runtime requires exactly:
 
@@ -32,7 +32,7 @@ From inside the isolated runtime container, use Node's built-in HTTP client (the
 node --input-type=module -e 'import http from "node:http";const q=http.request("http://127.0.0.1:8080/lab/trial",{method:"POST",headers:{"content-type":"application/json"}},r=>{r.pipe(process.stdout)});q.end("{}");'
 ```
 
-`POST /lab/trial` accepts only `{}` or `{"hold":true}`. Every request generates its own `@company.example.test` visitor and reserved synthetic address/mobile. It calls the actual signed `start`, email/SMS verification, status, single-use redeem (including replay refusal), explicit quote and delivery code. The response contains only fixed outcomes and aggregate counts; codes, credentials, session identifiers and handoff URLs never leave the process. Requests with browser Origin/Cookie headers are refused. There is no CORS or reusable channel mock.
+`POST /lab/trial` accepts only `{}` or `{"hold":true}`. Every request generates its own `@company.example.test` visitor and reserved synthetic address/mobile. At boot, before each exercise and on periodic worker passes it runs the production CRM pair verifier against the injected synthetic intake identities, storing the same expiring worker proof. It calls the actual signed `start`, email/SMS verification, status, single-use redeem (including replay refusal), explicit quote and delivery code. The response contains only fixed outcomes and aggregate counts; codes, credentials, session identifiers and handoff URLs never leave the process. Requests with browser Origin/Cookie headers are refused. There is no CORS or reusable channel mock.
 
 A normal run ages only its own generated session by 25 hours, then uses the actual scheduler to expire, unpublish, drop the simulated host and purge visitor fields. A held run keeps the real 24-hour expiry unchanged; the worker checks every five seconds and its normal maintenance sweep runs at the production one-minute cadence. Inspect `GET /health` for aggregate session states, `cleanup` and `purged_visitors`. After natural expiry, `active` decreases and `dropped`, `cleanup` and `purged_visitors` increase. No public cleanup or arbitrary aging endpoint exists.
 

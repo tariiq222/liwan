@@ -18,6 +18,7 @@ from odoo.addons.liwan_crm.models.crm_lead import NAME_MAX
 from odoo.addons.liwan_integrations_sa.models.constants import TURNSTILE_PROVIDER
 
 MODES = ('server', 'web_form')
+SUBMISSION_PURPOSES = ('any', 'registration', 'quote')
 DEDUPS = ('email', 'phone', 'email_or_phone')
 EMAIL_DEDUPS = ('email', 'email_or_phone')
 PHONE_DEDUPS = ('phone', 'email_or_phone')
@@ -47,6 +48,7 @@ class CrmLeadIntake(models.Model):
     name = fields.Char(required=True)
     active = fields.Boolean(default=True)
     mode = fields.Selection(_selection(MODES), required=True)
+    submission_purpose = fields.Selection(_selection(SUBMISSION_PURPOSES), required=True, default='any')
     source_id = fields.Many2one('utm.source', required=True, ondelete='restrict')
     team_id = fields.Many2one('crm.team', ondelete='set null')
     user_id = fields.Many2one('res.users', ondelete='set null')
@@ -74,6 +76,12 @@ class CrmLeadIntake(models.Model):
         f'CHECK(per_client_limit_per_minute BETWEEN {PER_CLIENT_LIMIT_RANGE[0]} AND {PER_CLIENT_LIMIT_RANGE[1]})',
         'the per-client limit is 1 to 60 requests a minute',
     )
+
+    @api.constrains('submission_purpose', 'mode', 'allow_sales_requests')
+    def _check_submission_purpose(self):
+        for intake in self:
+            if intake.submission_purpose != 'any' and (intake.mode != 'server' or not intake.allow_sales_requests):
+                raise ValidationError(self.env._('A restricted submission purpose requires a server intake with sales requests enabled.'))
 
     @api.constrains('name')
     def _check_name(self):

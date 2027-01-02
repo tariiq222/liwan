@@ -201,6 +201,7 @@ COLUMNS = {
         'rate_limit_per_minute',
         'revision',
         'source_id',
+        'submission_purpose',
         'tag_ids',
         'team_id',
         'user_id',

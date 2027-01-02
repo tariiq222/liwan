@@ -56,6 +56,9 @@ def _check_policies(values, intake=None):
     """
     mode = values.get('mode') or intake.mode
     allow_sales_requests = values.get('allow_sales_requests', intake.allow_sales_requests if intake else False)
+    purpose = values.get('submission_purpose', intake.submission_purpose if intake else 'any')
+    if purpose != 'any' and (mode != 'server' or not allow_sales_requests):
+        raise ApiError(422, 'invalid', 'a restricted submission purpose requires a server intake with sales requests enabled', field='submission_purpose')
     if allow_sales_requests and mode != 'server':
         raise ApiError(422, 'invalid', 'sales requests require a server intake', field='allow_sales_requests')
     human_check = values.get('human_check') or (intake.human_check if intake else 'off')

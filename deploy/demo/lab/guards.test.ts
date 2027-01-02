@@ -32,7 +32,10 @@ const mockPool = (identity: object, tables: object[] = LAB_TABLES.map(tablename 
 }) as unknown as Pool
 const identity = { db: LAB_DATABASE, role: LAB_ROLE, session_role: LAB_ROLE, elevated: false }
 test('checks actual identity, restricted role, and every application table before serving', async () => {
+  assert.deepEqual([...LAB_TABLES].sort(), [...LAB_TABLES])
+  assert.ok(LAB_TABLES.includes('demo_crm_readiness'))
   await assertLabDatabase(mockPool(identity))
+  await assert.rejects(assertLabDatabase(mockPool(identity, LAB_TABLES.filter(table => table !== 'demo_crm_readiness').map(tablename => ({ schemaname: 'public', tablename })))), /lab_schema_refused/)
   for (const bad of [{ ...identity, db: 'liwan_control' }, { ...identity, role: 'postgres' }, { ...identity, session_role: 'postgres' }, { ...identity, elevated: true }]) await assert.rejects(assertLabDatabase(mockPool(bad)), /lab_identity_refused/)
   await assert.rejects(assertLabDatabase(mockPool(identity, [{ schemaname: 'public', tablename: 'customers' }])), /lab_schema_refused/)
   await assert.rejects(assertLabDatabase(mockPool(identity, LAB_TABLES.map(tablename => ({ schemaname: 'foreign', tablename })))), /lab_schema_refused/)

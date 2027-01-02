@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { CrmIntake, CrmIntakeDedup, CrmIntakeMode } from '@liwan/contracts'
+import type { CrmIntake, CrmIntakeDedup, CrmIntakeMode, CrmIntakeSubmissionPurpose } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
 import { useCreateCrmIntake, usePatchCrmIntake } from '@/composables/crm/useCrmIntakes'
 import { useCrmSources } from '@/composables/crm/useCrmLists'
@@ -38,7 +38,9 @@ const sourceItems = computed(() => {
   const rows = (sources.data.value?.items ?? []).filter(source => source.active || source.id === base.value?.source_id)
   return rows.map(source => ({ label: source.name, value: source.id }))
 })
-const modeItems = computed(() => (['server', 'web_form'] as CrmIntakeMode[]).map(value => ({ value, label: t(`crm.settings.intakes.mode.${value}`), description: t(`crm.settings.intakes.modeHint.${value}`) })))
+const modeItems = computed(() => (['server', 'web_form'] as CrmIntakeMode[]).map(value => ({ value, label: t(`crm.settings.intakes.mode.${value}`), description: t(`crm.settings.intakes.modeHint.${value}`), disabled: value === 'web_form' && draft.submissionPurpose !== 'any' })))
+const purposeItems = computed(() => (['any', 'registration', 'quote'] as CrmIntakeSubmissionPurpose[]).map(value => ({ value, label: t(`crm.settings.intakes.purpose.${value}`) })))
+const purposeRestricted = computed(() => draft.submissionPurpose !== 'any')
 const dedupItems = computed(() => (['email_or_phone', 'email', 'phone'] as CrmIntakeDedup[]).map(value => ({ value, label: t(`crm.settings.intakes.dedup.${value}`) })))
 const turnstileMissing = computed(() => webForm.value && base.value !== undefined && !base.value.human_check_available)
 const knownOwner = computed(() => (base.value?.user_id && base.value.user_name ? [{ id: base.value.user_id, name: base.value.user_name }] : []))
@@ -109,7 +111,7 @@ async function submit() {
     }
     const field = error instanceof ApiError && error.status === 422 ? error.field : undefined
     const text = saveErrorMessage(error, t('errors.generic'), t('errors.saveUncertain'))
-    if (field && ['name', 'source_id', 'user_id', 'rate_limit_per_minute', 'per_client_limit_per_minute', 'human_check'].includes(field)) {
+    if (field && ['name', 'source_id', 'user_id', 'rate_limit_per_minute', 'per_client_limit_per_minute', 'human_check', 'submission_purpose', 'allow_sales_requests'].includes(field)) {
       fieldErrors.value = { [field]: text }
       await focusField(field)
     } else failure.value = text
@@ -158,9 +160,13 @@ async function submit() {
         <UFormField :label="t('crm.settings.intakes.form.dedup')" :description="t('crm.settings.intakes.form.dedupHint')" name="dedup">
           <URadioGroup v-model="draft.dedup" :items="dedupItems" :disabled="busy" data-testid="crm-intake-dedup" />
         </UFormField>
-        <SharedSettingRow v-if="!webForm" :label="t('crm.settings.intakes.form.allowSalesRequests')" :description="t('crm.settings.intakes.form.allowSalesRequestsHint')">
-          <USwitch v-model="draft.allowSalesRequests" :aria-label="t('crm.settings.intakes.form.allowSalesRequests')" :disabled="busy" data-testid="crm-intake-sales-requests" />
+        <SharedSettingRow v-if="!webForm" :label="t('crm.settings.intakes.form.allowSalesRequests')" :description="t(purposeRestricted ? 'crm.settings.intakes.form.salesRequestsLocked' : 'crm.settings.intakes.form.allowSalesRequestsHint')">
+          <USwitch :id="fieldId('allow_sales_requests')" v-model="draft.allowSalesRequests" :aria-label="t('crm.settings.intakes.form.allowSalesRequests')" :disabled="busy || purposeRestricted" data-testid="crm-intake-sales-requests" />
         </SharedSettingRow>
+        <p v-if="fieldErrors.allow_sales_requests" role="alert" class="text-sm text-error">{{ fieldErrors.allow_sales_requests }}</p>
+        <UFormField :label="t('crm.settings.intakes.form.submissionPurpose')" :description="t(!webForm && draft.allowSalesRequests ? 'crm.settings.intakes.form.submissionPurposeHint' : 'crm.settings.intakes.form.submissionPurposeUnavailable')" name="submission_purpose" :error="fieldErrors.submission_purpose">
+          <URadioGroup :id="fieldId('submission_purpose')" v-model="draft.submissionPurpose" :items="purposeItems" :disabled="busy || webForm || !draft.allowSalesRequests" data-testid="crm-intake-purpose" />
+        </UFormField>
         <SharedSettingRow :label="t('crm.settings.intakes.form.businessEmail')" :description="t('crm.settings.intakes.form.businessEmailHint')">
           <USwitch v-model="draft.businessEmailOnly" :aria-label="t('crm.settings.intakes.form.businessEmail')" :disabled="busy" data-testid="crm-intake-business-email" />
         </SharedSettingRow>

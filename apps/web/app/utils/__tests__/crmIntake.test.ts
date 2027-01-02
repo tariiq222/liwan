@@ -17,7 +17,7 @@ const intake: CrmIntake = {
   tag_ids: [],
   tags: [],
   dedup: 'email_or_phone',
-  business_email_only: false, allow_sales_requests: false,
+  business_email_only: false, allow_sales_requests: false, submission_purpose: 'any',
   human_check: 'turnstile',
   human_check_available: true,
   turnstile_site_key: '0x4AAAA',
@@ -105,5 +105,28 @@ describe('sales-request intake opt-in', () => {
     const server = { ...intake, mode: 'server' as const, human_check: 'off' as const, allow_sales_requests: false }
     expect(crmIntakePatchBody(server, { ...crmIntakeDraftOf(server), allowSalesRequests: true })).toEqual({ body: { revision: 3, allow_sales_requests: true } })
     expect(crmIntakeCreateBody({ ...crmIntakeDraftOf(), name: 'Public', sourceId: 2, mode: 'web_form', allowSalesRequests: true })).toMatchObject({ body: { allow_sales_requests: false } })
+  })
+})
+
+describe('intake purpose drafts', () => {
+  const server: CrmIntake = { ...intake, mode: 'server', human_check: 'off', allow_sales_requests: true, submission_purpose: 'registration' }
+
+  it('defaults general intakes to any and preserves the saved purpose', () => {
+    expect(crmIntakeDraftOf().submissionPurpose).toBe('any')
+    expect(crmIntakeDraftOf(server).submissionPurpose).toBe('registration')
+    expect(crmIntakePatchBody(server, crmIntakeDraftOf(server))).toEqual({ body: null })
+  })
+
+  it.each(['registration', 'quote'] as const)('creates %s only with server identity review enabled', submissionPurpose => {
+    const draft = { ...crmIntakeDraftOf(), name: 'Purpose', sourceId: 2, submissionPurpose, allowSalesRequests: true }
+    expect(crmIntakeCreateBody(draft)).toMatchObject({ body: { submission_purpose: submissionPurpose, allow_sales_requests: true } })
+    expect(crmIntakeCreateBody({ ...draft, allowSalesRequests: false })).toEqual({ errors: { submission_purpose: 'purposeRequiresServerSales' } })
+    expect(crmIntakeCreateBody({ ...draft, mode: 'web_form' })).toEqual({ errors: { submission_purpose: 'purposeRequiresServerSales' } })
+  })
+
+  it('changes purpose with a revision and rejects disabling identity review without explicit widening', () => {
+    expect(crmIntakePatchBody(server, { ...crmIntakeDraftOf(server), submissionPurpose: 'quote' })).toEqual({ body: { revision: 3, submission_purpose: 'quote' } })
+    expect(crmIntakePatchBody(server, { ...crmIntakeDraftOf(server), allowSalesRequests: false })).toEqual({ errors: { submission_purpose: 'purposeRequiresServerSales' } })
+    expect(crmIntakePatchBody(server, { ...crmIntakeDraftOf(server), submissionPurpose: 'any', allowSalesRequests: false })).toEqual({ body: { revision: 3, submission_purpose: 'any', allow_sales_requests: false } })
   })
 })

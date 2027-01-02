@@ -14,11 +14,12 @@ from odoo.addons.liwan_crm.models.crm_lead_intake import (
     MODES,
     PER_CLIENT_LIMIT_RANGE,
     RATE_LIMIT_RANGE,
+    SUBMISSION_PURPOSES,
 )
 from odoo.addons.liwan_crm.serializers.opportunity import parse_id, parse_text
 
 BOOLEANS = ('active', 'business_email_only', 'allow_sales_requests')
-ENUMS = {'dedup': DEDUPS, 'human_check': HUMAN_CHECKS}
+ENUMS = {'dedup': DEDUPS, 'human_check': HUMAN_CHECKS, 'submission_purpose': SUBMISSION_PURPOSES}
 RANGES = {
     'rate_limit_per_minute': RATE_LIMIT_RANGE,
     'per_client_limit_per_minute': PER_CLIENT_LIMIT_RANGE,
@@ -49,6 +50,7 @@ def dump_intake(intake, turnstile):
         'name': intake.name,
         'active': intake.active,
         'mode': intake.mode,
+        'submission_purpose': intake.submission_purpose,
         'source_id': source.id,
         'source_name': source.name,
         'source_code': source.code or None,

@@ -24,7 +24,7 @@ describe.skipIf(!url)('demo acceptance across routes, engine and delivery', { ti
   let smsCode = ''
   let pool: Pool, host: PretendHost, crm: ReturnType<typeof fakeCrm>, mail: ReturnType<typeof fakeMail>
   beforeAll(async () => { await (await openDemoDatabase()).end(); pool = new Pool({ connectionString: url, max: 40 }) })
-  beforeEach(async () => { await resetDemo(pool); host = await pretendHost(); crm = fakeCrm(); mail = fakeMail() })
+  beforeEach(async () => { await resetDemo(pool); host = await pretendHost(); crm = fakeCrm([], SETTINGS); mail = fakeMail() })
   afterAll(async () => { await resetDemo(pool); await pool.end() })
 
   const handler = (extra: Partial<DemoHandlerOptions> = {}) => demoHandler(pool, {

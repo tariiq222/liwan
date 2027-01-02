@@ -34,7 +34,7 @@ function retry() {
     <SharedPageState v-else :loading="loading" :error="intake.data.value ? null : error" @retry="retry">
       <div v-if="intake.data.value" class="grid gap-(--liwan-gap-card)">
         <CrmIntakeForm v-if="canManage" :intake="intake.data.value" @reload="intake.refetch()" @cancel="router.push(backTo)" />
-        <UAlert v-else color="info" variant="subtle" icon="i-lucide-lock" :title="t('app.viewOnly')" />
+        <UAlert v-else color="info" variant="subtle" icon="i-lucide-lock" :title="t('app.viewOnly')" :description="t('crm.settings.intakes.form.purposeSummary', { purpose: t(`crm.settings.intakes.purpose.${intake.data.value.submission_purpose}`) })" />
         <CrmIntakeKeysCard :intake="intake.data.value" />
         <CrmIntakeSnippetCard v-if="intake.data.value.mode === 'web_form'" :intake="intake.data.value" />
       </div>
