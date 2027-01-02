@@ -52,17 +52,22 @@ message is refused before it reaches the scripted service unless a case signs fi
 A case qualifies when all of this holds:
 
 - it clicks, fills or presses, and ends on `see` or `path_is` for something other than the label it pressed or the page
-  it opened; in the browser, that expectation must not be met already before the first action;
+  it opened; no `goto` follows its first action, and in the browser that expectation must not be met already before it;
 - its register row is not `automated` or `covered`;
 - nothing about it is sensitive by the screening below, including the row's expected text;
 - no checked-in, permanent, pending or same-run case does the same thing. A behaviour is the account, the canonical steps
   and what the account is expected to get on each page it opens. Titles, key order, the requirement cited, the area,
   immediate repeats and the order of consecutive expectations do not make a new case.
 
-It is stored as `pending`, and becomes `permanent` after it ran clean in two different workflow runs. A clean run means
-the case passed and the exploration completed; other failures of the same run do not matter. A rerun of a run never
-counts. A pending case that is flaky, unmet or failed is dropped; a blocked one waits, and expires after 14 days without
-progress. At most 100 cases are permanent and 40 pending.
+A new case is stored as `pending` only when it ran clean, and becomes `permanent` after it ran clean in two different
+workflow runs. A clean run means the case passed and the exploration completed; other failures of the same run do not
+matter, except a withheld one in the same area (see Privacy). A new case that was blocked, flaky, unmet, failed or
+withheld is not stored. A rerun of a run never counts. A pending case that is flaky, unmet or failed is dropped; a
+blocked one waits, and expires after 14 days without progress. At most 100 cases are permanent and 40 pending.
+
+Requirements can share one behaviour. One entry of it counts and runs: a permanent one first, then the most clean runs,
+then the first requirement key. Its other pending entries are deleted; a second permanent one stays and takes over if the
+counted one goes stale.
 
 A permanent case that fails twice in a run, including on a step it can no longer perform, is a regression. It stays
 stored and gets its own issue, unless the failure is withheld.
@@ -77,7 +82,8 @@ or reworded, whose account, page or element name is no longer allowed, or whose 
 the report as stale and does not run. It stays stored until someone deletes it.
 
 **Privacy.** Only declarative steps over public names and paths are stored. In an area with a withheld exploratory result
-that did not pass, no case advances or is dropped in that run, so the store does not tell which case was withheld.
+that did not pass, no case is added, advances or is dropped for its outcome in that run, so the store does not tell
+which case was withheld.
 
 **Permissions and failure.** The `stored` job reads the issue with `issues: read`; only `report` writes, with the
 `issues: write` it already had. If the issue cannot be read, nothing is written, the other cases still run and the run is
@@ -159,8 +165,9 @@ built from a public repository's identifiers, can be recomputed.
   receiving a message from a provider, external providers (WhatsApp, TikTok, payment gateways, SMS), a real model inside the product, branch accounts in the
   browser, the separate `e2e/tests` suite, upgrade, restore and image stages.
 - GitHub may start a schedule late, and disables schedules of a repository with no activity for 60 days.
-- Duplicate control remembers past proposals in the Actions cache; if GitHub evicts it, they can repeat. Stored cases
-  live in the tracking issue and do not depend on the cache.
+- Duplicate control remembers, in the Actions cache, past proposals and the cases that can never be stored; if GitHub
+  evicts it, they can repeat. A storable case is not remembered there, so one the store did not take can be proposed
+  again. Stored cases live in the tracking issue, are deduplicated against it and do not depend on the cache.
 - Prose is compared with earlier prose, not by meaning with the register rows. A stored case is compared with the
   register by its row's status only.
 - A case that keeps failing or blocked with a withheld result stops promotion in its area until it is fixed.

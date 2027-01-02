@@ -25,7 +25,6 @@ from pathlib import Path
 
 try:
     from daily_qa import (
-        AUTOMATED_STATUSES,
         CASES_PER_AREA,
         PROPOSALS_PER_AREA,
         ROOT,
@@ -33,7 +32,6 @@ try:
         fingerprint,
         load_history,
         load_manifest,
-        meaningful,
         smoke_cases,
         valid_case,
         validate,
@@ -43,15 +41,13 @@ try:
         ISSUE_AUTHORS,
         append_summary,
         gh,
-        looks_sensitive,
-        private_case,
+        ineligibility,
         read_optional,
         table,
         valid,
     )
 except ModuleNotFoundError:  # imported as tools.daily_qa_cases
     from tools.daily_qa import (
-        AUTOMATED_STATUSES,
         CASES_PER_AREA,
         PROPOSALS_PER_AREA,
         ROOT,
@@ -59,7 +55,6 @@ except ModuleNotFoundError:  # imported as tools.daily_qa_cases
         fingerprint,
         load_history,
         load_manifest,
-        meaningful,
         smoke_cases,
         valid_case,
         validate,
@@ -69,8 +64,7 @@ except ModuleNotFoundError:  # imported as tools.daily_qa_cases
         ISSUE_AUTHORS,
         append_summary,
         gh,
-        looks_sensitive,
-        private_case,
+        ineligibility,
         read_optional,
         table,
         valid,
@@ -117,17 +111,6 @@ def context(root: Path) -> tuple[dict, dict]:
     return {area['id']: area for area in load_manifest(root)['areas']}, current_rows(root)
 
 
-def ineligibility(case: dict, areas: dict, rows: dict, root: Path) -> str | None:
-    """Why a valid case may not be stored, or stay stored."""
-    row = rows[case['requirement']]
-    words = [step[key] for step in case['steps'] for key in ('name', 'path') if key in step]
-    if private_case(case, list(areas.values()), root) or looks_sensitive(row['title'], row['expected'], *words):
-        return 'sensitive'
-    if row['status'] in AUTOMATED_STATUSES:
-        return 'automated'
-    return None if meaningful(case['steps']) else 'weak'
-
-
 def check(entry: dict, areas: dict, rows: dict, root: Path) -> tuple[dict | None, str | None]:
     """A stored entry as today's runnable case, or why it is stale."""
     if entry['requirement'] not in rows:
@@ -139,10 +122,27 @@ def check(entry: dict, areas: dict, rows: dict, root: Path) -> tuple[dict | None
         return None, 'permissions_changed'
     if expects_of(rows[entry['requirement']]) != entry['expects']:
         return None, 'requirement_changed'
-    if reason := ineligibility(case, areas, rows, root):
+    if reason := ineligibility(case, list(areas.values()), rows, root):
         return None, reason
     source = 'regression' if entry['state'] == 'permanent' else 'pending'
     return case | {'source': source, 'id': f'{source}-{case["area"]}-{case["fingerprint"]}'}, None
+
+
+def split_stored(entries: list[dict], areas: dict, rows: dict, root: Path) -> tuple[list, list, list]:
+    """The one entry that counts for each behaviour with its runnable case, the other valid entries of a behaviour, and
+    the stale ones with why. Requirements can share a behaviour: permanent wins, then the most runs, then the first
+    requirement key."""
+    active, redundant, stale = {}, [], []
+    for entry in sorted(entries, key=lambda item: (item['state'] != 'permanent', -len(item['runs']), item['requirement'])):
+        case, reason = check(entry, areas, rows, root)
+        if case is None:
+            stale.append((entry, reason))
+        elif entry['identity'] in active:
+            redundant.append(entry)
+        else:
+            active[entry['identity']] = (entry, case)
+    ordered = sorted(active.values(), key=lambda pair: (pair[0]['state'] != 'permanent', pair[0]['identity']))
+    return ordered, redundant, stale
 
 
 def comment_of(entry: dict) -> str:
@@ -222,7 +222,6 @@ def compose(stored: dict, discovery: dict, root: Path = ROOT) -> dict:
     cases = smoke_cases(root)
     seen = {case['fingerprint'] for case in cases}
     counts: collections.Counter = collections.Counter()
-    stale = []
 
     def add(case, kind):
         if case['fingerprint'] in seen:
@@ -232,12 +231,12 @@ def compose(stored: dict, discovery: dict, root: Path = ROOT) -> dict:
             cases.append(case)
             counts[kind] += 1
 
-    for entry in sorted(stored.get('entries') or [], key=lambda item: (item['state'] != 'permanent', item['identity'])):
-        case, reason = check(entry, areas, rows, root)
-        if case is None:
-            stale.append({'identity': None if reason == 'sensitive' else entry['identity'], 'reason': reason})
-        else:
-            add(case, f'replayed_{entry["state"]}')
+    active, redundant, quarantined = split_stored(stored.get('entries') or [], areas, rows, root)
+    for entry, case in active:
+        add(case, f'replayed_{entry["state"]}')
+    counts['duplicate'] += len(redundant)
+    stale = [{'identity': None if reason == 'sensitive' else entry['identity'], 'reason': reason}
+             for entry, reason in quarantined]
     raw = {'cases': [{key: case.get(key) for key in ('area', 'requirement', 'account', 'steps')}
                      for case in discovery.get('cases') or []]}
     kept = validate(raw, discovery.get('offered') or [], load_history(None), root,
@@ -281,12 +280,14 @@ def advance(writer: Writer, live: dict, plan: dict, explore: dict, run_id: str, 
     clean, unclean = set(explore.get('clean', [])), set(explore.get('unclean', []))
     for comment in live['superseded']:
         writer.delete(comment)
-    current = {}
-    for entry in live['entries']:
-        case, _reason = check(entry, areas, rows, root)
-        if case is not None:
-            current[entry['identity']] = entry
-            saved[entry['state']] += 1
+    active, redundant, _stale = split_stored(live['entries'], areas, rows, root)
+    current = {entry['identity']: entry for entry, _case in active}
+    for entry in current.values():
+        saved[entry['state']] += 1
+    # A second proven entry stays: it takes over if the counted one goes stale.
+    for entry in redundant:
+        if entry['state'] == 'pending':
+            writer.delete(entry['comment'])
     for mark, entry in sorted(current.items()):
         if entry['state'] != 'pending' or run_id in entry['runs']:
             continue
@@ -314,15 +315,16 @@ def advance(writer: Writer, live: dict, plan: dict, explore: dict, run_id: str, 
         mark = case['fingerprint']
         if case['source'] != 'ai' or mark in current:
             continue
-        if reason := ineligibility(case, areas, rows, root):
+        if reason := ineligibility(case, list(areas.values()), rows, root):
             saved['not_stored'][reason] += 1
-        elif mark in unclean:
+        elif mark not in clean:
+            # Blocked and withheld cases are in neither set: only a clean run is a reason to store one.
             saved['not_stored']['unclean'] += 1
         elif saved['pending'] >= PENDING_LIMIT:
             saved['not_stored']['pending_limit'] += 1
         else:
             writer.post({'account': case['account'], 'area': case['area'], 'expects': expects_of(rows[case['requirement']]),
-                         'identity': mark, 'requirement': case['requirement'], 'runs': [run_id] if mark in clean else [],
+                         'identity': mark, 'requirement': case['requirement'], 'runs': [run_id],
                          'state': 'pending', 'steps': case['steps']})
             saved['pending'] += 1
             saved['added'] += 1

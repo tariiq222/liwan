@@ -185,6 +185,7 @@ class ProposalTest(unittest.TestCase):
             [GOTO, OPEN, {'do': 'path_is', 'path': '/crm'}],                         # the page just opened
             [GOTO, {'do': 'reload'}, SEE],                                          # no action
             [GOTO, SEE, OPEN],                                                      # ends on an action
+            [GOTO, OPEN, {'do': 'goto', 'path': '/crm'}, SEE],                      # opens a page by address after acting
             [GOTO, {'do': 'evaluate', 'name': 'x'}],                                # outside the closed list
         ]
         for steps in weak:
@@ -193,6 +194,8 @@ class ProposalTest(unittest.TestCase):
                              ([], False, {'unsupported_steps': 1}), steps)
         appears = [GOTO, {'do': 'not_see', 'name': 'إلغاء'}, OPEN, SEE]
         self.assertTrue(daily_qa.meaningful(appears))
+        elsewhere = [GOTO, OPEN, {'do': 'goto', 'path': '/crm/settings'}, SEE]
+        self.assertFalse(daily_qa.meaningful(elsewhere))
         prose = self.proposal()
         del prose['steps'], prose['account']
         found = discovery(proposals=[prose])
@@ -254,6 +257,37 @@ class LifecycleTest(Workspace):
         _plan, _explore, saved = self.run_once(store, '2', outcomes={mark_of(): {'status': 'blocked', 'reason': 'step_click'}})
         self.assertEqual((saved['dropped'], store.states()), (1, []))
 
+    def test_a_new_case_without_a_clean_run_is_never_stored(self):
+        blocked = {'status': 'blocked', 'reason': 'step_click'}
+        # Blocked itself, and clean in an area another withheld failure froze.
+        frozen = next(item['fingerprint'] for item in daily_qa.smoke_cases() if item['area'] == 'crm')
+        for outcomes in ({mark_of(): blocked}, {frozen: {'status': 'fail', 'reason': 'unexpected_access'}}):
+            store = FakeStore()
+            _plan, _explore, saved = self.run_once(store, '1', discovery(case()), outcomes)
+            self.assertEqual((saved['added'], dict(saved['not_stored']), store.state['issues']), (0, {'unclean': 1}, []))
+
+    def test_a_case_the_store_did_not_take_can_be_discovered_again(self):
+        def next_history(found, explore):
+            built = daily_qa_report.build_report([explore], ['explore'], found, daily_qa.load_history(None), 1)
+            return built['history']
+
+        found = discovery(case())
+        for fail, limit in ((('POST',), 40), (('issue list',), 40), ((), 0)):
+            store = holding()
+            store.fail = fail
+            with mock.patch.object(daily_qa_cases, 'PENDING_LIMIT', limit):
+                _plan, explore, saved = self.run_once(store, '1', found)
+            self.assertEqual((saved['added'], store.states()), (0, []), fail)
+            again = daily_qa.validate({'cases': [case()]}, [CRM_ROW], next_history(found, explore))
+            self.assertEqual([item['fingerprint'] for item in again['cases']], [mark_of()], fail)
+            store.fail = ()
+            self.run_once(store, '2', {**found, **again})
+            self.assertEqual(store.states(), [('pending', ['2'])])
+        # A case that can never be stored is remembered, so it is not proposed forever.
+        weak = discovery(case(steps=[GOTO, SEE]))
+        _plan, explore, _saved = self.run_once(FakeStore(), '1', weak)
+        self.assertEqual(next_history(weak, explore)['cases'], [mark_of([GOTO, SEE])])
+
     def test_limits_keep_the_browser_run_bounded(self):
         with mock.patch.object(daily_qa_cases, 'PERMANENT_LIMIT', 0):
             store = holding(entry('pending', ['1']))
@@ -275,6 +309,35 @@ class LifecycleTest(Workspace):
         plan, _explore, saved = self.run_once(store, '4')
         self.assertEqual((self.planned(plan, 'regression'), self.planned(plan, 'pending')), ([mark_of()], []))
         self.assertEqual((saved['failed'], store.states()), (False, [('permanent', ['1', '3'])]))
+
+
+class SharedBehaviourTest(Workspace):
+    def test_one_entry_of_a_behaviour_counts_whatever_the_order_of_requirements(self):
+        permanent = entry()
+        older = entry('pending', ['2'], requirement=OTHER_CRM_ROW)
+        newer = entry('pending', ['3'])
+        stale = entry('pending', ['3'], expects='0' * 16)
+        shared = entry('pending', ['3'], requirement=OTHER_CRM_ROW)
+        for pair, left in (((permanent, shared), ('permanent', ['1', '2'])),
+                           ((newer, older), ('permanent', ['3', '4']))):
+            for stored in (pair, pair[::-1]):
+                store = holding(*stored, stale)
+                with mock.patch.object(daily_qa_cases, 'PENDING_LIMIT', 1):
+                    plan, _explore, saved = self.run_once(store, '4')
+                self.assertEqual([item['requirement'] for item in plan['cases'] if item['fingerprint'] == mark_of()],
+                                 [CRM_ROW])
+                self.assertEqual((saved['permanent'], saved['pending'], saved['failed']), (1, 0, False))
+                self.assertCountEqual(store.states(), [left, ('pending', ['3'])])
+                self.assertIn(daily_qa_cases.comment_of(stale), [node['body'] for node in store.state['comments']])
+
+    def test_a_failed_cleanup_keeps_the_proven_entry_and_a_second_proven_one_stays(self):
+        store = holding(entry(), entry('pending', ['3'], requirement=OTHER_CRM_ROW))
+        store.fail = ('DELETE',)
+        _plan, _explore, saved = self.run_once(store, '4')
+        self.assertEqual((saved['failed'], store.states()), (True, [('permanent', ['1', '2']), ('pending', ['3'])]))
+        store = holding(entry(), entry(requirement=OTHER_CRM_ROW))
+        plan, _explore, saved = self.run_once(store, '4')
+        self.assertEqual((self.planned(plan, 'regression'), saved['permanent'], len(store.states())), ([mark_of()], 1, 2))
 
 
 class RegressionTest(Workspace):
@@ -414,7 +477,7 @@ class PrivacyTest(Workspace):
             self.assertEqual((explore['tests'], explore['clean'], explore['unclean']), ([], [], []))
             states.add((json.dumps(store.state), json.dumps(collections.Counter(saved['not_stored'])), saved['added']))
         self.assertGreater(len(withheld), 3)
-        # The same comments whichever crm case failed: no case advances, none is dropped, the new one waits.
+        # The same comments whichever crm case failed: no case advances, none is dropped, the new one is not stored.
         self.assertEqual(len(states), 1)
 
 

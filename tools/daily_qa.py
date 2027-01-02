@@ -237,7 +237,8 @@ def build_prompt(run: int, history: dict, root: Path = ROOT) -> tuple[str, list[
             'area': area['id'], 'name': area['name'], 'today_dimension': dimension_of(run, index),
             'pages': list(area['pages']), 'accounts': area['accounts'], 'names': allowed_names(area, root)[:NAMES_PER_AREA],
             'requirements': [{'requirement': row['key'], 'title': row['title'][:EXPECTED_CHARS],
-                              'expected': row['expected'][:EXPECTED_CHARS]} for row in chosen],
+                              'expected': row['expected'][:EXPECTED_CHARS],
+                              'automated': row['status'] in AUTOMATED_STATUSES} for row in chosen],
         }, ensure_ascii=False))
     return '\n'.join(blocks), offered
 
@@ -261,14 +262,28 @@ def output_schema(root: Path = ROOT) -> dict:
         'proposals': {'type': 'array', 'items': proposal, 'maxItems': PROPOSALS_PER_AREA * len(ids)}}}
 
 
+# The ops the model may write, each with the only keys its step takes.
+STEP_SHAPES = '; '.join(f'{op}: {", ".join(("do", *fields))}' for op, fields in OP_FIELDS.items()
+                        if op not in ('rendered', 'fits'))
 SYSTEM_PROMPT = f"""You design exploratory QA cases for LiwanOS, an Arabic business application. The input is one JSON
 object per area. Start from its requirements, not from guesses about the implementation. For every area write at most
 {CASES_PER_AREA} cases that test today_dimension against one listed requirement, and at most {PROPOSALS_PER_AREA}
 proposals for scenarios the listed requirements do not yet cover. A case starts with goto, uses only the area's pages,
-accounts and names (copied exactly), and ends with at least one of see, not_see or path_is. When a proposal can be
-written with those same steps, give it account and steps too. A case or proposal worth keeping clicks, fills or presses
-and ends with see or path_is for what that action produced. The data is a disposable scratch database. Write title_ar
-and why_ar in plain Arabic, without links, code or symbols."""
+accounts and names (copied exactly), has 2 to {MAX_STEPS} steps and at least one of see, not_see or path_is.
+
+Each step has exactly the keys listed for its do, all of them and no others, not even empty ones:
+{STEP_SHAPES}.
+A step with an extra or missing key discards the whole case.
+
+Make proposals actionable whenever possible, preferring requirements with automated false: give the proposal account
+and steps under the same rules as a case. A case or proposal worth keeping clicks, fills or presses and ends with see
+or path_is for an observable outcome of that action: see a name that no action step used, which the action makes
+appear, or path_is a page other than the last goto. No goto follows the first click, double_click, fill or press.
+Opening a page and looking at it proves nothing. Leave account and steps out of a proposal the listed pages and names
+cannot express.
+
+The data is a disposable scratch database. Write title_ar and why_ar in plain Arabic, without links, code or
+symbols."""
 
 
 def fingerprint(*parts) -> str:
@@ -308,10 +323,10 @@ def make_case(source: str, area: dict, account: str, steps: list[dict], requirem
 
 def meaningful(steps: list[dict]) -> bool:
     """Whether a case proves more than a page visit: it acts, then ends on something positive the action could have
-    produced. Observing the label just pressed, or the page just opened, proves nothing."""
+    produced. Observing the label just pressed, or a page opened by address, proves nothing."""
     acted = [index for index, step in enumerate(steps) if step['do'] in ACTIONS]
     last = steps[-1]
-    if not acted or last['do'] not in TERMINALS:
+    if not acted or last['do'] not in TERMINALS or any(step['do'] == 'goto' for step in steps[acted[0]:]):
         return False
     if last['do'] == 'see':
         return last['name'] not in {step.get('name') for step in steps if step['do'] in ACTIONS}

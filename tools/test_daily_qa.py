@@ -480,7 +480,7 @@ class ReportTest(unittest.TestCase):
         """Every checked-in case and two model cases of one area, as the discovery artifact plans them."""
         model = [{**crm_case(account=account), 'source': 'ai', 'id': f'ai-{mark}', 'fingerprint': mark}
                  for account, mark in (('crm_manager', 'a' * 16), ('reader', 'b' * 16))]
-        model[1]['requirement'] = 'crm.md#CRM-02'
+        model[1]['requirement'] = 'crm.md#CRM-111'
         return [*daily_qa.smoke_cases(), *model], model
 
     def explore(self, cases, failing):

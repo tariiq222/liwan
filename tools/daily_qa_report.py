@@ -32,20 +32,24 @@ from pathlib import Path
 
 try:
     from daily_qa import (
+        AUTOMATED_STATUSES,
         ROOT,
         fingerprint,
         load_history,
         load_manifest,
+        meaningful,
         module_areas,
         register_rows,
         write_json,
     )
 except ModuleNotFoundError:  # imported as tools.daily_qa_report
     from tools.daily_qa import (
+        AUTOMATED_STATUSES,
         ROOT,
         fingerprint,
         load_history,
         load_manifest,
+        meaningful,
         module_areas,
         register_rows,
         write_json,
@@ -213,6 +217,17 @@ def private_case(case: dict, areas: list[dict], root: Path) -> bool:
     limited = case['account'] in LOW_PRIVILEGE and (area is None or case['account'] != area['accounts'][0])
     title = requirement_titles(root).get(case.get('requirement'), '')
     return limited or case['area'] in SENSITIVE_AREAS or looks_sensitive(title)
+
+
+def ineligibility(case: dict, areas: list[dict], rows: dict, root: Path) -> str | None:
+    """Why a valid case may not be stored, or stay stored."""
+    row = rows[case['requirement']]
+    words = [step[key] for step in case['steps'] for key in ('name', 'path') if key in step]
+    if private_case(case, areas, root) or looks_sensitive(row['title'], row['expected'], *words):
+        return 'sensitive'
+    if row['status'] in AUTOMATED_STATUSES:
+        return 'automated'
+    return None if meaningful(case['steps']) else 'weak'
 
 
 def covered_areas(case: dict) -> list[str]:
@@ -611,7 +626,11 @@ def build_report(results: list[dict], expected: list[str], discovery: dict, hist
 
     # Every planned model case once all of them have a result, whatever each one ended with.
     finished = any(result['outcome'] == 'success' for result in explorations)
-    marks = history['cases'] + [case['fingerprint'] for case in discovery.get('cases', []) if finished]
+    # Only what can never be stored is remembered here. The report cannot know whether the store will take a storable
+    # case, so it may be proposed again, and the stored cases deduplicate it.
+    by_key = {row['key']: row for row in rows}
+    marks = history['cases'] + [case['fingerprint'] for case in discovery.get('cases', [])
+                                if finished and ineligibility(case, areas, by_key, root)]
     marks_proposals = history['proposals'] + [mark for p in proposals for mark in p['fingerprints']]
     # Every row the model was shown moves to the back of the queue, so the next run asks about the following ones.
     offered = discovery.get('offered', []) if evidence.get('success') else []
