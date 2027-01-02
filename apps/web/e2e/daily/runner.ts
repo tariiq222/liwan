@@ -118,12 +118,13 @@ async function settle(page: Page, timeout: number) {
 /** Aborts the first request of PAGE that would change data; reads pass and do not use up the fault. */
 async function dropNextWrite(page: Page, dropped: () => void) {
   let done = false
+  // The handler stays until the context closes. Unrouting while another request is on its way makes Playwright send
+  // that request to the network and still hand it to the next handler ("Route is already handled").
   const drop = async (route: Route) => {
     if (done || READ_METHODS.includes(route.request().method())) return route.fallback()
     done = true
     dropped()
     await route.abort()
-    await page.unroute('**/api/**', drop)
   }
   await page.route('**/api/**', drop)
 }

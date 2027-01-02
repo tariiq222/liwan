@@ -16,10 +16,10 @@ const appError = (title: string) => `<section data-testid="app-error"><h1>${titl
 const FORM = `<button>حفظ</button><output></output><script>
   const send = (method, path) => fetch(path, { method }).then(() => 'وصل', () => 'سقط')
   document.querySelector('button').onclick = async () => {
-    await send('GET', '/api/read')
+    const read = await send('GET', '/api/read')
     const first = await send('POST', '/api/write')
     const second = await send('POST', '/api/write')
-    document.querySelector('output').textContent = first + '-' + second
+    document.querySelector('output').textContent = read + '-' + first + '-' + second
   }
 </script>`
 const PAGES: Record<string, string> = {
@@ -145,7 +145,7 @@ describe('daily QA runner: a dropped write', () => {
   const press: Step = { do: 'click', role: 'button', name: 'حفظ' }
 
   it('drops the first write only, whatever was read before it', async () => {
-    const steps: Step[] = [{ do: 'goto', path: '/form' }, { do: 'drop_next_write' }, press, { do: 'see', name: 'سقط-وصل' }]
+    const steps: Step[] = [{ do: 'goto', path: '/form' }, { do: 'drop_next_write' }, press, { do: 'see', name: 'وصل-سقط-وصل' }]
     expect((await run(steps, 'open', { source: 'ai' })).outcome).toBe('pass ok')
   })
 
