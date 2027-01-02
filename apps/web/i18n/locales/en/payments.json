@@ -393,7 +393,9 @@
       "priceChanged": "The price changed; review the new total",
       "priceChangedHint": "No order was created at the previous price. Confirm again to continue.",
       "failed": "Unable to continue",
-      "retryHint": "Check the details and try again. If purchase confirmation timed out, retrying opens the same order."
+      "retryHint": "Check the details and try again. If purchase confirmation timed out, retrying opens the same order.",
+      "unavailable": "This product is not available for purchase now",
+      "unavailableHint": "Contact the business that sent you the link."
     },
     "buyLinks": {
       "title": "Product buy links",
@@ -427,6 +429,12 @@
         "expired": "Expired",
         "revoked": "Revoked"
       }
+    }
+  },
+  "errors": {
+    "reasons": {
+      "zatca_not_linked": "The business is registered for VAT and its sales journal is not linked to ZATCA. Link it in the Finance app first, then take online payments.",
+      "tax_invoicing_needs_finance": "The business is registered for VAT, and tax invoicing needs the Finance app. New online payments cannot be taken without it."
     }
   }
 }

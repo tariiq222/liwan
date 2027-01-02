@@ -158,6 +158,21 @@ class LiwanPayerCase(LiwanPaymentsCase):
         if zatca and company.liwan_establishment_vat_registered:
             cls.env['account.journal'].search([('company_id', '=', company.id)]).edi_format_ids = [Command.unlink(zatca.id)]
 
+    def owe_zatca(self):
+        """Register the company for VAT with sales journals that send ZATCA documents and are not linked: ``liwan_finance``
+        refuses its new online orders. A test that needs that rule itself is skipped in a run without the addon."""
+        if 'liwan.finance.settings' not in self.env:
+            self.skipTest('liwan_finance, which refuses an order that cannot be invoiced, is not installed')
+        company = self.env.company
+        company.write({'vat': '300000000000003', 'liwan_vat_registered': True, 'account_fiscal_country_id': self.env.ref('base.sa').id})
+        self.env['account.journal'].search([('company_id', '=', company.id), ('type', '=', 'sale')]).edi_format_ids = [
+            Command.link(self.env.ref('l10n_sa_edi.edi_sa_zatca').id),
+        ]
+
+    def zatca_linked(self):
+        """A context in which every journal is linked to ZATCA."""
+        return patch.object(self.registry['account.journal'], '_liwan_zatca_linked', lambda _journal: True)
+
     @classmethod
     def customer_invoice(cls, amount=115.0, move_type='out_invoice', post=True):
         invoice = cls.env['account.move'].create({

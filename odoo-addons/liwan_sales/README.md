@@ -177,7 +177,8 @@ the table's 403. Only send mails the customer; confirm, cancel, reopen, lock and
 `POST /api/v1/sales/orders/{id}/send` (`sales.quotations.manage`, own document, from `draft` or `sent`; a second send
 is a resend). 422 `customer_email_missing` when the customer has no e-mail or one that is not a usable address,
 409 `quotation_answered` when the customer answered and the tenant refuses a resend, 422 `quotation_expired`, and `invalid` on
-`lines` without a product line; 503 `mail_unavailable` when no sender address is configured, or `mail_domain_unverified` / `mail_paused` when the tenant's sending domain may not send (checked before any
+`lines` without a product line or with `details.reason` when it asks for an online payment that could not be invoiced
+(`liwan.payments.service._liwan_require_order_invoicing`; share-link too, while the payment is still awaited); 503 `mail_unavailable` when no sender address is configured, or `mail_domain_unverified` / `mail_paused` when the tenant's sending domain may not send (checked before any
 write, so the order stays as it was). In one transaction it makes the access token, copies the two answer settings onto the
 order (`require_signature` only for `accept_and_sign`), clears any earlier answer and signature, moves a draft to
 `sent` with stock `action_quotation_sent`, and queues one tenant-contract mail (`liwan.mail.send._liwan_send`, kind `sales.quotation`) to the customer: Arabic then English, the link
@@ -409,7 +410,8 @@ it again does not confirm it (see "Sending again").
 - Staff `GET /api/v1/sales/orders/{id}`: `payment` = `{mode, percent, currency, amount_required, amount_received,
   amount_due, amount_to_refund, amount_refundable, can_refund, status, link, held, needs_attention, attention}`. `status` is the payer
   status or `cancelled`. `link` is `none` (nothing asked, paid, being paid or confirmed), `ready`, `no_gateway` (payable but
-  no live gateway, the check the pay page makes), `awaiting_signature` or `unavailable`. `held` says why money that reached
+  no live gateway, the check the pay page makes), `awaiting_signature` or `unavailable` (expired, not sent, or a
+  payment that could not be invoiced). `held` says why money that reached
   what the quotation asks did not confirm it: `expired`, `reopened`, `cancelled` (any amount held) or `awaiting_signature`.
   `attention` is `payment_not_recorded` (money received an hour ago that is not recorded, or whose invoice still waits),
   `payment_reversed` (confirmed, then a payment it counted was voided, so it holds less than it asked),
@@ -423,7 +425,7 @@ it again does not confirm it (see "Sending again").
 - Customer `GET /api/v1/public/sales/quotations/{id}`: `payment` = `{percent, amount, currency, pay_url, state}` or null
   (nothing asked, the tenant cannot take payments, or the staff confirmed the order without the payment). `state` is
   `payable`, `awaiting_signature`, `processing`, `paid` (confirmed with what it asks), `received` (what it asks arrived and
-  the seller has not confirmed the order yet: a customer who paid never reads `unavailable`) or `unavailable`; `pay_url` is
+  the seller has not confirmed the order yet: a customer who paid never reads `unavailable`) or `unavailable`, which never says why; `pay_url` is
   the pay page's path with the quotation's own access token (`/pay/order/<id>?access_token=...`) only while `payable`, which
   needs a live gateway.
 - The pay routes of `liwan_payments` open a staff quotation only while its own customer page opens (sent, confirmed or
