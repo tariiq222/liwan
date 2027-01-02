@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { FinancePayment } from '@liwan/contracts'
 import { refDebounced } from '@vueuse/core'
-import { useFinanceOpenInvoices } from '@/composables/finance/useFinanceInvoices'
+import { useFinancePartnerPostedInvoices } from '@/composables/finance/useFinanceInvoices'
 import { useFinancePaymentAllocate } from '@/composables/finance/useFinancePayments'
 import { financeErrorMessage } from '../financeErrors'
 import { financeErrorKey } from '../invoices/invoiceErrors'
@@ -16,11 +16,12 @@ const { t } = useI18n()
 const hydrated = useHydrated()
 const allocate = useFinancePaymentAllocate()
 const q = ref('')
-const open = useFinanceOpenInvoices(refDebounced(q, 250))
+const search = refDebounced(q, 250)
+const open = useFinancePartnerPostedInvoices(() => props.payment.partner?.id, search)
 const selected = ref<number[]>([])
 const error = ref('')
 const items = computed(() => (open.data.value?.items ?? [])
-  .filter(invoice => invoice.amount_residual > 0 && invoice.partner?.id === props.payment.partner?.id && invoice.currency === props.payment.currency)
+  .filter(invoice => invoice.amount_residual > 0 && invoice.currency === props.payment.currency)
   .map(invoice => ({ value: invoice.id, label: `${invoiceTitle(invoice, t('financeDocuments.draftNumber'))} · ${formatAmount(invoice.amount_residual)} ${invoice.currency}` })))
 
 async function submit() {
@@ -40,23 +41,29 @@ async function submit() {
     <div class="grid gap-3">
       <p class="font-semibold text-highlighted">{{ t('financeDocuments.payments.allocate.title', { name: payment.name ?? `#${payment.id}`, amount: formatAmount(payment.unallocated), currency: payment.currency }) }}</p>
       <UAlert v-if="error" role="alert" color="error" variant="subtle" :title="error" />
-      <USelectMenu
-        v-model="selected"
-        v-model:search-term="q"
-        multiple
-        value-key="value"
-        :items="items"
-        :ignore-filter="true"
-        :loading="open.isFetching.value"
-        :placeholder="t('financeDocuments.payments.allocate.pick')"
-        :search-input="{ placeholder: t('app.search') }"
-        :aria-label="t('financeDocuments.payments.allocate.pick')"
-        :disabled="!hydrated || allocate.isPending.value"
-        class="w-full"
-      />
+      <SharedPageState
+        :loading="open.isLoading.value"
+        :error="open.data.value ? null : open.error.value"
+        @retry="open.refetch"
+      >
+        <USelectMenu
+          v-model="selected"
+          v-model:search-term="q"
+          multiple
+          value-key="value"
+          :items="items"
+          :ignore-filter="true"
+          :loading="open.isFetching.value"
+          :placeholder="t('financeDocuments.payments.allocate.pick')"
+          :search-input="{ placeholder: t('app.search') }"
+          :aria-label="t('financeDocuments.payments.allocate.pick')"
+          :disabled="!hydrated || allocate.isPending.value"
+          class="w-full"
+        />
+      </SharedPageState>
       <div class="flex flex-wrap justify-end gap-2">
         <UButton color="neutral" variant="outline" :label="t('app.cancel')" @click="emit('cancel')" />
-        <UButton :disabled="!hydrated || !selected.length" :loading="allocate.isPending.value" :label="t('financeDocuments.payments.allocate.submit')" data-testid="finance-payment-allocate-submit" @click="submit" />
+        <UButton :disabled="!hydrated || !open.data.value || !selected.length" :loading="allocate.isPending.value" :label="t('financeDocuments.payments.allocate.submit')" data-testid="finance-payment-allocate-submit" @click="submit" />
       </div>
     </div>
   </UCard>

@@ -14,12 +14,13 @@ from psycopg2.errors import UniqueViolation
 from odoo import Command, fields, http
 from odoo.http import request
 
-from .common import require_capability
+from .common import require_capability, require_company_capability
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
     requires_feature,
 )
+from odoo.addons.liwan_finance.models.analytic_report import PROFIT_AND_LOSS_GROUPS
 from odoo.addons.liwan_finance.models.closing_service import CLOSING_REF
 from odoo.addons.liwan_finance.models.posting_gate import (
     attempt,
@@ -33,7 +34,6 @@ from odoo.addons.liwan_finance.serializers.closing import (
 
 _logger = logging.getLogger(__name__)
 
-PNL_GROUPS = ('income', 'expense')
 MIN_YEAR, MAX_YEAR = 1900, 2999
 
 
@@ -49,7 +49,7 @@ def _posted_domain(company):
 
 def _pnl_balances(company, extra_domain):
     """``[(account, balance)]`` of the posted income and expense lines, zero balances left out."""
-    domain = [*_posted_domain(company), ('account_id.internal_group', 'in', PNL_GROUPS), *extra_domain]
+    domain = [*_posted_domain(company), ('account_id.internal_group', 'in', PROFIT_AND_LOSS_GROUPS), *extra_domain]
     groups = request.env['account.move.line']._read_group(domain, groupby=['account_id'], aggregates=['balance:sum'])
     currency = company.currency_id
     balances = [(account, currency.round(balance)) for account, balance in groups]
@@ -100,7 +100,7 @@ def _year_summary(company, year, closing_moves):
     dates = request.env['liwan.finance.closing']._liwan_year_dates(company, year)
     closing_entry = closing_moves.filtered(lambda move: move.liwan_closing_year == year)[:1]
     domain = [
-        *_posted_domain(company), ('account_id.internal_group', 'in', PNL_GROUPS),
+        *_posted_domain(company), ('account_id.internal_group', 'in', PROFIT_AND_LOSS_GROUPS),
         ('date', '>=', dates['date_from']), ('date', '<=', dates['date_to']),
     ]
     if closing_entry:
@@ -137,6 +137,11 @@ def _blockers(company, plan):
     ])
     if drafts:
         blockers.append(('has_drafts', 'post or delete the draft entries of the year first', {'drafts': drafts}))
+    unreconciled = request.env['account.bank.statement.line']._liwan_unreconciled_count(company, plan['date_to'])
+    if unreconciled:
+        blockers.append((
+            'unreconciled_bank_lines', 'reconcile or delete the bank statement lines up to the year end first', {'count': unreconciled},
+        ))
     unposted = request.env['account.asset.line']._liwan_unposted_depreciation_count(company, plan['date_to'])
     if unposted:
         blockers.append(('unposted_depreciation', 'post the depreciation due in the year first', {'count': unposted}))
@@ -210,7 +215,8 @@ class FinanceClosingController(http.Controller):
     @requires_feature('finance.enabled', operation='read')
     def list_fiscal_years(self, **_):
         require_capability('finance.closing.read')
-        company = request.env.company
+        # Like the preview: a grant held only in a branch does not open the parent's years.
+        company = require_company_capability('finance.closing.read')
         closing_moves = request.env['liwan.finance.closing']._liwan_closing_moves(company)
         items = [dump_fiscal_year(_year_summary(company, year, closing_moves)) for year in _fiscal_years(company)]
         return {'items': items, 'total': len(items)}
@@ -223,7 +229,8 @@ class FinanceClosingController(http.Controller):
     @requires_feature('finance.enabled', operation='read')
     def get_closing_preview(self, year, **_):
         require_capability('finance.closing.read')
-        company = request.env.company
+        # The blockers count records of every branch, so a grant held only in one of them is not enough.
+        company = require_company_capability('finance.closing.read')
         plan = _plan(company, _parse_year(year))
         _require_not_closed(plan)
         return dump_closing_preview(plan, _blockers(company, plan))
@@ -234,7 +241,8 @@ class FinanceClosingController(http.Controller):
     def close_fiscal_year(self, year, **_):
         require_capability('finance.closing.manage')
         require_capability('finance.setup.manage')
-        company = request.env.company
+        require_company_capability('finance.closing.manage')
+        company = require_company_capability('finance.setup.manage')
         plan = _plan(company, _parse_year(year))
         _require_not_closed(plan)
         for code, message, details in _blockers(company, plan):

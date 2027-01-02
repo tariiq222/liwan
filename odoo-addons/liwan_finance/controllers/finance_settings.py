@@ -2,9 +2,8 @@
 from odoo import http
 from odoo.http import request
 
-from .common import require_capability
+from .common import require_capability, require_company_capability
 from odoo.addons.liwan_api.controllers.common import (
-    ApiError,
     api_handler,
     requires_feature,
 )
@@ -15,12 +14,6 @@ from odoo.addons.liwan_finance.serializers.settings import (
     dump_settings,
     parse_settings_patch,
 )
-
-
-def _require_held_here(capability):
-    """The route gate also admits a grant held in a branch below, but these settings are the working company's own."""
-    if not request.env['liwan.finance.settings']._liwan_holds(capability):
-        raise ApiError(403, 'forbidden', f'{capability} is required in the company it acts on')
 
 
 def dump_current():
@@ -43,7 +36,7 @@ class FinanceSettingsController(http.Controller):
     @requires_feature('finance.enabled', operation='read')
     def read_settings(self, **_):
         require_capability(SETUP_READ)
-        _require_held_here(SETUP_READ)
+        require_company_capability(SETUP_READ)
         return dump_current()
 
     @http.route('/api/v1/finance/settings', type='json2', auth='user', methods=['PATCH'], readonly=False)
@@ -51,7 +44,7 @@ class FinanceSettingsController(http.Controller):
     @requires_feature('finance.enabled', operation='write')
     def write_settings(self, **payload):
         require_capability(SETUP_MANAGE)
-        _require_held_here(SETUP_MANAGE)
+        require_company_capability(SETUP_MANAGE)
         changes = parse_settings_patch(payload, request.env.company)
         request.env['liwan.finance.settings']._liwan_current()._liwan_apply(**changes)
         return dump_current()
@@ -62,5 +55,5 @@ class FinanceSettingsController(http.Controller):
     def read_presets(self, **_):
         """The sector presets: structured values the caller applies with an ordinary ``PATCH /settings``."""
         require_capability(SETUP_MANAGE)
-        _require_held_here(SETUP_MANAGE)
+        require_company_capability(SETUP_MANAGE)
         return dump_presets(dump_current())

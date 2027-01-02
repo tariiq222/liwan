@@ -42428,6 +42428,7 @@
           "fx_reversal_pending",
           "year_not_ended",
           "has_drafts",
+          "unreconciled_bank_lines",
           "unposted_depreciation",
           "draft_assets_in_period",
           "previous_year_open",
@@ -42447,6 +42448,7 @@
               "fx_reversal_pending",
               "year_not_ended",
               "has_drafts",
+              "unreconciled_bank_lines",
               "unposted_depreciation",
               "draft_assets_in_period",
               "previous_year_open",
@@ -42483,6 +42485,7 @@
           "fx_reversal_pending",
           "year_not_ended",
           "has_drafts",
+          "unreconciled_bank_lines",
           "unposted_depreciation",
           "draft_assets_in_period",
           "previous_year_open",
@@ -42548,6 +42551,7 @@
                     "fx_reversal_pending",
                     "year_not_ended",
                     "has_drafts",
+                    "unreconciled_bank_lines",
                     "unposted_depreciation",
                     "draft_assets_in_period",
                     "previous_year_open",
@@ -59955,11 +59959,15 @@
               },
               "vat": {
                 "type": "string"
+              },
+              "vat_registered": {
+                "type": "boolean"
               }
             },
             "required": [
               "name",
               "vat",
+              "vat_registered",
               "company_registry",
               "street",
               "city",

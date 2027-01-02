@@ -34,6 +34,14 @@ afterEach(() => { cleanups.splice(0).forEach(cleanup => cleanup()); vi.unstubAll
 
 const passthrough = Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })
 
+// The amount cards mount only once the setup read names the company currency.
+const SETUP_READ = {
+  ready: true, blockers: [],
+  company: { name: 'company', currency: 'SAR', vat_registered: true },
+  chart: { loaded: true }, journals: {}, taxes: {},
+  zatca: { api_mode: 'sandbox', journals: [] },
+}
+
 function setupPage(tab = 'accounts', hash = '', hydratedInitially = true) {
   const route = Vue.reactive({ query: { tab }, hash })
   const hydrated = Vue.ref(hydratedInitially)
@@ -72,7 +80,7 @@ function setupPage(tab = 'accounts', hash = '', hydratedInitially = true) {
     useSettingsDomain: () => ({ title: Vue.ref('finance'), description: Vue.ref('finance'), icon: Vue.ref('') }),
     useSettingsPage: () => ({ parts, groups, activeTab, tabItems: Vue.ref([]), inTab, shows: (id: string) => parts.value.some(part => part.id === id) }),
     // The header and the accounts tab's fiscal card read these two, so they are page reads.
-    useFinanceSetup: () => ({ ...query('setup', true, null), scope: Vue.ref(null) }),
+    useFinanceSetup: () => ({ ...query('setup', true, SETUP_READ), scope: Vue.ref(null) }),
     useFinanceSettings: () => query('settings', true, { can_manage: true, modules: { multi_currency: true } }),
     useFinancePresets: (enabled: Vue.MaybeRefOrGetter<boolean>) => query('presets', enabled, { items: [] }),
     financeSetupProgress: () => null, financeSetupScopeToken: String, ZATCA_JOURNAL_TONE: {},

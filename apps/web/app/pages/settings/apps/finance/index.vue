@@ -246,7 +246,10 @@ async function reloadSetup() {
         <SharedPageState empty-icon="i-lucide-shield-check" :loading="settings.isLoading.value" :error="settings.data.value ? null : settings.error.value" :empty="!settings.data.value" @retry="settings.refetch">
           <template v-if="settings.data.value">
             <template v-if="shows('approvals')">
-              <FinanceApprovalPolicyCard :settings="settings.data.value" :currency="data?.company.currency ?? 'SAR'" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
+              <!-- Amounts are in the company currency, which the setup read names: no card until it is known. -->
+              <SharedPageState empty-icon="i-lucide-shield-check" :loading="setup.isLoading.value" :error="data ? null : setup.error.value" :empty="!data" @retry="setup.refetch">
+                <FinanceApprovalPolicyCard v-if="data" :settings="settings.data.value" :currency="data.company.currency" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
+              </SharedPageState>
               <FinanceVendorWithholdingCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :can-read-taxes="can('finance.taxes.read')" :reload-settings="reloadSettings" />
               <FinanceBankImportCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
               <FinanceBankReconcileCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
@@ -254,7 +257,9 @@ async function reloadSetup() {
               <FinanceChequesSettingsCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
               <FinancePaymentRemindersCard :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
             </template>
-            <FinanceCreditLimitCard v-if="shows('credit-limits')" :settings="settings.data.value" :currency="data?.company.currency ?? 'SAR'" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
+            <SharedPageState v-if="shows('credit-limits')" empty-icon="i-lucide-shield-check" :loading="setup.isLoading.value" :error="data ? null : setup.error.value" :empty="!data" @retry="setup.refetch">
+              <FinanceCreditLimitCard v-if="data" :settings="settings.data.value" :currency="data.company.currency" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
+            </SharedPageState>
           </template>
         </SharedPageState>
       </section>

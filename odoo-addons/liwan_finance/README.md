@@ -278,7 +278,7 @@ from the code.
   `PATCH` with a changed `vat`, `company_registry`, `street`, `city`, `country_id` or `state_id` on it is a 422
   `invalid` on that field (the first changed address key for the address; clearing one included), the same rule
   `liwan.customers.service` applies, so a contact never changes its company's identity; edit the company instead.
-  A value equal to what the contact already shows is ignored, so a form that resends every field still saves. A model the caller cannot read at all is 403.
+  A value equal to what the contact already shows is ignored, so the unchanged half of the country and state pair, which the form sends together, is not reported as the change. A model the caller cannot read at all is 403.
 - `PATCH /invoices/<id>` with the `partner_id` the draft already has does not write it again: the customer it is booked on, its terms and
   its fiscal position stay.
 - Odoo refusals are 422 `invalid` with its message, except: `invalid_vat` (partner VAT, checked
@@ -712,9 +712,9 @@ nothing, so every reconciliation is asked for through a route.
 built from the posted journal items of the current company with the year-end closing entries left out. Cash is the
 accounts of type `asset_cash`. Operating is net income, the depreciation added back, and the change of receivables, prepayments,
 other current assets, payables, credit cards and other current liabilities; investing is the change of the fixed and
-non-current asset accounts less the depreciation (so only purchases and sales remain); financing is the change of equity and
-non-current liabilities. Each line is an account with its cash effect (positive when cash comes in), so it can be opened
-down to the entries. `difference` is the check against the change of the cash accounts: it is zero when every account kind
+non-current asset accounts less the depreciation (so only purchases and sales remain); financing is the change of equity,
+the retained earnings account included, and of non-current liabilities. Each line is an account with its cash effect
+(positive when cash comes in), so it can be opened down to the entries. `difference` is the check against the change of the cash accounts: it is zero when every account kind
 is classified, and a kind outside the three sections would show there, not be hidden. `basis` is `indirect` and `statutory`
 is always `false`: this is an accounting statement from the books, not a filed one; a Saudi accountant must review its
 classification before it is relied on. The direct method is not offered (it needs the payment-to-document chain that Odoo
@@ -871,6 +871,8 @@ Odoo's translated names, in the language of the request user; nothing is hardcod
   ZATCA readiness, `ready` and stable `blockers` codes (`vat_15_tax_missing`,
   `company_vat_missing`, `company_registry_missing`, `company_address_incomplete`, `zatca_not_onboarded`, or
   `zatca_test_environment` in its place while a sales journal is linked to a ZATCA test environment that does not count).
+  `company_vat_missing` and the ZATCA codes block only an establishment registered for VAT. A branch's tax counts include the
+  taxes of the chart it shares with its ancestors. `company.vat_registered` is the establishment's registration for VAT.
   `warnings` (`zatca_test_documents_allowed`) never hold `ready` back.
   The chart is not a setup step: provisioning makes the root company Saudi (`liwan_platform`) before
   `account` installs, so stock loads the `sa` chart and its VAT taxes, and stock loads the root's chart
@@ -1114,8 +1116,17 @@ Stock Odoo already needs no closing entry for its reports: the balance sheet add
 the open and earlier years to the `equity_unaffected` account itself. Closing is therefore the accounting act of
 allocating the year's result and locking the year. OCA `account_fiscal_year_closing` (account-closing, 19.0)
 exists but is a wizard over closing templates that the Saudi chart has none of, so it is not pinned; the
-smallest correct close is built here from public ORM reads, with no new `sudo()`.
+smallest correct close is built here from public ORM reads in the caller's environment, except the blocker counts below.
 
+- The year list, the preview and the close need their capabilities in the working company itself: the route gate also admits
+  a grant held in a descendant branch, so each rechecks it and a grant held only in a branch answers 403 `forbidden` from a
+  parent session.
+- Four blocker counts are elevated (documented `sudo()` cases), because the lock date binds every branch while the caller may
+  read none of them: `unreconciled_bank_lines` (`account.bank.statement.line._liwan_unreconciled_count`),
+  `unposted_depreciation` (`account.asset.line._liwan_unposted_depreciation_count`), `draft_assets_in_period`
+  (`account.asset._liwan_locked_draft_count`), and `fx_reversal_pending` or `fx_revaluation_stale`
+  (`liwan.finance.fx.revaluation._liwan_lock_blockers`). Each covers the company and its branches up to the year end, and only
+  a number leaves the elevated call (`details.count`), never a record, a company or an amount.
 - A fiscal year is named by the calendar year in which it ends; its dates come from the company's fiscal year
   day and month (`compute_fiscalyear_dates`). `result` is net profit (negative: loss) of the posted income and
   expense lines, closing entry excluded.
@@ -1128,8 +1139,10 @@ smallest correct close is built here from public ORM reads, with no new `sudo()`
   `blockers`: the refusals a close would hit now (`code`, `message`, `details`). It writes nothing.
 - `POST /fiscal-years/<year>/close` creates and posts ONE balanced entry dated the last day of the year in the
   company's first miscellaneous journal, then sets `fiscalyear_lock_date` to the year end. A year with no income
-  or expense is only locked. Refusals (422), in this order: `already_closed`, `year_not_ended` (the year end is
-  not before today), `has_drafts` (`details.drafts`), `previous_year_open`, `account_not_closable`
+  or expense is only locked. Refusals (422), in this order: `already_closed`, `fx_reversal_pending` or `fx_revaluation_stale`
+  (`details.count`), `year_not_ended` (the year end is not before today), `has_drafts` (`details.drafts`),
+  `unreconciled_bank_lines` (`details.count`: the check of the lock dates, bank statement lines of the company and its branches
+  up to the year end), `unposted_depreciation` and `draft_assets_in_period` (`details.count`), `previous_year_open`, `account_not_closable`
   (`details.account_ids`: an archived account or one with a forced foreign currency holds a balance),
   `no_retained_earnings_account`, `no_general_journal`, and `period_locked` (a lock date, for example the hard
   lock, covers the year end). Closing lines carry no analytic distribution.
@@ -1144,8 +1157,8 @@ smallest correct close is built here from public ORM reads, with no new `sudo()`
   set; `liwan.finance.closing._liwan_closing_moves` returns them.
 - The lock date is written through `liwan.finance.setup._liwan_write_company`, the existing documented setup
   elevation, so `POST /close` requires BOTH `finance.closing.manage` and `finance.setup.manage` (the dependency map
-  makes a role with the first carry the second). Only ever a later date (the tighten-only rule); nothing else is
-  elevated and the documented sudo case is not widened.
+  makes a role with the first carry the second). Only ever a later date (the tighten-only rule). It is the only elevated
+  write LiwanOS makes in the close; its elevated reads are the four counts above.
 - Reopening a year is deliberately not offered: lock dates only tighten here, so a reopen needs an approved
   policy first. Until then an accounting administrator loosens the lock in Odoo.
 - `GET /reports/profit-loss`, `GET /reports/zakat-base` and the year `result` leave the closing entries out, so a
@@ -1515,7 +1528,8 @@ bills, so a concurrent one answers 409 `conflict`. A staged draft carries the de
 them with a fresh calculation at posting; the approval digest covers them). A payment with withholding lines is never
 allocated again nor unallocated (`withholding_payment_reallocation`): cancel it and register again. A route refusal
 carries the same `details` as the contract and the preview (`invoice_ids`, `lines`, `setup`, `full_amount`, `partner_ids`). `finance.payments.read` and `finance.bank.read`
-also read the root's taxes from a branch (`SHARED_SETUP_READERS`), because their routes serialize and check them. Stock payment withholding lines are created only
+also read the root's taxes from a branch (`SHARED_SETUP_READERS`), because their routes serialize and check them, and so does
+`finance.setup.read`, because `GET /setup` counts them. Stock payment withholding lines are created only
 by a registration, written only while their payment posts and never removed but with it.
 
 Payments answer `withholding_lines` (`{tax, kind, base, amount, currency, stage}`, `estimated` on a draft, `posted`,

@@ -6,7 +6,7 @@ from psycopg2 import IntegrityError
 from odoo import Command, fields
 from odoo.exceptions import AccessError, ValidationError
 from odoo.models import Model
-from odoo.tests import tagged
+from odoo.tests import new_test_user, tagged
 from odoo.tools import mute_logger
 
 from .common import OUTSIDER_LOGIN, OUTSIDER_PASSWORD
@@ -301,6 +301,59 @@ class TestFinanceClosing(ClosingCase):
         draft.unlink()
         self.assertEqual(self.close().status_code, 200)
 
+    def test_unreconciled_bank_lines_refuse_the_close_like_the_lock_does(self):
+        line = self.env['account.bank.statement.line'].with_company(self.company).create({
+            'journal_id': self.bank.id, 'amount': 100, 'date': '2025-11-10', 'payment_ref': 'unreconciled',
+        })
+        self.env['account.bank.statement.line'].with_company(self.company).create({
+            'journal_id': self.bank.id, 'amount': 100, 'date': '2026-01-10', 'payment_ref': 'next year',
+        })
+        preview = self.api('GET', f'{YEARS}/2025/closing-preview')
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(
+            [(item['code'], item['details']) for item in preview.json()['blockers']], [('unreconciled_bank_lines', {'count': 1})],
+        )
+        lock = self.setup_api(
+            'PATCH', '/api/v1/finance/setup/fiscal', user=self.manager, company=self.company,
+            json={'fiscalyear_lock_date': '2025-12-31'},
+        )
+        for refused in (self.close(), lock):
+            self.assertRefused(refused, 422, 'unreconciled_bank_lines')
+            self.assertEqual(refused.json()['details'], {'count': 1})
+        self.assertFalse(self.company.fiscalyear_lock_date)
+        line.unlink()
+        self.assertEqual(self.api('GET', f'{YEARS}/2025/closing-preview').json()['blockers'], [])
+        self.assertEqual(self.close().status_code, 200)
+
+    def test_unreconciled_bank_lines_of_a_branch_refuse_the_close_and_the_locks_of_the_root(self):
+        branch = self.env['res.company'].create({'name': 'Closing Branch', 'parent_id': self.company.id})
+        self.assertNotIn(branch, self.manager.company_ids)
+        # Dated on the year end itself: the last day of the year is locked with it.
+        line = self.env['account.bank.statement.line'].with_company(branch).create({
+            'journal_id': self._journal(branch, 'bank').id, 'amount': 100, 'date': END_2025, 'payment_ref': 'branch line',
+        })
+        preview = self.api('GET', f'{YEARS}/2025/closing-preview')
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(
+            [(item['code'], item['details']) for item in preview.json()['blockers']], [('unreconciled_bank_lines', {'count': 1})],
+        )
+        fiscal = self.setup_api(
+            'PATCH', '/api/v1/finance/setup/fiscal', user=self.manager, company=self.company,
+            json={'fiscalyear_lock_date': '2025-12-31'},
+        )
+        hard = self.setup_api(
+            'POST', '/api/v1/finance/setup/fiscal/lock', user=self.manager, company=self.company,
+            json={'hard_lock_date': '2025-12-31', 'confirm': True},
+        )
+        for refused in (self.close(), fiscal, hard):
+            self.assertRefused(refused, 422, 'unreconciled_bank_lines')
+            self.assertEqual(refused.json()['details'], {'count': 1})
+            self.assertNotIn('branch line', refused.text)
+        self.assertFalse(self.company.fiscalyear_lock_date or self.company.hard_lock_date)
+        line.unlink()
+        self.assertEqual(self.api('GET', f'{YEARS}/2025/closing-preview').json()['blockers'], [])
+        self.assertEqual(self.close().status_code, 200)
+
     def test_an_earlier_open_year_must_be_closed_first(self):
         self._entry(self.company, '2024-05-01', self.cash, self.income, 300)
         self.assertRefused(self.close(), 422, 'previous_year_open')
@@ -362,6 +415,52 @@ class TestFinanceClosingAccess(ClosingCase):
         self.assertEqual(self.statuses('finance_closing_reader'), {'list': 200, 'preview': 200, 'close': 403})
         self.assertFalse(self.company.fiscalyear_lock_date)
         self.assertEqual(self.statuses('finance_closing_manager'), {'list': 200, 'preview': 200, 'close': 200})
+        self.assertEqual(self.company.fiscalyear_lock_date, END_2025)
+
+    def member_granted_in(self, company, branch):
+        """Sign in a member of the first company and ``branch`` who works in the first and may close in ``company`` only."""
+        login = f'finance_closing_member_{company.id}'
+        user = new_test_user(
+            self.env, login=login, password=PASSWORD, name=login, groups='liwan_core.group_employee',
+            company_id=self.company.id, company_ids=[Command.set((self.company | branch).ids)],
+        )
+        permissions = self.env['liwan.access.permission'].search([
+            ('key', 'in', ['finance.closing.read', 'finance.closing.manage', 'finance.setup.read', 'finance.setup.manage']),
+        ])
+        role = self.env['liwan.access.role'].with_company(company)._liwan_access_create({
+            'key': login, 'name_ar': login, 'permission_ids': [Command.set(permissions.ids)],
+        })
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': user.id, 'role_id': role.id, 'company_id': company.id,
+        })
+        self.authenticate(login, PASSWORD)
+
+    def test_a_grant_in_a_branch_neither_lists_previews_nor_closes_the_parent(self):
+        branch = self.env['res.company'].create({'name': 'Closing Branch', 'parent_id': self.company.id})
+        line = self.env['account.bank.statement.line'].with_company(self.company).create({
+            'journal_id': self.bank.id, 'amount': 100, 'date': '2025-11-10', 'payment_ref': 'parent line',
+        })
+        self.member_granted_in(branch, branch)
+        for result, capability in (
+            (self.api('GET', YEARS), 'finance.closing.read'),
+            (self.api('GET', f'{YEARS}/2025/closing-preview'), 'finance.closing.read'),
+            (self.close(), 'finance.closing.manage'),
+        ):
+            with self.subTest(capability=capability):
+                self.assertRefused(result, 403, 'forbidden')
+                self.assertEqual(result.json()['message'], f'{capability} is required in the company it acts on')
+        self.assertFalse(self.company.fiscalyear_lock_date)
+
+        # The same membership with the grant in the parent itself: the count is answered and the year closes.
+        self.member_granted_in(self.company, branch)
+        self.assertEqual(self.api('GET', YEARS).status_code, 200)
+        preview = self.api('GET', f'{YEARS}/2025/closing-preview')
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(
+            [(item['code'], item['details']) for item in preview.json()['blockers']], [('unreconciled_bank_lines', {'count': 1})],
+        )
+        line.unlink()
+        self.assertEqual(self.close().status_code, 200)
         self.assertEqual(self.company.fiscalyear_lock_date, END_2025)
 
 

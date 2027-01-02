@@ -256,7 +256,7 @@ const makeInvoices = (): Record<number, FinanceInvoiceDetail> => {
 
 const SETUP = {
   chart: { loaded: true, template: 'sa', accounts_count: 180 },
-  company: { name: COMPANY.name, vat: '300000000000003', company_registry: '1010101010', street: 'الملك فهد', city: 'الرياض', state: null, country: null, currency: 'SAR', missing_fields: [] },
+  company: { name: COMPANY.name, vat: '300000000000003', vat_registered: true, company_registry: '1010101010', street: 'الملك فهد', city: 'الرياض', state: null, country: null, currency: 'SAR', missing_fields: [] },
   fiscal: { fiscalyear_last_day: 31, fiscalyear_last_month: 12, fiscalyear_lock_date: null, tax_lock_date: null, sale_lock_date: null, purchase_lock_date: null, hard_lock_date: null, transfer_account: null },
   journals: { sale: 1, purchase: 1, bank: 1, cash: 1 },
   taxes: { sale_count: 1, purchase_count: 1, vat_15_present: true },

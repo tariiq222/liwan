@@ -84,8 +84,9 @@ def _identity(parsed):
 def _without_unchanged_documents(partner, parsed):
     """``parsed`` of a contact without the document and address keys that equal what it already shows.
 
-    A form resends every field on each save; a contact shows its company's documents, so an unchanged resend writes
-    nothing (and starts no stock sync). Texts compare trimmed and as empty when null, relations by id.
+    The form sends the changed fields, and the country and state together when either changed. A contact shows its
+    company's documents, so a value it already shows writes nothing (and starts no stock sync) and is not reported as
+    the change. Texts compare trimmed and as empty when null, relations by id.
     """
     if not partner.parent_id:
         return parsed

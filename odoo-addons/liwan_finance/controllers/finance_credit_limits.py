@@ -2,7 +2,7 @@
 from odoo import http
 from odoo.http import request
 
-from .finance_settings import _require_held_here
+from .common import require_company_capability
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
@@ -61,8 +61,8 @@ class FinanceCreditLimitsController(http.Controller):
     @requires_capability(PARTNERS_READ, SETUP_READ)
     def get_partner_credit_limit(self, partner_id, **_):
         """Read a commercial party's configured credit limit in the exact working company."""
-        _require_held_here(PARTNERS_READ)
-        _require_held_here(SETUP_READ)
+        require_company_capability(PARTNERS_READ)
+        require_company_capability(SETUP_READ)
         partner = find_credit_limit_partner(request.env, partner_id)
         return _dump(partner, _can_manage_partner_credit_limit())
 
@@ -75,8 +75,8 @@ class FinanceCreditLimitsController(http.Controller):
     @requires_capability(PARTNERS_MANAGE, SETUP_MANAGE)
     def patch_partner_credit_limit(self, partner_id, **payload):
         """Set a custom override or reset to the company fallback credit limit for a commercial party."""
-        _require_held_here(PARTNERS_MANAGE)
-        _require_held_here(SETUP_MANAGE)
+        require_company_capability(PARTNERS_MANAGE)
+        require_company_capability(SETUP_MANAGE)
         if not request.env['liwan.finance.settings']._liwan_can_manage():
             raise ApiError(403, 'forbidden', 'Company and parent setup rights are required.')
         find_credit_limit_partner(request.env, partner_id)

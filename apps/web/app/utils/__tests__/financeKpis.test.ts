@@ -26,20 +26,29 @@ describe('finance overview tiles', () => {
 })
 
 describe('finance setup steps', () => {
+  const registered = { company: { vat_registered: true } }
+
   it('marks a step done once the server no longer lists it as a blocker, in the order a user fixes them', () => {
-    const steps = financeSetupSteps({ blockers: ['company_registry_missing', 'zatca_not_onboarded'] })
+    const steps = financeSetupSteps({ ...registered, blockers: ['company_registry_missing', 'zatca_not_onboarded'] })
     expect(steps.map(step => step.code)).toEqual(['vat_15_tax_missing', 'company_vat_missing', 'company_registry_missing', 'company_address_incomplete', 'zatca_not_onboarded'])
     expect(steps.filter(step => !step.done).map(step => step.code)).toEqual(['company_registry_missing', 'zatca_not_onboarded'])
-    expect(financeSetupProgress({ blockers: ['company_registry_missing', 'zatca_not_onboarded'] })).toEqual({ done: 3, total: 5 })
-    expect(financeSetupProgress({ blockers: [] })).toEqual({ done: 5, total: 5 })
+    expect(financeSetupProgress({ ...registered, blockers: ['company_registry_missing', 'zatca_not_onboarded'] })).toEqual({ done: 3, total: 5 })
+    expect(financeSetupProgress({ ...registered, blockers: [] })).toEqual({ done: 5, total: 5 })
   })
 
   it('names the test environment in the ZATCA step, still one step of five', () => {
-    const steps = financeSetupSteps({ blockers: ['zatca_test_environment'] })
+    const steps = financeSetupSteps({ ...registered, blockers: ['zatca_test_environment'] })
     expect(steps.filter(step => !step.done).map(step => step.code)).toEqual(['zatca_test_environment'])
     expect(steps.map(step => step.code)).not.toContain('zatca_not_onboarded')
-    expect(financeSetupProgress({ blockers: ['zatca_test_environment'] })).toEqual({ done: 4, total: 5 })
+    expect(financeSetupProgress({ ...registered, blockers: ['zatca_test_environment'] })).toEqual({ done: 4, total: 5 })
     expect(financeSetupTarget('zatca_test_environment')).toBe(financeSetupTarget('zatca_not_onboarded'))
+  })
+
+  it('leaves the VAT number and ZATCA steps out of the list and the total for a company not registered for VAT', () => {
+    const setup = { company: { vat_registered: false }, blockers: ['company_registry_missing' as const] }
+    expect(financeSetupSteps(setup).map(step => step.code)).toEqual(['vat_15_tax_missing', 'company_registry_missing', 'company_address_incomplete'])
+    expect(financeSetupProgress(setup)).toEqual({ done: 2, total: 3 })
+    expect(financeSetupProgress({ ...setup, blockers: [] })).toEqual({ done: 3, total: 3 })
   })
 })
 

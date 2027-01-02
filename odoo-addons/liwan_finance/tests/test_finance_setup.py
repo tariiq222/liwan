@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from unittest.mock import patch
+
 from odoo import Command
 from odoo.exceptions import AccessError, UserError
 from odoo.tests import new_test_user, tagged
@@ -21,7 +23,7 @@ from odoo.addons.liwan_api.tests.common import set_probe_feature
 
 SETUP_KEYS = {'chart', 'company', 'fiscal', 'journals', 'taxes', 'zatca', 'ready', 'blockers', 'warnings'}
 COMPANY_KEYS = {
-    'name', 'vat', 'company_registry', 'street', 'city', 'state', 'country', 'currency', 'missing_fields',
+    'name', 'vat', 'vat_registered', 'company_registry', 'street', 'city', 'state', 'country', 'currency', 'missing_fields',
 }
 FISCAL_KEYS = {
     'fiscalyear_last_day', 'fiscalyear_last_month', 'fiscalyear_lock_date', 'tax_lock_date',
@@ -138,18 +140,32 @@ class TestFinanceSetup(LiwanFinanceCase):
         body = self._get()
         self.assertEqual(body['chart']['template'], 'sa')
         self.assertTrue(body['taxes']['vat_15_present'])
-        self.assertNotIn('vat_15_tax_missing', body['blockers'])
-        self.assertIn('company_vat_missing', body['blockers'])
+        self.assertEqual(body['blockers'], ['company_registry_missing', 'company_address_incomplete'])
         # The company identity is written by the company profile (/admin/company); setup only reads it.
         self.fresh.write(self._identity())
         body = self._get()
         self.assertEqual((body['company']['vat'], body['company']['city']), (VALID_VAT, 'Riyadh'))
         self.assertEqual(body['company']['country']['name'], self.env.ref('base.sa').name)
-        # The identity is complete; only the ZATCA onboarding of the sales journal is left.
-        self.assertEqual(
-            (body['company']['missing_fields'], body['blockers'], body['ready']), ([], ['zatca_not_onboarded'], False),
-        )
+        # The company is not registered for VAT, so a complete identity is all it needs.
+        self.assertEqual((body['company']['missing_fields'], body['blockers'], body['ready']), ([], [], True))
         self.assertEqual(self._get(), body)
+
+    def test_only_a_vat_registered_company_is_blocked_on_its_vat_number_and_zatca(self):
+        self.env['account.chart.template'].try_loading('sa', self.fresh)
+        self.authenticate(ADMIN_LOGIN, PASSWORD)
+        vat_duties = {'company_vat_missing', 'zatca_not_onboarded'}
+        self.assertFalse(self.fresh.vat)
+        self.assertFalse(self.fresh._liwan_vat_registered())
+        body = self._get()
+        self.assertIs(body['company']['vat_registered'], False)
+        self.assertFalse(vat_duties & set(body['blockers']))
+        # The registration itself refuses a company without a number, so only its answer is replaced here.
+        with patch.object(type(self.fresh), '_liwan_vat_registered', return_value=True):
+            self.assertLessEqual(vat_duties, set(self._get()['blockers']))
+        self.fresh.write(self._identity(liwan_vat_registered=True))
+        body = self._get()
+        self.assertIs(body['company']['vat_registered'], True)
+        self.assertEqual(body['blockers'], ['zatca_not_onboarded'])
 
     def test_the_fiscal_year_and_lock_dates_are_written(self):
         self.authenticate(ADMIN_LOGIN, PASSWORD)
@@ -710,6 +726,27 @@ class TestFinanceSetup(LiwanFinanceCase):
             self._setup_identity(self._read_setup_for(branch)),
             (branch.name, SETUP_VAT, SETUP_BRANCH_REGISTRY, SETUP_BRANCH_LOCK_DATE),
         )
+
+    def test_a_branch_reader_of_the_setup_alone_counts_the_taxes_of_the_shared_chart(self):
+        self.env['account.chart.template'].try_loading('sa', self.fresh)
+        branch = self._setup_branch()
+        reader = self._setup_grantee(BRANCH_READER_LOGIN, branch, [branch])
+        self.assertFalse(self.env['account.tax'].search_count([('company_id', '=', branch.id)]))
+        root_taxes = self.env['account.tax'].search([('company_id', '=', self.fresh.id)])
+        self.authenticate(BRANCH_READER_LOGIN, PASSWORD)
+        self._switch_to(branch)
+
+        setup = self._read_setup_for(branch)
+
+        self.assertEqual(setup['taxes'], {
+            'sale_count': len(root_taxes.filtered(lambda tax: tax.type_tax_use == 'sale')),
+            'purchase_count': len(root_taxes.filtered(lambda tax: tax.type_tax_use == 'purchase')),
+            'vat_15_present': True,
+        })
+        self.assertNotIn('vat_15_tax_missing', setup['blockers'])
+        # Only reading is widened: the taxes stay the root's to change.
+        with self.assertRaises(AccessError):
+            root_taxes[:1].with_user(reader).with_company(branch).write({'name': 'Renamed by a branch'})
 
     def test_a_dual_grant_reader_sees_only_the_selected_company(self):
         branch = self._setup_branch()
