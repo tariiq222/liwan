@@ -7,8 +7,8 @@ Pages: `/settings/team/users` (`new`, `[userId]`, `access`, `branches`, `securit
 Owners: `liwan_core`, `liwan_api`, `liwan_hr` (employee accounts). Personas and status values: [README](README.md).
 
 Custom roles can hold only `access.users.read`, `access.roles.read`, `access.audit.read`,
-`settings.company.read`, `settings.company.manage`, `settings.branding.manage` and
-`settings.maintenance.manage`; the other access keys belong to the built-in `system_admin` role, so
+`settings.company.read`, `settings.company.manage`, `settings.branding.manage`,
+`settings.subscription.manage` (listed in `saas` only) and `settings.maintenance.manage`; the other access keys belong to the built-in `system_admin` role, so
 refusals for them use a persona without the key (for example `staff1`). Rows marked `custom role (...)`
 need that role created through the UI first.
 
