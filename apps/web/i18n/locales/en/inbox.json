@@ -1919,6 +1919,7 @@
       "footer": "{shown} of {total}",
       "edit": "Edit campaign",
       "editHint": "A campaign can be edited before it starts. While paused, only its name, daily cap and working-hours rule change.",
+      "editHintHeaderMedia": "During this pause you can change the name, daily cap and working hours, and replace the header file.",
       "states": {
         "draft": "Draft",
         "scheduled": "Scheduled",
@@ -1968,7 +1969,8 @@
         "token": "Access token expired",
         "channel_disabled": "Channel not connected",
         "messages_limit": "Monthly message limit reached",
-        "recipients_limit": "Monthly recipient limit reached"
+        "recipients_limit": "Monthly recipient limit reached",
+        "header_media": "Header file could not be sent"
       },
       "pauseHint": {
         "manual": "Resume the campaign when you are ready.",
@@ -1978,7 +1980,8 @@
         "token": "Renew the access token in the channel settings, then resume.",
         "channel_disabled": "Reconnect the channel, then resume.",
         "messages_limit": "The limit renews next month or with a plan upgrade.",
-        "recipients_limit": "The limit renews next month or with a plan upgrade."
+        "recipients_limit": "The limit renews next month or with a plan upgrade.",
+        "header_media": "Meta refused the campaign's header file. Upload another file in the campaign editor, then resume."
       },
       "waiting": {
         "schedule": "Waiting for the scheduled start",
@@ -2109,7 +2112,8 @@
         "sampleHint": "Pick a customer of the audience to see how the message looks for them.",
         "samplePlaceholder": "Search by name or number",
         "previewMissing": "{count} variable has no value for this customer. | {count} variables have no value for this customer.",
-        "limited": "The campaign is paused: only its name, daily cap and working-hours rule can change."
+        "limited": "The campaign is paused: only its name, daily cap and working-hours rule can change.",
+        "limitedHeaderMedia": "Campaign paused: you can only change the name, daily cap and working hours, and replace the header file."
       },
       "hints": {
         "charged": "Meta charges marketing messages per delivered message.",
@@ -2480,7 +2484,8 @@
       "inbox_channel_disabled": "The channel is disabled.",
       "inbox_public_base_missing": "The site's public address is not set yet. Ask the system administrator to set it before copying a webhook address.",
       "inbox_window_closed": "The 24-hour reply window is closed. Send an approved template.",
-      "inbox_channel_has_conversations": "A channel with conversations cannot be deleted. Disable it instead."
+      "inbox_channel_has_conversations": "A channel with conversations cannot be deleted. Disable it instead.",
+      "inbox_campaign_message_retry": "A campaign message cannot be retried from the conversation."
     }
   }
 }

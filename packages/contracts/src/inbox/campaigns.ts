@@ -166,7 +166,7 @@ export const InboxCampaignSettingsPatchSchema = InboxCampaignSettingsSchema.part
 export const InboxCampaignStateSchema = z.enum(['draft', 'scheduled', 'running', 'paused', 'done', 'cancelled'])
 export const InboxCampaignPauseReasonSchema = z.enum([
   'manual', 'template_unavailable', 'account_restricted', 'payment', 'token', 'channel_disabled',
-  'messages_limit', 'recipients_limit',
+  'messages_limit', 'recipients_limit', 'header_media',
 ])
 // Why a running or scheduled campaign is not sending right now.
 export const InboxCampaignWaitingSchema = z.enum(['schedule', 'working_hours', 'daily_cap', 'messaging_limit'])
