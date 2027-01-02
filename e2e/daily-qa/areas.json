@@ -147,15 +147,16 @@
       "titles": "",
       "sources": [],
       "pages": {
-        "/operations": {"admin": "open", "reader": "open", "no_roles": "deny"},
-        "/operations/new": {"admin": "open", "reader": "open", "no_roles": "deny"},
-        "/operations/self": {"admin": "open", "reader": "open", "no_roles": "deny"},
-        "/operations/pending": {"admin": "open", "reader": "open", "no_roles": "deny"},
-        "/settings/apps/operations/processes": {"admin": "deny", "reader": "deny", "no_roles": "deny"}
+        "/operations": {"admin": "open", "ops_manager": "open", "reader": "open", "no_roles": "deny"},
+        "/operations/new": {"admin": "open", "ops_manager": "open", "reader": "open", "no_roles": "deny"},
+        "/operations/self": {"admin": "open", "ops_manager": "open", "reader": "open", "no_roles": "deny"},
+        "/operations/pending": {"admin": "open", "ops_manager": "open", "reader": "open", "no_roles": "deny"},
+        "/settings/apps/operations/processes": {"admin": "deny", "ops_manager": "open", "reader": "deny", "no_roles": "deny"}
       },
+      "shows": {"ops_manager": {"/settings/apps/operations/processes": "إجراء جديد"}},
       "locales": ["operations", "common"],
-      "accounts": ["admin", "reader", "no_roles"],
-      "blocked": ["صفحة مسارات العمليات (/settings/apps/operations/processes) لا يملك صلاحيتها أي حساب يعرضه إعداد الاختبار، فيُفحص رفضها فقط"]
+      "accounts": ["admin", "ops_manager", "reader", "no_roles"],
+      "blocked": []
     },
     {
       "id": "ai",

@@ -15,7 +15,8 @@ SEEDED_ACCOUNTS = {
     'it_admin': ('e2e_it_admin', 'liwan-e2e-it_admin-2026'),
     'hr_manager': ('e2e_hr_manager', 'liwan-e2e-hr_manager-2026'),
     'no_roles': ('e2e_no_roles', 'liwan-e2e-no_roles-2026'),
-    # The daily QA exploration signs in as these two.
+    # The daily QA exploration signs in as these three.
+    'ops_manager': ('e2e_ops_manager', 'liwan-e2e-ops_manager-2026'),
     'crm_manager': ('e2e_crm_manager', 'liwan-e2e-crm_manager-2026'),
     'inbox_manager': ('e2e_inbox_manager', 'liwan-e2e-inbox_manager-2026'),
     # Holds both applications' rights: the conversation-to-opportunity journey (inbox-opportunity.spec.ts).

@@ -156,8 +156,8 @@ async function exercise(context: BrowserContext, qaCase: QaCase, harness: Harnes
   await context.route('**/*', route => LOCAL_HOSTS.includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort())
   await harness.prepare?.(context)
   const errors: string[] = []
-  // The scratch stack runs no assistant service, so the product's own 503 under /api/ai/ means the case was not
-  // exercised: never a pass, and not a product failure either.
+  // The product's own 503 under /api/ai/ means it had no assistant to talk to (a stack started without one, or one
+  // that stopped answering), so the case was not exercised: never a pass, and not a product failure either.
   let assistantAbsent = false
   const watch = (page: Page) => {
     page.on('pageerror', () => errors.push('page_error'))

@@ -21,7 +21,8 @@ the links after reload. Results outside the areas are listed separately.
 
 Exploration, in a browser against scratch Odoo:
 
-- checked-in cases open every listed page, one on a phone and one with the area's least privileged account;
+- checked-in cases visit every listed page with every account of its area, expecting what [areas.json](areas.json)
+  gives that account there, and open each area's first page once on a phone;
 - Claude proposes up to two cases per area from the register rows asked about least recently and a dimension that rotates
   each run (success, rejection, invalid, boundary, roles, isolation, concurrency, retry, persistence, lifecycle, limits,
   journey). It also proposes new scenarios; they appear in the report and never edit the register.
@@ -29,6 +30,12 @@ Exploration, in a browser against scratch Odoo:
 The model returns data only. A case is kept when its steps are in the finite set of `tools/daily_qa.py` and its pages,
 accounts, element names and values come from closed lists. Names are literal strings of the Arabic locale files, values
 are chosen by kind, and the browser reaches localhost only.
+
+The assistant's pages run against the scripted service of the mock browser stack
+([ai-service-mock.mjs](../../apps/web/e2e/ai-service-mock.mjs)) on loopback, started by `deploy/ci/e2e-odoo.sh` for the
+exploration only, with values made for the run. It calls no model.
+The scratch company has not signed the AI acknowledgement, so the checked-in cases cover the assistant's pages, and a
+message is refused before it reaches the scripted service unless a case signs first.
 
 ## Claude subscription
 

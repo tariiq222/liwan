@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Daily QA exploration: what every account must get on every page, which names reach the prompt, and the workflow steps
 around the browser run. The browser side is apps/web/app/__tests__/dailyQaRunner.test.ts."""
+import ast
 import json
 import sys
 import tempfile
@@ -24,18 +25,50 @@ def planned() -> list[dict]:
 
 class AccessTest(unittest.TestCase):
     def test_every_page_says_what_every_listed_account_gets(self):
-        never_opened = []
         for area_id, area in AREAS.items():
             for page, verdicts in area['pages'].items():
                 self.assertEqual(set(verdicts), set(area['accounts']), (area_id, page))
                 for account, verdict in verdicts.items():
                     self.assertTrue(verdict in ('open', 'deny', 'locked') or verdict.startswith('/'), (area_id, page, account))
-                if set(verdicts.values()) == {'deny'}:
-                    never_opened.append((area_id, page))
-                    self.assertTrue(any(page in note for note in area['blocked']), f'{page} is never opened and not reported')
+                self.assertNotEqual(set(verdicts.values()), {'deny'}, (area_id, page))
             home = next(iter(area['pages']))
             self.assertNotEqual(area['pages'][home][area['accounts'][0]], 'deny', area_id)
-        self.assertEqual(never_opened, [('operations', '/settings/apps/operations/processes')])
+
+    def test_the_plan_visits_every_account_page_pair_and_each_area_on_a_phone(self):
+        cases = planned()
+        visited = [(case['area'], case['account'], case['steps'][0]['path'])
+                   for case in cases if case['steps'][0]['do'] == 'goto']
+        pairs = [(area_id, account, page) for area_id, area in AREAS.items()
+                 for page in area['pages'] for account in area['accounts']]
+        self.assertCountEqual(visited, pairs)
+        phones = [(case['area'], case['account'], [step['do'] for step in case['steps']])
+                  for case in cases if case['steps'][0]['do'] == 'phone']
+        self.assertCountEqual(phones, [(area_id, area['accounts'][0], ['phone', 'goto', 'fits'])
+                                       for area_id, area in AREAS.items()])
+        self.assertEqual(len(cases), len(pairs) + len(AREAS))
+        self.assertEqual(len({case['id'] for case in cases}), len(cases))
+
+    def test_only_the_operations_manager_opens_the_processes_page_and_is_offered_a_new_one(self):
+        page = '/settings/apps/operations/processes'
+        area = AREAS['operations']
+        self.assertEqual(area['pages'][page], {'admin': 'deny', 'ops_manager': 'open', 'reader': 'deny', 'no_roles': 'deny'})
+        case = next(case for case in planned()
+                    if case['account'] == 'ops_manager' and case['steps'][0] == {'do': 'goto', 'path': page})
+        self.assertEqual(case['steps'][-1], {'do': 'see', 'name': 'إجراء جديد'})
+
+    def test_what_an_account_must_see_is_a_name_on_a_page_it_opens(self):
+        for area_id, area in AREAS.items():
+            for account, pages in area.get('shows', {}).items():
+                for page, name in pages.items():
+                    self.assertEqual(area['pages'][page][account], 'open', (area_id, page, account))
+                    self.assertIn(name, daily_qa.allowed_names(area), (area_id, page, account))
+
+    def test_every_account_the_areas_name_is_seeded_for_the_browser(self):
+        fixture = (ROOT / 'apps/web/e2e/fixtures/real-odoo-acceptance.py').read_text(encoding='utf-8')
+        seeded = next(ast.literal_eval(node.value) for node in ast.parse(fixture).body
+                      if isinstance(node, ast.Assign) and node.targets[0].id == 'SEEDED_ACCOUNTS')
+        named = {account for area in AREAS.values() for account in area['accounts']} - {'anonymous'}
+        self.assertLessEqual(named, set(seeded))
 
     def test_the_plan_carries_each_account_its_expectations(self):
         for case in planned():

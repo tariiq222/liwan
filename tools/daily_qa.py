@@ -342,9 +342,9 @@ def validate(raw, offered: list[str], history: dict, root: Path = ROOT) -> dict:
 
 
 def smoke_cases(root: Path = ROOT) -> list[dict]:
-    """The checked-in browser cases that run with or without the model: every page of every area opens, with no server
-    error, for an account expected to see it, one of them on a phone and one for the area's last listed
-    account, whatever it is expected to get there."""
+    """The checked-in browser cases that run with or without the model: every account of an area visits every page of
+    it, whatever it is expected to get there, with no server error, and sees what the area's ``shows`` names for it
+    there. Each area's first page also opens on a phone, for its first account."""
     cases = []
 
     def add(area, account, steps):
@@ -353,14 +353,12 @@ def smoke_cases(root: Path = ROOT) -> list[dict]:
                       'account': account, 'steps': steps, 'fingerprint': mark})
 
     for area in load_manifest(root)['areas']:
-        first, home = area['accounts'][0], next(iter(area['pages']))
-        for page, verdicts in area['pages'].items():
-            # The account that sees the page itself, else one that is sent on, else the refusal of the first account.
-            account = min(area['accounts'], key=lambda name: (verdicts[name] != 'open', verdicts[name] == 'deny'))
-            add(area, account, [{'do': 'goto', 'path': page}, {'do': 'rendered'}])
-        add(area, first, [{'do': 'phone'}, {'do': 'goto', 'path': home}, {'do': 'fits'}])
-        if area['accounts'][-1] != first:
-            add(area, area['accounts'][-1], [{'do': 'goto', 'path': home}, {'do': 'rendered'}])
+        for page, account in itertools.product(area['pages'], area['accounts']):
+            shown = area.get('shows', {}).get(account, {}).get(page)
+            expectation = [{'do': 'see', 'name': shown}] if shown else []
+            add(area, account, [{'do': 'goto', 'path': page}, {'do': 'rendered'}, *expectation])
+        home = next(iter(area['pages']))
+        add(area, area['accounts'][0], [{'do': 'phone'}, {'do': 'goto', 'path': home}, {'do': 'fits'}])
     return cases
 
 
