@@ -6,12 +6,14 @@
     "id": 2,
     "name": "Engineering"
   },
+  "employee_number": null,
   "id": 1,
   "job_title": "Engineer",
+  "joined_on": null,
   "manager": null,
   "name": "Sara",
   "nationality": null,
-  "user_id": 521,
+  "user_id": 568,
   "work_email": "sara@example.com",
   "work_phone": "+966500000000"
 }

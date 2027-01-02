@@ -13,7 +13,7 @@ page: /settings/apps/payments
 page: /settings/apps/payments
 1. Open «Settings», then «Online payments».
 2. Make sure every key is saved. Until then «Test» and «Live» cannot be chosen.
-3. Under «Mode» choose «Test» to try the connection with no real money.
+3. Under «Operating mode» choose «Test» to try the connection with no real money.
 4. Choose «Live» for real payments, then click «Yes, turn on live payments».
 5. Choose «Off» to stop taking payments. A mode change applies at once.
 

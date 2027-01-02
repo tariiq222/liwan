@@ -314,6 +314,8 @@ const employee = {
   access: { user_id: 1, login: 'sara', role: 'admin', active: true },
   nationality: null,
   contract: null,
+  joined_on: '2023-02-12',
+  employee_number: 'E1001',
 }
 
 const roleRef = {

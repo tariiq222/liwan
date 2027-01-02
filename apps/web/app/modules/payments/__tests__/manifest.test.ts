@@ -70,3 +70,29 @@ it('buy creation needs both grants and the optional buy-links feature', () => {
   expect(canReachPath(readonly, BUY_ROUTE)).toBe(false)
   expect(visibleSettingsPages(buyWriter).find(entry => entry.page.id === 'payments')?.parts.map(part => part.id)).toContain('buy-links')
 })
+
+const ORDERS = '/settings/apps/payments/orders'
+const READ = 'payments.orders.read'
+const reader = { role: 'member', capabilities: [READ], platform: open }
+it('adds the online-order list last, as a part with pages of its own', () => {
+  expect(manifest.settings?.parts.at(-1)).toMatchObject({ id: 'order-list', to: ORDERS, capability: READ })
+  for (const path of [ORDERS, `${ORDERS}/7`]) {
+    expect(settingsPartForPath(path)?.part.id).toBe('order-list')
+    expect(requiredCapabilityForPath(path)).toBe(READ)
+    expect(featureForPath(path)).toBe('payments.enabled')
+  }
+})
+
+it.each([ORDERS, `${ORDERS}/7`])('opens %s to an order reader, read-only tenant included, and not to a demo', (path) => {
+  expect(canReachPath(reader, path)).toBe(true)
+  expect(canReachPath({ ...reader, platform: { ...open, writable_features: [] } }, path)).toBe(true)
+  expect(canReachPath({ ...reader, capabilities: [MANAGE, 'payments.settings.manage'] }, path)).toBe(false)
+  expect(canReachPath({ ...reader, platform: { readable_features: ['hr.enabled'], writable_features: [] } }, path)).toBe(false)
+  expect(canReachPath({ ...reader, platform: { ...open, is_demo: true } }, path)).toBe(false)
+})
+
+it('does not open the parent settings page to an order reader, who lands on the list', () => {
+  expect(canReachPath(reader, '/settings/apps/payments')).toBe(false)
+  expect(visibleSettingsPages(reader).find(entry => entry.page.id === 'payments')?.parts.map(part => part.id)).toEqual(['order-list'])
+  expect(firstAllowedPath(reader)).toBe(ORDERS)
+})
