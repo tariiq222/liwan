@@ -13,7 +13,7 @@ describe('the company kind of a session', () => {
 })
 
 describe('the commercial capabilities of a session', () => {
-  const admin = { capabilities: ['settings.branding.manage', 'settings.company.vat.manage'] }
+  const admin = { capabilities: ['settings.subscription.manage', 'settings.company.vat.manage'] }
 
   it('keeps every write for the root company and the reads and branch quoting elsewhere', () => {
     expect(sessionCustomerCapabilities({ ...admin, is_root_company: true })).toEqual(['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read', 'tenant.delete'])
@@ -31,8 +31,32 @@ describe('the commercial capabilities of a session', () => {
   })
 })
 
+describe('the capability that manages the subscription', () => {
+  const derive = (capabilities: string[]) => deriveCustomerCapabilities({ role: 'employee', capabilities })
+
+  it('derives nothing for a branding-only session, and none from access.roles.manage', () => {
+    expect(derive(['settings.branding.manage'])).toEqual([])
+    expect(derive(['access.roles.manage'])).toEqual([])
+  })
+
+  it('derives the four capabilities from settings.subscription.manage', () => {
+    expect(derive(['settings.subscription.manage'])).toEqual(['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read'])
+  })
+
+  it('adds tenant.delete only together with the VAT capability', () => {
+    expect(derive(['settings.subscription.manage', 'settings.company.vat.manage'])).toContain('tenant.delete')
+    expect(derive(['settings.subscription.manage'])).not.toContain('tenant.delete')
+    expect(derive(['settings.company.vat.manage'])).toEqual([])
+    expect(derive(['settings.branding.manage', 'settings.company.vat.manage'])).toEqual([])
+  })
+
+  it('still gives a settings reader subscription.read', () => {
+    expect(derive(['access.users.read'])).toEqual(['subscription.read'])
+  })
+})
+
 describe('the vendor support session', () => {
-  const everything = ['settings.branding.manage', 'access.roles.manage', 'access.users.read', 'settings.company.vat.manage']
+  const everything = ['settings.branding.manage', 'access.roles.manage', 'access.users.read', 'settings.company.vat.manage', 'settings.subscription.manage']
 
   it('is known by the role the server states, and by nothing else', () => {
     expect(isVendorSupportSession({ role: 'vendor' })).toBe(true)
@@ -50,14 +74,14 @@ describe('the vendor support session', () => {
 
   it('leaves a customer role with the same capabilities as it was', () => {
     for (const role of ['admin', 'employee']) {
-      expect(sessionCustomerCapabilities({ role, capabilities: ['settings.branding.manage'], is_root_company: true })).toEqual(['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read'])
+      expect(sessionCustomerCapabilities({ role, capabilities: ['settings.subscription.manage'], is_root_company: true })).toEqual(['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read'])
       expect(sessionCustomerCapabilities({ role, capabilities: everything, is_root_company: true })).toContain('tenant.delete')
     }
   })
 })
 
 describe('the requests a session may send to the Liwan team', () => {
-  const manager = { role: 'employee', capabilities: ['settings.branding.manage'], is_root_company: true }
+  const manager = { role: 'employee', capabilities: ['settings.subscription.manage'], is_root_company: true }
   const allowed = (session: Parameters<typeof maySendTeamRequest>[1]) =>
     (['feedback', 'issue', 'app_trial', 'subscription_change', 'subscription_cancel'] as const).filter(kind => maySendTeamRequest(kind, session))
 

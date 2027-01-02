@@ -254,14 +254,14 @@ class TestEntitlements(TransactionCase):
             if key not in release_map:
                 self.assertIn(value['owner'], installed_owners, key)
         self.assertEqual(capability_map['settings.maintenance.manage']['owner'], 'liwan_platform')
-        # 12 core capabilities (the VAT registration among them), plus 36 for HR (25, 6 payroll: its four keys, the audit reader
+        # 13 core capabilities (VAT registration and the subscription among them), plus 36 for HR (25, 6 payroll: its four keys, the audit reader
         # of owner decision D-7 and the finance mapping, and 5 for expense claims and custody), 9 for PMO (its finance reader
-        # among them) and 4 for meetings (61), the fourth being meetings.settings.manage (#162). Document permissions belong
+        # among them) and 4 for meetings (62), the fourth being meetings.settings.manage (#162). Document permissions belong
         # to the documents app.
-        expected = 12 + 36 * ('liwan_hr' in apps) + 9 * ('liwan_pmo' in apps) + 4 * ('liwan_meetings' in apps)
+        expected = 13 + 36 * ('liwan_hr' in apps) + 9 * ('liwan_pmo' in apps) + 4 * ('liwan_meetings' in apps)
         self.assertEqual(len(release_map), expected)
         if apps == set(self.APP_BOOLEANS):
-            self.assertEqual(len(release_map), 61)
+            self.assertEqual(len(release_map), 62)
         self.assertNotIn('probe.inspect', capability_map)
         self.assertNotIn('probe.enabled', self.features._liwan_feature_map())
 
@@ -578,6 +578,21 @@ class TestEntitlements(TransactionCase):
                     self.service._liwan_listed_permissions() & probes,
                     self.env['liwan.access.permission'].union(*(permissions[key] for key in listed)),
                 )
+
+    def test_the_subscription_permission_is_listed_in_saas_only(self):
+        permission = self.env.ref('liwan_core.permission_settings_subscription_manage')
+        branding = self.env.ref('liwan_core.permission_settings_branding_manage')
+        for mode, source, listed in (('saas', 'control_plane', True), ('non_saas', 'local_policy', False)):
+            with self.subTest(mode=mode):
+                # Fixture-only conversion; production ORM conversion is deliberately forbidden.
+                self.env.cr.execute(
+                    'UPDATE liwan_tenant_profile SET commercial_mode=%s, entitlement_source=%s, valid_until=NULL, '
+                    'commercial_valid_until=NULL WHERE id=%s', [mode, source, self.record.id],
+                )
+                self.record.invalidate_recordset()
+                permissions = self.service._liwan_listed_permissions()
+                self.assertEqual(permission in permissions, listed)
+                self.assertIn(branding, permissions)
 
     def test_no_login_or_unusable_login_grants_nothing(self):
         before = self._admin_role_probe()

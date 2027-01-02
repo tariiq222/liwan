@@ -64,10 +64,13 @@ def dump_role(role, detail=False, actor=None, user_count=None):
             actions.append('disable' if role.active else 'enable')
             if not user_count:
                 actions.append('delete')
-        closed = role.permission_ids - role.env['liwan.entitlement.service']._liwan_listed_permissions()
+        entitlements = role.env['liwan.entitlement.service']
+        hidden = entitlements._liwan_hidden_permission_keys()
+        shown = role.permission_ids.filtered(lambda permission: permission.key not in hidden)
+        closed = shown - entitlements._liwan_listed_permissions()
         scope_kinds = service._liwan_scope_kind_map()
         result.update({
-            'permissions': sorted(role.permission_ids.mapped('key')),
+            'permissions': sorted(shown.mapped('key')),
             'closed_permissions': [dump_permission(item, scope_kinds) for item in closed.sorted('key')],
             'allowed_actions': actions,
         })
@@ -118,6 +121,7 @@ def dump_membership(user, company):
 
 
 def _capability_sources(user, assignments):
+    hidden = user.env['liwan.entitlement.service']._liwan_hidden_permission_keys()
     sources = {}
     for assignment in assignments:
         role = role_ref(assignment.role_id)
@@ -134,7 +138,7 @@ def _capability_sources(user, assignments):
         }
         for key in assignment.role_id.permission_ids.mapped('key'):
             sources.setdefault(key, []).append(source)
-    return [{'key': key, 'sources': values} for key, values in sorted(sources.items())]
+    return [{'key': key, 'sources': values} for key, values in sorted(sources.items()) if key not in hidden]
 
 
 def dump_admin_user(user, extra=None, detail=False, actor=None):

@@ -130,7 +130,7 @@ describe('shell navigation metadata indexes', () => {
     const entry = manifest('pilot')
     entry.settings = { id: 'pilot', labelKey: 'settings.pilot', icon: 'i-lucide-house', to: '/settings/apps/pilot', parts: [{ id: 'extra', labelKey: 'settings.extra', icon: 'i-lucide-house', capability: 'pilot.read', section: 'pilot.extra' }] }
     withManifests([freezeMetadata(entry)], () => {
-      const actor = { capabilities: ['pilot.read', 'settings.branding.manage', 'settings.company.manage'], customerCommercialEnabled: true, commercial: { mode: 'saas' as 'saas' | 'non_saas' }, is_root_company: true, sections: { 'pilot.extra': true }, platform: { readable_features: ['pilot.enabled'], writable_features: ['pilot.enabled'] } }
+      const actor = { capabilities: ['pilot.read', 'settings.subscription.manage', 'settings.company.manage'], customerCommercialEnabled: true, commercial: { mode: 'saas' as 'saas' | 'non_saas' }, is_root_company: true, sections: { 'pilot.extra': true }, platform: { readable_features: ['pilot.enabled'], writable_features: ['pilot.enabled'] } }
       expect(visibleSettingsPages(actor).some(({ page }) => page.id === 'pilot')).toBe(true)
       expect(useNav(actor).some(item => item.to === '/subscription')).toBe(true)
       expect(useNav(actor).some(item => item.to === '/setup')).toBe(true)

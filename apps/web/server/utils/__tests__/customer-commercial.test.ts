@@ -38,17 +38,18 @@ function setup(opts: { method?: string; url?: string; body?: string; headers?: R
   vi.stubGlobal('setResponseHeader', vi.fn())
   vi.stubGlobal('createError', (e: { statusCode: number; data: unknown }) => Object.assign(new Error(), e))
   const raw = vi.fn().mockResolvedValue({ status: 200, _data: { ok: true } })
-  vi.stubGlobal('$fetch', Object.assign(vi.fn().mockResolvedValue(me(opts.caps ?? ['settings.branding.manage'])), { raw }))
+  vi.stubGlobal('$fetch', Object.assign(vi.fn().mockResolvedValue(me(opts.caps ?? ['settings.subscription.manage'])), { raw }))
   return raw
 }
 beforeEach(() => resetRateLimitForTests())
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('capability mapping', () => {
-  it('settings administrators get the full customer set; settings readers read only; others nothing', () => {
+  it('subscription managers get the full customer set; settings readers read only; others nothing', () => {
     const derive = (capabilities: string[] | undefined) => deriveCustomerCapabilities({ role: 'employee', capabilities })
-    expect(derive(['settings.branding.manage'])).toEqual(['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read'])
-    expect(derive(['access.roles.manage'])).toContain('billing.read')
+    expect(derive(['settings.subscription.manage'])).toEqual(['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read'])
+    expect(derive(['settings.branding.manage'])).toEqual([])
+    expect(derive(['access.roles.manage'])).toEqual([])
     expect(derive(['access.users.read'])).toEqual(['subscription.read'])
     expect(derive(['pmo.tasks.read', 'hr.employees.manage'])).toEqual([])
     expect(derive(undefined)).toEqual([])
@@ -67,7 +68,7 @@ describe('customer commercial BFF', () => {
   })
   it('keeps trial preview readable but refuses a read-only trial retry before forwarding', async () => {
     const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/trial/retry', body: '{}' })
-    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.subscription.manage']), read_only: true })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })
     expect(raw).not.toHaveBeenCalled()
     const reads = setup({ url: 'https://acme.example/api/commercial/v1/trial/end-preview' })
@@ -135,7 +136,7 @@ describe('customer commercial BFF', () => {
     ['POST', 'invoices/inv1/bank-transfer-claim', '{}'],
   ] as const)('forwards %s %s for the manager of a tenant suspended for an unpaid invoice', async (method, rest, body) => {
     const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${rest}`, body })
-    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), platform: { schema_version: 1, policy_revision: 3, is_demo: false, demo_expires_at: null, state: 'payment_suspended', valid_until: null, read_only: true, readable_features: [], writable_features: [] } })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.subscription.manage']), platform: { schema_version: 1, policy_revision: 3, is_demo: false, demo_expires_at: null, state: 'payment_suspended', valid_until: null, read_only: true, readable_features: [], writable_features: [] } })
     await forwardCustomerRequest({} as never)
     expect(raw).toHaveBeenCalledOnce()
   })
@@ -144,7 +145,7 @@ describe('customer commercial BFF', () => {
     ['POST', 'quotes', '{}'],
   ] as const)('answers 404 to %s %s inside a demo workspace, before anything reaches the control plane', async (method, rest, body) => {
     const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${rest}`, body })
-    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), platform: { schema_version: 1, policy_revision: 3, is_demo: true, demo_expires_at: '2026-12-24T10:00:00Z', state: 'active', valid_until: null, read_only: false, readable_features: [], writable_features: [] } })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.subscription.manage']), platform: { schema_version: 1, policy_revision: 3, is_demo: true, demo_expires_at: '2026-12-24T10:00:00Z', state: 'active', valid_until: null, read_only: false, readable_features: [], writable_features: [] } })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 404, data: { code: 'not_found' } })
     expect(raw).not.toHaveBeenCalled()
   })
@@ -153,13 +154,13 @@ describe('customer commercial BFF', () => {
     ['POST', 'quotes', '{}', 403, 'support_cannot_decide'],
   ] as const)('answers vendor support %s %s inside a demo workspace with its own refusal', async (method, rest, body, statusCode, code) => {
     const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${rest}`, body })
-    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), role: 'vendor', platform: { schema_version: 1, policy_revision: 3, is_demo: true, demo_expires_at: '2026-12-24T10:00:00Z', state: 'active', valid_until: null, read_only: false, readable_features: [], writable_features: [] } })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.subscription.manage']), role: 'vendor', platform: { schema_version: 1, policy_revision: 3, is_demo: true, demo_expires_at: '2026-12-24T10:00:00Z', state: 'active', valid_until: null, read_only: false, readable_features: [], writable_features: [] } })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode, data: { code } })
     expect(raw).not.toHaveBeenCalled()
   })
   it('does not forward commercial writes by a read-only account', async () => {
     const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/orders/abc/payment-attempts', body: '{}' })
-    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.subscription.manage']), read_only: true })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })
     expect(raw).not.toHaveBeenCalled()
   })
@@ -168,7 +169,7 @@ describe('customer commercial BFF', () => {
     { method: 'POST', path: 'preview', body: '{}' },
   ])('keeps $method $path available to a read-only account', async ({ method, path, body }) => {
     const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${path}`, body })
-    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.subscription.manage']), read_only: true })
     expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
     expect(raw).toHaveBeenCalledOnce()
   })
@@ -255,7 +256,7 @@ describe('customer commercial BFF', () => {
         headers: { cookie: `session_id=s${n}`, 'x-liwan-csrf': token }, cookies: { session_id: `s${n}`, '__Host-liwan_csrf': token },
         cfg: who.tenant ? { customerCommercialTenantId: who.tenant } : {},
       })
-      vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), id: who.id ?? 7 })
+      vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.subscription.manage']), id: who.id ?? 7 })
       return forwardCustomerRequest({} as never)
     }
     const spend = async () => { for (let n = 0; n < 20; n++) await write(n) }
@@ -282,7 +283,7 @@ describe('customer commercial BFF', () => {
 
 describe('vendor support in the customer BFF', () => {
   // What the support role holds, plus everything a system administrator holds: the role alone decides.
-  const SUPPORT_CAPABILITIES = ['settings.branding.manage', 'access.roles.manage', 'access.users.read', 'settings.company.vat.manage']
+  const SUPPORT_CAPABILITIES = ['settings.branding.manage', 'access.roles.manage', 'access.users.read', 'settings.company.vat.manage', 'settings.subscription.manage']
   const support = { ...me(SUPPORT_CAPABILITIES), role: 'vendor' }
   const asSession = (session: Record<string, unknown>, method: string, path: string, body?: string) => {
     const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${path}`, body })
@@ -335,8 +336,13 @@ describe('vendor support in the customer BFF', () => {
     await forwardCustomerRequest({} as never)
     expect(principalOf(forged).capabilities).toEqual(['subscription.read', 'billing.read'])
   })
-  it('keeps subscription.manage for a customer role that holds settings.branding.manage', async () => {
+  it('refuses a customer role that holds settings.branding.manage only and sends nothing upstream', async () => {
     const raw = asSession(me(['settings.branding.manage']), 'POST', 'orders', '{"quote_id":"q"}')
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'forbidden' } })
+    expect(raw).not.toHaveBeenCalled()
+  })
+  it('gives subscription.manage to a customer role that holds settings.subscription.manage', async () => {
+    const raw = asSession(me(['settings.subscription.manage']), 'POST', 'orders', '{"quote_id":"q"}')
     expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
     expect(principalOf(raw).capabilities).toContain('subscription.manage')
   })
@@ -685,7 +691,7 @@ describe('human-check relay', () => {
 })
 
 describe('root company only: workspace deletion and subscription writes', () => {
-  const ADMIN = ['settings.branding.manage', 'access.roles.manage', 'settings.company.vat.manage']
+  const ADMIN = ['settings.subscription.manage', 'settings.company.vat.manage']
   // A branch session of the same administrator: the capabilities are the tenant's, the workspace is the root company's.
   const branch = (caps: string[]) => ({ ...me(caps), is_root_company: false })
 

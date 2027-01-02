@@ -360,12 +360,12 @@ class TestAccessAdminRoles(LiwanApiCase):
         installed_all = {
             module.name for module in self.env['ir.module.module'].search([('state', '=', 'installed')])
         }
-        # 12 core capabilities (the VAT registration among them); HR's two document permissions moved to Documents,
+        # 13 core capabilities (VAT registration and the subscription among them); HR's two document permissions moved to Documents,
         # leaving 25 for HR (departments, employees, leave, recruitment, shifts,
         # onboarding, offboarding, assets, warnings and insurance), 5 for expenses and custody and 6 for payroll (its four keys, the audit
         # reader of owner decision D-7 and the finance mapping).
         total = (
-            12 + 36 * ('liwan_hr' in installed) + 5 * ('liwan_document_service' in installed)
+            13 + 36 * ('liwan_hr' in installed) + 5 * ('liwan_document_service' in installed)
             + 9 * ('liwan_pmo' in installed) + 4 * ('liwan_meetings' in installed)
         )
         # An application added later adds capabilities; today's are exact.
@@ -792,6 +792,95 @@ class TestAccessListsFollowThePlan(LiwanApiCase):
         self.assertNotIn('hr_manager', listed)
         self.assertLessEqual({'employee', 'system_admin', 'inbox_manager', self.custom.key}, listed)
         self.assertEqual(self._permission_domains(), every_domain)
+
+
+@tagged('post_install', '-at_install', 'liwan', 'liwan_access')
+class TestSubscriptionPermissionByCommercialMode(LiwanApiCase):
+    """The subscription permission is sold in SaaS only: elsewhere no role or user screen is told about it."""
+
+    KEY = 'settings.subscription.manage'
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.admin = new_test_user(
+            cls.env, login='commercial_mode_admin', password='commercial_mode_admin_pass_123',
+            groups='liwan_core.group_employee',
+        )
+        cls.env['liwan.access.service']._liwan_replace_assignments(
+            cls.admin, [{'role_id': cls.env.ref('liwan_core.role_system_admin').id, 'company_id': cls.env.company.id}],
+        )
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
+
+    def setUp(self):
+        super().setUp()
+        self.authenticate('commercial_mode_admin', 'commercial_mode_admin_pass_123')
+
+    def _set_mode(self, mode):
+        # Fixture-only conversion; production ORM conversion is deliberately forbidden.
+        source = 'control_plane' if mode == 'saas' else 'local_policy'
+        self.env.cr.execute(
+            'UPDATE liwan_tenant_profile SET commercial_mode=%s, entitlement_source=%s, valid_until=NULL, '
+            'commercial_valid_until=NULL WHERE id=%s', [mode, source, self.tenant_profile.id],
+        )
+        self.tenant_profile.invalidate_recordset()
+
+    def _get(self, path):
+        response = self.api('GET', path)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_role_and_user_screens_name_the_key_in_saas_only(self):
+        role = f"/api/v1/admin/roles/{self.env.ref('liwan_core.role_system_admin').id}"
+        for mode, shown in (('saas', True), ('non_saas', False)):
+            with self.subTest(mode=mode):
+                self._set_mode(mode)
+                detail = self._get(role)
+                self.assertEqual(self.KEY in detail['permissions'], shown)
+                self.assertIn('settings.branding.manage', detail['permissions'])
+                self.assertNotIn(self.KEY, [item['key'] for item in detail['closed_permissions']])
+                capabilities = self._get(f'/api/v1/admin/users/{self.admin.id}')['capabilities']
+                sources = {item['key']: item['sources'] for item in capabilities}
+                self.assertEqual(self.KEY in sources, shown)
+                self.assertTrue(sources['settings.branding.manage'])
+                # /me states what the account holds; the commercial pages are closed by the web build, not by this list.
+                self.assertIn(self.KEY, self._get('/api/v1/me')['capabilities'])
+
+    def test_create_and_update_accept_the_key_in_saas_only(self):
+        for mode, allowed in (('saas', True), ('non_saas', False)):
+            with self.subTest(mode=mode):
+                self._set_mode(mode)
+                body = {'name': {'ar': f'اشتراك {mode}', 'en': None}, 'description': '', 'permissions': [self.KEY]}
+                created = self.api('POST', '/api/v1/admin/roles', body)
+                plain = self.api('POST', '/api/v1/admin/roles', {
+                    **body, 'name': {'ar': f'ألوان {mode}', 'en': None}, 'permissions': ['settings.branding.manage'],
+                })
+                self.assertEqual(plain.status_code, 201, plain.text)
+                updated = self.api('PATCH', f"/api/v1/admin/roles/{plain.json()['id']}", {
+                    'permissions': [self.KEY], 'expected_version': plain.json()['version'],
+                })
+                for response, status in ((created, 201), (updated, 200)):
+                    if allowed:
+                        self.assertEqual((response.status_code, response.json()['permissions']), (status, [self.KEY]), response.text)
+                    else:
+                        self.assertEqual(
+                            (response.status_code, response.json()['code'], response.json()['field']),
+                            (422, 'invalid', 'permissions'), response.text,
+                        )
+                stored = self.env['liwan.access.role'].browse(plain.json()['id'])
+                stored.invalidate_recordset()
+                self.assertEqual(stored.permission_ids.mapped('key'), [self.KEY if allowed else 'settings.branding.manage'])
+
+    def test_a_clone_of_the_system_administrator_takes_the_key_in_saas_only(self):
+        source = self.env.ref('liwan_core.role_system_admin')
+        for mode, copied in (('saas', True), ('non_saas', False)):
+            with self.subTest(mode=mode):
+                self._set_mode(mode)
+                cloned = self.api('POST', f'/api/v1/admin/roles/{source.id}/clone', {'name': {'ar': f'نسخة {mode}', 'en': None}})
+                self.assertEqual(cloned.status_code, 201, cloned.text)
+                stored = self.env['liwan.access.role'].browse(cloned.json()['id'])
+                self.assertEqual(self.KEY in stored.permission_ids.mapped('key'), copied)
+                self.assertIn('settings.branding.manage', stored.permission_ids.mapped('key'))
 
 
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')

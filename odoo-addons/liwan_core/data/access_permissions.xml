@@ -68,8 +68,16 @@
         <field name="key">settings.branding.manage</field><field name="domain">settings</field>
         <field name="resource">branding</field><field name="action">manage</field>
         <field name="name_ar">إدارة الهوية</field><field name="name_en">Manage branding</field>
-        <field name="description_ar">إدارة الهوية</field><field name="description_en">Manage branding</field>
+        <field name="description_ar">تعديل ألوان المنشأة في الواجهة والمستندات</field><field name="description_en">Edit the company colours</field>
         <field name="group_xmlid">liwan_core.group_cap_settings_branding_manage</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_settings_subscription_manage" model="liwan.access.permission">
+        <field name="key">settings.subscription.manage</field><field name="domain">settings</field>
+        <field name="resource">subscription</field><field name="action">manage</field>
+        <field name="name_ar">إدارة اشتراك مساحة العمل</field><field name="name_en">Manage the workspace subscription</field>
+        <field name="description_ar">تغيير الباقة والإضافات والفروع المدفوعة، ودفع الفواتير وقراءتها، والتجديد التلقائي وإلغاء الاشتراك. لا تشمل حذف مساحة العمل.</field><field name="description_en">Change the plan, add-ons and paid branches, pay and read invoices, set auto-renewal and cancel the subscription. Does not include deleting the workspace.</field>
+        <field name="group_xmlid">liwan_core.group_cap_settings_subscription_manage</field>
         <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
     </record>
     <record id="permission_settings_company_read" model="liwan.access.permission">

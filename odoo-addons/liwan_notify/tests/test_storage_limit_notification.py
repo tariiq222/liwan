@@ -2,6 +2,7 @@
 import threading
 
 from odoo.exceptions import AccessError
+from odoo.fields import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.tools import config
 
@@ -277,6 +278,23 @@ class TestStorageLimitNotification(TransactionCase):
         )
         self.assertIn(self.company.id, self.admin._get_company_ids())
         self.assertEqual(len(self._bell(self.admin)), 1)
+
+    def _custom_holder(self, login, key):
+        user = new_test_user(self.env, login=login, groups='liwan_core.group_employee')
+        role = self.env['liwan.access.role'].create({
+            'name_ar': login, 'company_id': self.company.id,
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([('key', '=', key)]).ids)],
+        })
+        self.access._liwan_replace_assignments(user, [{'role_id': role.id, 'company_id': self.company.id}])
+        return user
+
+    def test_the_subscription_capability_is_warned_and_branding_alone_is_not(self):
+        branding = self._custom_holder('storage_branding@example.com', 'settings.branding.manage')
+        subscription = self._custom_holder('storage_subscription@example.com', 'settings.subscription.manage')
+        self._claim(80)
+        self.assertEqual(len(self._bell(subscription)), 1)
+        self.assertEqual(self._bell(branding), [])
+        self.assertEqual(self._emails(address='storage_branding@example.com'), [])
 
     def test_vendor_support_accounts_are_not_warned(self):
         support = new_test_user(

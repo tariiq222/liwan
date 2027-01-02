@@ -4,7 +4,7 @@ import type { ShellFooterTool, ShellNavigationLink, ShellQuickItem } from '@liwa
 const SHELL_CAPABILITIES = [
   'pmo.projects.read', 'pmo.projects.create', 'pmo.tasks.read', 'pmo.tasks.create', 'pmo.settings.manage',
   'meetings.read', 'meetings.create', 'hr.employees.read', 'hr.departments.read', 'documents.items.read',
-  'access.users.read', 'access.roles.read', 'access.audit.read', 'settings.branding.manage',
+  'access.users.read', 'access.roles.read', 'access.audit.read', 'settings.branding.manage', 'settings.subscription.manage',
 ]
 
 // A workspace user who sees every application and the administration module.

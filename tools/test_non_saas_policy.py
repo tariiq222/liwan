@@ -36,6 +36,7 @@ def load_service():
     http.request = None
     access = types.ModuleType('odoo.addons.liwan_core.models.access_service')
     access.LiwanAccessRule = PolicyError
+    access.SUBSCRIPTION_PERMISSION = 'settings.subscription.manage'
     access.SYSTEM_PERMISSIONS = frozenset()
     window_spec = importlib.util.spec_from_file_location(
         '_non_saas_usage_window',

@@ -211,7 +211,7 @@ const AI_TOOLS = {
 /** Odoo's user as `/api/v1/me` answers it on one host. */
 const identity = (host = '') => ({
   id: 7, name: 'Sara', login: 'sara@acme.test', email: 'sara@acme.test', lang: 'ar_001', tz: 'Asia/Riyadh', role: 'admin',
-  capabilities: ['settings.branding.manage'], home_capabilities: ['settings.branding.manage'],
+  capabilities: ['settings.subscription.manage'], home_capabilities: ['settings.subscription.manage'],
   company: { id: 1, name: 'Acme' }, companies: [{ id: 1, name: 'Acme' }], home_company_id: 1, is_root_company: true,
   platform: { schema_version: 1, policy_revision: 1, is_demo: host === DEMO_HOST, demo_expires_at: host === DEMO_HOST ? '2026-12-24T10:00:00Z' : null, state: 'active', valid_until: null, read_only: false, readable_features: [], writable_features: [] },
 })

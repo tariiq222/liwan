@@ -374,7 +374,7 @@ describe('feedback send', () => {
     expect(intakeCalls.map(call => call.body.page)).toEqual(['/crm/leads', '/crm/leads', '/crm/leads'])
   })
 
-  const ADMIN = { ...ME, capabilities: ['access.roles.manage'], is_root_company: true }
+  const ADMIN = { ...ME, capabilities: ['settings.subscription.manage'], is_root_company: true }
   it.each([
     ['a plain employee', ME, { feedback: 201, issue: 201, app_trial: 201, subscription_change: 403, subscription_cancel: 403 }],
     ['an administrator of a branch', { ...ADMIN, is_root_company: false }, { feedback: 201, issue: 201, app_trial: 201, subscription_change: 403, subscription_cancel: 403 }],

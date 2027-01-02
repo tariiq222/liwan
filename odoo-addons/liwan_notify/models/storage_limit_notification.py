@@ -2,7 +2,7 @@
 """The bell row and email the tenant's administrators get when attachment storage reaches 80% and then 95% of its limit.
 
 The platform's own kind: it belongs to no application, so it has no feature key. Storage is tenant-wide, so the
-recipients are the holders of the settings-administration capabilities in the tenant's root company (the people who
+recipients are the holders of the subscription capability in the tenant's root company (the people who
 open ``/subscription``), whichever company the uploading user works in. A notice goes out when an internal user's claim
 leaves usage at or above a threshold the administrator was not told about, and only in SaaS: the upgrade page it links to is commercial and does not exist otherwise. Nothing is
 elevated here: the delivery runs in the uploader's environment, like the AI limit warning, and an upload by a portal
@@ -13,13 +13,13 @@ from odoo import api, fields, models
 from odoo.tools import html2plaintext
 
 from odoo.addons.liwan_api.serializers.common import iso
+from odoo.addons.liwan_core.models.access_service import SUBSCRIPTION_PERMISSION
 from odoo.addons.liwan_core.models.mail_layout import Heading, Text
 
 KIND = 'storage.limit_warning'
 PROFILE_MODEL = 'liwan.tenant.profile'
 # Highest first: a claim that crosses both thresholds sends only the higher notice.
 WARNING_PERCENTS = (95, 80)
-ADMIN_CAPABILITIES = frozenset({'settings.branding.manage', 'access.roles.manage'})
 UPGRADE_PATH = '/subscription/change'
 BODIES = {
     80: 'وصل استخدام مساحة التخزين إلى 80% من الحد. يمكنك زيادة المساحة من صفحة الاشتراك.',
@@ -98,18 +98,16 @@ class LiwanNotifyStorageLimit(models.AbstractModel):
 
     @api.model
     def _liwan_is_administrator(self, user):
-        """True for a user who holds a settings-administration capability in the tenant's root company."""
+        """True for a user who holds the subscription capability in the tenant's root company."""
         root = self.env['liwan.entitlement.service']._liwan_profile().root_company_id
         keys = self.env['liwan.access.service']._liwan_capability_keys(user, company=root)
-        return bool(ADMIN_CAPABILITIES & keys)
+        return SUBSCRIPTION_PERMISSION in keys
 
     @api.model
     def _liwan_administrators(self):
         """The active internal users to warn: administrators of the tenant, never the vendor's own support accounts."""
         excluded = self.env['liwan.entitlement.service']._liwan_excluded_user_ids()
-        candidates = self.env.ref('liwan_core.group_cap_settings_branding_manage').all_user_ids | self.env.ref(
-            'liwan_core.group_cap_access_roles_manage',
-        ).all_user_ids
+        candidates = self.env.ref('liwan_core.group_cap_settings_subscription_manage').all_user_ids
         return candidates.filtered(
             lambda user: user.active and not user.share and user.id not in excluded and self._liwan_is_administrator(user),
         )

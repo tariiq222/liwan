@@ -5,6 +5,7 @@ from odoo.tests import TransactionCase, new_test_user, tagged
 
 from odoo.addons.liwan_core.models.access_service import (
     CAPABILITIES,
+    SUBSCRIPTION_PERMISSION,
     SYSTEM_PERMISSIONS,
 )
 
@@ -50,17 +51,31 @@ class TestLiwanAccessModels(TransactionCase):
         system_admin = self.env.ref('liwan_core.role_system_admin')
         self.assertTrue(set(system_admin.permission_ids.mapped('key')) >= SYSTEM_PERMISSIONS)
 
-    def test_core_owns_only_the_twelve_system_capabilities(self):
+    def test_core_owns_only_the_thirteen_system_capabilities(self):
         catalog = self.service._liwan_capability_map()
         self.assertEqual(
             {key for key, item in catalog.items() if item['owner'] == 'liwan_core'}, SYSTEM_PERMISSIONS,
         )
-        self.assertEqual(len(SYSTEM_PERMISSIONS), 12)
+        self.assertEqual(len(SYSTEM_PERMISSIONS), 13)
         self.assertEqual(CAPABILITIES, frozenset(SYSTEM_PERMISSIONS))
         group = self.env.ref('base.group_user')
         with self.assertRaisesRegex(ValidationError, 'record_company_unknown'):
             self.service._liwan_record_company(group)
         self.assertFalse(self.service._liwan_contextual_capability(self.employee, 'access.users.read', group))
+
+    def test_branding_alone_never_holds_the_subscription_capability(self):
+        role = self._custom_role('ألوان المنشأة', ['settings.branding.manage'])
+        self.service._liwan_replace_assignments(self.employee, [{'role_id': role.id, 'company_id': self.company.id}])
+        self.assertTrue(self.service._liwan_has_capability(self.employee, 'settings.branding.manage'))
+        self.assertFalse(self.service._liwan_has_capability(self.employee, SUBSCRIPTION_PERMISSION))
+        self.assertFalse(self.employee.has_group('liwan_core.group_cap_settings_subscription_manage'))
+
+    def test_a_custom_role_can_be_saved_with_the_subscription_capability(self):
+        role = self._custom_role('اشتراك مساحة العمل', [SUBSCRIPTION_PERMISSION])
+        self.assertEqual(role.permission_ids.mapped('key'), [SUBSCRIPTION_PERMISSION])
+        self.service._liwan_replace_assignments(self.employee, [{'role_id': role.id, 'company_id': self.company.id}])
+        self.assertTrue(self.service._liwan_has_capability(self.employee, SUBSCRIPTION_PERMISSION))
+        self.assertTrue(self.employee.has_group('liwan_core.group_cap_settings_subscription_manage'))
 
     def test_custom_role_rejects_access_changing_permissions_and_dependencies(self):
         forbidden = self.env['liwan.access.permission'].search([

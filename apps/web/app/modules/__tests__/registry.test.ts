@@ -110,7 +110,7 @@ const TODAY: ReadonlyArray<readonly [string, string | null, boolean]> = [
   ['pmo.tasks.read', 'pmo.enabled', false], ['pmo.tasks.create', 'pmo.enabled', true],
   ['pmo.tasks.write', 'pmo.enabled', true], ['pmo.tasks.approve', 'pmo.enabled', true],
   ['settings.branding.manage', null, true],
-  ['settings.company.read', null, false], ['settings.company.manage', null, true], ['settings.company.vat.manage', null, true],
+  ['settings.company.read', null, false], ['settings.company.manage', null, true], ['settings.company.vat.manage', null, true], ['settings.subscription.manage', null, true],
   ['meetings.read', 'meetings.enabled', false], ['meetings.create', 'meetings.enabled', true],
   ['liwan.internal', 'chat.enabled', false],
 ]
@@ -126,7 +126,7 @@ describe('capability gate derivation', () => {
 
   it('leaves the foundation and subscription prefixes ungated by any application feature', () => {
     const locked = { platform: { readable_features: [], writable_features: [] } }
-    for (const capability of ['subscription.read', 'billing.read', 'branches.manage', 'liwan.notifications', 'access.users.grant', 'settings.branding.manage']) {
+    for (const capability of ['subscription.read', 'billing.read', 'branches.manage', 'liwan.notifications', 'access.users.grant', 'settings.branding.manage', 'settings.subscription.manage']) {
       expect(featureForCapability(capability), capability).toBeNull()
       // liwan.notifications is the bell: canUse gates it on pmo/meetings, so it is only checked above.
       if (capability !== 'liwan.notifications') expect(canUse(locked, capability, true), capability).toBe(true)

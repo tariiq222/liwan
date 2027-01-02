@@ -55,6 +55,27 @@ class TestLiwanAccessMigration(TransactionCase):
         self.assertTrue(service._liwan_repair_builtin_role_grants())
         self.assertEqual({role_xmlid: role.version for role_xmlid, role in roles.items()}, versions)
 
+    def test_an_upgrade_gives_the_subscription_capability_to_the_system_administrator_and_support(self):
+        service = self.env['liwan.access.service']
+        permission = self.env.ref('liwan_core.permission_settings_subscription_manage')
+        admin = new_test_user(self.env, login='upgraded_subscription_admin', groups='base.group_user')
+        service._liwan_replace_assignments(
+            admin, [{'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': self.env.company.id}],
+        )
+        roles = self.env.ref('liwan_core.role_system_admin') | self.env.ref('liwan_core.role_vendor_support')
+        # A fresh install seeds both; recreate a database whose roles were written before the key existed.
+        for role in roles:
+            self.assertIn(permission, role.permission_ids, role.key)
+            role.write({'permission_ids': [Command.unlink(permission.id)]})
+        self.assertNotIn(permission.key, service._liwan_capability_keys(admin))
+
+        self.assertTrue(service._liwan_repair_builtin_role_grants())
+
+        for role in roles:
+            self.assertIn(permission, role.permission_ids, role.key)
+        self.assertIn(permission.key, service._liwan_capability_keys(admin))
+        self.assertTrue(admin.has_group('liwan_core.group_cap_settings_subscription_manage'))
+
     def test_repair_unlinks_a_stale_grant_on_vendor_support_only(self):
         service = self.env['liwan.access.service']
         support = self.env.ref('liwan_core.role_vendor_support')
