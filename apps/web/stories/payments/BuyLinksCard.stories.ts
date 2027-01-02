@@ -7,7 +7,7 @@ const link = { id: 1, product: { id: 4, name: 'باقة تدريب' }, customer:
 const manage = http.get('/api/v1/me', () => HttpResponse.json({ ...me, capabilities: ['payments.links.manage', 'payments.settings.manage'], platform: { ...me.platform, readable_features: ['payments.enabled', 'payments.buy_links'], writable_features: ['payments.enabled', 'payments.buy_links'] } }))
 const meta = {
   title: 'Payments/BuyLinksCard', component: BuyLinksCard,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/payments.vue:84', 'إعدادات روابط شراء المنتجات: البيانات الوصفية فقط، لا رمز الرابط في القائمة، وإلغاء بتأكيد داخل الصفحة.'), msw: { handlers: { api: [manage, http.get('/api/v1/payments/buy-links', () => HttpResponse.json({ items: [link], total: 1 })), http.post('/api/v1/payments/buy-links/1/revoke', () => HttpResponse.json({ ...link, state: 'revoked' }))] } } },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/settings/apps/payments.vue:99', 'إعدادات روابط شراء المنتجات: البيانات الوصفية فقط، لا رمز الرابط في القائمة، وإلغاء بتأكيد داخل الصفحة.'), msw: { handlers: { api: [manage, http.get('/api/v1/payments/buy-links', () => HttpResponse.json({ items: [link], total: 1 })), http.post('/api/v1/payments/buy-links/1/revoke', () => HttpResponse.json({ ...link, state: 'revoked' }))] } } },
 } satisfies Meta<typeof BuyLinksCard>
 export default meta
 type Story = StoryObj<typeof meta>
