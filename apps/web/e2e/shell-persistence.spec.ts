@@ -60,8 +60,9 @@ test('the shell keeps its DOM nodes across home, an application, all application
   await expect(page.getByTestId('apps-page')).toBeVisible()
   await expectSurvived(page)
 
-  // /apps -> an application card.
-  const openButton = page.getByTestId('launcher-open').first()
+  // /apps -> a standard application card (Liwan AI is listed first on /apps and deliberately swaps the desktop
+  // sidebar for its own unified AiSidebar, DESIGN.md §3).
+  const openButton = page.locator('[data-testid="launcher-open"]:not([href="/ai"])').first()
   await expect(openButton).toBeVisible()
   await openButton.click()
   await expect(page).not.toHaveURL(/\/apps$/)

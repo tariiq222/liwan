@@ -8,13 +8,18 @@ import { watch, type Ref } from 'vue'
 export function useAiConversation() {
   const currentRunId = useState<string | null>('ai-current-run', () => null)
   const owner = useState<string | null>('ai-conversation-owner', () => null)
+  const newRunTick = useState<number>('ai-new-run-tick', () => 0)
   const { me } = useMe()
   watch(() => me.value ? `${me.value.company.id}:${me.value.id}` : null, (identity) => {
     if (owner.value !== identity) currentRunId.value = null
     owner.value = identity
   }, { immediate: true, flush: 'sync' })
   const clear = () => { currentRunId.value = null }
-  return { currentRunId, clear }
+  const requestNew = () => {
+    currentRunId.value = null
+    newRunTick.value += 1
+  }
+  return { currentRunId, clear, newRunTick, requestNew }
 }
 
 /**

@@ -34,6 +34,7 @@ async function sidebar(surface: 'sidebar' | 'drawer', isDemo: boolean) {
       '@/composables/useSwitchCompany': { useSwitchCompany: () => async () => {} },
       '@/utils/companySwitch': { companySwitching: Vue.ref(false) },
       '@/composables/useCoreApps': { useCoreApps: () => Vue.ref([]) },
+      '@/composables/useAssistantSheet': { assistantSidebarView: () => null, useAssistantSheet: () => ({ onSurfacePage: Vue.ref(false), surface: Vue.ref(undefined) }) },
       '@/composables/useApplicationNavigation': { useApplicationNavigation: () => ({ item: Vue.ref(null), activeId: Vue.ref('home'), mode: Vue.ref('global') }) },
       '@/composables/useShellModel': { useShellModel: () => ({
         // A retained/injected shell projection may still contain the former privileged settings row.

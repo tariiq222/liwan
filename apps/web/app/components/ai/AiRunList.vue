@@ -5,16 +5,16 @@ import { ApiError } from '@/composables/useApi'
 import { useAiRunActions, useAiRuns } from '@/composables/useAiRuns'
 import { filterRunsByTitle, groupRunsByDate } from '@/utils/aiRunGroups'
 
-// The history pane of the /ai page: the user's own conversations in a 24px card beside the open thread (from 1024px); below
-// that the page mounts this same component with `disclosure`: a toggle that opens the list inline (never an overlay) and closes
-// again when a conversation or "new" is chosen. The runs are grouped by date and filtered live by the search field (client side,
-// over the loaded titles).
-// The selected one is the `?run=` of the route; the page reacts to the route, so the rows only link. A row can be renamed in
-// place or archived (both reversible); the archived ones are one toggle away and an open conversation stays open when archived.
+// Conversation history list in strictly two live modes:
+// - Default desktop sidebar mode (inside `AiSidebar` at >= 1100px): flush list, on-demand search toggle, single-line
+//   rows with status dot + sr-only status hint, archived state bound to the sidebar's 3-tile footer.
+// - Inline disclosure mode (`disclosure`, below 1100px on `/ai`): expandable panel with 44px touch targets, memory link,
+//   segmented Active/Archived switcher, and auto-close on navigation.
 const props = defineProps<{ disclosure?: boolean }>()
 // The "new" link goes to `/ai`, which changes nothing on a bare `/ai`: the page starts the fresh conversation itself.
 const emit = defineEmits<{ new: [] }>()
-// Touch targets below 768px are 44px (DESIGN.md); the inline disclosure body is capped so it scrolls inside itself.
+const showArchived = defineModel<boolean>('archived', { default: false })
+// Touch targets below 1100px are 44px (DESIGN.md); the inline disclosure body is capped so it scrolls inside itself.
 const TOUCH_TARGET = 'liwan-touch-target'
 const TOUCH_TARGET_BUTTONS = 'liwan-touch-target-buttons'
 const TOUCH_TARGET_ROW_ACTION = 'liwan-touch-target-row-actions'
@@ -23,11 +23,11 @@ const route = useRoute()
 const { t } = useI18n()
 const toast = useToast()
 const hydrated = useHydrated()
-const showArchived = ref(false)
 const { data, isLoading, isError, error, refetch } = useAiRuns(showArchived)
 const { rename, setArchived } = useAiRunActions()
 const items = computed(() => data.value?.items ?? [])
 const open = ref(false)
+const searchOpen = ref(false)
 const expanded = computed(() => !props.disclosure || open.value)
 const closeOnNavigate = (event: MouseEvent) => {
   if (props.disclosure && (event.target as HTMLElement).closest('a')) open.value = false
@@ -41,6 +41,11 @@ const titleOf = (run: AiRunSummary) => run.title ?? t('ai.history.untitled')
 const query = ref('')
 const groups = computed(() => groupRunsByDate(filterRunsByTitle(items.value, query.value, titleOf)))
 const emptyText = computed(() => (query.value.trim() ? t('ai.history.noMatch') : showArchived.value ? t('ai.history.emptyArchived') : t('ai.history.empty')))
+
+function toggleSearch() {
+  searchOpen.value = !searchOpen.value
+  if (!searchOpen.value) query.value = ''
+}
 
 const announcement = ref('')
 const views = computed(() => [
@@ -111,7 +116,7 @@ const actionsOf = (run: AiRunSummary) => [
 
 <template>
   <section
-    :class="disclosure ? 'rounded-control ring ring-default' : 'flex min-h-0 flex-col overflow-hidden rounded-surface border-[1.5px] border-default bg-default'"
+    :class="disclosure ? 'rounded-control ring ring-default' : 'flex min-h-0 flex-col'"
     data-testid="ai-run-list"
     :aria-label="t('ai.history.title')"
   >
@@ -132,7 +137,6 @@ const actionsOf = (run: AiRunSummary) => [
       data-testid="ai-history-toggle"
       @click="open = !open"
     />
-    <h2 v-else class="px-4 pt-4 text-base font-semibold text-highlighted">{{ t('ai.history.title') }}</h2>
     <div
       v-if="expanded"
       id="ai-run-list-body"
@@ -140,7 +144,7 @@ const actionsOf = (run: AiRunSummary) => [
       data-testid="ai-run-list-body"
       @click="closeOnNavigate"
     >
-      <div class="flex flex-col gap-2 p-3">
+      <div v-if="disclosure" class="flex flex-col gap-2 p-3">
         <UButton to="/ai" block :class="TOUCH_TARGET" icon="i-lucide-plus" :label="t('ai.history.new')" data-testid="ai-new-run" @click="emit('new')" />
         <UButton to="/ai/memory" block color="neutral" variant="ghost" :class="TOUCH_TARGET" icon="i-lucide-brain" :label="t('ai.memory.title')" data-testid="ai-memory-link" />
         <UInput v-model="query" :disabled="!hydrated" type="search" size="sm" class="w-full" icon="i-lucide-search" :placeholder="t('ai.history.search')" :aria-label="t('ai.history.search')" data-testid="ai-run-search">
@@ -157,19 +161,58 @@ const actionsOf = (run: AiRunSummary) => [
           @update:model-value="showArchived = $event === 'archived'"
         />
       </div>
+      <div v-else class="flex flex-col gap-2 pb-2">
+        <div class="flex items-center gap-1.5">
+          <UButton to="/ai" class="min-w-0 flex-1" icon="i-lucide-plus" :label="t('ai.history.new')" data-testid="ai-new-run" @click="emit('new')" />
+          <UButton
+            type="button"
+            color="neutral"
+            :variant="searchOpen ? 'soft' : 'ghost'"
+            square
+            class="liwan-touch-target shrink-0"
+            icon="i-lucide-search"
+            :disabled="!hydrated"
+            :aria-label="t('ai.history.toggleSearch')"
+            :aria-expanded="searchOpen"
+            data-testid="ai-run-search-toggle"
+            @click="toggleSearch"
+          />
+        </div>
+        <UInput
+          v-if="searchOpen"
+          v-model="query"
+          :disabled="!hydrated"
+          type="search"
+          size="sm"
+          class="w-full"
+          icon="i-lucide-search"
+          :placeholder="t('ai.history.search')"
+          :aria-label="t('ai.history.search')"
+          data-testid="ai-run-search"
+        >
+          <template v-if="query" #trailing>
+            <UButton type="button" color="neutral" variant="ghost" size="xs" square icon="i-lucide-x" :aria-label="t('ai.history.clearSearch')" :disabled="!hydrated" data-testid="ai-run-search-clear" @click="query = ''" />
+          </template>
+        </UInput>
+        <div v-if="showArchived" class="flex items-center justify-between gap-2 rounded-control bg-elevated px-2.5 py-1.5" data-testid="ai-archived-banner">
+          <span class="text-xs font-medium text-muted">{{ t('ai.history.views.archived') }}</span>
+          <UButton type="button" color="neutral" variant="link" size="xs" :disabled="!hydrated" :label="t('ai.history.backToActive')" data-testid="ai-view-active" @click="showArchived = false" />
+        </div>
+      </div>
       <p class="sr-only" role="status" data-testid="ai-run-announcement">{{ announcement }}</p>
-      <SharedPageState empty-icon="i-lucide-sparkles"
+      <SharedPageState
+        empty-icon="i-lucide-sparkles"
         :loading="!hydrated || isLoading"
         :error="isError ? error : undefined"
         :empty="!groups.length"
         :empty-text="emptyText"
         @retry="refetch()"
       >
-        <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        <div :class="['min-h-0 flex-1 overflow-y-auto pb-2', disclosure ? 'px-2' : '']">
           <section v-for="group in groups" :key="group.key" :aria-label="t(`ai.history.groups.${group.key}`)" class="flex flex-col gap-0.5 pb-2">
             <h3 class="px-2 py-1 text-xs text-muted">{{ t(`ai.history.groups.${group.key}`) }}</h3>
             <ul class="flex flex-col gap-0.5">
-              <li v-for="run in group.runs" :key="run.run_id" class="flex items-start">
+              <li v-for="run in group.runs" :key="run.run_id" :class="disclosure ? 'flex items-start' : 'group flex items-center gap-0.5'">
                 <form v-if="editingId === run.run_id" class="flex min-w-0 flex-1 flex-col gap-1 px-2 py-2" data-testid="ai-run-rename" @submit.prevent="commitRename(run)">
                   <div class="flex items-center gap-1">
                     <UInput
@@ -204,7 +247,7 @@ const actionsOf = (run: AiRunSummary) => [
                   </div>
                   <p v-if="renameError" :id="`ai-rename-error-${run.run_id}`" role="alert" class="text-xs text-error" data-testid="ai-run-rename-error">{{ renameError }}</p>
                 </form>
-                <template v-else>
+                <template v-else-if="disclosure">
                   <NuxtLink
                     :to="{ path: '/ai', query: { run: run.run_id } }"
                     class="flex min-w-0 flex-1 flex-col gap-0.5 rounded-control px-3 py-2 text-start hover:bg-elevated focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary data-[selected=true]:bg-(--liwan-nav-active) data-[selected=true]:text-(--liwan-rail-active-ink)"
@@ -222,12 +265,28 @@ const actionsOf = (run: AiRunSummary) => [
                     <SharedRowActions :actions="actionsOf(run)" :label="t('ai.history.actions.menu', { title: titleOf(run) })" />
                   </div>
                 </template>
+                <template v-else>
+                  <NuxtLink
+                    :to="{ path: '/ai', query: { run: run.run_id } }"
+                    class="flex min-w-0 flex-1 items-center gap-2 rounded-control px-2.5 py-2 text-start hover:bg-elevated focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary data-[selected=true]:bg-(--liwan-nav-active) data-[selected=true]:text-(--liwan-rail-active-ink)"
+                    :data-selected="run.run_id === selectedId"
+                    :aria-current="run.run_id === selectedId ? 'page' : undefined"
+                    data-testid="ai-run-item"
+                  >
+                    <span v-if="hint(run)" aria-hidden="true" :class="['size-2 shrink-0 rounded-full', run.status === 'failed' ? 'bg-error' : 'bg-warning']" />
+                    <span v-if="hint(run)" class="sr-only">{{ hint(run) }}</span>
+                    <span dir="auto" :class="['min-w-0 flex-1 truncate text-sm font-medium', run.run_id === selectedId ? 'text-(--liwan-rail-active-ink)' : 'text-highlighted']">{{ titleOf(run) }}</span>
+                  </NuxtLink>
+                  <div :class="['shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100', TOUCH_TARGET_ROW_ACTION]">
+                    <SharedRowActions :actions="actionsOf(run)" :label="t('ai.history.actions.menu', { title: titleOf(run) })" />
+                  </div>
+                </template>
               </li>
             </ul>
           </section>
         </div>
       </SharedPageState>
-      <p class="m-3 mt-auto rounded-control bg-elevated p-3 text-xs leading-6 text-muted" data-testid="ai-privacy-note">{{ t('ai.history.privacy') }}</p>
+      <p v-if="disclosure" class="m-3 mt-auto rounded-control bg-elevated p-3 text-xs leading-6 text-muted" data-testid="ai-privacy-note">{{ t('ai.history.privacy') }}</p>
     </div>
   </section>
 </template>

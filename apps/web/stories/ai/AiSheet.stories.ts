@@ -1,21 +1,32 @@
 import type { Meta, StoryObj } from '@storybook/vue3-vite'
+import { http, HttpResponse } from 'msw'
 import AiSheet from '../../app/components/ai/AiSheet.vue'
 import { __getRouter } from '../../.storybook/nuxt-shims'
 import { assistantShellHandlers } from '../shell/assistantSheetStub'
-import { declareStoryAttention } from './aiSurfaceStub'
 import { storyContext } from '../support/context'
 
-// The sheet's body at its real width, under the shell's own header row. The page the user is on picks "in this page now".
+const recentRuns = [
+  { run_id: 'r_1', title: 'ما مهامي المتأخرة؟', status: 'done', updated_at: new Date().toISOString(), archived: false },
+  { run_id: 'r_2', title: 'جهّز مشروع بوابة العملاء', status: 'waiting_user', updated_at: new Date(Date.now() - 3_600_000).toISOString(), archived: false },
+]
+
+// The docked AI side panel body at its real width: slim switcher bar, compact thread, and composer carrying the live page context chip.
 const meta = {
   title: 'Ai/Sheet',
   component: AiSheet,
   parameters: {
     layout: 'centered',
     a11y: { test: 'error' },
-    msw: { handlers: { api: assistantShellHandlers } },
-    ...storyContext('apps/web/app/modules/ai/manifest.ts:14', 'محتوى الشيت: قسم «في هذه الصفحة الآن» ثم المحادثة نفسها المضغوطة. الشيت يحتاج `aiEnabled` في إعدادات التشغيل.'),
+    msw: {
+      handlers: {
+        api: [
+          http.get('/api/ai/runs', () => HttpResponse.json({ items: recentRuns, total: recentRuns.length })),
+          ...assistantShellHandlers,
+        ],
+      },
+    },
+    ...storyContext('apps/web/app/modules/ai/manifest.ts:18', 'محتوى القائمة الجانبية للمساعد: مبدّل المحادثات الأخيرة، المحادثة المضغوطة، وصندوق الإرسال مع سياق الصفحة.'),
   },
-  beforeEach: declareStoryAttention,
   loaders: [async () => { await __getRouter()!.replace('/tasks'); return {} }],
   render: () => ({
     components: { AiSheet },
