@@ -48,7 +48,8 @@ WATCH_ENV = {
 HEARTBEAT = 'https://heartbeat.example.test/ping-1f3a'
 CONFIG = host_checks.HostChecksConfig.from_environment({**ENV, 'LIWAN_HOST_CHECKS_HEARTBEAT_URL': HEARTBEAT})
 WATCH = host_checks.WatchConfig.from_environment(WATCH_ENV)
-TENANT_COMMANDS = ('queue_stuck', 'cron_stuck', 'checkout_unresolved')
+# The SMS budget check runs once per budget: sign-in and mobile verification.
+TENANT_COMMANDS = ('queue_stuck', 'cron_stuck', 'checkout_unresolved', 'sms_budget_high', 'sms_budget_high')
 STALE = json.dumps({'age_seconds': 7200})
 
 
@@ -106,7 +107,9 @@ class TestWhatRuns(HostRunCase):
         self.assertEqual(recorder.commands(), ['tls_expiring', 'disk_high', 'inodes_high', 'db_connections_high',
                                                *TENANT_COMMANDS, *TENANT_COMMANDS])
         databases = [argv[2] for argv in recorder.calls if argv[0] in TENANT_COMMANDS]
-        self.assertEqual(databases, ['db_acme'] * 3 + ['db_beta'] * 3)
+        self.assertEqual(databases, ['db_acme'] * len(TENANT_COMMANDS) + ['db_beta'] * len(TENANT_COMMANDS))
+        budgets = [argv[argv.index('--purpose') + 1] for argv in recorder.calls if argv[0] == 'sms_budget_high']
+        self.assertEqual(budgets, ['signin', 'verify_mobile'] * 2)
 
     def test_the_commands_name_what_the_environment_configured(self):
         config = host_checks.HostChecksConfig.from_environment(
@@ -330,12 +333,16 @@ class TestNoChannelFailsLoudly(StateCase):
         self.assertEqual(recorder.calls[0][:3], ['check_failed', '--check', 'state_file'])
 
 
-def healthy_probes(*, cron: str = '0', error: str | None = None, disk_free: int = 900) -> alerts.Probes:
+def healthy_probes(*, cron: str = '0', error: str | None = None, disk_free: int = 900,
+                   budgets: dict[str, str] | None = None) -> alerts.Probes:
+    """``budgets`` maps an SMS budget to the row psql prints for it; a budget nobody neared prints nothing."""
     def query(psql, database, sql):
         if error is not None:
             raise alerts.CheckError(error)
+        if 'liwan_login_code_alert' in sql:
+            return next((row for purpose, row in (budgets or {}).items() if f"'{purpose}'" in sql), '')
         if 'pg_stat_activity' in sql:
-            return '10|100|1'
+            return '10|100'
         if 'to_regclass' in sql:
             return '1'
         return cron if 'ir_cron' in sql else '0'
@@ -345,7 +352,8 @@ def healthy_probes(*, cron: str = '0', error: str | None = None, disk_free: int 
 
 
 class TestWhatIsRemembered(HostRunCase):
-    def real_run(self, now: datetime, probes: alerts.Probes, *, transport=None, unbound=lambda psql, bound: []):
+    def real_run(self, now: datetime, probes: alerts.Probes, *, transport=None, unbound=lambda psql, bound: [],
+                 tenants=('acme',)):
         sent: list[str] = []
         failing = transport
 
@@ -356,7 +364,7 @@ class TestWhatIsRemembered(HostRunCase):
 
         memory = host_checks.Announcements.load_or_reset(self.state, now)
         code, _ = self.quietly(lambda: host_checks.run(
-            CONFIG, dispatch, memory, tenants=lambda: ['acme'], binding=lambda tenant: {'database': 'db_acme'},
+            CONFIG, dispatch, memory, tenants=lambda: list(tenants), binding=lambda tenant: {'database': 'db_acme'},
             databases=lambda: ['db_acme'], unbound=unbound, heartbeat=lambda url: None))
         return code, sent
 
@@ -398,6 +406,75 @@ class TestWhatIsRemembered(HostRunCase):
         self.assertEqual(self.real_run(NOW + timedelta(minutes=10), healthy_probes(disk_free=50))[1], [])
         self.real_run(NOW + timedelta(minutes=15), healthy_probes(disk_free=900))
         self.assertEqual(len(self.real_run(NOW + timedelta(minutes=20), healthy_probes(disk_free=50))[1]), 1)
+
+    def test_a_days_sms_budget_alert_is_told_once_even_after_the_interval(self):
+        probes = healthy_probes(budgets={'signin': '2026-12-11 near'})
+        self.assertEqual(len(self.real_run(NOW, probes)[1]), 1)
+        for later in (timedelta(minutes=5), host_checks.RENOTIFY_AFTER, 2 * host_checks.RENOTIFY_AFTER):
+            with self.subTest(later=later):
+                self.assertEqual(self.real_run(NOW + later, probes)[1], [])
+
+    def test_a_spent_budget_and_a_new_day_are_each_told_and_so_is_the_other_budget(self):
+        self.real_run(NOW, healthy_probes(budgets={'signin': '2026-12-11 near'}))
+        for minutes, budgets in ((5, {'signin': '2026-12-11 reached'}),
+                                 (10, {'signin': '2026-12-11 reached', 'verify_mobile': '2026-12-11 near'}),
+                                 (1440, {'signin': '2026-12-12 near', 'verify_mobile': '2026-12-11 near'})):
+            with self.subTest(budgets=budgets):
+                sent = self.real_run(NOW + timedelta(minutes=minutes), healthy_probes(budgets=budgets))[1]
+                self.assertEqual(len(sent), 1)
+        self.real_run(NOW + timedelta(days=3), healthy_probes())
+        self.assertNotIn('sms_budget_high', self.state.read_text(encoding='utf-8'))
+
+    def budget_run(self, minutes: float, level: str | None = None, *, down: bool = False) -> tuple[list[str], list[str]]:
+        """One run ``minutes`` after NOW that reads ``level`` for the sign-in budget, or cannot read the database at all
+        when it is None; ``down`` fails the delivery. The budget alerts sent, and the failed checks of that budget."""
+        probes = healthy_probes(error='unavailable') if level is None else healthy_probes(
+            budgets={'signin': f'2026-12-11 {level}'})
+
+        def unreachable(message):
+            reason = 'network down'
+            raise OSError(reason)
+
+        sent = self.real_run(NOW + timedelta(minutes=minutes), probes, transport=unreachable if down else None)[1]
+        return ([text for text in sent if '(sms_budget_high)' in text],
+                [text for text in sent if 'sms_budget_high.signin: unavailable' in text])
+
+    def told(self, *args, **kwargs) -> tuple[int, int]:
+        budgets, failures = self.budget_run(*args, **kwargs)
+        return len(budgets), len(failures)
+
+    def test_a_failed_budget_check_never_replaces_the_warning_already_told(self):
+        self.assertEqual(self.told(0, 'near'), (1, 0))
+        self.assertEqual(self.told(5), (0, 1))
+        self.assertEqual(self.told(10, 'near'), (0, 0))
+        # The check measured again in between, so its next failure is news, and the warning stays told.
+        self.assertEqual(self.told(15), (0, 1))
+        self.assertEqual(self.told(20, 'near'), (0, 0))
+
+    def test_a_failing_budget_check_keeps_its_own_retry_and_interval_while_the_warning_waits(self):
+        interval = host_checks.RENOTIFY_AFTER / timedelta(minutes=1)
+        self.assertEqual(self.told(0, 'near'), (1, 0))
+        self.assertEqual(self.told(5, down=True), (0, 0))
+        self.assertEqual(self.told(10), (0, 1))
+        self.assertEqual(self.told(15), (0, 0))
+        self.assertEqual(self.told(10 + interval), (0, 1))
+        self.assertEqual(self.told(15 + interval, 'near'), (0, 0))
+
+    def test_a_spent_budget_after_a_failed_check_is_told_once_and_retried_until_delivered(self):
+        self.assertEqual(self.told(0, 'near'), (1, 0))
+        self.assertEqual(self.told(5), (0, 1))
+        self.assertEqual(self.told(10, 'reached', down=True), (0, 0))
+        self.assertEqual(self.told(15, 'reached'), (1, 0))
+        self.assertEqual(self.told(20), (0, 1))
+        self.assertEqual(self.told(25, 'reached'), (0, 0))
+
+    def test_a_retired_tenant_leaves_neither_a_told_budget_nor_its_failed_check_behind(self):
+        self.budget_run(0, 'near')
+        self.budget_run(5)
+        self.assertIn('check_failed.sms_budget_high.signin|db_acme', self.memory().entries)
+        self.assertIn('sms_budget_high.signin|db_acme', self.memory().entries)
+        self.real_run(NOW + timedelta(minutes=10), healthy_probes(), tenants=())
+        self.assertNotIn('sms_budget_high', self.state.read_text(encoding='utf-8'))
 
     def test_an_alert_nobody_received_is_tried_again_next_run(self):
         def down(message):
@@ -808,7 +885,7 @@ class TestDemoDatabases(HostRunCase):
         code, calls, _ = self.run_registries(AGED, served)
         self.assertEqual(code, host_checks.EXIT_OK)
         self.assertEqual(calls[-1], ['database_unbound', '--host', 'app-1', '--databases', ORPHAN_DEMO])
-        self.assertEqual([call[2] for call in calls if call[0] in TENANT_COMMANDS], ['liwan_acme'] * 3)
+        self.assertEqual([call[2] for call in calls if call[0] in TENANT_COMMANDS], ['liwan_acme'] * len(TENANT_COMMANDS))
         self.assertNotIn(DEMO, json.dumps(calls))
 
     def test_an_orphan_whose_drop_stopped_after_it_was_closed_and_revoked_is_still_a_stray(self):

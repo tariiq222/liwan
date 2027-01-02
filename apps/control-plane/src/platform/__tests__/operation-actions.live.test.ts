@@ -1,3 +1,4 @@
+import { actorLabelFor } from './helpers.js'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
@@ -42,9 +43,9 @@ describe.skipIf(!url)('platform operation actions (live PostgreSQL)', () => {
       const actor = await grantedActor(pool, 'operations.manage')
       expect(await ask(actor, id, action)).toEqual({ status: 202, data: { operation_id: id, state: 'pending', replay: false } })
       expect(await ask(actor, id, action)).toEqual({ status: 200, data: { operation_id: id, state: 'pending', replay: true } })
-      expect(await requests(id, action)).toEqual([{ issuer: 'platform', uid: actor, reason, state: 'pending' }])
+      expect(await requests(id, action)).toEqual([{ issuer: (await actorLabelFor(pool, actor, 'operations.manage')), uid: actor, reason, state: 'pending' }])
       const verb = action === 'recover' ? 'recovery' : 'abandon'
-      expect((await pool.query('SELECT actor,reason FROM audit_events WHERE subject=$1 AND action=$2', [id, `shared_job.${verb}_requested`])).rows).toEqual([{ actor: `platform:${actor}`, reason }])
+      expect((await pool.query('SELECT actor,reason FROM audit_events WHERE subject=$1 AND action=$2', [id, `shared_job.${verb}_requested`])).rows).toEqual([{ actor: (await actorLabelFor(pool, actor, 'operations.manage', true)), reason }])
       const row = { capability: 'operations.manage', method: 'POST', route: `operations.${action}`, target: id, code: null }
       expect(await auditRows(pool, actor)).toEqual([
         { ...row, result: 'authorized', status: null }, { ...row, result: 'succeeded', status: 202 }, { ...row, result: 'authorized', status: null }, { ...row, result: 'succeeded', status: 200 },
@@ -98,6 +99,13 @@ describe.skipIf(!url)('platform operation actions (live PostgreSQL)', () => {
       expect(await askAs(late, actor, path(id, action), inputFor(id, action))).toEqual(refusal(403, 'shared_job_forbidden'))
       expect(await requests(id, action)).toEqual([])
     })
+  })
+
+  it('answers 409 for the recovery of a job whose failed setup was already cleaned, and keeps that outcome', async () => {
+    const { id } = await stuck()
+    await pool.query("INSERT INTO shared_job_recoveries(job_id,issuer,actor_uid,reason,state,completed_at,clean_up_attempt_id) SELECT id,'operator',0,$2,'cleaned',now(),attempt_id FROM shared_jobs WHERE id=$1", [id, reason])
+    expect(await ask(await grantedActor(pool, 'operations.manage'), id, 'recover')).toEqual(refusal(409, 'shared_job_cleaned'))
+    expect(await requests(id, 'recover')).toEqual([{ issuer: 'operator', uid: 0, reason, state: 'cleaned' }])
   })
 
   it('refuses an abandonment whose confirmation names another operation or none, before any lookup', async () => {

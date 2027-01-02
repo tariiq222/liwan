@@ -77,12 +77,12 @@ describe('campaign queries', () => {
 
   it('parses Meta and Twilio references and lists the WhatsApp channels of every state across every page', async () => {
     const entries = [
-      { id: 1, name: 'Meta', kind: 'whatsapp', state: 'connected' },
-      { id: 2, name: 'Twilio', kind: 'whatsapp', state: 'connected', provider: 'twilio', has_meta: false },
-      { id: 3, name: 'TikTok', kind: 'tiktok', state: 'connected' },
-      { id: 4, name: 'Disabled', kind: 'whatsapp', state: 'disabled' },
-      { id: 5, name: 'Draft', kind: 'whatsapp', state: 'draft' },
-      { id: 6, name: 'Error', kind: 'whatsapp', state: 'error' },
+      { id: 1, company_id: 1, name: 'Meta', kind: 'whatsapp', state: 'connected' },
+      { id: 2, company_id: 1, name: 'Twilio', kind: 'whatsapp', state: 'connected', provider: 'twilio', has_meta: false },
+      { id: 3, company_id: 1, name: 'TikTok', kind: 'tiktok', state: 'connected' },
+      { id: 4, company_id: 1, name: 'Disabled', kind: 'whatsapp', state: 'disabled' },
+      { id: 5, company_id: 1, name: 'Draft', kind: 'whatsapp', state: 'draft' },
+      { id: 6, company_id: 1, name: 'Error', kind: 'whatsapp', state: 'error' },
     ]
     $api.mockImplementationOnce(async (_path, options) => (options as { schema: { parse: (v: unknown) => unknown } }).schema.parse({ items: entries.slice(0, 2), total: 6 }))
     $api.mockImplementationOnce(async (_path, options) => (options as { schema: { parse: (v: unknown) => unknown } }).schema.parse({ items: entries.slice(2), total: 6 }))
@@ -93,7 +93,7 @@ describe('campaign queries', () => {
   })
 
   it('lets the campaign list filter past campaigns of a channel that was disabled since', async () => {
-    $api.mockResolvedValueOnce({ items: [{ id: 1, name: 'Main', kind: 'whatsapp', state: 'connected' }, { id: 4, name: 'Retired', kind: 'whatsapp', state: 'disabled' }], total: 2 })
+    $api.mockResolvedValueOnce({ items: [{ id: 1, company_id: 1, name: 'Main', kind: 'whatsapp', state: 'connected' }, { id: 4, company_id: 1, name: 'Retired', kind: 'whatsapp', state: 'disabled' }], total: 2 })
     hooks.useInboxCampaignChannels()
     const channels = await last().queryFn!({})
     const { state } = mountScript(new URL('../../../components/inbox/campaigns/InboxCampaignList.vue', import.meta.url), {

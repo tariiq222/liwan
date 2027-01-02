@@ -109,7 +109,14 @@ class LiwanEntitlementSeats(models.AbstractModel):
 
     @api.model
     def _liwan_apply_flags(self, records, vals):
-        """Write seat flags under the settle marker (the identity guard and the seat claim skip exactly this), then bump the quota revision."""
+        """Write seat flags, then bump the quota revision, so a seat claim on an older snapshot is retried."""
+        if records:
+            self._liwan_write_flags(records, vals)
+            self._liwan_profile()._liwan_bump_quota_revision()
+
+    @api.model
+    def _liwan_write_flags(self, records, vals):
+        """Write settlement flags under the settle marker: the identity guard and the seat claim skip exactly this."""
         if not records:
             return
         data = self.env.cr.precommit.data
@@ -125,7 +132,6 @@ class LiwanEntitlementSeats(models.AbstractModel):
                 data.pop(SETTLE_MARKER, None)
             else:
                 data[SETTLE_MARKER] = previous
-        self._liwan_profile()._liwan_bump_quota_revision()
 
     @api.model
     def _liwan_grant_holders(self, users, company):

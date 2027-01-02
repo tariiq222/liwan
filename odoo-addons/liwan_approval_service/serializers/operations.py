@@ -27,9 +27,11 @@ STAGES_IN_EFFECT = ('pending', 'rejected', 'done')
 
 
 def step_status(record, step, review):
-    """A skipped stage always reads skipped; any other shows its review only while the stages are in effect."""
+    """A skipped stage always reads skipped and a withdrawn request cancels the others; else the review shows only while in effect."""
     if step['skipped']:
         return 'skipped'
+    if record.state == 'withdrawn':
+        return 'cancel'
     return review.status if review and record.state in STAGES_IN_EFFECT else 'waiting'
 
 

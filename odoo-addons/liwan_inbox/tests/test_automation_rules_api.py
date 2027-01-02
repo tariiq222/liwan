@@ -29,7 +29,7 @@ class TestRulesApi(AutomationCase):
     def test_create_returns_201_with_the_contract_shape(self):
         tag = self.env['liwan.inbox.tag'].create({'name': 'Hot'})
         result = self.create(
-            channel_id=self.channel.id, keywords=['Price', 'السعر'], department_id=self.department.id,
+            channel_id=self.channel.id, keywords=['Price', 'السعر'], team_id=self.team.id,
             assignee_id=self.agent.id, tag_ids=[tag.id], priority='high', resolve=True,
         )
         self.assertEqual(result.status_code, 201, result.text)
@@ -38,8 +38,8 @@ class TestRulesApi(AutomationCase):
         self.assertEqual(body['channel'], {'id': self.channel.id, 'name': self.channel.name})
         self.assertEqual(body['keywords'], ['Price', 'السعر'])
         self.assertEqual(body['reply'], {'body': 'See our price list'})
-        self.assertEqual((body['department']['id'], body['assignee']['id'], body['tags'], body['priority']), (
-            self.department.id, self.agent.id, [{'id': tag.id, 'name': 'Hot'}], 'high'))
+        self.assertEqual((body['team']['id'], body['assignee']['id'], body['tags'], body['priority']), (
+            self.team.id, self.agent.id, [{'id': tag.id, 'name': 'Hot'}], 'high'))
         self.assertEqual((body['hours'], body['stop'], body['active'], body['resolve'], body['option_id']), ('any', True, True, True, None))
         self.assertEqual((body['flow_field_key'], body['flow_answer_value']), (None, None))
         self.assertEqual(self.get(f'{RULES}/{body["id"]}').json(), body)
@@ -60,14 +60,14 @@ class TestRulesApi(AutomationCase):
         self.assertEqual((result.json()['option_id'], result.json()['reply']), ('x', {'interactive': BUTTONS}))
 
     def test_patch_changes_only_what_it_names(self):
-        rule = self.create(keywords=['price'], department_id=self.department.id).json()
+        rule = self.create(keywords=['price'], team_id=self.team.id).json()
         path = f'{RULES}/{rule["id"]}'
         patched = self.api('PATCH', path, {'name': 'Renamed', 'active': False, 'keywords': ['cost', 'fee']}).json()
         self.assertEqual((patched['name'], patched['active'], patched['keywords']), ('Renamed', False, ['cost', 'fee']))
-        self.assertEqual((patched['department'], patched['reply']), (rule['department'], rule['reply']))
+        self.assertEqual((patched['team'], patched['reply']), (rule['team'], rule['reply']))
         self.assertEqual(self.api('PATCH', path, {'reply': None, 'priority': 'low'}).json()['reply'], None)
         self.assertEqual(self.api('PATCH', path, {'reply': {'body': 'Hi'}}).json()['reply'], {'body': 'Hi'})
-        self.assertEqual(self.api('PATCH', path, {'department_id': None}).json()['department'], None)
+        self.assertEqual(self.api('PATCH', path, {'team_id': None}).json()['team'], None)
         self.assertEqual(self.env['liwan.inbox.auto.message'].search_count([('rule_id', '=', rule['id'])]), 1)
 
     def test_delete_removes_the_rule_and_its_parts(self):
@@ -87,7 +87,7 @@ class TestRulesApi(AutomationCase):
             {'reply': None}, {'reply': {}}, {'reply': {'body': ''}}, {'reply': {'body': 'a', 'interactive': BUTTONS}},
             {'name': ''}, {'name': 'x' * 129}, {'active': 'yes'}, {'stop': None}, {'resolve': 1},
             {'keywords': ['']}, {'keywords': ['  ']}, {'keywords': ['x'] * 51}, {'keywords': ['x' * 129]},
-            {'channel_id': 999999}, {'department_id': 999999}, {'assignee_id': 999999}, {'assignee_id': self.outsider.id},
+            {'channel_id': 999999}, {'team_id': 999999}, {'assignee_id': 999999}, {'assignee_id': self.outsider.id},
             {'tag_ids': [999999]}, {'tag_ids': [tag.id] * 1 + list(range(900000, 900021))}, {'tag_ids': 'x'},
             {'extra': 1},
         ):
@@ -414,11 +414,24 @@ class TestRulesCompanyScope(AutomationCase):
         self.assertTrue(self.child_rule.exists())
         self.assertEqual([item['name'] for item in self.get(RULES).json()['items']], ['Parent rule'])
 
-    def test_a_rule_cannot_name_another_company_channel_department_or_tag(self):
+    def test_a_parent_session_reads_the_rules_of_its_branches_and_which_company_each_belongs_to(self):
+        group_manager = new_test_user(
+            self.env, login='rules_group_manager', password=PASSWORD, name='Group manager', groups='base.group_user',
+            company_id=self.env.company.id, company_ids=[Command.set((self.env.company | self.child).ids)],
+        )
+        self.env['liwan.access.assignment'].create([{
+            'user_id': group_manager.id, 'company_id': company.id, 'role_id': self.env.ref('liwan_inbox.role_inbox_manager').id,
+        } for company in self.env.company | self.child])
+        self.login(group_manager)
+        self.assertEqual({item['name']: item['company_id'] for item in self.get(RULES).json()['items']}, {
+            'Parent rule': self.env.company.id, 'Child rule': self.child.id,
+        })
+
+    def test_a_rule_cannot_name_another_company_channel_team_or_tag(self):
         self.login(self.manager)
-        child_department = self.env['liwan.inbox.department'].create({'name': 'Child dept', 'company_id': self.child.id})
+        child_team = self.env['liwan.inbox.team'].create({'name': 'Child team', 'company_id': self.child.id})
         child_tag = self.env['liwan.inbox.tag'].create({'name': 'Child tag', 'company_id': self.child.id})
-        for bad in ({'channel_id': self.child_channel.id}, {'department_id': child_department.id}, {'tag_ids': [child_tag.id]}):
+        for bad in ({'channel_id': self.child_channel.id}, {'team_id': child_team.id}, {'tag_ids': [child_tag.id]}):
             self.assertError(self.api('POST', RULES, {**RULE_BODY, **bad}), 422, 'invalid')
         body = {'channel_id': self.child_channel.id, 'text': 'x', 'option_id': None, 'flow_id': None, 'at': None}
         self.assertError(self.api('POST', TEST, body), 422, 'invalid')

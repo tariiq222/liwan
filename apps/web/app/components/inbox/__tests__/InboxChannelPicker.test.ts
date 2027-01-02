@@ -7,8 +7,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { channelCanManageMeta } from '../../../composables/inbox/inboxChannelConnection'
 
 const filename = new URL('../InboxChannelPicker.vue', import.meta.url).pathname
-const WHATSAPP = (id: number) => ({ id, name: `رقم ${id}`, kind: 'whatsapp', department: null })
-const TIKTOK = { id: 9, name: 'حساب', kind: 'tiktok', department: null }
+const WHATSAPP = (id: number) => ({ id, name: `رقم ${id}`, kind: 'whatsapp', team: null })
+const TIKTOK = { id: 9, name: 'حساب', kind: 'tiktok', team: null }
 
 function mountPicker(section: 'templates' | 'flows', capabilities: string[], items: unknown[], loading = false) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-channel-picker' }).content
@@ -18,7 +18,7 @@ function mountPicker(section: 'templates' | 'flows', capabilities: string[], ite
   const bindings = {
     _defineComponent: Vue.defineComponent, _unref: Vue.unref, computed: Vue.computed, watch: Vue.watch, navigateTo,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useAccess: () => ({ can: (key: string) => capabilities.includes(key), canView: (key: string) => capabilities.includes(key) }),
-    useInboxChannels: query, useInboxChannelWork: query, channelCanManageMeta, CHANNEL_KIND_ICON: { whatsapp: 'wa', tiktok: 'tt' },
+    useInboxChannels: query, useInboxChannelWork: query, useInboxWhatsAppWritable: () => Vue.ref(true), useInboxTeamOpen: () => Vue.ref(true), channelCanManageMeta, CHANNEL_KIND_ICON: { whatsapp: 'wa', tiktok: 'tt' },
   }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
   const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))

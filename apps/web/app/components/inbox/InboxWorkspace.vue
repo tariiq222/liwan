@@ -11,12 +11,12 @@ import InboxConversationList from '@/components/inbox/InboxConversationList.vue'
 import InboxThread from '@/components/inbox/InboxThread.vue'
 import { ApiError } from '@/composables/useApi'
 import { parseInboxListRoute, serializeInboxListRoute, type InboxListRoute } from '@/composables/inbox/inboxListRoute'
-import { useInboxWhatsAppEnabled, useInboxWritable } from '@/composables/inbox/inboxFeatures'
+import { useInboxAnyKindWritable, useInboxTeamOpen, useInboxTeamWritable, useInboxWhatsAppEnabled, useInboxWritable } from '@/composables/inbox/inboxFeatures'
 import { CHANNEL_KIND_ICON, isWhatsAppChannel } from '@/composables/inbox/inboxChannelKind'
 import { CONVERSATION_STATE_TONE, CSAT_TONE, INBOX_PRIORITY_TONE } from '@/composables/inbox/inboxPresentation'
 import { inboxContactName } from '@/composables/inbox/inboxContactName'
 import { replyWindowOpen } from '@/composables/inbox/inboxWindow'
-import { useInboxCatalogEnabled, useInboxChannelCommerce } from '@/composables/inbox/useInboxCatalog'
+import { useInboxCatalogEnabled, useInboxCatalogOpen, useInboxChannelCommerce } from '@/composables/inbox/useInboxCatalog'
 import { useInboxConversationKpis } from '@/composables/inbox/useInboxKpis'
 import { useInboxConversation, useInboxConversations, useMarkInboxConversationRead } from '@/composables/inbox/useInbox'
 
@@ -30,7 +30,12 @@ const hydrated = useHydrated()
 const route = useRoute()
 const router = useRouter()
 const { can } = useAccess()
-const routeState = computed(() => parseInboxListRoute(route.query))
+const teamsOpen = useInboxTeamOpen()
+// While teams are off the address's team narrows nothing, since no control shows it.
+const routeState = computed<InboxListRoute>(() => {
+  const parsed = parseInboxListRoute(route.query)
+  return teamsOpen.value ? parsed : { ...parsed, teamId: null }
+})
 const listQuery = computed(() => serializeInboxListRoute(routeState.value))
 const { data: detail, error, refetch } = useInboxConversation(() => props.conversationId)
 // `can_reply` and `can_assign` answer for the user's rights only: while the inbox is read-only nothing is offered.
@@ -40,7 +45,7 @@ const contactName = computed(() => (data.value ? inboxContactName(data.value.con
 const { data: conversations } = useInboxConversations(() => routeState.value)
 const { mutate: markRead } = useMarkInboxConversationRead()
 watch(() => data.value, conversation => { if (writable.value && conversation?.unread) markRead(conversation.id) }, { immediate: true })
-const hasConversations = computed(() => (conversations.value?.total ?? 0) > 0 || !!routeState.value.q || routeState.value.assignee !== 'all' || !!routeState.value.state || !!routeState.value.priority || !!routeState.value.channel || !!routeState.value.channelId || !!routeState.value.departmentId || !!routeState.value.csat || routeState.value.unreadOnly)
+const hasConversations = computed(() => (conversations.value?.total ?? 0) > 0 || !!routeState.value.q || routeState.value.assignee !== 'all' || !!routeState.value.state || !!routeState.value.priority || !!routeState.value.channel || !!routeState.value.channelId || !!routeState.value.teamId || !!routeState.value.csat || routeState.value.unreadOnly)
 const hasSelection = computed(() => !!props.conversationId)
 const infoOpen = computed(() => !!props.infoOpen && hasSelection.value)
 // Products and orders exist only with the catalog feature: the channel's commerce answer says whether it has a catalog.
@@ -49,8 +54,10 @@ const catalogOn = useInboxCatalogEnabled()
 const ordersAvailable = computed(() => catalogOn.value && isWhatsAppChannel(data.value?.channel.kind) && (data.value?.channel.provider !== 'twilio' || data.value.channel.has_meta === true))
 const ordersOpen = computed(() => !!props.ordersOpen && hasSelection.value && ordersAvailable.value)
 const panelOpen = computed(() => infoOpen.value || ordersOpen.value)
-const commerce = useInboxChannelCommerce(() => data.value?.channel.id, () => ordersAvailable.value && !!data.value?.can_reply)
-const commerceReady = computed(() => !!commerce.data.value?.catalog)
+// The orders stay readable while the catalog module is off; no new product message is offered.
+const catalogOpen = useInboxCatalogOpen()
+const commerce = useInboxChannelCommerce(() => data.value?.channel.id, () => ordersAvailable.value && catalogOpen.value && !!data.value?.can_reply)
+const commerceReady = computed(() => catalogOpen.value && !!commerce.data.value?.catalog)
 const threadTo = computed(() => ({ path: `/inbox/${props.conversationId}`, query: listQuery.value }))
 const infoTo = computed(() => ({ path: `/inbox/${props.conversationId}/info`, query: listQuery.value }))
 const ordersTo = computed(() => ({ path: `/inbox/${props.conversationId}/orders`, query: listQuery.value }))
@@ -62,8 +69,10 @@ const panelBackTo = computed(() => (ordersOpen.value && ordersReturnTo.value ? o
 // The message the agent is answering; each conversation starts without one (the composer restores a stored draft's).
 const replyTo = ref<{ id: number; preview: string } | null>(null)
 watch(() => props.conversationId, () => { replyTo.value = null })
-const canConnectChannel = computed(() => !hasConversations.value && can('inbox.channels.manage'))
+const anyKindWritable = useInboxAnyKindWritable()
+const canConnectChannel = computed(() => !hasConversations.value && anyKindWritable.value && can('inbox.channels.manage'))
 const whatsApp = useInboxWhatsAppEnabled()
+const teamWritable = useInboxTeamWritable()
 const firstUse = computed(() => conversations.value?.total === 0 && !hasConversations.value && !hasSelection.value)
 const canTryExample = computed(() => firstUse.value && can('inbox.conversations.reply'))
 const canTryCrm = computed(() => can('crm.leads.work'))
@@ -74,7 +83,7 @@ const status = computed(() => error.value instanceof ApiError ? error.value.stat
 // and the thread's own height, and asks for no counts.
 const { shown: kpisShown } = useKpiVisibility()
 const kpis = useInboxConversationKpis(
-  () => ({ q: routeState.value.q, priority: routeState.value.priority, channel: routeState.value.channel, channelId: routeState.value.channelId, departmentId: routeState.value.departmentId, csat: routeState.value.csat, unreadOnly: routeState.value.unreadOnly }),
+  () => ({ q: routeState.value.q, priority: routeState.value.priority, channel: routeState.value.channel, channelId: routeState.value.channelId, teamId: routeState.value.teamId, csat: routeState.value.csat, unreadOnly: routeState.value.unreadOnly }),
   computed(() => hydrated.value && kpisShown.value && !hasSelection.value),
 )
 // Escape leaves the open contact panel for the thread, or returns to the orders list when opened from /inbox/orders.
@@ -89,7 +98,7 @@ function updateRoute(next: InboxListRoute, options?: { replace: boolean }) {
 <template>
   <SharedPageContainer>
     <SharedPageHeader :title="t('inbox.title')" :compact="hasSelection" :kpi-toggle="hydrated && !hasSelection">
-      <template v-if="can('inbox.conversations.reply')" #actions>
+      <template v-if="teamWritable && can('inbox.conversations.reply')" #actions>
         <InboxAvailabilitySwitch />
       </template>
     </SharedPageHeader>

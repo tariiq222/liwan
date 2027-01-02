@@ -280,6 +280,8 @@ class PaymentTransaction(models.Model):
     @api.model
     def _liwan_cron_reconcile_checkouts(self):
         """Reserve slots for both age groups and lend slots when one runs out of checkouts."""
+        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+            return
         recent_domain, overdue_domain = _inquiry_domains(self._liwan_gateway_checkout_domain(), fields.Datetime.now())
         recent = deque(self.search(recent_domain, order=INQUIRY_ORDER, limit=RECONCILE_BATCH).ids)
         overdue = deque(self.search(overdue_domain, order=INQUIRY_ORDER, limit=RECONCILE_BATCH).ids)
@@ -290,10 +292,10 @@ class PaymentTransaction(models.Model):
             # Interleave the two reserves so a short time budget does not starve overdue work: one
             # overdue inquiry every RECONCILE_OVERDUE_EVERY attempts, the rest from the recent ones.
             if attempted % RECONCILE_OVERDUE_EVERY == 0:
-                queue = overdue or recent
+                reserve = overdue or recent
             else:
-                queue = recent or overdue
-            queried = self.browse(queue.popleft())._liwan_reconcile_checkout()
+                reserve = recent or overdue
+            queried = self.browse(reserve.popleft())._liwan_reconcile_checkout()
             attempted += queried
             # Do not report a backlog to Odoo: it would rerun the action before its 15-minute cadence.
             time_left = Cron._commit_progress(queried)
@@ -344,6 +346,8 @@ class PaymentTransaction(models.Model):
     def _liwan_reconcile_checkout(self):
         """Commit one inquiry's check time, then ask without holding the checkout's row lock."""
         self.ensure_one()
+        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+            return False
         now = fields.Datetime.now()
         recent_domain, overdue_domain = _inquiry_domains(self._liwan_gateway_checkout_domain(), now)
         try:

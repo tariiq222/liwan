@@ -15,9 +15,9 @@ export function savedRailPins(cookie: RailPinsCookie | null | undefined, owner: 
   return owner && cookie?.owner === owner && Array.isArray(cookie.ids) ? cookie.ids : null
 }
 
-/** Someone who never pinned starts with every permitted application; a saved empty list stays empty. */
-export function resolveRailPins(available: readonly string[], saved: readonly string[] | null): string[] {
-  if (saved === null) return [...available]
+/** Unsaved demos start empty; ordinary workspaces start full. A saved empty list stays empty. */
+export function resolveRailPins(available: readonly string[], saved: readonly string[] | null, isDemo = false): string[] {
+  if (saved === null) return isDemo ? [] : [...available]
   const permitted = new Set(available)
   return [...new Set(saved)].filter(id => permitted.has(id))
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { HrShiftAssignment } from '@/composables/useHrShifts'
+import { useHrShiftRequests } from '@/composables/useHrShiftRequests'
 import FilterBar from '@liwan/ui/app/components/shared/data/FilterBar.vue'
 import { ApiError } from '@/composables/useApi'
 import {
@@ -20,7 +21,7 @@ const ALL = '__all__'
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
-const { can } = useAccess()
+const { can, canView } = useAccess()
 const hydrated = useHydrated()
 const { shown: kpisShown } = useKpiVisibility()
 
@@ -30,6 +31,11 @@ const isListRoute = computed(() => {
   const path = route.path.replace(/\/+$/, '') || '/'
   return path === '/hr/shifts' || path === '/hr/shifts/new'
 })
+
+// A manager always has the requests page; anyone else only when they raised one.
+const viewsRequests = computed(() => canView('hr.shifts.manage'))
+const ownRequests = useHrShiftRequests({ mine: true, limit: 1, offset: 0 }, computed(() => !viewsRequests.value))
+const showRequests = computed(() => viewsRequests.value || (ownRequests.data.value?.total ?? 0) > 0)
 
 function positiveInt(value: unknown): number | null {
   const parsed = Number(Array.isArray(value) ? value[0] : value)
@@ -172,6 +178,16 @@ async function confirmRemove() {
         :disabled="!hydrated"
         :label="t('hrShifts.week')"
         data-testid="hr-shifts-roster-link"
+      />
+      <UButton
+        v-if="showRequests"
+        color="neutral"
+        variant="outline"
+        icon="i-lucide-inbox"
+        :to="{ path: '/hr/shifts/requests' }"
+        :disabled="!hydrated"
+        :label="t('hrShifts.requests.title')"
+        data-testid="hr-shifts-requests-link"
       />
     </template>
 

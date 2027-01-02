@@ -469,6 +469,7 @@ class TestCaddy(unittest.TestCase):
         cases = [
             (company, 'GET', '/ws', 403, ('X-Liwan-Proxy-Token: forged',)),
             (company, 'GET', '/ws', 403, ('x-liwan-client-ip: 1.2.3.4',)),
+            (company, 'GET', '/ws', 403, ('x-liwan-support-entry: server-to-server',)),
             (company, 'GET', '/ws', 403, ('X-Odoo-Database: other',)),
             (company, 'GET', '/ws', 403, ('X-Openerp-Session-Id: abc',)),
             (company, 'GET', '/pbx/recordings/token.abc', 403, ('X-Liwan-Tenant-Revision: 1',)),
@@ -505,7 +506,8 @@ class TestCaddy(unittest.TestCase):
         cases = [(COMPANY_HOST, 'GET', path, 403, (f'{name}: forged',))
                  for path in ('/ws', '/pbx/recordings/token.abc')
                  for name in ('X-Liwan-Telephony-Signature', 'X-Liwan-Telephony-Timestamp',
-                              'X-Liwan-Telephony-Database', 'X-Liwan-Csrf', 'X-Liwan-Ui-Locale', 'X-Odoo-Uid')]
+                              'X-Liwan-Telephony-Database', 'X-Liwan-Csrf', 'X-Liwan-Ui-Locale',
+                              'X-Liwan-Support-Entry', 'X-Odoo-Uid')]
         answers, _ = _probe(_rendered(snapshot), cases)
         self.assertEqual(answers, [403] * len(cases))
 

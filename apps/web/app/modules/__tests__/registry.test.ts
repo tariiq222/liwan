@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { KNOWN_CAPABILITIES, MeSchema } from '@liwan/contracts'
-import { canUse, capabilityAllowed, featureForCapability, featureForPath, hasFeature, isWriteCapability, subFeatureForCapability } from '../registry'
+import { canUse, capabilityAllowed, featureForCapability, featureForPath, hasFeature, isWriteCapability, moduleOpen, subFeatureForCapability } from '../registry'
 import { firstAllowedPath, postLoginPath } from '../../utils/accessPolicy'
 import { useNav } from '../../composables/nav/shellModules'
 
@@ -15,6 +15,33 @@ const withdrawnPmo = {
     writable_features: ['meetings.enabled', 'hr.enabled'],
   },
 }
+
+describe('moduleOpen', () => {
+  /** `included` is what the policy enables, whatever the lifecycle; it defaults to what may be written. */
+  const open = (readable: string[], writable: string[], included = writable, key = 'inbox.team') => moduleOpen(
+    (feature, level = false) => (level === 'included' ? included : level ? writable : readable).includes(feature), key, 'inbox.enabled')
+  const both = ['inbox.enabled', 'inbox.team']
+
+  it('is closed for a module that is not held, or kept for reading while the tenant may write the application', () => {
+    expect(open(both, both)).toBe(true)
+    expect(open(['inbox.enabled'], ['inbox.enabled'])).toBe(false)
+    expect(open(both, ['inbox.enabled'])).toBe(false)
+  })
+
+  it('keeps another module as it is on a tenant that can only read', () => {
+    const flows = ['inbox.enabled', 'inbox.flows']
+    expect(open(flows, [], ['inbox.enabled'], 'inbox.flows')).toBe(true)
+    expect(open(['inbox.enabled'], [], ['inbox.enabled'], 'inbox.flows')).toBe(false)
+  })
+
+  it('lets the policy alone decide the teams, not the lifecycle', () => {
+    // Unpaid or expired: nothing is written.
+    expect(open(both, [], both)).toBe(true)
+    expect(open(both, [], ['inbox.enabled'])).toBe(false)
+    // The whole application off widens nobody's view: the teams of the readable history stay.
+    expect(open(both, [], [])).toBe(true)
+  })
+})
 
 describe('module registry', () => {
   it('hides withdrawn project navigation while keeping meetings', () => {

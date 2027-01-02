@@ -1,6 +1,6 @@
 """What the disposable 24-hour demos leave on a host: their database names, their registry file and their other files.
 
-The release command drops all of it (``Releaser.drop_ephemeral_demos``) and the host checks read the registry
+The release command protects ordinary staging delivery and otherwise drops it (``Releaser.drop_ephemeral_demos``); host checks read the registry
 (``deploy/host_checks.py``). One 12-hex id binds a demo: host ``demo-<hex>.<domain>``, tenant id ``demo_<hex>``, and
 ``liwan_demo_<hex>`` for both the database and the filestore. No command is run and no database is opened here.
 
@@ -26,6 +26,14 @@ DEMO_DATABASE = re.compile(r'liwan_demo_([a-f0-9]{12})')
 DEMO_HOST = re.compile(r'demo-([a-f0-9]{12})\.[a-z0-9-]+(?:\.[a-z0-9-]+)+')
 # Every name the family can have; ``is_ephemeral`` decides which of the rows a release may drop.
 DEMO_DATABASES_SQL = "SELECT datname FROM pg_database WHERE datname LIKE 'liwan\\_demo\\_%' ORDER BY 1;\n"
+STAGING_TRIAL_INVENTORY_SQL = """-- STAGING_TRIAL_INVENTORY: aggregate counts only, no visitor or receipt content
+BEGIN READ ONLY;
+SELECT (SELECT count(*) FROM demo_sessions WHERE dropped_at IS NULL OR state IN ('provisioning','active')),
+       (SELECT count(*) FROM demo_requests WHERE intake_state='pending'),
+       (SELECT count(*) FROM commercial_outbox WHERE kind='demo.intake' AND status='pending'),
+       (SELECT count(*) FROM commercial_outbox WHERE kind='demo.quote' AND status='pending');
+ROLLBACK;
+"""
 
 REGISTRY_DIRECTORY = 'demo-registry'  # under the control state directory (deploy/control-plane/init-host.sh)
 REGISTRY_FILE = 'registry.json'
@@ -135,6 +143,20 @@ def registry_in_use(directory_path: Path) -> bool:
         return False
     except (OSError, DemoRegistryError):
         return True
+
+
+def staging_databases(directory_path: Path) -> list[str]:
+    """Strict release inventory: an absent file or pending publication cannot prove staging has no trials."""
+    try:
+        with _opened_directory(directory_path) as directory:
+            if _entry_exists(directory, REGISTRY_FILE + PENDING_SUFFIX):
+                raise DemoRegistryError('a demo registry publication is pending')
+            raw = _read_registry(directory, REGISTRY_FILE)
+        if raw is None:
+            raise DemoRegistryError('the demo registry is missing')
+        return _snapshot_databases(raw)
+    except OSError as error:
+        raise DemoRegistryError(f'the demo registry cannot be read ({type(error).__name__})') from None
 
 
 def reset_registry(directory_path: Path) -> None:

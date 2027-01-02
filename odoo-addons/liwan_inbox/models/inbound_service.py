@@ -1,10 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
-from odoo.exceptions import UserError
 
-from odoo.addons.liwan_inbox.adapters import errors, twilio, whatsapp
+from odoo.addons.liwan_inbox.adapters import whatsapp
 
-ERROR_TEXT_LENGTH = 200
 REOPENED_STATES = ('pending', 'resolved')
 
 
@@ -50,11 +48,12 @@ class LiwanInboxInbound(models.AbstractModel):
             'provider_message_id': item.provider_id, **self._liwan_content_values(conversation, item),
         })
         if item.media_id:
-            self._liwan_attach_media(channel, message, item)
+            message._liwan_expect_media(item.media_id, item.filename, getattr(item, 'media_mimetype', None))
         message._liwan_on_ingested()
         automation = self.env['liwan.inbox.automation']
         if automation._liwan_record_csat(conversation, message):
             return conversation  # a survey answer neither reopens the conversation nor triggers the rules
+        self._liwan_join_team(conversation)
         self.env['liwan.inbox.conversation.cycle']._liwan_open_for(conversation, message.date)
         conversation.write({
             'unread': True,
@@ -131,21 +130,14 @@ class LiwanInboxInbound(models.AbstractModel):
         ], limit=1)
         return conversation or Conversation.create({
             'company_id': channel.owner_company_id.id, 'channel_id': channel.id, 'contact_id': identity.contact_id.id,
-            'identity_id': identity.id, 'department_id': channel.department_id.id,
+            'identity_id': identity.id, 'team_id': channel._liwan_receiving_team().id,
         })
 
     @api.model
-    def _liwan_attach_media(self, channel, message, item):
-        """Store the media of an inbound message; a failure is recorded on the message, never fails the event."""
-        try:
-            with self.env.cr.savepoint():
-                if channel._liwan_is_twilio():
-                    media = twilio.fetch_media(channel._liwan_twilio_access(), item)
-                else:
-                    media = whatsapp.fetch_media(channel._liwan_credentials(), item.media_id)
-                self.env['ir.attachment'].create({
-                    'name': item.filename or item.kind, 'raw': media.content, 'mimetype': media.mimetype,
-                    'type': 'binary', 'res_model': message._name, 'res_id': message.id,
-                })
-        except (errors.ProviderError, UserError) as error:
-            message.error = str(error)[:ERROR_TEXT_LENGTH]
+    def _liwan_join_team(self, conversation):
+        """Give a conversation that nobody holds the team a new one would get.
+
+        One received while the team module was off has no team; once teams act again it joins with the customer's next message.
+        """
+        if not conversation.assignee_id and not conversation.team_id:
+            conversation.team_id = conversation.channel_id._liwan_receiving_team()

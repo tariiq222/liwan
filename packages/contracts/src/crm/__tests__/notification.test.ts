@@ -13,7 +13,7 @@ const row = {
 
 describe('CrmBellRowSchema', () => {
   it('accepts the three kinds the server registers', () => {
-    expect(CrmBellKindSchema.options).toEqual(['crm.assigned', 'crm.followup_due', 'crm.needs_manager'])
+    expect(CrmBellKindSchema.options).toEqual(['crm.assigned', 'crm.followup_due', 'crm.needs_manager', 'crm.sales_request', 'crm.sales_review'])
     for (const kind of CrmBellKindSchema.options) expect(CrmBellRowSchema.parse({ ...row, kind }).kind).toBe(kind)
   })
 

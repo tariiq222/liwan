@@ -350,14 +350,48 @@ class ReconfigureTests(Base):
         self.effect(runner).reconfigure(request)
         self.assertEqual(runner.applies, 1)
 
-    def test_open_application_limit_is_checked(self):
+    def test_open_application_limit_is_checked_unless_the_source_leaves_it_to_the_tenant(self):
         ent = make_request()['entitlement']
         request = make_request(entitlement={**ent, 'features': {**ent['features'], 'pmo.enabled': True, 'projects.max_projects': 2}})
-        runner = FakeRunner(observation(usage={**observation()['usage'], 'projects.max_projects': 3}))
+        runner = FakeRunner(observation(usage={**observation()['usage'], 'projects.max_projects': 3}), apply_state=applied_state(request))
         with self.assertRaises(EffectError) as ctx:
             self.effect(runner).reconfigure(request)
         self.assertEqual(str(ctx.exception), 'downgrade_below_usage')
         self.assertEqual(runner.applies, 0)
+        self.effect(runner).reconfigure({**request, 'accept_application_excess': True})
+        self.assertEqual(runner.applies, 1)
+
+    def test_accepted_application_excess_covers_lowered_and_reopened_limits_of_every_application(self):
+        limits = {'inbox.channels': 'inbox.enabled', 'inbox.campaign_recipients': 'inbox.enabled',
+                  'projects.max_projects': 'pmo.enabled', 'telephony.extensions': 'telephony.enabled'}
+        request = make_request(accept_application_excess=True)
+        request['entitlement']['features'].update({**dict.fromkeys(limits.values(), True), **dict.fromkeys(limits, 0)})
+        before = observation()
+        usage = {**before['usage'], **dict.fromkeys(limits, 4)}
+        gates = {**before['limit_gates'], **{key: [gate] for key, gate in limits.items()}}
+        for label, held in (('unlimited', {**dict.fromkeys(limits.values(), True), **dict.fromkeys(limits, None)}),
+                            ('higher', {**dict.fromkeys(limits.values(), True), **dict.fromkeys(limits, 9)}),
+                            ('closed', {**dict.fromkeys(limits.values(), False), **dict.fromkeys(limits, 0)})):
+            runner = FakeRunner(observation(features={**LOWERABLE, **held}, usage=usage, limit_gates=gates), apply_state=applied_state(request))
+            with self.subTest(label):
+                self.effect(runner).reconfigure(request)
+                self.assertEqual(runner.applies, 1)
+
+    def test_accepted_application_excess_never_covers_platform_limits(self):
+        branches = [{'branch_id': str(i) * 8 + B1[8:], 'state': 'active', 'odoo_company_id': i,
+                     'active': True, 'parent_is_root': True} for i in range(1, 4)]
+        for label, over in (('users', {'usage': {**observation()['usage'], 'users.limit': 11}}),
+                            ('storage', {'usage': {**observation()['usage'], 'storage.limit_mb': 101}}),
+                            ('branches', {'branches': branches})):
+            runner = FakeRunner(observation(features=LOWERABLE, **over))
+            with self.subTest(label), self.assertRaisesRegex(EffectError, 'downgrade_below_usage'):
+                self.effect(runner).reconfigure(make_request(accept_application_excess=True))
+            self.assertEqual(runner.applies, 0)
+
+    def test_accept_application_excess_is_true_or_absent(self):
+        for value in (False, None, 1, 'true'):
+            with self.subTest(value), self.assertRaisesRegex(EffectError, 'input_invalid'):
+                se.validate_reconfigure(make_request(accept_application_excess=value))
 
     def _gated(self, previous, target, projects):
         ent = make_request()['entitlement']
@@ -568,6 +602,45 @@ class ObserveTests(Base):
         self.assertEqual(value['usage']['branches.extra_limit'], 0)
         self.assertTrue(all(not mutate for _, mutate, _ in runner.scripts))
 
+    def test_observe_preserves_each_suspension_reason(self):
+        for reason in ('vendor', 'non_payment'):
+            with self.subTest(reason=reason):
+                seen = observation(status='suspended', suspension_reason=reason)
+                value = self.effect(FakeRunner(seen)).observe({'tenant': {'database': DB, 'host': 'a.test'}})
+                self.assertEqual(value['suspension_reason'], reason)
+                request = make_request()
+                receipt = self.effect(FakeRunner(observation(), apply_state=applied_state(request, status='suspended', suspension_reason=reason))).reconfigure(request)
+                self.assertEqual(receipt['observed_entitlement_digest'], DIGEST)
+
+    def test_collector_emits_the_profile_suspension_reason(self):
+        class Env(dict):
+            cr = SimpleNamespace(dbname=DB)
+        env = Env({
+            'liwan.entitlement.service': SimpleNamespace(_liwan_features_payload=lambda profile: {}),
+            'ir.module.module': SimpleNamespace(search=lambda domain: SimpleNamespace(mapped=lambda field: [])),
+            'liwan.tenant.branch': SimpleNamespace(with_context=lambda **kw: SimpleNamespace(search=lambda domain: [])),
+            'liwan.feature.registry': SimpleNamespace(_liwan_feature_map=lambda: {}),
+        })
+        namespace = {'env': env}
+        exec(se._COMMON, namespace)
+        for reason in ('vendor', 'non_payment', None):
+            profile = SimpleNamespace(root_company_id=SimpleNamespace(id=1), status='suspended' if reason else 'active',
+                                      suspension_reason=reason, commercial_revision_id=None, commercial_digest=None,
+                                      commercial_applied_at=None, _fields={})
+            with self.subTest(reason=reason):
+                self.assertEqual(namespace['collect'](profile)['suspension_reason'], reason)
+        del profile.suspension_reason
+        self.assertIsNone(namespace['collect'](profile)['suspension_reason'])
+
+    def test_observation_reason_is_optional_for_legacy_effects_and_typed_when_present(self):
+        for seen in (observation(), observation(suspension_reason=None), observation(status='suspended')):
+            se.validate_observation(seen)
+        for value in ('unknown', 1, {}, True):
+            with self.subTest(value=value), self.assertRaisesRegex(EffectError, 'observation_invalid'):
+                se.validate_observation(observation(status='suspended', suspension_reason=value))
+        with self.assertRaisesRegex(EffectError, 'observation_invalid'):
+            se.validate_observation(observation(suspension_reason='vendor'))
+
     def test_observation_shape_validated(self):
         bad = observation()
         bad['usage'] = {**observation()['usage'], 'users.limit': -1}
@@ -604,6 +677,55 @@ class ObserveTests(Base):
         request = make_request()
         receipt = self.effect(FakeRunner(applied_state(request, root_company_id=3))).reconfigure(request)
         self.assertEqual(receipt['root_company_id'], 3)
+
+
+class QuietObserveTests(unittest.TestCase):
+    PROJECT = 'liwan-shared-acme'
+
+    def observe(self, containers, **over):
+        """Observe through the real Compose runner; returns the outcome and the commands it ran."""
+        commands = []
+
+        def command(args, **_kwargs):
+            commands.append(args)
+            if args[:2] == ['docker', 'ps']:
+                return '\n'.join(containers)
+            return '1' if 'psql' in args else wrap(observation())
+
+        def permit(stage):
+            self.fail('an observation asked for the permit ' + stage)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            request = {'action': 'observe', 'tenant': {'database': DB, 'host': 'a.test'}, 'fence': 1, 'attemptId': OP,
+                       'config': {'schemaVersion': 1, 'projectName': self.PROJECT, 'composeFile': str(root / 'compose.yml'),
+                                  'envFile': str(root / 'env'), 'stateDir': str(root), 'domainSuffix': 'example.test'}, **over}
+            runner = se.ComposeRunner(request, permit=permit)
+            with mock.patch.object(runner, 'command', command), \
+                    mock.patch.object(runner, 'run_script', wraps=runner.run_script) as scripts:
+                try:
+                    outcome = se.SubscriptionEffect(runner, root / 'reconfigure').observe(request)
+                except EffectError as exc:
+                    outcome = str(exc)
+        self.assertTrue(all(not call.kwargs.get('mutate') for call in scripts.call_args_list))
+        return outcome, commands
+
+    def test_quiet_checks_the_containers_once_before_the_read(self):
+        idle = [self.PROJECT + '-odoo-1', self.PROJECT + '-effect-12345678-observe-abcd1234']
+        outcome, commands = self.observe(idle, quiet=True)
+        self.assertEqual(outcome['commercial_revision_id'], PREV)
+        self.assertEqual([args[:2] == ['docker', 'ps'] for args in commands], [True, False, False])
+
+    def test_quiet_refuses_a_live_writer_before_reading_the_tenant(self):
+        for stage in ('apply', 'modules', 'install'):
+            with self.subTest(stage=stage):
+                outcome, commands = self.observe([self.PROJECT + '-effect-12345678-' + stage], quiet=True)
+                self.assertEqual(outcome, 'runtime_writer_present')
+                self.assertEqual(len(commands), 1)
+
+    def test_an_ordinary_observation_does_not_look_at_the_containers(self):
+        outcome, commands = self.observe([self.PROJECT + '-effect-12345678-apply'])
+        self.assertEqual(outcome['commercial_revision_id'], PREV)
+        self.assertFalse(any(args[:2] == ['docker', 'ps'] for args in commands))
 
 
 

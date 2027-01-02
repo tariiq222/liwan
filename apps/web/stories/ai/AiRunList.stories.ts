@@ -7,8 +7,8 @@ import { storyContext } from '../support/context'
 
 const meta = {
   title: 'Ai/RunList',
-  render: () => ({ components: { AiRunList }, template: '<div class="h-[28rem] w-80"><AiRunList /></div>' }),
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/ai/index.vue:265') },
+  render: () => ({ components: { AiRunList }, template: '<div class="flex h-[28rem] w-64 flex-col bg-muted p-3"><AiRunList class="min-h-0 flex-1" /></div>' }),
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/ai/index.vue:256') },
 } satisfies Meta
 export default meta
 type Story = StoryObj<typeof meta>
@@ -56,6 +56,7 @@ export const Searching: Story = {
   name: 'بحث في المحادثات',
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
+    await userEvent.click(await canvas.findByTestId('ai-run-search-toggle'))
     await userEvent.type(await canvas.findByTestId('ai-run-search'), 'مهامي')
     await waitFor(() => expect(canvas.getAllByTestId('ai-run-item')).toHaveLength(1))
   },
@@ -63,8 +64,8 @@ export const Searching: Story = {
 export const Archived: Story = {
   ...History,
   name: 'المحادثات المؤرشفة',
+  render: () => ({ components: { AiRunList }, template: '<div class="flex h-[28rem] w-64 flex-col bg-muted p-3"><AiRunList :archived="true" class="min-h-0 flex-1" /></div>' }),
   play: async ({ canvasElement }) => {
-    await userEvent.click(await within(canvasElement).findByTestId('ai-view-archived'))
     await waitFor(() => expect(within(canvasElement).getAllByTestId('ai-run-item')).toHaveLength(archivedRuns.length))
   },
 }
@@ -72,8 +73,8 @@ export const NoArchived: Story = {
   ...History,
   name: 'لا مؤرشفة',
   parameters: { msw: { handlers: { api: listing(runs) } } },
+  render: () => ({ components: { AiRunList }, template: '<div class="flex h-[28rem] w-64 flex-col bg-muted p-3"><AiRunList :archived="true" class="min-h-0 flex-1" /></div>' }),
   play: async ({ canvasElement }) => {
-    await userEvent.click(await within(canvasElement).findByTestId('ai-view-archived'))
     await within(canvasElement).findByText('لا محادثات مؤرشفة')
   },
 }
@@ -101,7 +102,7 @@ export const RenameRefused: Story = {
 }
 export const MobileDisclosure: Story = {
   ...History,
-  name: 'قائمة قابلة للطي على الجوال',
+  name: 'قائمة قابلة للطي على الجوال واللوحي',
   render: () => ({ components: { AiRunList }, template: '<div class="w-[22rem]"><AiRunList disclosure /></div>' }),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)

@@ -8,7 +8,8 @@ import { useSetupWizard } from '@/composables/setup/useSetupWizard'
 const { t } = useI18n()
 const { me } = useMe()
 const hydrated = useHydrated()
-const { data: progress } = useSetupProgress(() => canUseSetup(me.value))
+const isDemo = computed(() => me.value?.platform?.is_demo === true)
+const { data: progress } = useSetupProgress(() => !isDemo.value && canUseSetup(me.value))
 const { openWizard } = useSetupWizard()
 
 const done = computed(() => (progress.value ? handledSteps(progress.value) : 0))
@@ -24,8 +25,22 @@ function handleOpen() {
 </script>
 
 <template>
+  <UButton
+    v-if="isDemo"
+    color="neutral"
+    variant="outline"
+    icon="i-lucide-layout-grid"
+    :aria-label="t('setup.demoApps.open')"
+    :title="t('setup.demoApps.open')"
+    :disabled="!hydrated"
+    class="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+    data-testid="setup-demo-header"
+    @click="openWizard({ view: 'welcome' })"
+  >
+    <span class="hidden lg:inline">{{ t('setup.demoApps.open') }}</span>
+  </UButton>
   <button
-    v-if="setupIsOpen(progress)"
+    v-else-if="setupIsOpen(progress)"
     type="button"
     :disabled="!hydrated"
     :aria-label="ariaLabel"

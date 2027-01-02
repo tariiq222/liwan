@@ -1,0 +1,194 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Dedicated physical roll layout. The accounting/localization helpers own every
+         amount and legal decision; this view owns presentation only. -->
+    <template id="report_invoice_roll">
+        <t t-call="web.html_container">
+            <t t-foreach="docs" t-as="document">
+                <t t-call="liwan_finance.report_invoice_roll_document" t-lang="'ar_001'" t-options-liwan_sa_invoice_money="True">
+                    <t t-set="o" t-value="document.with_context(lang='ar_001', liwan_sa_invoice_money=True)"/>
+                </t>
+            </t>
+        </t>
+    </template>
+
+    <template id="report_invoice_roll_document">
+        <t t-set="company" t-value="o.company_id"/>
+        <t t-set="secondary" t-value="o.partner_id.lang != 'ar_001' or company.l10n_gcc_dual_language_invoice"/>
+        <t t-set="seller_identifier" t-value="company._liwan_seller_identifier()"/>
+        <t t-set="seller_schemes" t-value="dict(o.partner_id._fields['l10n_sa_edi_additional_identification_scheme']._description_selection(o.env))"/>
+        <t t-set="line_values" t-value="o._liwan_sa_invoice_print_values()"/>
+        <t t-set="riyal" t-value="o.env['ir.qweb.field.monetary']._liwan_sa_riyal_data_uri()"/>
+        <div class="article" data-oe-model="account.move" t-att-data-oe-id="o.id" t-att-data-oe-lang="o.env.lang">
+            <div name="liwan_invoice_roll" t-attf-class="page liwan-roll liwan-roll-{{ roll_width }}" dir="rtl" t-translation="off">
+                <style>
+                    body.o_body_html, body.o_body_pdf { margin: 0 !important; padding: 0 !important; width: 100% !important; max-width: none !important; }
+                    .article { margin: 0 !important; padding: 0 !important; }
+                    .liwan-roll, .liwan-roll * { font-family: Tahoma, 'Noto Sans Arabic', 'Noto Sans', sans-serif !important; box-sizing: border-box; }
+                    .liwan-roll { color: #000; background: #fff; width: 100%; margin: 0 !important; padding: 1mm 2mm 0; font-size: 9px; line-height: 1.5; text-align: right; }
+                    .liwan-roll-58 { font-size: 8px; padding-right: 1.5mm; padding-left: 1.5mm; }
+                    .liwan-roll h1, .liwan-roll h2, .liwan-roll p { margin: 0; color: #000; }
+                    .liwan-roll .roll-center { text-align: center; }
+                    .liwan-roll .roll-logo { max-width: 32mm; max-height: 14mm; margin: 0 auto 1.5mm; display: block; }
+                    .liwan-roll .roll-seller { font-size: 12.5px; font-weight: 700; line-height: 1.55; margin-bottom: .8mm; overflow-wrap: break-word; word-wrap: break-word; }
+                    .liwan-roll-58 .roll-seller { font-size: 11px; }
+                    .liwan-roll .roll-address { font-size: 8px; line-height: 1.5; margin-bottom: 1.2mm; }
+                    .liwan-roll address { margin: 0; }
+                    .liwan-roll .roll-identity { font-size: 8px; line-height: 1.5; }
+                    .liwan-roll .roll-document { border-top: 1px solid #000; border-bottom: 1px solid #000; padding: 1.6mm 0; margin-top: 2.4mm; }
+                    .liwan-roll h1 { font-size: 13px; font-weight: 700; line-height: 1.55; }
+                    .liwan-roll-58 h1 { font-size: 11.5px; }
+                    .liwan-roll .roll-en { display: block; direction: ltr; font-size: 8px; line-height: 1.5; font-weight: 400; }
+                    .liwan-roll .roll-reference { direction: ltr; unicode-bidi: embed; font-size: 10.5px; font-weight: 700; line-height: 1.55; word-break: break-all; margin-top: 1mm; }
+                    .liwan-roll .roll-section { padding: 1.6mm 0; border-bottom: 1px dashed #000; }
+                    .liwan-roll .roll-section-title { font-size: 9px; font-weight: 700; margin-bottom: .8mm; }
+                    .liwan-roll .roll-pair { width: 100%; border-collapse: collapse; table-layout: fixed; }
+                    .liwan-roll table, .liwan-roll tbody, .liwan-roll tr, .liwan-roll td, .liwan-roll th { border: 0 !important; background: transparent !important; box-shadow: none !important; }
+                    .liwan-roll .roll-pair td { padding: .6mm 0 !important; vertical-align: top; }
+                    .liwan-roll .roll-pair td:first-child { width: 52%; padding-left: 1.4mm !important; }
+                    .liwan-roll .roll-pair td:last-child { text-align: left; direction: ltr; overflow-wrap: break-word; word-wrap: break-word; }
+                    .liwan-roll .roll-item { padding: 2mm 0; border-bottom: 1px dashed #000; page-break-inside: avoid; }
+                    .liwan-roll .roll-item-name { font-size: 9.5px; font-weight: 700; white-space: pre-line; overflow-wrap: break-word; word-wrap: break-word; margin-bottom: 1mm; }
+                    .liwan-roll-58 .roll-item-name { font-size: 9px; }
+                    .liwan-roll .roll-item .roll-pair td { padding: .4mm 0 !important; }
+                    .liwan-roll .roll-item .roll-pair { font-size: 9px; }
+                    .liwan-roll-58 .roll-item .roll-pair { font-size: 8px; }
+                    .liwan-roll .roll-inline-quantity { margin-right: .6em; white-space: nowrap; }
+                    .liwan-roll .roll-discount-percent { display: inline-block; direction: ltr; padding-right: .4em; padding-left: .4em; }
+                    .liwan-roll .roll-inline-rate { display: inline-block; direction: ltr; margin-right: .6em; }
+                    .liwan-roll .roll-product-section { border-bottom: 1px solid #000; font-weight: 700; padding: 1.6mm 0 .8mm; }
+                    .liwan-roll .roll-note { font-size: 8px; white-space: pre-line; padding: 1.2mm 0; word-wrap: break-word; }
+                    .liwan-roll .roll-item-net { font-weight: 700; }
+                    .liwan-roll .roll-closing { page-break-inside: avoid; }
+                    .liwan-roll .roll-note { page-break-inside: auto; }
+                    .liwan-roll .roll-totals { padding: 1.6mm 0 0; page-break-inside: avoid; }
+                    .liwan-roll .roll-total { border-top: 2px solid #000; border-bottom: 2px solid #000; margin-top: 1.6mm; padding: 1.6mm 0; text-align: center; page-break-inside: avoid; }
+                    .liwan-roll .roll-total-label { font-size: 10px; font-weight: 700; }
+                    .liwan-roll .roll-total-amount { font-size: 19px; line-height: 1.55; font-weight: 700; direction: ltr; }
+                    .liwan-roll-58 .roll-total-amount { font-size: 16.5px; }
+                    .liwan-roll .liwan-currency-amount { display: inline-block; direction: ltr; unicode-bidi: embed; white-space: normal; overflow-wrap: anywhere; word-wrap: break-word; }
+                    .liwan-roll .liwan-riyal-symbol { display: inline-block; width: .824em; height: .92em; margin-right: .22em; vertical-align: -.08em; }
+                    .liwan-roll .oe_currency_value, .liwan-roll .liwan-unit-price-value, .liwan-roll .liwan-discount-value { white-space: normal !important; word-break: break-all; }
+                    .liwan-roll .roll-tax-reason { font-size: 8px; margin-top: 1mm; }
+                    .liwan-roll .roll-warning { border: 1px solid #000; padding: 1.6mm; margin-bottom: 1.6mm; font-weight: 700; text-align: center; }
+                    .liwan-roll .roll-qr { text-align: center; padding-top: 2.4mm; page-break-inside: avoid; }
+                    .liwan-roll .roll-qr img { width: 29mm; height: 29mm; padding: 2mm; background: #fff; }
+                    .liwan-roll-58 .roll-qr img { width: 27mm; height: 27mm; }
+                    .liwan-roll .roll-footer { margin-top: .8mm; font-size: 8px; text-align: center; line-height: 1.5; page-break-inside: avoid; }
+                    .liwan-roll-58 .roll-metadata { font-size: 8px; }
+                    .liwan-roll a { color: #000; text-decoration: none; }
+                </style>
+                <div t-if="not o._l10n_sa_is_legal()" name="liwan_roll_not_legal" class="roll-warning">
+                    هذا المستند ليس مستنداً قانونياً
+                    <span t-if="secondary" class="roll-en">THIS IS NOT A LEGAL DOCUMENT</span>
+                </div>
+                <header class="roll-center">
+                    <img t-if="company.logo and not company.uses_default_logo" name="liwan_roll_logo" class="roll-logo" t-att-src="image_data_uri(company.logo)" alt="شعار البائع"/>
+                    <div class="roll-seller" t-out="company._liwan_seller_name()"/>
+                    <div class="roll-address" t-field="company.partner_id" t-options="{'widget': 'contact', 'fields': ['address'], 'no_marker': True}"/>
+                    <div t-if="company.vat" class="roll-identity">الرقم الضريبي<span t-if="secondary"> / VAT</span>: <span dir="ltr" t-field="company.vat"/></div>
+                    <div t-if="all(seller_identifier)" class="roll-identity">
+                        <span t-out="'السجل التجاري' if seller_identifier[0] == 'CRN' else seller_schemes[seller_identifier[0]]"/>:
+                        <span dir="ltr" t-out="seller_identifier[1]"/>
+                    </div>
+                    <div class="roll-document">
+                        <h1><t t-if="o._l10n_sa_is_simplified()">فاتورة ضريبية مبسطة</t><t t-else="">فاتورة ضريبية</t></h1>
+                        <span t-if="secondary" class="roll-en" t-out="'Simplified Tax Invoice' if o._l10n_sa_is_simplified() else 'Tax Invoice'"/>
+                        <div class="roll-reference" dir="ltr" t-field="o.name"/>
+                    </div>
+                </header>
+                <div class="roll-section">
+                    <table class="roll-pair roll-metadata">
+                        <tr><td>تاريخ الإصدار<span t-if="secondary" class="roll-en">Issue date / time</span></td><td><span t-if="o.l10n_sa_confirmation_datetime" t-out="o.get_l10n_sa_confirmation_datetime_sa_tz().replace('\n', ' · ')" style="white-space: normal;"/><span t-else="" t-field="o.invoice_date" t-options="{'format': 'yyyy-MM-dd'}"/></td></tr>
+                        <tr t-if="o.delivery_date"><td>تاريخ التوريد<span t-if="secondary" class="roll-en">Supply date</span></td><td><span t-field="o.delivery_date" t-options="{'format': 'yyyy-MM-dd'}"/></td></tr>
+                        <tr t-if="o.show_taxable_supply_date and o.taxable_supply_date"><td>تاريخ الاستحقاق الضريبي<span t-if="secondary" class="roll-en">Taxable supply</span></td><td><span t-field="o.taxable_supply_date" t-options="{'format': 'yyyy-MM-dd'}"/></td></tr>
+                        <tr t-if="o.invoice_date_due"><td>تاريخ الاستحقاق<span t-if="secondary" class="roll-en">Due date</span></td><td><span t-field="o.invoice_date_due" t-options="{'format': 'yyyy-MM-dd'}"/></td></tr>
+                        <tr t-if="o.ref"><td>المرجع<span t-if="secondary" class="roll-en">Reference</span></td><td><span t-field="o.ref"/></td></tr>
+                        <tr t-if="o.invoice_origin"><td>المصدر<span t-if="secondary" class="roll-en">Source</span></td><td><span t-field="o.invoice_origin"/></td></tr>
+                    </table>
+                </div>
+                <div class="roll-section">
+                    <div class="roll-section-title">العميل<span t-if="secondary"> / Buyer</span></div>
+                    <div t-field="o.partner_id" t-options="{'widget': 'contact', 'fields': ['name', 'address'], 'no_marker': True}"/>
+                    <div t-if="o.partner_id.vat" class="roll-identity">الرقم الضريبي<span t-if="secondary"> / VAT</span>: <span dir="ltr" t-field="o.partner_id.vat"/></div>
+                    <div t-if="o.partner_id.l10n_sa_edi_additional_identification_number" class="roll-identity"><span t-out="seller_schemes[o.partner_id.l10n_sa_edi_additional_identification_scheme]"/>: <span dir="ltr" t-field="o.partner_id.l10n_sa_edi_additional_identification_number"/></div>
+                </div>
+                <t t-foreach="o._get_move_lines_to_report()" t-as="line">
+                    <t t-if="line.collapse_composition or line.collapse_prices">
+                        <t t-foreach="line._get_child_lines()" t-as="grouped">
+                            <div class="roll-item">
+                                <div class="roll-item-name" t-out="grouped['name']"/>
+                                <table class="roll-pair">
+                                    <tr t-if="grouped['display_type'] == 'product' and not line.collapse_composition"><td>الكمية<span t-if="secondary" class="roll-en">Quantity</span></td><td><span t-out="grouped['quantity']" t-options="{'widget': 'float', 'decimal_precision': 'Product Unit'}"/> <span t-if="grouped.get('line_uom')" t-out="grouped['line_uom'].display_name" groups="uom.group_uom"/></td></tr>
+                                    <t t-if="grouped['display_type'] == 'line_section' or line.collapse_composition or (grouped['display_type'] == 'line_subsection' and not line.collapse_prices)">
+                                        <tr><td>الإجمالي قبل الضريبة<span t-if="secondary" class="roll-en">Subtotal excl. VAT</span></td><td><span t-out="grouped['price_subtotal']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
+                                        <tr><td>الإجمالي شامل الضريبة<span t-if="secondary" class="roll-en">Subtotal incl. VAT</span></td><td><span t-out="grouped['price_total']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
+                                    </t>
+                                </table>
+                            </div>
+                        </t>
+                    </t>
+                    <div t-elif="line.display_type in ('line_section', 'line_subsection')" class="roll-product-section" t-field="line.name"/>
+                    <div t-elif="line.display_type == 'line_note'" class="roll-note" t-field="line.name"/>
+                    <div t-elif="line.display_type == 'product'" class="roll-item" t-att-data-line-id="line.id">
+                        <div class="roll-item-name" t-field="line.name"/>
+                        <table class="roll-pair">
+                            <tr t-if="roll_width == 80"><td>الكمية × سعر الوحدة<span t-if="secondary" class="roll-en">Qty × unit price excl. VAT</span></td><td name="liwan_roll_unit_price"><span class="roll-inline-quantity" dir="ltr"><span t-field="line.quantity"/> <span t-field="line.product_uom_id" groups="uom.group_uom"/> ×</span> <span t-att-class="'liwan-currency-amount' if o.currency_id.name == 'SAR' else None" dir="ltr" t-att-data-currency="'SAR' if o.currency_id.name == 'SAR' else None"><img t-if="o.currency_id.name == 'SAR'" class="liwan-riyal-symbol" alt="ريال سعودي" t-att-src="riyal"/><span class="liwan-unit-price-value" t-out="line_values[line.id]['price_unit_excluded']" t-options="{'widget': 'float', 'precision': line_values[line.id]['unit_price_digits']}"/><small t-if="o.currency_id.name != 'SAR'" t-out="o.currency_id.name"/></span></td></tr>
+                            <t t-else="">
+                                <tr><td>الكمية<span t-if="secondary" class="roll-en">Quantity</span></td><td><span t-field="line.quantity"/> <span t-field="line.product_uom_id" groups="uom.group_uom"/></td></tr>
+                                <tr><td>سعر الوحدة قبل الضريبة<span t-if="secondary" class="roll-en">Unit price excl. VAT</span></td><td name="liwan_roll_unit_price"><span t-att-class="'liwan-currency-amount' if o.currency_id.name == 'SAR' else None" dir="ltr" t-att-data-currency="'SAR' if o.currency_id.name == 'SAR' else None"><img t-if="o.currency_id.name == 'SAR'" class="liwan-riyal-symbol" alt="ريال سعودي" t-att-src="riyal"/><span class="liwan-unit-price-value" t-out="line_values[line.id]['price_unit_excluded']" t-options="{'widget': 'float', 'precision': line_values[line.id]['unit_price_digits']}"/><small t-if="o.currency_id.name != 'SAR'" t-out="o.currency_id.name"/></span></td></tr>
+                            </t>
+                            <tr t-if="line.discount"><td>الخصم قبل الضريبة<span class="roll-discount-percent" dir="ltr">(<span t-field="line.discount"/>%)</span><span t-if="secondary" class="roll-en">Discount excl. VAT</span></td><td><span t-att-class="'liwan-currency-amount' if o.currency_id.name == 'SAR' else None" dir="ltr" t-att-data-currency="'SAR' if o.currency_id.name == 'SAR' else None"><img t-if="o.currency_id.name == 'SAR'" class="liwan-riyal-symbol" alt="ريال سعودي" t-att-src="riyal"/><span class="liwan-discount-value" t-out="line_values[line.id]['discount_amount_excluded']" t-options="{'widget': 'float', 'precision': line_values[line.id]['discount_amount_digits']}"/><small t-if="o.currency_id.name != 'SAR'" t-out="o.currency_id.name"/></span></td></tr>
+                            <tr class="roll-item-net"><td>الإجمالي قبل الضريبة<span t-if="secondary" class="roll-en">Subtotal excl. VAT</span></td><td name="liwan_roll_line_net"><span t-field="line.price_subtotal"/></td></tr>
+                            <tr><td>الضريبة<span t-if="secondary" class="roll-en">VAT rate / amount</span></td><td><span class="roll-inline-rate" dir="ltr" t-out="', '.join(tax.tax_label for tax in line.tax_ids if tax.tax_label)"/><span t-out="line_values[line.id]['vat_amount']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
+                            <tr class="roll-item-net"><td>الإجمالي شامل الضريبة<span t-if="secondary" class="roll-en">Subtotal incl. VAT</span></td><td><span t-out="line_values[line.id]['amount_included']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
+                        </table>
+                        <div t-foreach="line_values[line.id]['tax_reasons']" t-as="reason" class="roll-tax-reason">سبب المعاملة الضريبية: <span t-out="reason[1]"/><span t-if="secondary" class="roll-en">Tax treatment reason: <span t-out="reason[2]"/></span></div>
+                    </div>
+                </t>
+                <div class="roll-closing">
+                    <div class="roll-totals">
+                        <table class="roll-pair">
+                            <t t-if="o.tax_totals" t-foreach="o.tax_totals['subtotals']" t-as="subtotal">
+                                <tr><td>المبلغ الخاضع للضريبة<span t-if="secondary" class="roll-en">Taxable amount</span></td><td><span t-out="subtotal['base_amount_currency']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
+                                <tr t-foreach="subtotal['tax_groups']" t-as="tax_group"><td><span t-out="'ضريبة القيمة المضافة' if tax_group['group_name'] in ('VAT', 'VAT Total Amount') else tax_group['group_name']"/><span t-if="secondary" class="roll-en" t-out="tax_group['group_name']"/></td><td><span t-out="tax_group['tax_amount_currency']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
+                            </t>
+                            <tr t-if="o.tax_totals and 'cash_rounding_base_amount_currency' in o.tax_totals"><td>التقريب<span t-if="secondary" class="roll-en">Rounding</span></td><td><span t-out="o.tax_totals['cash_rounding_base_amount_currency']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
+                        </table>
+                    </div>
+                    <div class="roll-total" name="liwan_roll_gross">
+                        <div class="roll-total-label">إجمالي الفاتورة شامل الضريبة<span t-if="secondary" class="roll-en">Invoice total incl. VAT</span></div>
+                        <div class="roll-total-amount" dir="ltr" t-field="o.amount_total"/>
+                    </div>
+                    <t t-set="payments" t-value="[payment for payment in (o.invoice_payments_widget and o.invoice_payments_widget['content'] or []) if not payment['is_exchange']] if print_with_payments and o.payment_state != 'invoicing_legacy' else []"/>
+                    <div t-if="payments" name="liwan_roll_payments" class="roll-section">
+                        <table class="roll-pair">
+                            <tr t-foreach="payments" t-as="payment" t-if="not payment['is_exchange']"><td><span t-out="'معكوسة في' if payment['is_refund'] else 'دفعة بتاريخ'"/><span t-if="secondary" class="roll-en" t-out="'Reversed on' if payment['is_refund'] else 'Paid on'"/><span dir="ltr" t-out="payment['date']" t-options="{'widget': 'date', 'format': 'yyyy-MM-dd'}"/></td><td><span t-out="payment['amount']" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr>
+                            <tr t-if="payments"><td>المبلغ المستحق<span t-if="secondary" class="roll-en">Amount due</span></td><td><span t-field="o.amount_residual"/></td></tr>
+                        </table>
+                    </div>
+                    <div t-if="o.fiscal_position_id.note and not is_html_empty(o.fiscal_position_id.note)" class="roll-note" t-field="o.fiscal_position_id.note"/>
+                    <div t-if="o.taxes_legal_notes and not is_html_empty(o.taxes_legal_notes)" class="roll-note" t-field="o.taxes_legal_notes"/>
+                    <div t-if="(o.payment_reference and o.payment_reference != o.name) or o.partner_bank_id" class="roll-section">
+                        <div t-if="o.payment_reference and o.payment_reference != o.name">مرجع السداد<span t-if="secondary"> / Payment reference</span>: <span dir="ltr" t-field="o.payment_reference"/></div>
+                        <div t-if="o.partner_bank_id">الحساب البنكي<span t-if="secondary"> / Bank account</span>: <span dir="ltr" t-field="o.partner_bank_id"/></div>
+                    </div>
+                    <t t-set="term_details" t-value="o.payment_term_details"/>
+                    <div t-if="o.invoice_payment_term_id.display_on_invoice and term_details and o.show_payment_term_details" class="roll-section">
+                        <div t-if="o._is_eligible_for_early_payment_discount(o.currency_id, o.invoice_date)">خصم السداد المبكر<span t-if="secondary" class="roll-en">Early payment discount</span><span t-out="o.invoice_payment_term_id._get_amount_due_after_discount(o.amount_total, o.amount_tax)" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/> قبل <span dir="ltr" t-out="o.invoice_payment_term_id._get_last_discount_date_formatted(o.invoice_date)"/></div>
+                        <table t-if="len(term_details) &gt; 1" class="roll-pair"><tr t-foreach="term_details" t-as="term"><td>قسط<span t-if="secondary"> / Installment</span> <span dir="ltr" t-out="term.get('date')"/></td><td><span t-out="term.get('amount')" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/></td></tr></table>
+                    </div>
+                    <div t-if="o.invoice_payment_term_id.note and not is_html_empty(o.invoice_payment_term_id.note)" class="roll-note" t-field="o.invoice_payment_term_id.note"/>
+                    <div t-if="o.narration and not is_html_empty(o.narration)" class="roll-note" t-field="o.narration"/>
+                    <div t-if="o._l10n_sa_is_legal() and o.l10n_sa_qr_code_str" class="roll-qr">
+                        <img name="liwan_roll_qr" t-att-src="o._liwan_zatca_qr_data_uri()" alt="رمز الاستجابة السريعة للفاتورة الضريبية"/>
+                    </div>
+                    <div class="roll-footer">
+                        <div t-if="secondary">يرجى الاحتفاظ بالفاتورة</div>
+                        <a href="urn:liwan:invoice-roll-end" style="color: #000; text-decoration: none; white-space: nowrap;" t-att-dir="'ltr' if secondary else 'rtl'" t-out="'Please retain this invoice' if secondary else 'يرجى الاحتفاظ بالفاتورة'"/>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </template>
+</odoo>

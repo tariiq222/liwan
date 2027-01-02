@@ -1,4 +1,4 @@
-import { appRootFallback, canReachPath, planDenialCode, postLoginPath } from '@/utils/accessPolicy'
+import { appRootFallback, canReachPath, demoPageRestricted, planDenialCode, postLoginPath } from '@/utils/accessPolicy'
 import { sessionEndLocation } from '@/utils/tenantSuspension'
 import { answeredStatus, sessionEndReasonOfError } from '@/composables/useMe'
 import { useDemoHost, useDemoSiteUrls } from '@/composables/useDemoSiteUrls'
@@ -45,6 +45,6 @@ export default defineNuxtRouteMiddleware(async (to) => {
   if (fallback) return navigateTo(fallback, { replace: true })
   if (!canReachPath(me.value, to.path)) {
     // A page closed by the plan says so; only a missing permission asks the user to talk to their administrator.
-    throw createError({ statusCode: 403, statusMessage: $i18n.t('errors.forbidden'), data: { code: planDenialCode(me.value, to.path) ?? 'forbidden' } })
+    throw createError({ statusCode: 403, statusMessage: $i18n.t('errors.forbidden'), data: { code: demoPageRestricted(me.value, to.path) ? 'demo_action_disabled' : planDenialCode(me.value, to.path) ?? 'forbidden' } })
   }
 })

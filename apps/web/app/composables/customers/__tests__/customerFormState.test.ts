@@ -4,7 +4,7 @@ import type { Customer, CustomFieldWithValue } from '@liwan/contracts'
 import { ApiError } from '../../useApi'
 import { shouldResetCustomerDraft, topAlertVisible, useCustomerFormFields, useShownCustomerFields } from '../customerFormState'
 
-const customer: Customer = { id: 4, name: 'منى', erased: false, phone: null, email: null, is_company: false, parent: null, active: true, company: null, external_ref: null, legal_name: null, tax_number: null, commercial_registration: null, address: { street: null, street2: null, city: null, zip: null, country: null }, has_logo: false, properties: [] }
+const customer: Customer = { id: 4, name: 'منى', erased: false, phone: null, email: null, is_company: false, parent: null, owner: null, active: true, created_at: '2026-03-12T08:00:00Z', company: null, external_ref: null, legal_name: null, tax_number: null, commercial_registration: null, address: { street: null, street2: null, city: null, zip: null, country: null }, has_logo: false, properties: [] }
 
 describe('shouldResetCustomerDraft', () => {
   it('keeps what the user typed when a refetch hands the form the same customer again', () => {

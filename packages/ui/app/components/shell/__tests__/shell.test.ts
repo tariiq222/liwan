@@ -1,6 +1,9 @@
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
-import { describe, expect, it } from 'vitest'
+import * as VueUse from '@vueuse/core'
+import { renderToString } from '@vue/server-renderer'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SIDEBAR_DOCK_COLLAPSED, SIDEBAR_DRAWER, useSidebarCollapsed } from '../../../composables/useSidebarCollapsed'
 import * as shellCount from '../../../utils/shellCount'
 import { dropDuplicatedDescription } from '../../../utils/tooltipDescription'
 import { loadShared, renderShared } from '../../../../test/helpers/renderShared'
@@ -302,6 +305,7 @@ describe('ShellTabBar', () => {
 
 describe('ShellSlideOver', () => {
   const render = (extra: Record<string, unknown> = {}) => renderShared(file('ShellSlideOver'), { open: true, id: 'slide-over-tasks', title: 'مهامي', closeLabel: 'إغلاق', ...extra }, { default: () => Vue.h('p', 'جسم') }, { modules: { '../../composables/useEscapeBack': { overlayOwnsEscape: () => false } } })
+  afterEach(() => vi.unstubAllGlobals())
 
   it('is a non-modal dialog named by its title, with the body and a close button', async () => {
     const html = await render()
@@ -309,6 +313,7 @@ describe('ShellSlideOver', () => {
     expect(html).toContain('aria-modal="false"')
     expect(html).toContain('aria-label="مهامي"')
     expect(html).toContain('<h2 class="liwan-slideover-title">مهامي</h2>')
+    expect(html).toMatch(/\bdata-dismissable-layer(?:="")?(?=[\s>])/)
     expect(html).toContain('جسم')
     expect(html).toContain('aria-label="إغلاق"')
   })
@@ -320,6 +325,86 @@ describe('ShellSlideOver', () => {
 
   it('is hidden, not removed, while closed', async () => {
     expect(await render({ open: false })).toContain('display:none')
+  })
+
+  it('renders a docked panel with compact header actions and without data-dismissable-layer', async () => {
+    const html = await render({ docked: true, id: 'slide-over-assistant', title: 'مساعد ليوان', allTo: '/ai', allLabel: 'افتح الصفحة الكاملة' })
+    expect(html).toContain('class="liwan-dock-panel liwan-print-hide"')
+    expect(html).toContain('data-docked="true"')
+    expect(html).not.toContain('data-dismissable-layer')
+    expect(html).toContain('class="liwan-dock-head"')
+    expect(html).toContain('<h2 class="liwan-dock-title">مساعد ليوان</h2>')
+    expect(html).toContain('class="liwan-dock-action"')
+    expect(html).toContain('data-testid="slide-over-assistant-all"')
+    expect(html).toContain('aria-label="افتح الصفحة الكاملة"')
+    expect(html).toContain('i-lucide-maximize-2')
+    expect(html).toContain('data-testid="slide-over-assistant-close"')
+    expect(html).toContain('class="liwan-dock-body"')
+    expect(html).not.toContain('liwan-slideover-head')
+    expect(html).not.toContain('liwan-slideover-all')
+  })
+
+  it('closes a docked panel on Escape keydown', async () => {
+    vi.stubGlobal('document', {})
+    let onKeydown: ((event: KeyboardEvent) => void) | undefined
+    const onClose = vi.fn()
+    const SlideOver = loadShared(file('ShellSlideOver'), {
+      modules: {
+        '@vueuse/core': {
+          onClickOutside: () => {},
+          useEventListener: (_target: unknown, event: string, handler: (event: KeyboardEvent) => void) => {
+            if (event === 'keydown') onKeydown = handler
+          },
+        },
+        '../../composables/useEscapeBack': { overlayOwnsEscape: () => false },
+      },
+    })
+    const app = Vue.createSSRApp({ render: () => Vue.h(SlideOver, { open: true, docked: true, id: 'slide-over-assistant', title: 'مساعد ليوان', closeLabel: 'إغلاق', onClose }) })
+    app.component('UIcon', passthrough('span'))
+    app.component('NuxtLink', passthrough('a'))
+    await renderToString(app)
+    expect(onKeydown).toBeTypeOf('function')
+    const stopPropagation = vi.fn()
+    onKeydown!({ key: 'Escape', defaultPrevented: false, isComposing: false, keyCode: 27, stopPropagation } as unknown as KeyboardEvent)
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(stopPropagation).toHaveBeenCalledOnce()
+  })
+})
+
+describe('useSidebarCollapsed', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  async function mountCollapsed(options: { width: number; hydrated: Vue.Ref<boolean>; dockOpen?: Vue.Ref<boolean>; drawer?: boolean }) {
+    vi.stubGlobal('useHydrated', () => options.hydrated)
+    let collapsed: Vue.ComputedRef<boolean> | null = null
+    const Child = Vue.defineComponent({ setup() { collapsed = useSidebarCollapsed(); return () => Vue.h('span') } })
+    const Parent = Vue.defineComponent({
+      setup() {
+        if (options.drawer) Vue.provide(SIDEBAR_DRAWER, true)
+        if (options.dockOpen) Vue.provide(SIDEBAR_DOCK_COLLAPSED, Vue.computed(() => options.dockOpen!.value))
+        return () => Vue.h(Child)
+      },
+    })
+    const app = Vue.createSSRApp(Parent)
+    VueUse.provideSSRWidth(options.width, app)
+    await renderToString(app)
+    return collapsed!
+  }
+
+  it('collapses on desktop when SIDEBAR_DOCK_COLLAPSED is true only after hydration', async () => {
+    const hydrated = Vue.ref(false)
+    const dockOpen = Vue.ref(true)
+    const collapsed = await mountCollapsed({ width: 1280, hydrated, dockOpen })
+    expect(collapsed.value).toBe(false)
+    hydrated.value = true
+    expect(collapsed.value).toBe(true)
+    dockOpen.value = false
+    expect(collapsed.value).toBe(false)
+  })
+
+  it('stays expanded inside a drawer even when SIDEBAR_DOCK_COLLAPSED is true', async () => {
+    const collapsed = await mountCollapsed({ width: 1280, hydrated: Vue.ref(true), dockOpen: Vue.ref(true), drawer: true })
+    expect(collapsed.value).toBe(false)
   })
 })
 
@@ -404,6 +489,8 @@ describe('ShellPanelStatus', () => {
   it('loads as placeholder rows shaped like panel rows, keeping the message for assistive technology', async () => {
     const html = await render({ kind: 'loading' })
     expect(html).toContain('liwan-panel-loading')
+    expect(html.match(/data-slot="sadu-loader"/g)).toHaveLength(1)
+    expect(html.match(/role="status"/g)).toHaveLength(1)
     expect(html.match(/liwan-panel-loading-row/g)).toHaveLength(4)
     expect(html).toContain('aria-busy="true"')
     expect(html).toContain('<span class="sr-only">جارٍ التحميل</span>')

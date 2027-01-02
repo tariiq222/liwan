@@ -94,7 +94,8 @@ class LiwanInboxMessage(models.Model):
     # What the customer chose in answer to an interactive message or template.
     selected_option_id = fields.Char()
     selected_option_title = fields.Char()
-    # The WhatsApp media id of an outbound file once uploaded, kept so a retry never uploads it again.
+    # The provider's reference to this message's file. Outbound: the id of the uploaded file, kept so a retry never uploads it
+    # again. Received: what the file is fetched with (see `_liwan_expect_media`), a media id or Twilio's file URL.
     media_id = fields.Char(copy=False)
     # Read receipt of an inbound message: set to `pending` when an agent opens the conversation.
     read_receipt = fields.Selection([('pending', 'Pending'), ('sent', 'Sent'), ('failed', 'Failed')], copy=False, index=True)
@@ -358,6 +359,7 @@ class LiwanInboxMessage(models.Model):
 
     @api.model
     def _liwan_require_sendable(self, conversation):
+        conversation.channel_id._liwan_require_kind(conversation.channel_id.kind)
         if conversation.state == 'closed':
             raise LiwanAccessRule(
                 INVALID, self.env._('The conversation is closed; reopen it first.'), details={'reason': 'inbox_conversation_closed'},
@@ -597,6 +599,8 @@ class LiwanInboxMessage(models.Model):
     def _liwan_request_read_receipt(self):
         """Queue the read receipt of this inbound message unless one was already queued or sent."""
         channel = self.conversation_id.channel_id
+        if channel.kind not in channel._liwan_open_kinds():
+            return
         # Twilio only marks the message as read when a typing indicator is sent.
         if channel.kind == 'whatsapp' and (channel._liwan_is_twilio() or not channel._liwan_route().send):
             return

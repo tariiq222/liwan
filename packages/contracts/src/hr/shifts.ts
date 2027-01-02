@@ -1,29 +1,14 @@
 import { z } from 'zod'
 import { HrRefSchema } from './ref'
+import { HrShiftAttendanceSchema, HrWorkCalendarSchema } from './workSchedule'
+export { HrShiftAttendanceSchema } from './workSchedule'
 
 /** The shifts area (`/api/v1/hr/shifts`), over the OCA hr_employee_calendar_planning engine. */
 const isoDate = z.iso.date()
 const nonEmptyTrimmedName = z.string().trim().min(1)
 const requirePatchField = (value: object) => Object.keys(value).length > 0
 const hour = z.number().min(0).max(24)
-
-export const HrShiftAttendanceSchema = z.object({
-  dayofweek: z.enum(['0', '1', '2', '3', '4', '5', '6']),
-  day_period: z.enum(['morning', 'lunch', 'afternoon', 'full_day']),
-  hour_from: hour,
-  hour_to: hour,
-  week_type: z.enum(['0', '1']).nullable(),
-}).strict()
-
-export const HrShiftScheduleSchema = z.object({
-  id: z.number().int().positive(),
-  name: z.string(),
-  tz: z.string(),
-  two_weeks: z.boolean(),
-  hours_per_week: z.number().nonnegative(),
-  active: z.boolean(),
-  attendances: z.array(HrShiftAttendanceSchema),
-}).strict()
+export const HrShiftScheduleSchema = HrWorkCalendarSchema.extend({ is_default: z.boolean() }).strict()
 
 export const HrShiftScheduleListSchema = z.object({
   items: z.array(HrShiftScheduleSchema),
@@ -119,20 +104,48 @@ export type HrShiftRoster = z.infer<typeof HrShiftRosterSchema>
 export type HrShiftMyWeek = z.infer<typeof HrShiftMyWeekSchema>
 export type HrShiftWeekSet = z.infer<typeof HrShiftWeekSetSchema>
 
+/** A change someone asks the shift managers for: they apply it with a schedule of their choice, or reject it with a reason. Until then the requester, and nobody else, may withdraw it (`can_withdraw`). */
+export const HrShiftRequestSchema = z.object({
+  id: z.number().int().positive(),
+  employee: HrRefSchema,
+  requested_by: HrRefSchema,
+  date_start: isoDate,
+  date_end: isoDate.nullable(),
+  note: z.string(),
+  state: z.enum(['pending', 'applied', 'rejected', 'withdrawn']),
+  rejection_reason: z.string().nullable(),
+  decided_by: HrRefSchema.nullable(),
+  decided_at: z.string().nullable(),
+  assignment_id: z.number().int().positive().nullable(),
+  can_withdraw: z.boolean(),
+  created_at: z.string(),
+}).strict()
+
+export const HrShiftRequestListSchema = z.object({
+  items: z.array(HrShiftRequestSchema),
+  total: z.number().int().nonnegative(),
+}).strict()
+
+export const HrShiftRequestApplySchema = z.object({ schedule_id: z.number().int().positive() }).strict()
+
+export const HrShiftRequestRejectSchema = z.object({ reason: z.string().trim().min(1).max(1000) }).strict()
+
+export type HrShiftRequest = z.infer<typeof HrShiftRequestSchema>
+export type HrShiftRequestList = z.infer<typeof HrShiftRequestListSchema>
+export type HrShiftRequestApply = z.infer<typeof HrShiftRequestApplySchema>
+export type HrShiftRequestReject = z.infer<typeof HrShiftRequestRejectSchema>
+
 /** Calendar-day reference of the current company. `today` is resolved by the server. */
 export const HrShiftSettingsSchema = z.object({
   day_reference: z.enum(['company', 'user']),
   company_timezone: z.string().min(1),
   effective_timezone: z.string().min(1),
   today: isoDate,
-  /** The company's default work schedule (`resource_calendar_id`), the one new employees start on. */
-  default_schedule: z.object({ id: z.number().int().positive(), name: z.string().min(1) }).strict().nullable(),
   revision: z.number().int().nonnegative(),
 }).strict()
 
 export const HrShiftSettingsPatchSchema = z.object({
   day_reference: z.enum(['company', 'user']),
-  default_schedule_id: z.number().int().positive().optional(),
   revision: z.number().int().nonnegative(),
 }).strict()
 export type HrShiftSettings = z.infer<typeof HrShiftSettingsSchema>

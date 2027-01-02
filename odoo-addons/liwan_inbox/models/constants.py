@@ -6,9 +6,10 @@ INBOX_FEATURE = 'inbox.enabled'
 CHANNELS_LIMIT = 'inbox.channels'
 MESSAGES_OUT_LIMIT = 'inbox.messages_out'
 WHATSAPP_FEATURE = 'inbox.whatsapp'
-# The feature that gates one channel kind, checked on the channel create and on its routes: WhatsApp has its own
-# sub-feature, TikTok follows the application.
-CHANNEL_FEATURES = {'whatsapp': WHATSAPP_FEATURE, 'tiktok': INBOX_FEATURE}
+TIKTOK_FEATURE = 'inbox.tiktok'
+TEAM_FEATURE = 'inbox.team'
+# The module that gates one channel kind, checked on the channel create and on its routes.
+CHANNEL_FEATURES = {'whatsapp': WHATSAPP_FEATURE, 'tiktok': TIKTOK_FEATURE}
 # The channel kinds whose contact address is the number the provider authenticated: a WhatsApp id is the sender's phone,
 # while a TikTok id is an opaque account id.
 AUTHENTICATED_KINDS = ('whatsapp',)
@@ -24,7 +25,6 @@ TIKTOK_ECHO_SETTLE = timedelta(seconds=30)
 # The scopes a TikTok connection must have granted for a channel to work.
 TIKTOK_REQUIRED_SCOPES = ('message.list.read', 'message.list.send', 'user.info.basic')
 AUTOMATION_FEATURE = 'inbox.automation'
-TEMPLATES_FEATURE = 'inbox.templates'
 FLOWS_FEATURE = 'inbox.flows'
 DEFAULT_TIMEZONE = 'Asia/Riyadh'
 
@@ -37,6 +37,8 @@ MAX_ATTEMPTS = 5
 BACKOFF_MINUTES = (1, 2, 4, 8, 16)
 EVENT_BATCH = 200
 OUTBOX_BATCH = 100
+# The files one search of the media cron takes: a download can take a minute, and newer messages are looked for after each batch.
+MEDIA_BATCH = 20
 PROCESSED_EVENT_DAYS = 7
 # The most rows one maintenance pass deletes per query: a purge is bounded, and the next run continues where it stopped.
 PURGE_BATCH = 500
@@ -49,8 +51,10 @@ STALE_UPLOAD_AGE = timedelta(days=1)
 TYPING_MAX_AGE = timedelta(seconds=25)
 OUTBOX_CRON = 'liwan_inbox.ir_cron_inbox_send_outbox'
 EVENT_CRON = 'liwan_inbox.ir_cron_inbox_process_events'
+MEDIA_CRON = 'liwan_inbox.ir_cron_inbox_fetch_media'
 TIKTOK_SYNC_CRON = 'liwan_inbox.ir_cron_inbox_tiktok_sync'
 TIKTOK_SHORTCUT_CRON = 'liwan_inbox.ir_cron_inbox_tiktok_shortcuts'
+TIKTOK_PAUSE_CRON = 'liwan_inbox.ir_cron_inbox_tiktok_pauses'
 TIKTOK_RELAY_CRON = 'liwan_inbox.ir_cron_inbox_tiktok_bind'
 # The suggested questions and chat prompts one cron run pushes to TikTok.
 TIKTOK_SHORTCUT_BATCH = 50

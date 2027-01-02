@@ -4,16 +4,15 @@ from odoo import fields, models
 from odoo.addons.liwan_finance.models.posting_gate import PostingKind
 from odoo.addons.liwan_finance.models.posting_source import SourceAdapter, source_kind
 
-EXPENSES = ('hr.enabled', 'hr.expenses')
-CUSTODY = ('hr.enabled', 'hr.custody')
+HR_FEATURES = ('hr.enabled', 'hr.expenses')
 ORIGIN_FIELD = 'liwan_expense_origin'
 # (kind, policy, family, source relation, origin, permission, features): a claim books an entry and a payment, a custody
 # its issue, a custody return the money coming back. Each payment kind has its own relation: one payment per source.
 SOURCES = (
-    ('expense_receipt', 'expense_entry', 'entries', 'liwan_expense_claim_id', 'receipt', 'hr.expenses.post', EXPENSES),
-    ('expense_payment', 'expense_payment', 'payments', 'liwan_expense_claim_id', 'payment', 'hr.expenses.post', EXPENSES),
-    ('custody_issue', 'expense_payment', 'payments', 'liwan_custody_id', 'custody_issue', 'hr.custody.manage', CUSTODY),
-    ('custody_return', 'expense_payment', 'payments', 'liwan_custody_return_id', 'custody_return', 'hr.custody.manage', CUSTODY),
+    ('expense_receipt', 'expense_entry', 'entries', 'liwan_expense_claim_id', 'receipt', 'hr.expenses.post', HR_FEATURES),
+    ('expense_payment', 'expense_payment', 'payments', 'liwan_expense_claim_id', 'payment', 'hr.expenses.post', HR_FEATURES),
+    ('custody_issue', 'expense_payment', 'payments', 'liwan_custody_id', 'custody_issue', 'hr.custody.manage', HR_FEATURES),
+    ('custody_return', 'expense_payment', 'payments', 'liwan_custody_return_id', 'custody_return', 'hr.custody.manage', HR_FEATURES),
 )
 
 

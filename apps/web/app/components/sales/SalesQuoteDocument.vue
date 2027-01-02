@@ -2,6 +2,7 @@
 import type { SalesPublicQuotation } from '@liwan/contracts'
 import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
+import { COMPANY_TIME_ZONE } from '@/utils/companyDay'
 import { quoteView, type QuoteView } from '@/composables/sales/salesQuote'
 import { formatCurrency } from '@/utils/formatCurrency'
 import SalesOrderLinesPanel from './SalesOrderLinesPanel.vue'
@@ -22,7 +23,7 @@ const VIEW_TONE: Record<QuoteView, StatusTone> = {
 }
 const view = computed(() => quoteView(props.quote))
 const totalText = computed(() => formatCurrency(props.quote.amount_total, props.quote.currency.name, locale.value))
-const issuedDate = computed(() => formatDate(props.quote.date, 'Asia/Riyadh'))
+const issuedDate = computed(() => formatDate(props.quote.date, COMPANY_TIME_ZONE))
 </script>
 
 <template>
@@ -53,6 +54,13 @@ const issuedDate = computed(() => formatDate(props.quote.date, 'Asia/Riyadh'))
       <SharedPropertyRow v-if="props.quote.company_registry" :label="t('sales.quote.registryNumber')" data-testid="quote-company-registry">
         <bdi dir="ltr" class="tabular-nums">{{ props.quote.company_registry }}</bdi>
       </SharedPropertyRow>
+    </SharedPropertiesPanel>
+    <SharedPropertiesPanel v-if="props.quote.subscription_terms" :title="t('sales.subscription.title')" data-testid="quote-subscription-terms">
+      <SharedPropertyRow :label="t('sales.subscription.cycleLabel')" :value="t(`sales.subscription.cycle.${props.quote.subscription_terms.cycle}`)" data-testid="quote-subscription-cycle" />
+      <SharedPropertyRow :label="t('sales.subscription.foundingEnds')" data-testid="quote-first-billing-day">
+        <bdi dir="ltr" class="tabular-nums">{{ formatDate(props.quote.subscription_terms.founding_ends_on) }}</bdi>
+      </SharedPropertyRow>
+      <p class="text-sm text-muted">{{ t('sales.quote.foundingPeriod') }}</p>
     </SharedPropertiesPanel>
     <SalesOrderLinesPanel :order="props.quote" />
     <SharedRecordSection v-if="props.quote.terms" variant="panel" :title="t('sales.form.terms')">

@@ -1,0 +1,1 @@
+Adds opt-in server sales reception (off for every existing intake), immutable structured request history and a stored projection of native priority. No existing lead or intake is promoted and no historical submission is re-exported; ORM defaults and computed-field initialization require no data rewrite.

@@ -199,7 +199,7 @@ class TestTikTokChannelApi(LiwanInboxCase):
     def test_a_tiktok_channel_is_created_on_a_tiktok_connection(self):
         connection = self.make_tiktok_connection('business-open-id-new')
         with patch.object(type(self.tiktok), '_liwan_tiktok_bind') as bind:
-            result = self.api('POST', f'{API}/channels', self.tiktok_body(connection, department_id=self.department.id))
+            result = self.api('POST', f'{API}/channels', self.tiktok_body(connection, team_id=self.team.id))
         self.assertEqual(result.status_code, 200, result.text)
         body = result.json()
         self.assertEqual(set(body), CHANNEL_KEYS)

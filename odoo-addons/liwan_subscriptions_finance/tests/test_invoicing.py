@@ -75,7 +75,7 @@ class TestInvoicingDue(SubscriptionsFinanceCase):
     def test_a_posted_invoice_keeps_its_lines_and_the_new_line_is_billed_from_the_next_charge(self):
         subscription, invoice = self.billed(lines=[{'product_id': self.crm.id, 'quantity': 5, 'unit_price': 100.0}])
         self.register_payment(invoice)
-        subscription._liwan_set_lines(self.default_lines(), 'add a line')
+        subscription._liwan_set_lines(self.default_lines(), 'add a line', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         self.assertEqual((invoice.amount_untaxed, len(invoice.invoice_line_ids)), (500.0, 1))
         self.today = self.day(1, subscription.paid_until)
         self.run_billing()
@@ -88,7 +88,7 @@ class TestInvoicingDue(SubscriptionsFinanceCase):
             self.run_billing()
         draft = self.invoices_of(subscription)
         self.assertEqual((len(draft), draft.state, len(subscription.charge_ids)), (1, 'draft', 0))
-        subscription._liwan_set_lines([{'product_id': self.crm.id, 'quantity': 2, 'unit_price': 100.0}], 'smaller')
+        subscription._liwan_set_lines([{'product_id': self.crm.id, 'quantity': 2, 'unit_price': 100.0}], 'smaller', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         self.run_billing()
         invoice = self.invoices_of(subscription)
         self.assertEqual((len(invoice), invoice.state, invoice.amount_untaxed), (1, 'posted', 200.0))
@@ -133,7 +133,7 @@ class TestInvoicingDue(SubscriptionsFinanceCase):
         with patch.object(type(self.env['account.move']), 'action_post', side_effect=UserError('refused')):
             self.run_billing()
         draft = self.invoices_of(subscription)
-        subscription._liwan_set_lines([{'product_id': self.crm.id, 'quantity': 2, 'unit_price': 100.0}], 'smaller')
+        subscription._liwan_set_lines([{'product_id': self.crm.id, 'quantity': 2, 'unit_price': 100.0}], 'smaller', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         with self.assertRaises(UserError):
             draft.action_post()
         self.assertEqual((draft.state, len(subscription.charge_ids)), ('draft', 0))

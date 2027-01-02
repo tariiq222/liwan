@@ -43,11 +43,15 @@
         "limit:ai.allowance.trial:0",
         "limit:ai.allowance.monthly:0",
         "boolean:payments.enabled",
+        "boolean:payments.buy_links",
         "boolean:integrations.enabled"
       ],
       "feature_modules": {
         "ai.knowledge": {
           "parent": "ai.enabled"
+        },
+        "payments.buy_links": {
+          "parent": "payments.enabled"
         }
       }
     },
@@ -84,7 +88,8 @@
       "features": [
         "boolean:inbox.enabled",
         "boolean:inbox.whatsapp",
-        "boolean:inbox.templates",
+        "boolean:inbox.tiktok",
+        "boolean:inbox.team",
         "boolean:inbox.automation",
         "boolean:inbox.flows",
         "boolean:inbox.reports",
@@ -98,7 +103,10 @@
         "inbox.whatsapp": {
           "parent": "inbox.enabled"
         },
-        "inbox.templates": {
+        "inbox.tiktok": {
+          "parent": "inbox.enabled"
+        },
+        "inbox.team": {
           "parent": "inbox.enabled"
         },
         "inbox.automation": {
@@ -155,7 +163,6 @@
       ],
       "features": [
         "boolean:hr.enabled",
-        "boolean:hr.leave",
         "boolean:hr.recruitment",
         "boolean:hr.shifts",
         "boolean:hr.onboarding",
@@ -164,13 +171,9 @@
         "boolean:hr.warnings",
         "boolean:hr.insurance",
         "boolean:hr.payroll",
-        "boolean:hr.expenses",
-        "boolean:hr.custody"
+        "boolean:hr.expenses"
       ],
       "feature_modules": {
-        "hr.leave": {
-          "parent": "hr.enabled"
-        },
         "hr.recruitment": {
           "parent": "hr.enabled"
         },
@@ -193,19 +196,10 @@
           "parent": "hr.enabled"
         },
         "hr.payroll": {
-          "parent": "hr.enabled",
-          "requires": [
-            "hr.leave"
-          ]
+          "parent": "hr.enabled"
         },
         "hr.expenses": {
           "parent": "hr.enabled"
-        },
-        "hr.custody": {
-          "parent": "hr.enabled",
-          "requires": [
-            "hr.expenses"
-          ]
         }
       }
     },
@@ -290,6 +284,7 @@
         "boolean:telephony.recording",
         "boolean:telephony.queues",
         "boolean:telephony.ivr",
+        "boolean:telephony.monitoring",
         "limit:telephony.extensions"
       ],
       "feature_modules": {
@@ -300,6 +295,9 @@
           "parent": "telephony.enabled"
         },
         "telephony.ivr": {
+          "parent": "telephony.enabled"
+        },
+        "telephony.monitoring": {
           "parent": "telephony.enabled"
         }
       }
@@ -339,6 +337,32 @@
       "features": [
         "boolean:healthcare.enabled"
       ]
+    },
+    {
+      "id": "queue",
+      "name": "Queue",
+      "description": "The Queue application.",
+      "sellable": false,
+      "modules": [
+        "liwan_queue"
+      ],
+      "features": [
+        "boolean:queue.enabled",
+        "boolean:queue.kiosk",
+        "boolean:queue.display",
+        "boolean:queue.mobile"
+      ],
+      "feature_modules": {
+        "queue.kiosk": {
+          "parent": "queue.enabled"
+        },
+        "queue.display": {
+          "parent": "queue.enabled"
+        },
+        "queue.mobile": {
+          "parent": "queue.enabled"
+        }
+      }
     }
   ]
 }

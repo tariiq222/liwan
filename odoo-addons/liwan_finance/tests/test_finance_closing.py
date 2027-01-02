@@ -3,7 +3,7 @@ from datetime import date
 
 from psycopg2 import IntegrityError
 
-from odoo import Command
+from odoo import Command, fields
 from odoo.exceptions import AccessError, ValidationError
 from odoo.models import Model
 from odoo.tests import new_test_user, tagged
@@ -82,7 +82,12 @@ class TestFinanceClosing(ClosingCase):
             ('2025-01-01', '2025-12-31', 'open', 4000, None),
         )
         self.assertEqual(self.year_item(2026)['result'], 1000)
-        self.assertEqual(self.api('GET', YEARS).json()['total'], 2)
+        listed = self.api('GET', YEARS).json()
+        # The endpoint includes empty fiscal years through the current year.
+        last_year = max(2026, fields.Date.context_today(self.manager).year)
+        expected_years = list(range(2025, last_year + 1))
+        self.assertEqual([item['year'] for item in listed['items']], expected_years)
+        self.assertEqual(listed['total'], len(expected_years))
 
     def test_preview_shows_the_entry_without_writing_it(self):
         moves_before = self.env['account.move'].search_count([])

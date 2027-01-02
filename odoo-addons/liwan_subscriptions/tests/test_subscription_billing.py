@@ -105,11 +105,11 @@ class TestDueCharges(LiwanSubscriptionsCase):
         end = period_end(self.today, 1, 0)
         specs = self.default_lines()
         specs[1]['free_until'] = end
-        subscription._liwan_set_lines(specs, 'trial')
+        subscription._liwan_set_lines(specs, 'trial', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         due = subscription._liwan_due_charge(self.today)
         self.assertEqual((len(due['lines']), due['amount']), (1, 500.0))
         specs[1]['free_until'] = end - timedelta(days=1)
-        subscription._liwan_set_lines(specs, 'trial shorter')
+        subscription._liwan_set_lines(specs, 'trial shorter', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         due = subscription._liwan_due_charge(self.today)
         self.assertEqual((len(due['lines']), due['amount']), (2, 700.0))
 
@@ -140,7 +140,7 @@ class TestInvoiceReports(LiwanSubscriptionsCase):
         revision = subscription.revision
         specs = self.default_lines()
         specs[0].update(quantity=9, unit_price=1.0)
-        subscription._liwan_set_lines(specs, 'later')
+        subscription._liwan_set_lines(specs, 'later', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         self.assertEqual(sorted(charge.line_ids.mapped('unit_price')), [40.0, 100.0])
         self.assertEqual(subscription.revision, revision + 1)
 

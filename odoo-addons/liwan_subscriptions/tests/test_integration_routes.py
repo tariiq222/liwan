@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The machine routes of Subscriptions (/api/v1/integration/subscriptions), by integration key alone."""
+import json
 from datetime import timedelta
 
 from odoo import fields
@@ -8,6 +9,7 @@ from odoo.tests import tagged
 
 from .common import SubscriptionEventsCase
 from .logo_images import SVG, damage, opened, picture, stored
+from .test_founding_execution_wire import binding
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_integrations_sa.models.constants import INTEGRATION_USER
 from odoo.addons.liwan_subscriptions.models.subscription_workspace import LOGO_MAX_BYTES
@@ -269,6 +271,28 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
         self.assertEqual(items[subscription.id], events[0]['data'])
         self.assertEqual(items[subscription.id]['company_profile']['address']['country_code'], 'SA')
 
+    def test_a_subscription_without_a_choice_of_modules_has_exactly_this_body(self):
+        """Byte for byte what the snapshot was before a line had ``options``: a receiver refuses another body under a revision it
+        already holds."""
+        _key, value = self.machine_key(SCOPE_READ)
+        party = self.dress(self.new_party('Rowad Trading'))
+        subscription = self.make(party=party, cycle='yearly', external_ref='SUB-41', workspace_slug='rowad')
+        expected = (
+            f'{{"id":{subscription.id},"revision":1,"external_ref":"SUB-41","customer":{{"id":{party.id},"external_ref":"CUST-0318"}},'
+            '"company_profile":{"name":"Rowad Trading","legal_name":null,"tax_number":"300000000000003",'
+            '"commercial_registration":"1010000000","address":{"street":"King Fahd Road 100","city":"Riyadh","postal_code":"12211",'
+            f'"country_code":"SA"}},"phone":"+966500000001","email":"{party.email}","logo_url":null}},'
+            '"admin":{"name":"Sara","login":"sara@rowad.example.sa"},"workspace_slug":"rowad",'
+            '"lines":[{"product_code":"APP-CRM","quantity":5,"free_until":null},'
+            '{"product_code":"APP-HELPDESK","quantity":5,"free_until":null}],'
+            '"cycle":"yearly","status":"founding","founding_ends_on":"2027-01-24","renewal_date":"2027-01-24","covered_until":null,'
+            '"delivery_state":"pending","customer_portal_url":null,"updated_at":"2027-01-10T09:00:00Z"}'
+        )
+        pulled = next(item for item in self.pull(value).json()['items'] if item['id'] == subscription.id)
+        for name, body in {'event': self.events(subscription)[0]['data'], 'pull': pulled}.items():
+            with self.subTest(name):
+                self.assertEqual(json.dumps(body, separators=(',', ':')), expected)
+
     def test_pull_serves_shared_and_company_customers_alike(self):
         """The pull reads its customers by the rule of this addon, whichever other application narrows or widens the
         partners of the machine identity."""
@@ -509,17 +533,49 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
             row.model_id.model: (row.perm_read, row.perm_write, row.perm_create, row.perm_unlink)
             for row in rows if row.model_id.model.startswith('liwan.subscription')
         }
-        self.assertEqual(granted.get('liwan.subscription'), (True, True, False, False))
-        self.assertEqual(granted.get('liwan.subscription.line'), (True, True, False, False))
-        self.assertEqual(granted.get('liwan.subscription.log'), (False, False, True, False))
         self.assertEqual(
-            set(granted), {'liwan.subscription', 'liwan.subscription.line', 'liwan.subscription.log'},
+            granted, {
+                'liwan.subscription': (True, True, False, False),
+                'liwan.subscription.line': (True, True, False, False),
+                'liwan.subscription.log': (False, False, True, False),
+                'liwan.subscription.founding.execution': (True, True, True, False),
+            },
             'no charge, notice or settings row',
         )
         self.assertFalse(rows.filtered('perm_unlink'), 'the machine identity unlinks nothing anywhere')
         self.assertFalse(rows.filtered(lambda row: row.model_id.model in {
             'res.users', 'res.groups', 'ir.config_parameter', 'ir.attachment', 'mail.mail',
         } and (row.perm_write or row.perm_create)))
+
+    def test_the_machine_identity_cannot_mutate_or_read_foreign_execution_rows(self):
+        subscription = self.make()
+        _key, value = self.machine_key('subscriptions.founding.execute')
+        bound = {**binding(), 'subscription_id': subscription.id, 'source_revision': subscription.revision}
+        response = self.key_call(
+            f'{BASE}/{subscription.id}/founding-execution', value, method='POST',
+            body={'action': 'issue', 'binding': bound},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['ok'], response.text)
+        model = 'liwan.subscription.founding.execution'
+        executions = self.machine_env()[model]
+        row = executions.search([('subscription_id', '=', subscription.id)])
+        self.assertEqual(row.state, 'issued')
+        for name, attempt in {
+            'create': lambda: executions.create({**bound, **response.json()['grant']}),
+            'transition': lambda: row.write({'state': 'consumed'}),
+            'binding': lambda: row.write({'host': 'other.example.sa'}),
+            'unlink': row.unlink,
+            'copy': row.copy,
+        }.items():
+            with self.subTest(name):
+                self.refused(attempt, 403, 'forbidden')
+        foreign = self.machine_env(self.other_company)[model]
+        self.assertFalse(foreign.search([('id', '=', row.id)]))
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            foreign.browse(row.id).read(['state'])
+        row.invalidate_recordset()
+        self.assertEqual(row.state, 'issued')
 
     def test_the_machine_identity_reads_what_the_snapshot_needs_and_nothing_more(self):
         subscription = self.make()

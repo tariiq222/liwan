@@ -89,14 +89,16 @@ test('a manager creates a WhatsApp template and sees it waiting for Meta review'
   await expect(screen.getByText('appointment_reminder')).toBeVisible(slow);
   await expect(screen.getByText('summer_offer')).toBeVisible(slow);
 
-  // Create one: the name is slugged as typed and the preview follows the body and its example.
+  // Create one: the route-backed stepped modal (identity → content → extras), name slugged and preview following.
   await screen.getByTestId('inbox-template-create').tap();
   await expect(browser).toHaveURL(/\/inbox\/templates\/channels\/1\/new/, slow);
   await screen.getByTestId('inbox-template-name').fill(name);
+  await screen.getByTestId('inbox-template-next').tap();
   await screen.getByTestId('inbox-template-body').fill('مرحبًا ');
   await screen.getByTestId('inbox-template-add-variable').tap();
   await screen.getByTestId('inbox-template-example-0').fill('سارة');
   await expect(screen.getByTestId('inbox-template-preview-body')).toContainText('مرحبًا سارة');
+  await screen.getByTestId('inbox-template-next').tap();
   await screen.getByTestId('inbox-template-submit').tap();
 
   // It opens as a page, in review and read-only, and appears in the list as waiting.
@@ -116,20 +118,29 @@ test('a manager creates a keyword rule and tries it in the dry run', { tags: ['j
   await screen.getByRole('button', 'دخول').tap();
   await expect(browser).toHaveURL(/^(?!.*\/login)/, slow);
 
-  // The rules list: the seeded rules in the order they are tried.
+  // The board: the seeded rules stand after the working hours, in the order they are tried.
   await app.open('/inbox/rules');
-  await expect(screen.getByText('حجز موعد')).toBeVisible(slow);
+  await expect(screen.getByText('حجز موعد').first()).toBeVisible(slow);
 
-  // Create one: the route-backed panel, a keyword and a text reply.
-  await screen.getByTestId('inbox-rule-add').tap();
-  await expect(browser).toHaveURL(/\/inbox\/rules\/new/, slow);
+  // The plus under the working hours may stand below the first view of the board, so frame the whole drawing first. One
+  // draft runs through the tabs, and Save waits for all of it.
+  await screen.getByRole('button', 'ملاءمة العرض').tap();
+  await screen.getByRole('button', 'إضافة قاعدة هنا، بعد «ساعات العمل»').tap();
+  await expect(browser).toHaveURL(/\/inbox\/rules\?node=new$/, slow);
   await screen.getByTestId('inbox-rule-name').fill(name);
   await screen.getByLabel('الكلمات').fill('أسعار');
   await screen.getByLabel('الكلمات').press('Enter');
+  await expect(screen.getByTestId('inbox-board-panel-save')).toBeDisabled(slow);
+  await screen.getByTestId('inbox-rule-part-then').tap();
   await screen.getByTestId('inbox-auto-content-body').fill('الأسعار في القائمة المرفقة.');
-  await screen.getByTestId('inbox-rule-submit').tap();
+  await screen.getByTestId('inbox-board-panel-save').tap();
+
+  // The saved rule has a step of its own, and keeps it after a reload.
+  await expect(browser).toHaveURL(/\/inbox\/rules\?node=rule-\d+\.then$/, slow);
+  await browser.reload();
+  await expect(screen.getByTestId('inbox-rule-name')).toHaveValue(name, slow);
+  await screen.getByTestId('inbox-board-panel-close').tap();
   await expect(browser).toHaveURL(/\/inbox\/rules$/, slow);
-  await expect(screen.getByText(name)).toBeVisible(slow);
 
   // Try it: a message with the keyword matches the new rule.
   await screen.getByTestId('inbox-rule-test-text').fill('ما هي الأسعار لديكم؟');
@@ -319,7 +330,7 @@ test('a manager builds an audience, creates a campaign, launches it and watches 
   await expect(screen.getByTestId('inbox-audience-counts')).toBeVisible(slow);
   await expect(screen.getByTestId('inbox-audience-members')).toContainText('ليلى القحطاني', slow);
 
-  // A campaign: channel, template, audience and the mapping of the template variables; the preview follows.
+  // A campaign: stepped modal (basics → content & preview → schedule).
   await app.open('/inbox/campaigns/new');
   await screen.getByTestId('inbox-campaign-name').fill(campaign);
   await screen.getByTestId('inbox-campaign-channel').tap();
@@ -328,10 +339,12 @@ test('a manager builds an audience, creates a campaign, launches it and watches 
   await screen.getByRole('option', /appointment_reminder/).tap();
   await screen.getByTestId('inbox-campaign-audience').tap();
   await screen.getByRole('option', new RegExp(audience)).tap();
+  await screen.getByTestId('inbox-campaign-next').tap();
   await expect(screen.getByTestId('inbox-campaign-params')).toBeVisible(slow);
   await screen.getByTestId('inbox-campaign-param-body-1').getByRole('textbox').fill('عميلنا');
   await screen.getByTestId('inbox-campaign-param-body-2').getByRole('textbox').fill('الخميس');
   await screen.getByTestId('inbox-campaign-param-button-1').getByRole('textbox').fill('4521');
+  await screen.getByTestId('inbox-campaign-next').tap();
   await screen.getByTestId('inbox-campaign-submit').tap();
   await expect(browser).toHaveURL(/\/inbox\/campaigns\/\d+$/, slow);
 

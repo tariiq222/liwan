@@ -46,11 +46,11 @@ class TestStorageLimitNotification(TransactionCase):
 
     @property
     def used(self):
-        return self.service._liwan_profile().storage_used_bytes
+        return self.service._liwan_storage_used()
 
     @used.setter
     def used(self, value):
-        self.service._liwan_profile()._liwan_set_storage_used(value)
+        self.service._liwan_record_storage(value - self.used)
 
     def _set_limit(self, limit_mb):
         self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True}).write({

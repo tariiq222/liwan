@@ -30,6 +30,7 @@ import { reportCsv, reportTable } from './reportExport'
 const props = defineProps<{ slug: ReportSlug }>()
 const { t, n, te, locale } = useI18n()
 const { can } = useAccess()
+const { me } = useMe()
 const { shown: kpisShown } = useKpiVisibility()
 const today = localIsoDay()
 const config = computed(() => REPORTS[props.slug])
@@ -67,7 +68,7 @@ const lineFooter = computed(() => {
 
 // Export and print what the page shows. The CSV is built here from the loaded report, in the user's language.
 function exportCsv() {
-  if (!loaded.value) return
+  if (me.value?.platform?.is_demo || !loaded.value) return
   const table = reportTable(loaded.value, t(`financeReports.reports.${config.value.key}.title`), t, te)
   saveBlob(new Blob([reportCsv(table)], { type: 'text/csv;charset=utf-8' }), `${props.slug}-${today}.csv`)
 }
@@ -84,7 +85,7 @@ function clearFilters() {
   <SharedListPage :title="t(`financeReports.reports.${config.key}.title`)" :tags="tags" kpi-toggle>
     <template v-if="allowed && loaded" #actions>
       <div class="flex flex-wrap items-center gap-2 print:hidden" data-testid="finance-report-actions">
-        <UButton type="button" color="neutral" variant="outline" size="sm" icon="i-lucide-download" :disabled="!hydrated" data-testid="finance-report-export-csv" @click="exportCsv">{{ t('financeReports.export.csv') }}</UButton>
+        <UButton v-if="!me?.platform?.is_demo" type="button" color="neutral" variant="outline" size="sm" icon="i-lucide-download" :disabled="!hydrated" data-testid="finance-report-export-csv" @click="exportCsv">{{ t('financeReports.export.csv') }}</UButton>
         <UButton type="button" color="neutral" variant="outline" size="sm" icon="i-lucide-printer" :disabled="!hydrated" data-testid="finance-report-print" @click="printReport">{{ t('financeReports.export.print') }}</UButton>
       </div>
     </template>

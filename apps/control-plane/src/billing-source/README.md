@@ -23,23 +23,24 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 3. Resolved by C6 (section 16). Provisioning authority was billing-only; a subscription bound to its tenant is now a second
    ground for it (`shared/commercial-enrollment-authority.ts`). While founding is off, and for a `by_hand` row, the team still
    creates the workspace as in M3 and hands it over (`handOver`).
-4. `shared/subscription-reconcile.ts:22-27,82-91` rebuilds a restored tenant from billing's applied revision. C2 makes
-   it refuse a tenant another source feeds (section 11); re-basing it on the seam stays a D4 prerequisite, so a restore
-   of a handed-over tenant is refused until then.
+4. Resolved by the restore seam reconciliation. Every commercial restore reads the current source and its applied
+   entitlement release. Pending or canceled releases may advance the global coverage fence but cannot replace the
+   applied release's lifecycle policy. Matching readback and locked publication fences are required before reopening;
+   another source's release, missing authority and mismatched lifecycle remain isolated.
 5. Resolved. A lost `finance.invoice.paid` is repaired by the paid-invoices pull (contract section 17): the second feed of
    section 8, which credits what the event missed. It cannot repair an invoice announced before the Finance release that
    stores announcements; Liwan's manual redeliver (30 days) still can.
 6. `events/catalogue.ts` uses strict objects: a key Liwan adds to the snapshot makes every event `rejected`
    (`invalid_data`, answered 2xx, never retried) and every pulled item unparsable. The pull then records no success, so
    nothing restrictive applies (section 8). For the coordinator: a new snapshot key needs this schema changed first.
-   `lines[].options` was added that way: accepted here before Liwan sends it. Liwan must raise a subscription's `revision`
-   when it first sends the key: at an unchanged revision it is a second body (`revision_conflict`). A bound row keeps the
+   `lines[].options` was added that way. Liwan sends it only on a line with a choice of modules, and from then on always. It
+   must raise a subscription's `revision` when it first sends the key: at an unchanged revision it is a second body (`revision_conflict`). A bound row keeps the
    stored snapshot, which grants the application whole; an unbound row takes the pulled body (section 16).
    The same holds after Liwan is rolled back and forward again: each subscription
    edited in between needs another `revision` bump, because the key that returns at an unchanged revision is a
    `revision_conflict` and the `module_choice_withdrawn` hold stays. The catalog that declares the modules (`parent`) must be
    published before any `options` are sent, not only `[]`: against one without `parent` keys an application has no modules,
-   so `['hr.leave']` too is accepted as a base boolean and the whole application is granted. The release order guarantees it:
+   so `['fieldwork.maps']` too is accepted as a base boolean and the whole application is granted. The release order guarantees it:
    `catalog-sync` publishes the catalog before `control-api` starts (`deploy/release/README.md`, steps 7 and 8). A catalog
    that turns a base feature into a module closes it for every subscription whose `options` for that application do not
    list it. So releasing one is safe only when they already list the key: Liwan lists it first, with a revision
@@ -56,9 +57,23 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
    `catalog_feature_removed` with the number of subscriptions that have not ended and have a mapped line of that application,
    with or without `options`; the message names each application and key. The base application (`core`, not selectable) is
    included for every subscription whatever its lines, so a boolean removed from it is refused while any subscription has not
-   ended, with or without a mapping. With no mapping, any other removal answers `billing_source_mapping_missing` while such a
-   row is stored. The removal rule is evaluated first and wins when both rules apply. Applications are matched by id, so
+   ended, with or without a mapping. With no mapping, any other removed boolean answers `billing_source_mapping_missing` while such a
+   row is stored. A limit key that leaves an application (deleted, renamed, moved to another application or turned into a
+   boolean) is the third rule: 409 `catalog_limit_removed`, the code of the commercial path, with the number of subscriptions that
+   have not ended and have a mapped line of that application whose `limits` name the key; without the refusal each of them would
+   be held `compile_refused`. A line that does not set the key blocks nothing. With no mapping a removed limit answers
+   `billing_source_mapping_missing` only while a subscription that has not ended has a line whose `limits` name the key. The rules are evaluated in
+   the order removed boolean, removed limit, new module, and the first that applies wins. Applications are matched by id, so
    renaming an application and removing one of its features belong in separate releases.
+   `lines[].limits` was added the same way: this schema first, then the sender. Liwan sends it only on a line that overrides a
+   limit and raises the `revision` when it first sends the key, as on every later change of the map: at an unchanged revision it
+   is a `revision_conflict`. Absent and `{}` both mean that the line overrides nothing. A key is a dotted feature key of at most 64
+   characters, and a line carries at most 50. This schema must be served on the control plane's host before a Liwan that
+   can send the key is. One release may carry both only while the Liwan instance shares that host, where `control-api` starts
+   before tenants open (`deploy/release/README.md`, step 8). A separate Liwan host takes every release first, so there the release
+   with this schema must be served on the control host before a release with the sender reaches the Liwan host. The platform
+   read is strict in the same way (`limits` is required on each application of `module_catalog`): while the web of the Liwan host and
+   the control plane run versions on either side of that key, the vendor's modules card is unavailable.
 7. `entitlements/lifecycle.ts:7,20` says C2 adds a read-only "ended" reason in Odoo; the plan gives C2 no Odoo file.
    Resolution: an end is written in two steps (read-only `suspended/non_payment` confirmed by Odoo, then `ended`).
 8. The keep-or-delete table deletes `commercial/catalog-releases.ts`, but the compiler needs a `CatalogRelease`: D4
@@ -91,8 +106,8 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 | `snapshot-store.ts` | `applySnapshot`: lock the row, compare revisions, store, call `evaluateSubscription` |
 | `lifecycle.ts` | pure: `wantedLifecycle`, `restrictiveConfirmed` (the gate) |
 | `release-compiler.ts` | `compileRelease`: mapped lines and credits into `compileEntitlements` of `@liwan/commercial-contracts/server` |
-| `publication-gate.ts` | `assertReleaseCompatible`: refuses a release that takes a boolean away from an application a stored subscription has a line of or from the base application, or turns a base boolean into a module the stored options do not list (contradiction 6); `blockedRemovals` and `blockedModules`, the two pure rules |
-| `releases.ts` | `authorRelease` (revoke unapplied, insert, queue the delivery), `closeRefusedJobs` |
+| `publication-gate.ts` | `assertReleaseCompatible`: refuses a release that takes a boolean away from an application a stored subscription has a line of or from the base application, takes away a limit a stored line sets, or turns a base boolean into a module the stored options do not list (contradiction 6); `blockedRemovals`, `blockedLimits` and `blockedModules`, the three pure rules |
+| `releases.ts` | `authorRelease` (revoke unapplied, insert, queue the delivery), `closeRefusedJobs`, `standingDelivery`, `lastDeliveryError` |
 | `evaluate.ts` | `evaluateSubscription`: the ordered steps of section 6; writes `hold`, opens and resolves issues |
 | `handlers.ts` | the four `EventHandler`s, `billingSourceHandlers(context)` |
 | `activation.ts` | `activateManually`, `revokeActivation`, the automatic activation record |
@@ -106,7 +121,8 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 | `runner.ts` | `createBillingSourceRunner`: background single-flight jobs for the shared worker |
 | `credits.ts` | pack ledger: `recordPaidInvoice` (called by `applyPaidInvoice` only), `resolveHeldCredits`, `storageCreditMb`, `packCreditTotal` |
 | `release-sink.ts` | `billingSourceReleaseSink` (`ReleaseSink` for source `billing_source`) |
-| `delivery-recovery.ts` | `recoverDeliveries`: the retry schedule of this source's failed delivery jobs |
+| `delivery-recovery.ts` | `recoverDeliveries`: the retry schedule of this source's failed delivery jobs; `closeForFreshRelease` |
+| `delivery-settlement.ts` | `lockStoppedDelivery`, `settlementOf`, `settleDelivery`: an operator's settlement of a stopped delivery by what the tenant runs; the request and its outcome belong to `shared/job-recovery.ts` |
 | `handover.ts` | `handOver` (to `billing_source`), `bindSubscription` (also for `founding.ts`); `parkBillingSubscription` and the settled check live in `commercial/billing-handover.ts` |
 | `founding.ts` | `runFoundingPass`: fetch the logo, reserve one workspace in one transaction, publish and queue every reservation (section 16) |
 | `founding-state.ts` | what the database says about founding: the switch, `decideFounding` (the held codes), `foundingUnderWay`, `foundingDrift`; `eraseSnapshot` and its mask |
@@ -334,13 +350,14 @@ Operator file (`LIWAN_BILLING_SOURCE_MAPPING`), strict zod, validated at start:
 - Lines to entitlement. Every line of the snapshot counts. `app` grants the application (its quantity is not read).
   `users`, `storage`, `branches` add `quantity * per_unit` to the base. Then `compileEntitlements({ release: latest
   published, apps, quantities: { users, storage_mb: base + lines + credited storage packs, extra_branches }, limits:
-  platform_limits })`; the seam entitlement is `{ modules, features, digest, compiler_version }` of the result. The
+  platform_limits + the limits of the lines })`; the seam entitlement is `{ modules, features, digest, compiler_version }` of the result. The
   compiler is not copied.
 - Modules of an application. `lines[].options` is an optional array of feature keys: the full choice of modules for the
   line's application. A module is a boolean of the catalog release that names a `parent`.
-  - Key absent: the application is granted whole, every selectable boolean. This is a bridge for a sender that does not
-    send the key yet; delete it, and make the key required, once Liwan always sends it.
-  - The bridge is one-way. While the applied release of this source names a module of the application closed, a line without
+  - Key absent: no choice was ever made, and the application is granted whole, every selectable boolean, those a later
+    catalog adds included.
+  - Once a line carries the key it always carries it. Liwan refuses to clear a choice, and the guard here (`assertChoiceKept`)
+    is the receiver's side of that rule. While the applied release of this source names a module of the application closed, a line without
     the key never opens it: `module_choice_withdrawn`, with the `app` and one such `feature`. The applied release stays, a
     status change in the same revision still applies, and a revision that carries `options` clears the hold. While the hold
     is open no new release is authored for the subscription, so its other changes, such as added users or a paid storage
@@ -356,8 +373,6 @@ Operator file (`LIWAN_BILLING_SOURCE_MAPPING`), strict zod, validated at start:
     - Held without a choice: a later catalog moves a key of an application the customer did not buy under one they own
       whole, so the applied release shows the parent open and the key closed. Nothing opens or closes; a revision that
       carries `options` clears it.
-
-    This rule, its residuals, its guard (`assertChoiceKept`) and its code are deleted with the bridge.
   - Key present: the root and the other booleans that are not modules are granted as before, listed or not (naming one has
     no effect and leaves the digest as it was), exactly the listed modules are granted, and every other module of the
     application is an explicit `false` in the release. `[]` is the base alone.
@@ -370,6 +385,16 @@ Operator file (`LIWAN_BILLING_SOURCE_MAPPING`), strict zod, validated at start:
     application), `module_choice_mixed`, `module_choice_withdrawn`.
   - The step that completes a release at sending (`entitlements/required-features.ts`) opens only keys the release does
     not name. A later catalog that makes a granted module require a closed one fails the delivery with `features_invalid`.
+- Limits of an application. `lines[].limits` is an optional map of limit key to whole number for the line's application
+  (`lineLimits`). A listed limit is delivered as that number, and `0` allows none. A limit no line lists keeps the catalog
+  value, so an absent key and `{}` are the same.
+  - Clearing is allowed, unlike `options`: a revision without the key, or without one of its limits, puts the catalog value
+    back. No hold guards it.
+  - Nothing is repaired or dropped. An override that cannot be applied is a refusal of section 6 step 5, with the code and the
+    `app` and `feature` it is about in the issue: `limit_without_app` (a line that buys no application; `feature` alone),
+    `limit_derived` (users, storage, extra branches and the AI balance and allowances, which are never set as limits),
+    `limit_of_other_app` (the platform's own limits included), `limit_unknown` (not a limit of the release) and
+    `limit_conflict` (two lines of one application with different numbers; the same number twice is accepted).
 - A pack code on a subscription line grants nothing and counts as unmapped there.
 - An unmapped code is never dropped and never granted. On a subscription: the entitlement of that snapshot is not
   authored (the tenant keeps what it runs), `hold='unmapped_code'`, issue `unmapped_code` with subject `code:<code>`.
@@ -405,7 +430,12 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
   `activateManually(pool, { subscriptionId, actor, reason, validUntil })` overrides a `suspended` status until
   `validUntil`, a later `founding`/`active` snapshot (`superseded`) or `revokeActivation`; it never overrides `ended`.
   Both kinds are rows of `billing_source_activations`. There is no manual-only mode.
-- Releases are authored only while the seam status is `active`. Leaving it revokes the unapplied release.
+- Releases are authored only while the seam status is `active`. Leaving it revokes the unapplied release,
+  unless its job may have reached the tenant (section 6, step 6).
+- A suspension can wait for a running delivery. That job is no longer withdrawn, and the status is not pushed to Odoo while
+  a reconfigure job of the tenant runs (`sharedRuntimeBusy`): until it ends, at most the 30 minutes of the effect's timer
+  (`shared/odoo-adapter.ts`), the workspace keeps its access. The seam status itself changes at once.
+- Once the seam status is `ended`, `recoverDeliveries` closes every open delivery job of the workspace (section 6).
 
 ## 6. Releases, the sink, retries and the flow back
 
@@ -417,44 +447,67 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
    hold of section 16 instead.
 2. `state.source <> 'billing_source'`: `hold='other_source'`, stop. No seam write and no write-back. A founded workspace that
    is not active yet stops here too (section 16).
-3. The lifecycle step of section 5. Not `active` afterwards: `revokeUnapplied`, stop.
+3. The lifecycle step of section 5. Not `active` afterwards: `retireUnapplied`, stop.
 4. `mapLines`: an unmapped code stops here (section 4).
 5. `compileRelease`: a `CommercialError` (unknown app, dependency, users cap, missing platform limit, a refused
-   choice of modules) sets `hold='compile_refused'` with its code in the issue, stop.
+   choice of modules or limit) sets `hold='compile_refused'` with its code in the issue, stop.
 6. Decide the delivery from the compiled digest:
-   - it is the digest of the tenant's applied release (of this source): revoke any unapplied release, fail its queued
-     jobs, clear the hold, stop;
+   - it is the digest of the tenant's applied release (of this source): `retireUnapplied` revokes any unapplied release and
+     fails its queued jobs; clear the hold, stop. A release whose job may have reached the tenant (it runs, it stopped in
+     `needs_intervention`, or it is queued again after an attempt that may have written) is not revoked: hold and issue as in
+     step 7, stop. What the subscription says now is delivered by the evaluation after that job landed or
+     `recoverDeliveries` closed it. A job that may have written and fails its three retries does neither: the hold stays until the operator settles it;
    - an authorized unapplied release has it and its job is `queued` or `running`: `hold='delivery_in_flight'`, stop;
      its job is in `needs_intervention`: `hold='delivery_failed'`, stop (`recoverDeliveries` owns it);
    - anything else needs a fresh revision: a first release, a changed digest, a revoked release, or a job that ended
      `failed`. The same release is never queued twice, because `enqueueReconfigureJob` answers a dead job as a replay
      of its business key (`shared/job-store.ts:73-79`).
-7. `closeRefusedJobs(tenant)`. A non-AI reconfigure job of the tenant that is `running` or in `needs_intervention`:
-   hold as above, stop. The tenant accepts a job only from the revision it runs (`subscription_effect.py` refuses
-   `stale_target`), so one release is in flight at a time. When the fresh revision repeats the digest of the newest
-   unapplied release (a retry, not a change) it waits 5, 15, then 60 minutes after that release's `created_at`, by the
-   count of unapplied releases since the last applied one; from the fourth on, hourly with issue `delivery_failed`.
+7. `closeRefusedJobs(tenant)`. A non-AI reconfigure job of the tenant that may have reached it (as in step 6): hold
+   `delivery_failed` with issue `delivery_failed` when it stopped, `delivery_in_flight` otherwise, stop. The tenant accepts
+   a job only from the revision it runs (`subscription_effect.py` refuses `stale_target`), so one release is in flight at a
+   time. When the fresh revision repeats the digest of the newest unapplied release (a retry, not a change) it waits 5, 15,
+   then 60 minutes after that release's `created_at`, by the count of unapplied releases since the last applied one; from the fourth on, hourly with issue `delivery_failed`.
+   The issue's detail carries the error code of the tenant's last stopped or failed delivery (`lastDeliveryError`). The platform read
+   gives the team's customer card the code it can settle itself, `downgrade_below_usage`, as `hold.refusal`.
+   Only an evaluation closes issue `delivery_failed` of a workspace that goes on, and never while a job stands that may have
+   reached the tenant (`standingDelivery`), such as one that stopped after its release was recorded as applied: when the
+   tenant runs what the subscription says, before the change after a delivery that landed, and when the workspace is
+   suspended. It also closes once the workspace has ended, its deletion is past the point of no return or another source
+   feeds it.
 8. `authorRelease`: `revokeUnapplied` (`authorized=false`), fail their `queued` jobs, `insertRelease` with a fresh `id`
    and a fresh `revision_id` (the job key is tenant plus target revision, and A to B to A must deliver three times),
    `bumpCoverageRevision`, `enqueueReleaseDelivery` with `previous_revision_id` = the seam's applied revision, the live
-   AI keys (`deliveredEntitlement`), `trial_ends_at: null` and `commercial_valid_until: null`.
+   AI keys (`deliveredEntitlement`), `trial_ends_at: null`, `commercial_valid_until: null` and
+   `accept_application_excess: true`: an application's limit below its use is applied, and the tenant refuses only new
+   additions. Users, storage and branches are still refused (`downgrade_below_usage`). The repair of a restored workspace of
+   this source carries it too (`shared/subscription-reconcile.ts`); billing's and the team's deliveries never do.
 
 `billingSourceReleaseSink`:
 
 | Call | Behaviour |
 | --- | --- |
 | `lock` | `SELECT 1 FROM billing_source_subscriptions WHERE control_tenant_id=$1 FOR SHARE`: the source's row before the seam's rows |
-| `verifyTarget` | the job must target the newest authorized release of this source (its release id and revision); else `stale_target`; a tenant no subscription is bound to: `order_not_released`. A restore job is refused earlier (section 11, `reconcileAfterRestore`) |
-| `applied` | own transaction: the subscription row `FOR UPDATE` first, then `markApplied` (release, state), then `reportDelivery('delivered', workspaceUrl = https://<binding host>)`, resolve `delivery_failed`, clear the hold |
+| `verifyTarget` | ordinary delivery targets the newest authorized release; an isolated restore targets the exact applied release, checked by `assertReleaseAuthority`, even when another release is pending. A tenant without this source's bound subscription is refused with `order_not_released` |
+| `applied` | own transaction: the subscription row `FOR UPDATE` first, then `markApplied` (release, state), then `reportDelivery('delivered', workspaceUrl = https://<binding host>)`, clear the hold when the release was authored for the stored revision (`delivery_attempts_key`), and ask for the next evaluation (`evaluated_at=NULL`). After a change the hold stays until that evaluation. Issue `delivery_failed` is left to it too, because the job can still stop before it is `verified` |
 | `started`, `failed`, `retryQueued`, `retryAbandoned` | nothing to record: the job row and its journal are the record, and `recoverDeliveries` reads them (the engine calls the two retry hooks for `trial-end` jobs only) |
 | `verifyPredecessors` | not implemented: this source issues none |
 | `requeueUnstarted` | as billing's, joined on authorized unapplied `entitlement_releases` of this source |
 
 Retries, `recoverDeliveries(pool, now)`, run by the runner on each tick. It takes jobs in `needs_intervention` whose
-release is an authorized unapplied release of this source (`FOR UPDATE SKIP LOCKED`, the job row only):
+release is of this source (`FOR UPDATE SKIP LOCKED`, the job row only), applied or not: the engine can stop after the sink
+recorded the release and before the job is `verified`, and the same operation then replays its receipt. The job of a revoked release
+that may have written cannot run again: it is reported at once, as after the third retry.
 
-- The job refused before any write (`journal.may_have_written=false` and `error_code` in `PRE_WRITE_REFUSALS`): close it
-  as `failed`. It no longer blocks the tenant and step 6 authors a fresh revision under the backoff of step 7.
+- The workspace has ended: close the job as `failed`, whatever its journal says, also when it is queued, was reported or its
+  release is applied. The engine refuses it (`tenant_ended`), and an open job defers the deletion (`no_shared_job`).
+  Its `delivery_failed` issue is resolved, as it is by the evaluation that ends the workspace.
+- `may_have_written` is true once the tenant was allowed to change anything (the first permit of the effect), whatever stopped
+  the run after it, an authority refusal included, and it stays true for the attempts that follow. An attempt that was
+  interrupted after it started counts as one that may have written.
+- The job refused before any write (`journal.may_have_written=false` and `error_code` in `PRE_WRITE_REFUSALS`), or refused
+  with `downgrade_below_usage` whatever an earlier attempt wrote (the effect raises it only after it observed the revision
+  before, so the target is not applied; `stale_target` proves no such thing) and at once, also after it was reported: close it as `failed`. It no longer
+  blocks the tenant and step 6 authors a fresh revision under the backoff of step 7.
 - Otherwise the same job is queued again (same `operation_id`: the tenant effect observes first and returns the
   existing receipt). The schedule uses `shared_jobs.recovery_attempts` and `recovery_at` (`schema_044`), as
   `commercial-recovery.ts` does for `trial-end` jobs: 5, 15, 60 minutes.
@@ -464,9 +517,36 @@ release is an authorized unapplied release of this source (`FOR UPDATE SKIP LOCK
   the compiled entitlement changes (a catalog release, a credited storage pack), which restarts the count (as does an applied
   release). The cap is never permanent: once the newest release of this source is `CAPPED_RETRY_INTERVAL_MS` (24 hours) old,
   one more is authored, and the next waits another 24 hours (no column: the age of the newest release is the clock).
-- After the third retry the job stays in `needs_intervention` for the operator (it may have written, so the tenant's
-  revision is unknown): issue `delivery_failed` with the sanitized code. Only then, and only when the tenant has no
+- After the third retry the job stays in `needs_intervention` until the operator settles it (below; it may have written, so the
+  tenant's revision is unknown): issue `delivery_failed` with the sanitized code. Only then, and only when the tenant has no
   applied release at all (`entitlement_state.applied_release_id IS NULL`), `reportDelivery('failed')` (A5).
+
+Settlement, `settleDelivery` (`operation-retry`, or the recovery request of either API; the operator's steps are in
+[OPERATIONS.md](../../../../deploy/control-plane/OPERATIONS.md#settle-a-stopped-delivery)). It decides an ordinary delivery of this source that
+stands in `needs_intervention`, whether its release is authorized or revoked. The shared worker reads the tenant (`observeSubscription`,
+which grants no permit, so nothing can be written) and what it runs decides:
+
+| Release | The tenant runs | Outcome |
+| --- | --- | --- |
+| unapplied or applied | the whole target | `verified`: `recordApplied`, and the job is `verified` with a receipt of the observation. A revoked release is recorded, never authorized again |
+| unapplied | the revision before (none, before the first delivery) | `not_applied`: `closeForFreshRelease`. The operation is closed; whatever the subscription still needs is delivered next, under the waits and the cap above |
+| any | anything else | `still_needs_intervention`: nothing changes |
+
+- The whole target is what the effect's own `verify` asks of a delivery of this source: the revision, its digest, no trial left over, every module,
+  every feature of the stored job, and its `commercial_valid_until` with the revision of it. A tenant that cannot store an expiry
+  (`commercial_expiry_supported` false) is not asked for one. Three AI keys are left out, because they follow the ledger (`pushAiIfStale` sends newer
+  ones as the last step of a `verified` settlement), and so are the two retired base keys the tenant does not store. The
+  features the engine adds at run time (`completeRequiredFeatures`) are not compared either: the stored job does not name them.
+- This source sends no trial, no settled excess and no branches. A job that carried one would stay `still_needs_intervention`: after a trial's end
+  the host reports the state that follows it, and proving that needs the excess checks of the effect, which are not repeated here.
+- It is refused, when it is asked for and again when it is carried out: while the attempt did not record its own end (`journal.stage='started'` is
+  resumed by the scheduler), for `DELIVERY_EFFECT_OVER_SECONDS` after the newest end of an attempt (the quarantine or the expired lease; refused too when
+  neither is recorded), and while another job of the tenant runs, an on-demand backup excepted (`shared_effect_may_still_run`); for an ended
+  workspace (`tenant_ended`); while the route is disabled (`tenant_binding_mismatch`); and when the recorded base is no longer the job's
+  (`stale_target`). The host refuses the read while any effect container of the project runs (`runtime_writer_present`).
+- The wait and the container check are strict for one reason: if something still landed after `not_applied`, the tenant would run a
+  revision nobody recorded, and it would refuse every later release with `stale_target`.
+- Issue `delivery_failed` is left to the next evaluation, and the hold to `recordApplied` or to the fresh release.
 
 Flow back. A write-back row is written by `applied`, by the holds of steps 1, 4 and 5 while the tenant has no applied
 release (`pending` with the reason), and by the exhausted retry; `sendDueWritebacks` sends it. The state is `delivered`
@@ -506,6 +586,9 @@ rows; `customers` row; billing's `subscriptions` and `orders` rows (`handOver` o
   takes releases before the state, and never waits on a `shared_jobs` row: every statement that changes existing job
   rows (`closeRefusedJobs`, the queued jobs of a revoked release, `recoverDeliveries`) selects them
   `FOR UPDATE SKIP LOCKED`, and a skipped job is refused by the engine and closed on the next pass.
+- A settlement (`lockStoppedDelivery`) takes the engine's order: its job row, the subscription row, the release, the state, the
+  binding `FOR SHARE`. It asks for the tenant-jobs lock only at its very end (`pushAiIfStale`), as an evaluation does, because an
+  evaluation waits for that lock while it holds the subscription row. A deadlock leaves the request pending for the next pass.
 - The invoice lock makes the comparison with the ledger and the write one step: an event and a pull of the same invoice
   apply one after the other, and the second finds the rows of the first.
 - `recordPaidInvoice` reads the candidate subscriptions of the `customer_ref` unlocked, locks them `FOR UPDATE` in id
@@ -534,7 +617,7 @@ rows; `customers` row; billing's `subscriptions` and `orders` rows (`handOver` o
 | Event for a tenant another source feeds | the snapshot is stored, `hold='other_source'`, nothing reaches the seam, no write-back, the event is handled |
 | The workspace is being deleted | once its access is stopped nothing is evaluated or written for it: `hold='tenant_unavailable'` while the deletion can still be withdrawn, none past its point of no return. A request that is only made, confirmed or due changes nothing. What the outbox still holds for Liwan is sent |
 | Another writer on a `billing_source` tenant | its release insert, authorization or status write raises `entitlement_source_refused`; `assertReleaseAuthority` refuses a job whose release source is not the tenant's |
-| Restore of such a tenant | refused: `reconcileAfterRestore` answers not ready and the restore job is quarantined (contradiction 4) |
+| Restore of such a tenant | the source's applied release and lifecycle are reconciled before reopening; current source ownership, live AI values and publication fences are checked. Missing or mismatched authority stays isolated |
 | Handler error that is not a refusal | thrown, 503, the sender retries; nothing was committed |
 
 ## 8. Pull and write-back
@@ -642,7 +725,7 @@ must subscribe to every event type of the company, or other types look like gaps
 | Key | Process | Validation |
 | --- | --- | --- |
 | `LIWAN_BILLING_SOURCE_MAPPING` | control API, shared worker | absolute path; the file parses with the mapping schema; requires `LIWAN_SOURCE_URL` |
-| `LIWAN_BILLING_SOURCE_KEY` [SECRET] | shared worker only | `^liwan_sk_[A-Za-z0-9_-]{43}$` (a `liwan_pk_` key is refused); distinct from every service key and from `LIWAN_EVENTS_SECRET`; requires the mapping. Scopes on the Liwan side: `subscriptions.read`, `subscriptions.delivery.write`, `subscriptions.usage.write`, `finance.paid_invoices.read` |
+| `LIWAN_BILLING_SOURCE_KEY` [SECRET] | shared worker only | `^liwan_sk_[A-Za-z0-9_-]{43}$` (a `liwan_pk_` key is refused); distinct from every service key and from `LIWAN_EVENTS_SECRET`; requires the mapping. Scopes on the Liwan side: `subscriptions.read`, `subscriptions.delivery.write`, `subscriptions.usage.write`, `subscriptions.founding.execute`, `finance.paid_invoices.read` |
 | `LIWAN_BILLING_SOURCE_INVOICES_FROM` | control API, shared worker (the same value) | a real UTC timestamp ending in `Z`, no default. A malformed value is refused wherever the configuration loads; a missing one is refused by `requireInvoiceCutoff` in the processes that apply paid invoices (`main.ts`, the event handler factory, `shared-worker-main.ts` before it starts anything, `runner.ts`). The CLI applies none and still runs without it |
 | `LIWAN_BILLING_SOURCE_PULL_INTERVAL_SEC` | shared worker | integer 60 to 3600, default 300; both feeds |
 | `LIWAN_BILLING_SOURCE_ALERT_AFTER_MIN` | shared worker | integer 5 to 1440, default 30: how long a hold, a held credit, a failing pull or write-back waits before its issue opens |
@@ -683,7 +766,9 @@ must subscribe to every event type of the company, or other types look like gaps
 | `events/store.ts`, `events/receiver.ts` | `EventRecord.sequence` (null for a malformed envelope), stored by `recordEvent`; the receiver passes `event.sequence` in its three calls. The data schemas of `catalogue.ts` are used as they are |
 | `shared/commercial-recovery.ts` | the stale sweep skips a job whose release exists with a source other than `billing` |
 | `shared/subscription-reconfigure.ts` | the claim's superseded check of an AI push reads `appliedRevision(client, tenant)` from the seam |
-| `shared/subscription-reconcile.ts` | `reconcileAfterRestore` returns `{ ready: false, reason: 'commercial_reconcile_failed' }` when `sourceOf(tenant) <> 'billing'`, which quarantines the restore job (`job-worker.ts`) |
+| `shared/subscription-reconcile.ts` | reconciles all three sources from their applied seam release; non-billing lifecycle policy belongs to that release, while current coverage remains an independent observation/publication fence. Restored suspension requires a known matching subtype |
+| `shared/job-recovery.ts`, `admin-cli/operation-retry.ts` | a stopped delivery of this source is accepted (`lockStoppedDelivery`) and settled (`settleDelivery`) by the existing recovery request |
+| `shared/subscription-reconcile.ts`, `shared/odoo-adapter.ts` | `ObserveRunner` takes `quiet`, and names the modules and the expiry values that the host already sends |
 | `commercial/ai-ledger.ts` | `grantedUnits` adds `packCreditTotal(db, customerId, 'ai')` |
 | `commercial/vendor-alerts.ts` | one `EVENTS` entry `billing_source_issue` and one loop in `factCandidates` over issues opened since the lookback |
 | `commercial/catalog-releases.ts` | `createRelease` takes the mapping and calls `assertReleaseCompatible` before it inserts; `commercial/http.ts`, `http.ts` and `admin.ts` pass the mapping down |
@@ -711,10 +796,13 @@ Live tests use `CONTROL_TEST_DATABASE_URL` like `events/__tests__/receiver.live.
 | Unmapped code | a line outside the mapping: no release, a hold and one issue; after the mapping names it: a release, the issue resolved |
 | Module declared too early | with stored `options` that lack the key, the release route answers 422 `module_declaration_blocked` and creates no release, and `catalog-sync` fails with the version published and no release; once the options list the key both create it. Without a mapping it answers 409 `billing_source_mapping_missing`. An ended subscription never blocks, and publishing the version is never refused by this rule (`publication-gate.live.test.ts`) |
 | Feature removed from an application | with a stored line of the application, options or none, or any stored line when the application is `core`, the release route answers 409 `catalog_feature_removed` with `affected_count` and creates no release, and `catalog-sync` fails with the version published, no release and a `catalog.sync_failed` audit; once the subscription ended both create it (`publication-gate.live.test.ts`) |
+| Limit removed from an application | with a stored line of the application whose `limits` name the key, the release route answers 409 `catalog_limit_removed` with `affected_count` and creates no release, and `catalog-sync` fails with the version published and no release; once no line sets it, or the subscription ended, it is created. Without a mapping a stored line that sets the key answers 409 `billing_source_mapping_missing` (`publication-gate.live.test.ts`) |
 | One source per tenant | for each of the three sources: a release insert, an authorization or a status write by another writer raises `entitlement_source_refused`; a switch to `billing`, without the writer `switch`, or of an `ended` tenant is refused; `switchSource` writes its row; `handOver` refuses a tenant with a paid order or a manual suspension |
 | Skips other sources | after a switch to `manual`: events are stored with `hold='other_source'`, no seam write, no write-back sent, no retry of its jobs |
-| Delivery retry | after five refused releases the source authors no more until the revision, the mapping or the compiled entitlement changes, except one release a day (24 hours after the newest); a failing delivery is queued again at 5, 15, 60 minutes; `failed` is written back only after the third and only without an applied release; a pre-write refusal ends `failed` and a fresh revision follows; a job that ended `failed` is never replayed |
-| Restore refused | `reconcileAfterRestore` of a handed-over tenant answers not ready; a restore job naming a release of another source is refused |
+| Delivery retry | after five refused releases the source authors no more until the revision, the mapping or the compiled entitlement changes, except one release a day (24 hours after the newest); a failing delivery is queued again at 5, 15, 60 minutes; `failed` is written back only after the third and only without an applied release; a pre-write refusal ends `failed` and a fresh revision follows, a revoked release's job included; a job that ended `failed` is never replayed |
+| Change during a delivery | a limit cleared, an application switched off then on, or a suspension while the job runs: the release is not revoked, it lands, and the next evaluation delivers what the subscription says; the same for a job that stopped after it may have written and for its queued retry; a job nobody started is withdrawn at once (`delivery-overlap.live.test.ts`) |
+| Stopped delivery settled | every row of the table of section 6 with an authorized and a revoked release, the refusals, a requeue during the read, two workers, a fault before the commit; after `not_applied` a fresh release is delivered from the revision the tenant runs (`delivery-settlement.live.test.ts`, `delivery-settlement-request.live.test.ts`) |
+| Restore source authority | matching applied state becomes ready; older backups are repaired from the applied release, including while a real writer queues/cancels a replacement. Wrong-source, missing authority, ended state or mismatched/unknown suspension subtype stays isolated; concurrent manual grants do not invert publication locks |
 | Write-back | `applied` queues `delivered` with the workspace URL; `{ applied: false }` re-stamps a delivery row; a failing instance leaves the row due with a class; the reconfigure job verifies with the instance down |
 | Manual activation | overrides `suspended`; the row has actor and reason; it lapses at `valid_until` through the gate |
 | Paid invoice by pull | a pack whose event was never delivered is credited once; event then pull, pull then event and both at once credit once, with one AI push and one release; a differing copy credits nothing and opens `invoice_conflict`; more than a page at one `announced_at`, and one that commits there later, are all read; a failed item leaves the cursor and the next pass repairs it |
@@ -775,11 +863,11 @@ export function sourceOf(client: Queryable, tenantId: string): Promise<TenantSou
 export function declareWriter(client: Queryable, writer: TenantSource | 'switch'): Promise<void>
 export function switchSource(client: PoolClient, input: { tenantId: string; to: Exclude<TenantSource, 'billing'>; actor: string; reason: string }): Promise<void>
 export function insertRelease(client: Queryable, release: { id: string; tenantId: string; source: ReleaseSource; revisionId: string; entitlement: ReleaseEntitlement }): Promise<void>
-export function revokeUnapplied(client: Queryable, tenantId: string, source: ReleaseSource): Promise<string[]>
+export function revokeUnapplied(client: Queryable, tenantId: string, source: ReleaseSource, keep?: readonly string[]): Promise<string[]>
 export function newestRelease(client: Queryable, tenantId: string, source: ReleaseSource): Promise<Release | undefined>
 export function appliedRevision(client: Queryable, tenantId: string): Promise<string | null>
 export function writeSourceStatus(client: Queryable, source: TenantSource, tenantId: string, wanted: { status: 'active' } | { status: 'suspended'; reason: 'non_payment' } | { status: 'ended' }): Promise<boolean>
-export function enqueueReleaseDelivery(client: PoolClient, input: { tenantId: string; releaseId: string; revisionId: string; previousRevisionId: string | null; entitlement: ReleaseEntitlement; binding: Record<string, any>; coverageRevision: number }): Promise<{ id: string; state: string; replay: boolean }>
+export function enqueueReleaseDelivery(client: PoolClient, input: { tenantId: string; releaseId: string; revisionId: string; previousRevisionId: string | null; entitlement: ReleaseEntitlement; binding: Record<string, any>; coverageRevision: number; acceptApplicationExcess?: true }): Promise<{ id: string; state: string; replay: boolean }>
 ```
 
 ## 14. Assumed defaults
@@ -816,8 +904,7 @@ export function enqueueReleaseDelivery(client: PoolClient, input: { tenantId: st
   subscription, `handOver` (from `manual` it skips the billing checks).
 - A tenant on `manual` is skipped by everything in this folder; its snapshots are still stored.
 
-Not in C2: re-basing the restore reconcile on the seam (D4 prerequisite); delivering `customer_portal_url` to the tenant
-page (D2). D2 delivers `customer_portal_url`; `null` means "no portal yet" (show no link, never an empty string).
+The restore reconcile now reads the seam and fences source/lifecycle through publication. D2 owns delivering `customer_portal_url` to the tenant page. D2 delivers `customer_portal_url`; `null` means "no portal yet" (show no link, never an empty string).
 
 ## 16. Founding a workspace from a subscription (C6)
 
@@ -876,9 +963,50 @@ After the reservation:
   over has no founded onboarding, so none is queued.
 - `founding_skipped` names what the workspace was founded without: the values and the logo left out here (subject `subscription:<id>`), and after
   the first delivery what Odoo left out (`subscription:<id>:odoo`), an issue of its own so that the team is alerted. Neither closes by itself.
-- A permanent failure is not retried by itself. The operator recovers the job, or the subscription is ended in Liwan and a new one opened; the
-  chosen address is then lost.
+- A permanent failure is not retried by itself. The operator recovers the job when its effect is present. Otherwise the operator cleans it up
+  (step 5 of "Admission, handover and closure"), the subscription is ended in Liwan and a new one opened; the chosen address is then lost.
 
 Erasing. The deletion of a workspace calls `eraseSnapshot`, which replaces the snapshot's personal values with Liwan's own mask, and the
 chosen address, and sets `erased_at`. `applySnapshot` masks whatever arrives for such a row before it compares or stores it, so the next pull
 neither restores the values nor opens `revision_conflict`.
+
+### Admission, handover and closure
+
+The shared worker needs the secret scope `subscriptions.founding.execute` for founding and for closure. Keep it available
+when new founding is switched off. A missing scope, a stale identity or loss of the authority leaves the execution held.
+The [subscription authority](../../../../odoo-addons/liwan_subscriptions/README.md#durable-founding-execution-authority-local-190170)
+owns the decision. Treat its deadline as exclusive. A retry cannot reset the continuous failure clock.
+
+Operator retry and stop previews (`--dry-run`) perform the same identity and authority checks as real requests, but change no
+job, execution, onboarding, retry marker, audit entry, deadline or workspace state, including when the preview is refused.
+A refused ordinary retry does not stop healthy work. A real request can retain the existing closure behavior only when the
+locked original execution independently shows quarantine, an expired worker lease or its original deadline has elapsed.
+Stopping a pending operator retry request changes that request alone; it does not stop an approved attempt or a live effect.
+
+1. Bind the original job, subscription revision, attempt, fence, immutable payload and physical destination before requesting
+   authority. A second worker cannot consume a different generation. An interrupted response never authorizes a new effect.
+2. Verify the physical result and proposed route. A provisional delivery permits this publication only. Read back the
+   actual enabled route and active registration under publication serialization before asking the source to confirm.
+3. Treat a lost reply as uncertain. Read the exact source state. Never reconstruct a permit from a pending registry
+   file or use the arrival time of a retry as evidence of on-time delivery.
+4. For closure, publish denial, verify the disabled route and obtain the matching stopped receipt. Verify denial again
+   before sending the receipt to the source. Without both proofs, keep the hold even after 72 hours. Record a refund
+   already performed outside the system independently of permission to request another payment.
+5. Escalate a surviving per-destination `.pending` writer record or an older runtime gate to the operator. Inspect the worker, effect
+   units, database sessions and delegated container commands. Merely waiting out the lease or stopping the client cannot establish that
+   writing ended. Do not remove the records by hand. The operator's one tool for them is
+   [`operation-retry --clean-up`](../../../../deploy/control-plane/OPERATIONS.md#clean-up-a-failed-provision), which refuses while a writer
+   is live and removes the failed attempt's database, filestore and records together. It keeps the admission and the stopped receipt.
+   A founded job is cleaned and closed, never queued again (owner decision 2027-01-01): with the `.pending` record gone the closure of
+   step 4 finishes by itself. The team then ends the subscription in Liwan and opens a new one. The chosen address is lost.
+6. Once the execution is `closed` and the clean-up of its attempt ended `cleaned`, in either order, the worker retires the route
+   (`retireCleanedRoutes` in `src/shared/job-recovery.ts`, one pass for every cleaned setup): `enabled=false, retired=true`. Its database is
+   gone, and only a retired target leaves the list that releases and scheduled backups capture. An enabled route, an active onboarding or a job
+   that was queued again is refused. The `cleaned` outcome of an attempt is final: a later `operation-retry` answers `shared_job_cleaned`.
+   Retiring is final too. It does not touch the address: its `workspace_slugs` row stays `active` and the host stays reserved, so the address is a
+   tombstone and a new subscription that asks for it is held with `workspace_slug_unavailable`.
+
+An exact later status can prove the source had already confirmed before the deadline even when both immediate replies
+were lost. If the route was disabled in the meantime, the worker records `confirmed_held` and an audit event under
+`billing_source.founding_confirmation_reconciled`. Keep access disabled for manual reconciliation. The audit records the
+original delivery. It authorizes neither a new execution nor a refund. Do not use registry recovery to turn it back on.

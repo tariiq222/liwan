@@ -17,7 +17,7 @@ import { canRecoverJob, recoveryTextKey } from '../../utils/sharedJobRecovery'
 import { refDebounced, useDebounceFn } from '@vueuse/core'
 import { formatBusinessDateTime } from '../../utils/vendorTime'
 
-type PageOptions = { pending?: boolean, client?: boolean, refresh?: () => Promise<void> }
+type PageOptions = { pending?: boolean, client?: boolean, refresh?: () => Promise<void>, canRun?: boolean }
 async function page(name: string, data: unknown, source?: string, query: Record<string, string> = {}, options: PageOptions = {}) {
   const filename = resolve(import.meta.dirname, '..', name)
   const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
@@ -40,7 +40,7 @@ async function page(name: string, data: unknown, source?: string, query: Record<
     computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, onMounted: (fn: () => void) => { if (options.client) fn() }, onBeforeUnmount: (fn: () => void) => { unmounts.push(fn) },
     definePageMeta: () => {}, useI18n: () => ({ t, locale: Vue.ref('en') }), safeReturnTo, OPERATION_STATUS_FILTERS, operationFilterLabelKey, operationStatusFilter, operationTargetTo,
     useRoute: () => ({ params: { id: 'job-id' }, query: { source, ...query }, fullPath: '/operations?source=all' }),
-    useRouter: () => ({ replace }), useHydrated: () => Vue.ref(true), useVendorApi: () => ({ request }), useVendorContext: () => ({ can: () => true }),
+    useRouter: () => ({ replace }), useHydrated: () => Vue.ref(true), useVendorApi: () => ({ request }), useVendorContext: () => ({ can: (capability: string) => capability !== 'vendor.operations.run' || options.canRun !== false }),
     useAsyncData: async (key: string | (() => string), fn: () => Promise<unknown>) => {
       keys.push(typeof key === 'function' ? key() : key)
       return { data: Vue.ref(await fn()), pending: Vue.ref(options.pending ?? false), error: Vue.ref(null), refresh: options.refresh ?? vi.fn() }
@@ -61,6 +61,13 @@ async function page(name: string, data: unknown, source?: string, query: Record<
   return { state, request, replace, keys, captured, html, unmounts }
 }
 const operation = { id: 'job-id', tenant_id: 'tenant-id', type: 'provision', source: 'shared', status: 'verified', stage: 'verified', reason: 'shared_execution_verified', request_id: 'request-id', result: null, created_at: '2026-10-01T00:00:00Z', updated_at: null, last_event_at: null, events: [] }
+
+it('mounts demo management on operations only for staff with the operations grant', async () => {
+  const allowed = await page('operations/index.vue', { items: [], total: 0 })
+  expect(allowed.captured.some(node => node.name === 'VendorDemoOperationsPanel')).toBe(true)
+  const denied = await page('operations/index.vue', { items: [], total: 0 }, undefined, {}, { canRun: false })
+  expect(denied.captured.some(node => node.name === 'VendorDemoOperationsPanel')).toBe(false)
+})
 
 it('lets the operation page return to Today and to the operations list', () => {
   expect(readFileSync(resolve(import.meta.dirname, '../operations/[id].vue'), 'utf8')).toContain("safeReturnTo(route.query.returnTo, '/operations', ['/operations', '/overview'])")

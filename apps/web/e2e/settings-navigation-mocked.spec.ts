@@ -69,7 +69,7 @@ const USERS = {
 }
 
 const BRANCH_ROLES = [
-  { id: 4, key: 'finance_manager', active: true, name: { ar: 'Finance manager', en: 'Finance manager' }, company_id: null },
+  { id: 4, key: 'finance_manager', active: true, offered: true, name: { ar: 'Finance manager', en: 'Finance manager' }, company_id: null },
 ]
 const BRANCH_POLICY = {
   version: 'b1-v1', mode: 'delegated', preset: 'independent_branches', strict_scopes: [] as string[],
@@ -80,13 +80,14 @@ const BRANCH_DELEGATION = {
   version: 'u18-a3-v7-b1-v1',
   branches: [{ id: 2, name: 'Riyadh branch', role_ids: [] as number[] }, { id: 3, name: 'Jeddah branch', role_ids: [] as number[] }],
   roles: [...BRANCH_ROLES,
-    { id: 8, key: 'riyadh_reader', active: true, name: { ar: 'Riyadh finance reader', en: 'Riyadh finance reader' }, company_id: 2 },
-    { id: 9, key: 'jeddah_reader', active: true, name: { ar: 'Jeddah finance reader', en: 'Jeddah finance reader' }, company_id: 3 },
+    { id: 8, key: 'riyadh_reader', active: true, offered: true, name: { ar: 'Riyadh finance reader', en: 'Riyadh finance reader' }, company_id: 2 },
+    { id: 9, key: 'jeddah_reader', active: true, offered: true, name: { ar: 'Jeddah finance reader', en: 'Jeddah finance reader' }, company_id: 3 },
   ],
 }
 
 function jsonFor(pathname: string): unknown {
-  if (pathname === '/api/v1/hr/shifts/settings') return { day_reference: 'company', company_timezone: 'Asia/Riyadh', effective_timezone: 'Asia/Riyadh', today: '2026-10-23', default_schedule: { id: 7, name: 'دوام الأحد إلى الخميس' }, revision: 0 }
+  if (pathname === '/api/v1/hr/work-schedule') return { default_schedule: { id: 7, name: 'دوام الأحد إلى الخميس', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 40, active: true, attendances: [] }, choices: [{ id: 7, name: 'دوام الأحد إلى الخميس' }], other_schedule_employee_count: 0 }
+  if (pathname === '/api/v1/hr/shifts/settings') return { day_reference: 'company', company_timezone: 'Asia/Riyadh', effective_timezone: 'Asia/Riyadh', today: '2026-10-23', revision: 0 }
   if (pathname === '/api/v1/admin/access/branches') return BRANCH_POLICY
   if (pathname === '/api/v1/admin/users/18/branches') return BRANCH_DELEGATION
   if (pathname === '/api/v1/me') return ME
@@ -426,7 +427,7 @@ test('shift settings default to company timezone and save the user reference wit
   await page.route('**/api/v1/hr/shifts/settings', async route => {
     if (route.request().method() === 'PATCH') {
       submitted = route.request().postDataJSON()
-      await route.fulfill({ json: { day_reference: 'user', company_timezone: 'Asia/Riyadh', effective_timezone: 'Asia/Riyadh', today: '2026-10-23', default_schedule: { id: 7, name: 'دوام الأحد إلى الخميس' }, revision: 1 } })
+      await route.fulfill({ json: { day_reference: 'user', company_timezone: 'Asia/Riyadh', effective_timezone: 'Asia/Riyadh', today: '2026-10-23', revision: 1 } })
       return
     }
     if (submitted) { await route.abort('failed'); return }

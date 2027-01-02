@@ -19,6 +19,9 @@ const SEGMENT = '[A-Za-z0-9_-]+'
 const RECEIPT_UPLOAD = new RegExp(`^/v1/commercial/invoices/${SEGMENT}/receipts$`)
 const RECEIPT_TYPES: readonly string[] = RECEIPT_MEDIA_TYPES
 const ALLOWED = [
+  // Staff demo operations use the vendor session surface, never the platform-signature API.
+  /^\/v1\/demos$/,
+  /^\/v1\/demos\/demo-[a-f0-9]{12}\/drop$/,
   new RegExp(`^/v1/(audit|context|operations|overview|targets|tenants|shared/tenants)(/${SEGMENT})*$`),
   // Catalog versions are read-only in the console; validation and publishing live in the release pipeline.
   /^\/v1\/catalog$/,
@@ -97,6 +100,8 @@ export function upstreamPassThrough502(path: string): readonly string[] | undefi
 /** Routes whose method matters to the console: the allowlist is otherwise path-only. Each entry lists the methods the
  * console actually calls, so a stray DELETE cannot reach the control plane through a path that is only ever read. */
 const METHOD_BOUND = [
+  { pattern: /^\/v1\/demos$/, methods: ['GET'] },
+  { pattern: /^\/v1\/demos\/demo-[a-f0-9]{12}\/drop$/, methods: ['POST'] },
   { pattern: /^\/v1\/catalog$/, methods: ['GET'] },
   { pattern: /^\/v1\/commercial\/billing-settings$/, methods: ['GET', 'PATCH', 'POST'] },
   { pattern: /^\/v1\/commercial\/ai-billing-settings$/, methods: ['GET', 'PATCH'] },

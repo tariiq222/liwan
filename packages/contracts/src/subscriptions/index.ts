@@ -10,7 +10,7 @@ const HttpsUrl = z.url({ protocol: /^https$/ })
 const Count = z.number().int().nonnegative()
 const Money = z.number()
 
-export const SUBSCRIPTION_LIMITS = { quantity: 1_000_000, price: 1_000_000_000, deliveryReason: 500, pullPage: 200 } as const
+export const SUBSCRIPTION_LIMITS = { quantity: 1_000_000, price: 1_000_000_000, deliveryReason: 500, pullPage: 200, optionKey: 64, options: 50, limitValue: 1_000_000_000, limits: 50 } as const
 
 export const SubscriptionCycleSchema = z.enum(['monthly', 'quarterly', 'yearly'])
 export const SubscriptionStatusSchema = z.enum(['founding', 'active', 'suspended', 'ended'])
@@ -24,12 +24,31 @@ export const WorkspaceSlugSchema = z.string().trim().toLowerCase().min(3).max(30
 /** A new or changed administrator login. Older rows may hold a login that is not an email, so answers stay plain strings. */
 export const AdminLoginSchema = z.string().trim().pipe(z.email().max(100))
 
-// ---- The snapshot (spec section 7): strict, every key always present ----
+/**
+ * The modules chosen for a line's application, as feature keys such as `hr.payroll`; `[]` is the base alone. A line without a choice has no
+ * `options` and is the whole application. The server stores the keys sorted and unique.
+ */
+export const SubscriptionLineOptionsSchema = z.array(
+  z.string().min(1).max(SUBSCRIPTION_LIMITS.optionKey).refine((key) => key === key.trim()),
+).max(SUBSCRIPTION_LIMITS.options).refine((keys) => new Set(keys).size === keys.length)
+
+/**
+ * The limits set for a line's application, as limit keys such as `inbox.channels` to whole numbers; `0` is none allowed. The key rule and the
+ * largest value are those of the commercial capacity maps. A served line or snapshot leaves `limits` out when there are none.
+ */
+export const SubscriptionLineLimitsSchema = z.record(
+  z.string().max(SUBSCRIPTION_LIMITS.optionKey).regex(/^(?:[a-z][a-z0-9_]*\.)+[a-z][a-z0-9_]*$/),
+  z.number().int().min(0).max(SUBSCRIPTION_LIMITS.limitValue),
+).refine((limits) => Object.keys(limits).length <= SUBSCRIPTION_LIMITS.limits)
+
+// ---- The snapshot (spec section 7): strict, every key always present except `workspace_slug` and a line's `options` and `limits` ----
 
 const SnapshotLineSchema = z.object({
   product_code: z.string().min(1),
   quantity: z.number().int().min(1),
   free_until: IsoDay.nullable(),
+  options: SubscriptionLineOptionsSchema.optional(),
+  limits: SubscriptionLineLimitsSchema.optional(),
 }).strict()
 
 const SnapshotAddressSchema = z.object({
@@ -123,6 +142,8 @@ export const SubscriptionLineSchema = z.object({
   free_until: IsoDay.nullable(),
   usage_used: z.number().min(0),
   usage_limit: z.number().min(0),
+  options: SubscriptionLineOptionsSchema.optional(),
+  limits: SubscriptionLineLimitsSchema.optional(),
 }).strict()
 
 export const SubscriptionChargeSchema = z.object({
@@ -163,8 +184,10 @@ export const SubscriptionSummarySchema = z.object({
 
 export const SubscriptionRefundSchema = z.object({
   allowed: z.boolean(),
-  reason: z.enum(['payment_on_ended', 'within_founding', 'delivery_failed', 'after_founding']),
-}).strict()
+  reason: z.enum(['payment_on_ended', 'within_founding', 'delivery_failed', 'after_founding', 'founding_execution_held']),
+}).strict().refine(refund => refund.reason !== 'founding_execution_held' || !refund.allowed, {
+  path: ['allowed'], message: 'A founding execution hold cannot allow a refund',
+})
 
 /** The period the manual activation or cover the server would accept now covers (from today when the subscription is suspended or the due period is over); the request names both days. */
 export const SubscriptionSettlePeriodSchema = z.object({ period_start: IsoDay, period_end: IsoDay }).strict()
@@ -240,12 +263,19 @@ export const SubscriptionListQuerySchema = z.object({
 
 const Reason = z.string()
 
-/** A line of a write: price and trial end are optional (the server prices from the product when it is absent). */
+/**
+ * A line of a write: price and trial end are optional (the server prices from the product when it is absent).
+ * `options` left out keeps what is stored for an existing product and is no choice (the whole application) for a new line. `null` is no choice:
+ * the server refuses it (422 on `lines`) for a line that already has a choice, `[]` included.
+ * `limits` left out keeps the stored map, present replaces it and `{}` clears it; `null` is a bad shape.
+ */
 export const SubscriptionLineWriteSchema = z.object({
   product_id: Id,
   quantity: z.number().int().min(1).max(SUBSCRIPTION_LIMITS.quantity),
   unit_price: z.number().min(0).max(SUBSCRIPTION_LIMITS.price).nullish(),
   free_until: IsoDay.nullish(),
+  options: SubscriptionLineOptionsSchema.nullish(),
+  limits: SubscriptionLineLimitsSchema.optional(),
 }).strict()
 
 export const SubscriptionCreateSchema = z.object({
@@ -260,9 +290,10 @@ export const SubscriptionCreateSchema = z.object({
   user_id: Id.nullish(),
 }).strict()
 
-/** Edit of the administrator, the workspace address, the external reference, the salesperson or the customer; at least one of them. */
+/** Edit of the administrator, the workspace address, the external reference, the salesperson or the customer; at least one of them. Administrator and address edits require the reviewed revision. */
 export const SubscriptionEditSchema = z.object({
   reason: Reason,
+  expected_revision: z.number().int().positive().optional(),
   admin_name: z.string().optional(),
   admin_login: z.string().optional(),
   workspace_slug: WorkspaceSlugSchema.nullable().optional(),
@@ -272,9 +303,22 @@ export const SubscriptionEditSchema = z.object({
 }).strict().refine(
   (body) => ['admin_name', 'admin_login', 'workspace_slug', 'external_ref', 'user_id', 'customer_id'].some((key) => key in body),
   { message: 'nothing to change' },
+).refine(
+  (body) => !['admin_name', 'admin_login', 'workspace_slug'].some((key) => key in body) || body.expected_revision !== undefined,
+  { message: 'the reviewed revision is required', path: ['expected_revision'] },
 )
 
+/** Full editable review, including row identities; observations and labels are excluded. */
+export const SubscriptionReviewedLineSchema = SubscriptionLineSchema.pick({
+  id: true, product_id: true, quantity: true, unit_price: true, free_until: true,
+}).extend({ options: SubscriptionLineOptionsSchema.nullable() }).strict()
+
 export const SubscriptionSetLinesSchema = z.object({
+  expected_revision: Id,
+  expected_lines: z.array(SubscriptionReviewedLineSchema).min(1).refine(
+    lines => new Set(lines.map(line => line.id)).size === lines.length && new Set(lines.map(line => line.product_id)).size === lines.length,
+    'reviewed lines must be unique',
+  ),
   reason: Reason,
   lines: z.array(SubscriptionLineWriteSchema),
 }).strict()

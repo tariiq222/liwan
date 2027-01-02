@@ -42,10 +42,11 @@ const TIKTOK_CONNECTION = {
 
 const TIKTOK_CHANNEL = {
   id: 4,
+  company_id: 1,
   name: 'TikTok shop',
   kind: 'tiktok',
   state: 'connected',
-  department: null,
+  team: null,
   phone_number_id: null,
   connection: TIKTOK_CONNECTION,
   last_error: null,
@@ -95,7 +96,7 @@ describe('inbox channel kinds', () => {
   it('creates either kind on a connected account, the number id being WhatsApp only', () => {
     expect(InboxChannelKindSchema.parse('tiktok')).toBe('tiktok')
     expect(InboxChannelCreateSchema.parse({
-      name: 'WhatsApp', kind: 'whatsapp', department_id: null, connection_id: 1, phone_number_id: '100000000001',
+      name: 'WhatsApp', kind: 'whatsapp', team_id: null, connection_id: 1, phone_number_id: '100000000001',
     }).kind).toBe('whatsapp')
     expect(InboxChannelCreateSchema.parse({ name: 'TikTok shop', kind: 'tiktok', connection_id: 2 }).kind).toBe('tiktok')
     expect(() => InboxChannelCreateSchema.parse({ name: 'WhatsApp', kind: 'whatsapp', connection_id: 1 })).toThrow()

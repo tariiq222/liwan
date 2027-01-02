@@ -97,6 +97,8 @@ DECLARED = {
     'liwan_core/models/access_service.py::LiwanAccessService._liwan_reactivate_user': Declared(AT_SOURCE, guard=ACCOUNT_TARGET),
     'liwan_core/models/access_service.py::LiwanAccessService._liwan_request_password_reset': Declared(AT_CALL),
     # liwan_notify
+    'liwan_notify/models/mail_mail.py::LiwanMailMail.create': Declared(
+        FORWARDS, 'only rejects forged restore-quarantine markers, then forwards unchanged recipient values to stock create'),
     'liwan_notify/models/notify_service.py::LiwanNotifyService._liwan_deliver': Declared(FORWARDS, count=2),
     'liwan_notify/models/mail_send.py::LiwanMailSend._liwan_send': Declared(FORWARDS, count=2),
     'liwan_notify/models/notify_mail.py::LiwanNotifyMail._liwan_send': Declared(FORWARDS),
@@ -166,6 +168,8 @@ DECLARED = {
                      'base.user_admin on a non-SaaS workspace is the known exception (decided to leave)', count=2),
     'liwan_hr/models/hr_warning.py::LiwanHrWarning._liwan_notify_employee': Declared(
         NOT_SUPPORT, 'tells the warned employee, whose account cannot be a support one; same known exception as the leave decision'),
+    'liwan_hr/models/shift_request.py::LiwanHrShiftRequest._liwan_notify_managers': Declared(AT_CALL),
+    'liwan_hr/models/shift_request.py::LiwanHrShiftRequest._liwan_notify_requester': Declared(AT_CALL),
     'liwan_hr/models/hr_payslip.py::HrPayslip._liwan_queue_payslip_mail': Declared(
         NOT_SUPPORT, 'mails the private address on file of an employee who left'),
     # money and customers
@@ -174,6 +178,8 @@ DECLARED = {
     'liwan_finance/models/zatca_expiry_alerts.py::LiwanFinanceZatcaExpiryAlerts._liwan_alert_company': Declared(AT_CALL),
     'liwan_finance/models/payment_reminder.py::LiwanFinancePaymentReminder._liwan_send_reminder': Declared(
         NOT_SUPPORT, CUSTOMER_ADDRESS),
+    'liwan_payments/models/buy_verification.py::LiwanOSPaymentsBuyVerification._liwan_send_code': Declared(
+        AT_SOURCE, 'rechecks the eligible buyer and its linked accounts again before deferred delivery', guard='_liwan_recipient'),
     'liwan_sales/models/customer_answer.py::LiwanSalesAnswer._liwan_notify_salesperson': Declared(AT_CALL),
     'liwan_sales/models/quotation_document.py::LiwanSalesDocument._liwan_mail': Declared(NOT_SUPPORT, CUSTOMER_ADDRESS),
     'liwan_subscriptions/models/subscription_notice.py::LiwanSubscriptionNotices._liwan_notify_team': Declared(
@@ -185,6 +191,7 @@ DECLARED = {
         NOT_SUPPORT, 'the seller must read subscriptions, and support holds no subscriptions permission'),
     'liwan_subscriptions/models/subscription_notice.py::LiwanSubscriptionNotices._liwan_notify_customer': Declared(
         NOT_SUPPORT, CUSTOMER_ADDRESS),
+    'liwan_queue/models/queue_day.py::LiwanQueueService._liwan_warn_long_waits': Declared(AT_CALL),
     # inbox and integrations
     'liwan_inbox/models/channel_health.py::LiwanInboxChannelHealth._liwan_bell_managers': Declared(
         AT_SOURCE, guard='_liwan_managers'),
@@ -203,6 +210,8 @@ DECLARED = {
         AT_SOURCE, 'tells who was just given an opportunity, and nobody else may own one',
         guard='_liwan_may_own', where='liwan_crm/models/distribution.py'),
     'liwan_crm/models/crm_lead_flow.py::CrmLeadFlow._liwan_notify_managers': Declared(AT_CALL),
+    'liwan_crm/models/sales_request.py::LiwanOSCrmSalesRequest._liwan_deliver_pending': Declared(
+        AT_CALL, 'filters the owner or fallback managers with _liwan_is_vendor_support before delivering to their partners'),
     'liwan_crm/models/followup.py::LiwanCrmFollowup._liwan_ring': Declared(
         AT_SOURCE, 'its one caller leaves out the opportunities support still holds',
         guard='_liwan_ring_due_follow_ups', where='liwan_crm/models/followup.py'),
@@ -351,7 +360,10 @@ def census(root, declared):
     watched = set(DELIVERIES)
     for key, item in declared.items():
         if item.way == FORWARDS:
-            watched.update((function.model, function.name) for function in by_key.get(key, ()))
+            # Direct row callers are already counted by their known model; a
+            # create override must not turn every unknown model's create into mail.
+            watched.update((function.model, function.name) for function in by_key.get(key, ())
+                           if (function.model, function.name) not in DIRECT_ROWS)
     names = {name for _model, name in watched}
     direct = {name for _model, name in DIRECT_ROWS}
     sites = Counter()
@@ -480,6 +492,28 @@ class SupportDeliveryCensusTest(unittest.TestCase):
         declared = {'liwan_probe/models/probe.py::Probe.tell': Declared(FORWARDS)}
         (problem,) = self.check(source, declared)
         self.assertIn('Probe.ring: delivers to a person', problem)
+
+    def test_a_direct_row_forwarder_keeps_known_creates_without_watching_unrelated_creates(self):
+        source = (
+            "class Mail:\n    _inherit = 'mail.mail'\n"
+            "    def create(self, values):\n        return super().create(values)\n"
+            "def queue(env):\n    env['mail.mail'].create({'email_to': 'customer@example.test'})\n"
+            "def unrelated(factory):\n    factory().create({'name': 'not a delivery'})\n"
+        )
+        declared = {'liwan_probe/models/probe.py::Mail.create': Declared(FORWARDS)}
+        found = self.check(source, declared)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn('::queue: delivers to a person', found[0])
+
+    def test_a_generic_forwarder_still_watches_an_unknown_receiver(self):
+        source = (
+            "class Probe:\n    _inherit = 'probe'\n"
+            "    def tell(self, partner):\n        self.env['liwan.notify.service']._liwan_deliver('m', 1, 'k', partner, 'b')\n"
+            "def ring(factory, partner):\n    factory().tell(partner)\n"
+        )
+        declared = {'liwan_probe/models/probe.py::Probe.tell': Declared(FORWARDS)}
+        (problem,) = self.check(source, declared)
+        self.assertIn('::ring: delivers to a person', problem)
 
     def test_a_stale_or_untrue_declaration_fails(self):
         key = 'liwan_probe/models/probe.py::Probe.ring'

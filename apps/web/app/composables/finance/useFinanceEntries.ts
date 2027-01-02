@@ -1,3 +1,4 @@
+import { useFinanceCreateRequest } from './useFinanceCreateRequest'
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -58,7 +59,8 @@ function useEntryWrite<T, R>(request: (input: T) => Promise<R>) {
 
 export function useCreateJournalEntry() {
   const { $api } = useApi()
-  return useEntryWrite((body: JournalEntryCreate) => $api('/api/v1/finance/entries', { method: 'POST', body, schema: JournalEntryDetailSchema }))
+  return useEntryWrite(useFinanceCreateRequest((body: JournalEntryCreate, key) =>
+    $api('/api/v1/finance/entries', { method: 'POST', body, headers: { 'Idempotency-Key': key }, schema: JournalEntryDetailSchema })))
 }
 
 export function usePatchJournalEntry() {

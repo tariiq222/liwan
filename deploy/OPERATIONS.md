@@ -1,5 +1,19 @@
 # Isolated checks and manual backup
 
+Host placement is owned by the [approved 2026-12-29 topology](../docs/operations/environment-bringup.md#liwan-topology):
+ARM Jeddah company Odoo/web plus separately protected primary CP and unified staff UI; production x86 Jeddah customer
+workloads and a scoped local executor; on-demand isolated staging x86 test CP/acceptance. The complete public 24-hour demo is planned beside the website
+at OVH in isolated services, gated on cost/provider, privacy/transfer, resources, purge and logging; temporary trial DB/files
+are excluded from permanent backups. DB/files/config from the
+three Saudi host roles require encrypted off-host backups in existing Riyadh storage, independently recoverable keys and restore evidence.
+The wrappers below do not implement this split or prove storage readiness. The one-stack/local-network descriptions apply
+to the current co-located implementation. Do not turn them into a remote CP/Docker connection or place vendor payload in
+customer images. Keep sessions in their original destination, including protected staging trials, until expiry/cleanup; no drain or idle
+stop before clearance. One destination admits new visitors. See the [Saudi CRM rules](../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Never clone/migrate demo
+DBs or fall back into customers. Paid conversion creates a clean new Saudi workspace with no demo content. Company,
+commercial, customer and primary-CP data and permanent backups stay Saudi-only.
+
 These tools are operator wrappers. They do not start, stop, restore, schedule,
 or delete services. Local success is not production assurance.
 
@@ -435,8 +449,8 @@ python3 deploy/check_isolated.py odoo \
   --scratch-lifecycle CREATE_NEW_SCRATCH \
   --http-port 8169 \
   --with-oca \
-  --modules liwan_core,liwan_platform,liwan_api,liwan_document_service,liwan_directory,liwan_documents,liwan_approval_service,liwan_notify,liwan_operations,liwan_ai,liwan_chat,liwan_integrations_sa,liwan_meetings,liwan_payments,liwan_tasks,liwan_ai_notify,liwan_integrations_notify,liwan_integrations_payments,liwan_orders,liwan_payments_notify,liwan_customers,liwan_products,liwan_crm,liwan_crm_meetings,liwan_crm_tasks,liwan_integrations_customers,liwan_payments_customers,liwan_inbox,liwan_crm_inbox,liwan_pmo,liwan_meetings_pmo,liwan_operations_pmo,liwan_tasks_pmo,liwan_hr,liwan_finance,liwan_purchase,liwan_api_account,liwan_hr_expense_finance,liwan_hr_finance,liwan_pmo_finance,liwan_products_account,liwan_appointments,liwan_sales,liwan_sales_crm,liwan_sales_finance,liwan_helpdesk,liwan_helpdesk_crm,liwan_helpdesk_documents,liwan_helpdesk_inbox,liwan_helpdesk_sales,liwan_helpdesk_tasks,liwan_telephony,liwan_inventory,liwan_api_stock,liwan_inventory_finance,liwan_inventory_sales,liwan_subscriptions,liwan_sales_subscriptions,liwan_subscriptions_finance,liwan_healthcare \
-  --test-tags /liwan_core,/liwan_platform,/liwan_api,/liwan_document_service,/liwan_directory,/liwan_documents,/liwan_approval_service,/liwan_notify,/liwan_operations,/liwan_ai,/liwan_chat,/liwan_integrations_sa,/liwan_meetings,/liwan_payments,/liwan_tasks,/liwan_ai_notify,/liwan_integrations_notify,/liwan_integrations_payments,/liwan_orders,/liwan_payments_notify,/liwan_customers,/liwan_products,/liwan_crm,/liwan_crm_meetings,/liwan_crm_tasks,/liwan_integrations_customers,/liwan_payments_customers,/liwan_inbox,/liwan_crm_inbox,/liwan_pmo,/liwan_meetings_pmo,/liwan_operations_pmo,/liwan_tasks_pmo,/liwan_hr,/liwan_finance,/liwan_purchase,/liwan_api_account,/liwan_hr_expense_finance,/liwan_hr_finance,/liwan_pmo_finance,/liwan_products_account,/liwan_appointments,/liwan_sales,/liwan_sales_crm,/liwan_sales_finance,/liwan_helpdesk,/liwan_helpdesk_crm,/liwan_helpdesk_documents,/liwan_helpdesk_inbox,/liwan_helpdesk_sales,/liwan_helpdesk_tasks,/liwan_telephony,/liwan_inventory,/liwan_api_stock,/liwan_inventory_finance,/liwan_inventory_sales,/liwan_subscriptions,/liwan_sales_subscriptions,/liwan_subscriptions_finance,/liwan_healthcare
+  --modules liwan_core,liwan_platform,liwan_api,liwan_document_service,liwan_directory,liwan_documents,liwan_approval_service,liwan_notify,liwan_operations,liwan_ai,liwan_chat,liwan_integrations_sa,liwan_meetings,liwan_payments,liwan_tasks,liwan_ai_notify,liwan_integrations_notify,liwan_integrations_payments,liwan_orders,liwan_payments_notify,liwan_customers,liwan_products,liwan_crm,liwan_crm_meetings,liwan_crm_tasks,liwan_integrations_customers,liwan_payments_customers,liwan_payments_products,liwan_inbox,liwan_crm_inbox,liwan_pmo,liwan_meetings_pmo,liwan_operations_pmo,liwan_tasks_pmo,liwan_hr,liwan_finance,liwan_purchase,liwan_api_account,liwan_hr_expense_finance,liwan_hr_finance,liwan_pmo_finance,liwan_products_account,liwan_appointments,liwan_sales,liwan_sales_crm,liwan_sales_finance,liwan_helpdesk,liwan_helpdesk_crm,liwan_helpdesk_documents,liwan_helpdesk_inbox,liwan_helpdesk_sales,liwan_helpdesk_tasks,liwan_telephony,liwan_inventory,liwan_api_stock,liwan_inventory_finance,liwan_inventory_sales,liwan_subscriptions,liwan_sales_subscriptions,liwan_subscriptions_finance,liwan_healthcare,liwan_queue \
+  --test-tags /liwan_core,/liwan_platform,/liwan_api,/liwan_document_service,/liwan_directory,/liwan_documents,/liwan_approval_service,/liwan_notify,/liwan_operations,/liwan_ai,/liwan_chat,/liwan_integrations_sa,/liwan_meetings,/liwan_payments,/liwan_tasks,/liwan_ai_notify,/liwan_integrations_notify,/liwan_integrations_payments,/liwan_orders,/liwan_payments_notify,/liwan_customers,/liwan_products,/liwan_crm,/liwan_crm_meetings,/liwan_crm_tasks,/liwan_integrations_customers,/liwan_payments_customers,/liwan_payments_products,/liwan_inbox,/liwan_crm_inbox,/liwan_pmo,/liwan_meetings_pmo,/liwan_operations_pmo,/liwan_tasks_pmo,/liwan_hr,/liwan_finance,/liwan_purchase,/liwan_api_account,/liwan_hr_expense_finance,/liwan_hr_finance,/liwan_pmo_finance,/liwan_products_account,/liwan_appointments,/liwan_sales,/liwan_sales_crm,/liwan_sales_finance,/liwan_helpdesk,/liwan_helpdesk_crm,/liwan_helpdesk_documents,/liwan_helpdesk_inbox,/liwan_helpdesk_sales,/liwan_helpdesk_tasks,/liwan_telephony,/liwan_inventory,/liwan_api_stock,/liwan_inventory_finance,/liwan_inventory_sales,/liwan_subscriptions,/liwan_sales_subscriptions,/liwan_subscriptions_finance,/liwan_healthcare,/liwan_queue
 
 python3 deploy/check_isolated.py e2e \
   --worktree /absolute/worktree \
@@ -726,7 +740,7 @@ OCA_PATH=$(cd "$WORKTREE" && python3 -B tools/oca_addons.py path --check)
   --db_host="$PGHOST" --db_port="$PGPORT" --db_user="$PGUSER" \
   -d liwan_drill_src_scratch --db-filter='^liwan_drill_src_scratch$' \
   --data-dir="$WORK/data" --without-demo=all \
-  -i liwan_core,liwan_platform,liwan_api,liwan_document_service,liwan_directory,liwan_documents,liwan_approval_service,liwan_notify,liwan_operations,liwan_ai,liwan_chat,liwan_integrations_sa,liwan_meetings,liwan_payments,liwan_tasks,liwan_ai_notify,liwan_integrations_notify,liwan_integrations_payments,liwan_orders,liwan_payments_notify,liwan_customers,liwan_products,liwan_crm,liwan_crm_meetings,liwan_crm_tasks,liwan_integrations_customers,liwan_payments_customers,liwan_inbox,liwan_crm_inbox,liwan_pmo,liwan_meetings_pmo,liwan_operations_pmo,liwan_tasks_pmo,liwan_hr,liwan_finance,liwan_purchase,liwan_api_account,liwan_hr_expense_finance,liwan_hr_finance,liwan_pmo_finance,liwan_products_account,liwan_appointments,liwan_sales,liwan_sales_crm,liwan_sales_finance,liwan_helpdesk,liwan_helpdesk_crm,liwan_helpdesk_documents,liwan_helpdesk_inbox,liwan_helpdesk_sales,liwan_helpdesk_tasks,liwan_telephony,liwan_inventory,liwan_api_stock,liwan_inventory_finance,liwan_inventory_sales,liwan_subscriptions,liwan_sales_subscriptions,liwan_subscriptions_finance,liwan_healthcare \
+  -i liwan_core,liwan_platform,liwan_api,liwan_document_service,liwan_directory,liwan_documents,liwan_approval_service,liwan_notify,liwan_operations,liwan_ai,liwan_chat,liwan_integrations_sa,liwan_meetings,liwan_payments,liwan_tasks,liwan_ai_notify,liwan_integrations_notify,liwan_integrations_payments,liwan_orders,liwan_payments_notify,liwan_customers,liwan_products,liwan_crm,liwan_crm_meetings,liwan_crm_tasks,liwan_integrations_customers,liwan_payments_customers,liwan_payments_products,liwan_inbox,liwan_crm_inbox,liwan_pmo,liwan_meetings_pmo,liwan_operations_pmo,liwan_tasks_pmo,liwan_hr,liwan_finance,liwan_purchase,liwan_api_account,liwan_hr_expense_finance,liwan_hr_finance,liwan_pmo_finance,liwan_products_account,liwan_appointments,liwan_sales,liwan_sales_crm,liwan_sales_finance,liwan_helpdesk,liwan_helpdesk_crm,liwan_helpdesk_documents,liwan_helpdesk_inbox,liwan_helpdesk_sales,liwan_helpdesk_tasks,liwan_telephony,liwan_inventory,liwan_api_stock,liwan_inventory_finance,liwan_inventory_sales,liwan_subscriptions,liwan_sales_subscriptions,liwan_subscriptions_finance,liwan_healthcare,liwan_queue \
   --http-port=8169 --http-interface=127.0.0.1 --workers=0 --max-cron-threads=0 --stop-after-init
 export LIWAN_BACKUP_KEYRING_DIR="$WORK/backup-keyring" LIWAN_BACKUP_KEY_ID=k1
 (umask 077 && mkdir "$LIWAN_BACKUP_KEYRING_DIR" && openssl rand -hex 32 > "$LIWAN_BACKUP_KEYRING_DIR/$LIWAN_BACKUP_KEY_ID")
@@ -799,7 +813,7 @@ Storage), and restore is performed by support on request.
 | Encryption | `deploy/backup/artifact.py` (`encrypt_file`/`decrypt_file` through the `openssl` CLI) |
 | Offsite transport | `deploy/s3_client.py` (SigV4; a real S3 store and a filesystem store) |
 | Restore drill | `python3 -B -m deploy.backup drill` (restores the newest artifact into a scratch database) |
-| Alerts | `deploy/alerts.py` (email and Telegram; seventeen events) |
+| Alerts | `deploy/alerts.py` (email and Telegram, eighteen events) |
 
 Keep credentials and private configuration outside the repository. The scheduler environment names the bucket and keyring.
 
@@ -823,6 +837,16 @@ The default `liwan-tenant-backup.timer` starts a run at minutes 15 and 45 of eve
 ([control runbook](../docs/operations/control-plane-backup-restore.md)). Keep their service accounts, environment files,
 timeouts and independent checks separate. A tenant's binding comes from the published registry. Suspension keeps it in
 the schedule. Retirement removes it. A failed source does not prevent work on the remaining sources.
+
+On a cold start, the live scheduler waits once per run, under its existing scheduler lock, for an explicitly
+configured loopback PostgreSQL listener (`127.0.0.1` or `::1`). It uses `pg_isready` beside the configured `pg_dump`,
+with a one-second probe and a two-second process limit, for at most 60 seconds; only startup rejection or no response
+is polled again. This precedes every capture and daily attempt marker and counts against the control run's existing
+20-minute budget. A stop, exhausted wait, unavailable tool or unknown probe result fails the run and reports the
+unreached sources without spending a daily attempt. Readiness proves only that the listener accepts connections;
+credentials, schema, attachment storage and copy failures retain their existing capture rules. No capture is retried
+by this wait. Unspecified, non-loopback and libpq-redirected (`PGHOSTADDR` or `PGSERVICE`) connections retain the
+existing immediate capture behavior. Independent freshness checks do not wait for PostgreSQL.
 
 Daily capture is due at 02:15 UTC (05:15 Riyadh), once per source and UTC date. A release hold defers it. A confirmed
 temporary storage failure permits one retry on a later tick that day. A disk without room (`storage_insufficient`) leaves the copy owed, with an alert each time. Any other permanent error, unclear interrupted attempt or
@@ -941,8 +965,8 @@ configuration or credentials into the API. Configure the report path and reload 
 During an upgrade replace both control service units and reload systemd when switching the release checkout. The former
 shell command is gone. A rollback to earlier code also requires the corresponding earlier units.
 
-The vendor console's `/backup-status` route uses `GET /v1/backup-status`. Staff with `vendor.read` see workspaces.
-Control database evidence additionally requires `vendor.operations.run`. A summary can show an offsite capture, a local
+The platform center page `/platform-center/backups` shows this evidence through `POST /v1/platform/backups` (capability
+`backups.read`), for workspaces and for the control database. A summary can show an offsite capture, a local
 store, a local manual job, or a historical restore check. These have different meanings. Unknown, stale (over 90 minutes),
 foreign or incomplete evidence is never a new proof. Compare the tested snapshot timestamp with the latest capture.
 The report does not authorize any operation. Missing report configuration leaves scheduling and recovery independent
@@ -1337,7 +1361,7 @@ workspace is not involved. The record names the `stage` and `reason`; Odoo's out
 `<state dir>/.restore-copy-<digest>-*` until the discard, and it holds customer values: read it on the host and do not copy it out.
 
 **Workspace that is being deleted.** `prepare` and `upgrade` are refused (`tenant_retiring`, exit 2, also with `--dry-run`) once the published
-registry marks the tenant `retired`. They read it at the start, and again before `prepare` makes a database and before `upgrade` changes the
+registry marks the tenant `retired`. They read it at the start, and again under the lifecycle exclusion before `prepare` claims any copy artifact and before `upgrade` changes the
 copy; a registry that cannot be read refuses too. What the deletion's `stop_access` step changes for a run before, during and after it, and
 the two checks for a copy, are in the [deletion runbook](../docs/operations/saas-commercial-runbook.md#ما-العمل-حين-تتوقف-خطوة-finish).
 
@@ -1345,11 +1369,9 @@ the two checks for a copy, are in the [deletion runbook](../docs/operations/saas
 where it is. No command here reads that state: `prepare`, `upgrade`, `status` and `discard` work the same with the workspace open or closed, and
 `upgrade` changes the copy alone, so it needs no maintenance. Let a running one end before the database is switched.
 
-**Orphan copy.** Deleting a workspace does not remove what a `prepare` or an `upgrade` left, finished, failed or killed, and does not wait for
-it: the customer's data stays in it until `discard --copy` is run by hand. So look for a copy before the deletion completes; when and why is
-in the [deletion runbook](../docs/operations/saas-commercial-runbook.md#ما-العمل-حين-تتوقف-خطوة-finish). `status` shows an orphan
-with `orphan: true` and a line on stderr, with `tenant_state` `retired`, `unbound` or `bound_to_another_database`, and
-`discard --copy --tenant <tenant-id>` still works for it. Run `status` without `--tenant` after a deletion too.
+**Orphan copy.** Deletion detects prepared, failed and interrupted copies and refuses destructive stages while their artifacts remain. Final proof also defers completion and its mail for the six `workspace_restore_*` kinds in the [effect contract](../docs/operations/tenant-deletion-effects.md#verify-output); it never automatically removes them. Run `status`, verify identity and `tenant_state`, then use `discard --copy --tenant <tenant-id>` with its required runtime, operator, reason and new external record path. `retired` means deleted or being deleted; `unbound` and `bound_to_another_database` can mean the workspace still lives elsewhere, so determine whether the copy is needed before discarding it.
+
+Prepare, upgrade, discard and every deletion stage hold the same protected persistent per-database lock under `<stateDir>/reservations`. A proof may create its 0644 bookkeeping file; do not remove it. The existing backup locks are still required and are separate. A deletion reporting `workspace_restore_busy` waits for the holder; `workspace_restore_copy_requires_discard` requires the identity-verified discard; `workspace_restore_probe_failed` requires repairing the protected path, permissions or complete container survey. Root on a custom installation must use the installation's `LIWAN_EFFECT_USER` (default `liwan-effect`). Finish or stop older restore processes before rollout: older running code does not participate. Arbitrary external `--record` audit outputs are not inventoried or removed by deletion. Full procedure: [deletion runbook](../docs/operations/saas-commercial-runbook.md#ما-العمل-حين-تتوقف-خطوة-finish).
 
 **Unproven copy.** Something with a copy's name that no readable state file and no matching database comment prove is
 refused (`copy_unproven`) and left alone, by both commands. Find out who made it before removing it by hand. While a
@@ -1379,18 +1401,20 @@ Exit 6 (halted between two steps) is kept for the switch and is not used yet.
 ## Alerts (owner decisions 2026-11-06)
 
 Alerts reach the owner by **email and Telegram** (never WhatsApp). `deploy/alerts.py`
-emits exactly seventeen events: failed backup, backup older than the RPO, disk above the
+emits eighteen events covering failed backup, backup older than the RPO, disk above the
 threshold, container unhealthy, restore drill failed, deploy failed (rolled back, deploys
 halted), deploy rollback failed (service left in maintenance), vendor service down and
 recovered, TLS certificate under 14 days, inodes at 80%, PostgreSQL connections at 80%,
-stuck queues, stuck crons, gateway (Paymob or Moyasar) checkouts left unresolved for a day, a database granted to the runtime role that the registry does not bind, and a check that could not run. Nothing else. A channel
+stuck queues, stuck crons, gateway (Paymob or Moyasar) checkouts left unresolved for a day,
+a daily SMS budget nearing or reaching its limit, a database granted to the runtime role
+that the registry does not bind, and a check that could not run. A channel
 that fails to deliver is reported, never silently dropped, and one failing channel
 does not stop the other. The bot token, chat id and SMTP credentials are environment
 values the owner provides. A release or the hourly prune sends one `check_failed` (`kept_copies`) when a copy a release kept can neither be dropped nor
 shown to be gone; [A copy that is not settled](release/README.md#a-copy-that-is-not-settled) says who acts.
 
 The measuring checks (`tls_expiring`, `disk_high`, `inodes_high`, `db_connections_high`, and `queue_stuck`,
-`cron_stuck`, `checkout_unresolved` per tenant, and `database_unbound` once) are run together by
+`cron_stuck`, `checkout_unresolved`, `sms_budget_high` per tenant, and `database_unbound` once) are run together by
 `python3 -B -m deploy.host_checks`, started by `liwan-host-checks.timer`. One failing check does not stop the others. The run exits non-zero
 when an alert was not delivered, a check could not measure, or no alert channel is configured, so the unit
 shows failed. `disk_high` (85% used, reserved blocks counted as used) and `inodes_high` (80%) measure the one filesystem of
@@ -1434,6 +1458,20 @@ Jeddah-wide outage), nobody watches. Neither timer has been installed on a live 
 
 The operator procedure and the per-alert first action are in
 [operations/saas-commercial-runbook.md](../docs/operations/saas-commercial-runbook.md) §5.
+
+### Daily SMS budgets
+
+Each tenant has separate daily SMS limits for sign-in (`signin`) and mobile verification
+(`verify_mobile`). Each limit is three times the seat count, with a minimum of 50.
+Unlimited plans use the number of active users who count toward seats. Failed sends count.
+The per-user limit remains ten sends per purpose per day. The counters reset at midnight UTC.
+
+The host check reports the latest recorded level for each purpose. The warning threshold is
+80%. The first refusal at the limit raises the level to `reached`. A given day, purpose and
+level are announced once per tenant, without the usual 24-hour reminder. Check whether a
+staff rollout or repeated requests caused the increase, then check the SMS provider balance.
+The tenant SMS limit leaves email sign-in available. Mobile verification needs its own SMS
+budget and can resume after the reset.
 
 ## Edge proxy recovery (`liwan-edge-recover.timer`)
 
@@ -1519,7 +1557,7 @@ Both write the candidate to `failed.json`, so the next `run` answers `nothing to
    provisioned right now. A database that appears in the registry later is no longer reported.
    A `liwan_demo_<12 hex>` or `liwan_demo_template_*_build` database is what a killed demo effect or template build left behind. It
    holds sample data only, and the next release drops it with its files ("24-hour demos" in the release README).
-   The old database of a workspace moved by `tenant-hosting --to dedicated` is its rollback copy: keep it until the keeping period chosen for the move ends, 30 days by default ([keeping and retiring the old copy](../docs/operations/environment-bringup.md#e6-keeping-and-retiring-the-old-copy)); revoke its `CONNECT` instead.
+   The old database of a workspace moved by `tenant-hosting --to dedicated` is its rollback copy: keep it protected and read-only for the retention explicitly recorded before an authorized move; removal needs a separate owner-approved scope ([transition safety gates](../docs/operations/environment-bringup.md#e2-safe-stop-and-rollback-boundaries)). The console's seven operating-day gate is not permission to delete this data. Revoke its `CONNECT` instead.
 3. Remove it, through the tenant drop effect when it belongs to a tenant that was removed, or by hand as the admin role
    (`DROP DATABASE "<name>"`) after step 2. Do not grant it, bind it in the registry or add it to a list to make the
    release or the alert pass: it would then be served and run cron like a tenant.
@@ -1554,14 +1592,18 @@ recorded as `shared_managed`, and nothing an operator can run takes it out of th
 
 Leave the workspace as `shared_managed` and report it to engineering.
 
-## Error reporting (owner decision 2026-11-18)
+## Error reporting (historical 2026-11-18 deployment decision)
 
-Odoo, `apps/web` and `apps/ai-service` can report errors to a self-hosted Sentry. It runs as an Openship project on the Contabo
-tooling host, outside Saudi Arabia, so this is a deliberate exception to in-Kingdom hosting, limited to the data below.
+The Contabo/Sentry deployment below was cancelled (see [tooling server history](../docs/operations/tooling-server.md)).
+Its former foreign-host exception is not current authorization: the 2026-12-29 target limits the foreign placement option
+to the isolated public demo. Company/commercial/customer/primary-CP error and recovery data stays in Saudi Arabia.
+The DSN/scrubbing behavior described here remains source implementation, with reporting disabled by default; it proves no
+active collector. Verify and approve a Saudi destination before enabling reporting for those workloads. Demo logs have
+their own privacy/purge safeguards and cannot carry business data or be forwarded through a broader CRM payload.
 
 | Item | Decision |
 | --- | --- |
-| Host | `https://sentry.liwanos.com`, on the Contabo host (TLS ends at the Openship edge there) |
+| Former host | Cancelled Contabo/Sentry service; no active error-collector destination is established by this document |
 | Projects | `liwan-odoo`, `liwan-web`, `liwan-ai-service`, one DSN each |
 | Retention | 30 days |
 | Scope | Errors only. No tracing, profiling, session replay or source maps. |

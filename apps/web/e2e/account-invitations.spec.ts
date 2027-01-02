@@ -47,7 +47,7 @@ async function mockAdmin(page: Page, options: { seats?: unknown; user?: ReturnTy
   const reads: Record<string, unknown> = {
     '/users/seats': SeatUsageSchema.parse(options.seats ?? { used: 6, limit: 10, read_only: 0 }),
     '/roles': RoleListSchema.parse({ items: [{ ...ROLE, description: '', active: true, assignable: true, user_count: 2, version: 'r3' }], total: 1 }),
-    '/roles/3': RoleDetailSchema.parse({ ...ROLE, description: '', active: true, assignable: true, user_count: 2, version: 'r3', permissions: [], allowed_actions: ['read'] }),
+    '/roles/3': RoleDetailSchema.parse({ ...ROLE, description: '', active: true, assignable: true, user_count: 2, version: 'r3', permissions: [], closed_permissions: [], allowed_actions: ['read'] }),
     '/permissions': PermissionCatalogSchema.parse({ items: [], total: 0, version: 'p1' }),
     [`/users/${user.id}`]: user,
   }
@@ -200,13 +200,14 @@ test.describe('the administrator screens', () => {
   test('adding a user shows the seat, takes no password and confirms the address the invitation went to', async ({ page }, testInfo) => {
     const calls = await mockAdmin(page)
     await page.goto('/settings/team/users/new')
-    await expect(page.getByTestId('seat-line')).toHaveText('هذا المستخدم رقم 7 من 10 في اشتراكك.')
     await expect(page.locator('input[type="password"]')).toHaveCount(0)
-    await page.screenshot({ path: testInfo.outputPath('add-user.png'), fullPage: true })
-    const send = page.getByRole('button', { name: 'إرسال الدعوة', exact: true })
-    await expect(send).toBeDisabled()
     await fieldFor(page, 'name').fill('خالد')
     await fieldFor(page, 'login').fill('khalid@example.com')
+    await page.screenshot({ path: testInfo.outputPath('add-user.png'), fullPage: true })
+    await page.getByTestId('settings-user-next').click()
+    await expect(page.getByTestId('seat-line')).toHaveText('هذا المستخدم رقم 7 من 10 في اشتراكك.')
+    const send = page.getByRole('button', { name: 'إرسال الدعوة', exact: true })
+    await expect(send).toBeDisabled()
     await page.getByRole('checkbox').first().check()
     await expect(send).toBeEnabled()
     await send.click()
@@ -220,6 +221,7 @@ test.describe('the administrator screens', () => {
     await expect(page.getByRole('alert').filter({ hasText: 'وصل اشتراكك إلى الحد الأقصى' })).toBeVisible()
     await fieldFor(page, 'name').fill('خالد')
     await fieldFor(page, 'login').fill('khalid@example.com')
+    await page.getByTestId('settings-user-next').click()
     await page.getByRole('checkbox').first().check()
     const send = page.getByRole('button', { name: 'إرسال الدعوة', exact: true })
     await expect(send).toBeEnabled()
@@ -229,6 +231,9 @@ test.describe('the administrator screens', () => {
     await page.unroute('**/api/v1/admin/**')
     await mockAdmin(page, { seats: { used: 3, limit: null, read_only: 0 } })
     await page.goto('/settings/team/users/new')
+    await fieldFor(page, 'name').fill('خالد')
+    await fieldFor(page, 'login').fill('khalid@example.com')
+    await page.getByTestId('settings-user-next').click()
     await expect(page.getByRole('button', { name: 'إرسال الدعوة', exact: true })).toBeVisible()
     await expect(page.getByTestId('seat-line')).toHaveCount(0)
   })

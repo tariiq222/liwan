@@ -20,8 +20,13 @@ const WRITER_NAMES = ['enqueue', 'enqueueSharedJob', 'withdrawDeletion', 'record
 const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
   '../../audit-feed.js': ['contains', 'listAudit'],
   '../../billing-source/mapping.js': ['loadMapping'],
+  // One SELECT over the tenant's jobs; `subscriptions.live.test.ts` runs it on the guarded read-only pool.
+  '../../billing-source/releases.js': ['lastDeliveryError'],
+  '../../commercial/attention.js': ['attention'],
   '../../commercial/catalog-releases.js': ['latestPublishedRelease'],
   '../../commercial/lifecycle.js': ['CommercialHttpError'],
+  // Shared bounded demo projection; it runs SELECT only and is also exercised with the guarded read-only pool.
+  '../../demo/read.js': ['listDemoSessions'],
   '../../operation-feed.js': ['allOperationCounts', 'allOperations', 'sharedOperationDetail', 'withTenantLabels'],
   '../../service-health.js': ['readHealth'],
   '../../shared/backup-list.js': ['listSharedBackups'],
@@ -41,7 +46,7 @@ const allowedImports = Object.entries(ALLOWED_IMPORTS).flatMap(([module, names])
 describe('the platform read models stay read-only', () => {
   it('scans every source file of read/', () => {
     expect(sources.map(path => path.slice(readRoot.length + 1)).sort()).toEqual([
-      'audit.ts', 'backups.ts', 'common.ts', 'demos.ts', 'health.ts', 'index.ts', 'operations.ts', 'releases.ts', 'report-file.ts', 'sources.ts', 'subscriptions.ts', 'workspaces.ts',
+      'attention.ts', 'audit.ts', 'backups.ts', 'common.ts', 'demos.ts', 'health.ts', 'index.ts', 'operations.ts', 'releases.ts', 'report-file.ts', 'sources.ts', 'subscriptions.ts', 'workspaces.ts',
     ])
   })
 

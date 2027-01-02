@@ -178,18 +178,18 @@ describe('inbox templates, forms and automation rules routes', () => {
     for (const id of ['templates', 'flows', 'canned-replies', 'catalog', 'rules']) {
       expect(part(id), id).toBeUndefined()
     }
-    expect(nav('/inbox/templates')).toMatchObject({ capability: 'inbox.templates.manage', anyCapabilities: ['inbox.channels.manage'], feature: 'inbox.templates' })
+    expect(nav('/inbox/templates')).toMatchObject({ capability: 'inbox.templates.manage', anyCapabilities: ['inbox.channels.manage'], feature: 'inbox.whatsapp' })
     expect(nav('/inbox/flows')).toMatchObject({ capability: 'inbox.flows.manage', anyCapabilities: ['inbox.channels.manage'], feature: 'inbox.flows' })
     expect(nav('/inbox/canned-replies')).toMatchObject({ capability: 'inbox.settings.manage' })
     expect(nav('/inbox/catalog')).toMatchObject({ capability: 'inbox.catalog.manage', feature: 'inbox.catalog' })
-    expect(nav('/inbox/rules')).toMatchObject({ capability: 'inbox.automation.manage', feature: 'inbox.automation' })
+    expect(nav('/inbox/rules')).toMatchObject({ capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage', 'inbox.channels.manage'] })
     for (const path of ['/inbox/templates', '/inbox/flows', '/inbox/canned-replies', '/inbox/catalog', '/inbox/rules']) {
       expect(manifest.isNavActive?.(path, '/inbox'), path).toBe(false)
     }
   })
 
   it.each([
-    ['templates', 'inbox.templates.manage', 'inbox.templates'],
+    ['templates', 'inbox.templates.manage', 'inbox.whatsapp'],
     ['flows', 'inbox.flows.manage', 'inbox.flows'],
   ])('the %s picker opens for its manager and for a channels manager only, and closes when its feature is off', (page, capability, feature) => {
     const path = `/inbox/${page}`
@@ -208,11 +208,22 @@ describe('inbox templates, forms and automation rules routes', () => {
     expect(reach('/inbox/flows', 'inbox.templates.manage')).toBe(false)
   })
 
-  it('automation rules require inbox.automation.manage and the inbox.automation sub-feature', () => {
-    for (const path of ['/inbox/rules', '/inbox/rules/new', '/inbox/rules/4']) {
-      expect(canReachPath(withFeatures(['inbox.automation.manage'], ['inbox.enabled', 'inbox.automation']), path)).toBe(true)
-      expect(canReachPath(withFeatures(['inbox.automation.manage'], ['inbox.enabled']), path)).toBe(false)
-      expect(canReachPath(withFeatures(['inbox.settings.manage', 'inbox.conversations.read'], ['inbox.enabled', 'inbox.automation']), path)).toBe(false)
+  it('the auto-reply board opens for a rule, settings or channel manager with automation on or off, and stays closed for an agent', () => {
+    for (const features of [['inbox.enabled'], ['inbox.enabled', 'inbox.automation']]) {
+      for (const capability of ['inbox.automation.manage', 'inbox.settings.manage', 'inbox.channels.manage']) {
+        expect(canReachPath(withFeatures([capability], features), '/inbox/rules'), capability).toBe(true)
+        expect(planDenialCode(withFeatures([capability], features), '/inbox/rules'), capability).toBeNull()
+      }
+      expect(canReachPath(withFeatures(['inbox.conversations.read', 'inbox.conversations.reply', 'inbox.campaigns.manage'], features), '/inbox/rules')).toBe(false)
+    }
+    expect(canReachPath(withFeatures(['inbox.automation.manage'], ['inbox.automation']), '/inbox/rules')).toBe(false)
+  })
+
+  it('a rule has no page of its own', () => {
+    const pages = Object.keys(import.meta.glob('../../../pages/inbox/rules/**/*.vue'))
+    expect(pages).toEqual(['../../../pages/inbox/rules/index.vue'])
+    for (const path of ['/inbox/rules/new', '/inbox/rules/4']) {
+      expect(canReachPath(withFeatures(['inbox.automation.manage', 'inbox.settings.manage'], ['inbox.enabled', 'inbox.automation']), path), path).toBe(false)
     }
   })
 })
@@ -230,10 +241,8 @@ describe('inbox agents settings part', () => {
   })
 })
 
-describe('inbox departments and canned replies routes', () => {
+describe('inbox canned replies routes', () => {
   const ROUTES = [
-    '/settings/apps/inbox/departments/new',
-    '/settings/apps/inbox/departments/4/edit',
     '/inbox/canned-replies',
     '/inbox/canned-replies/new',
     '/inbox/canned-replies/9/edit',
@@ -255,13 +264,16 @@ describe('inbox landing and root fallback for single-capability roles', () => {
   })
 
   it.each([
-    ['inbox.templates.manage', ['inbox.enabled', 'inbox.templates'], '/inbox/templates'],
+    ['inbox.templates.manage', ['inbox.enabled', 'inbox.whatsapp'], '/inbox/templates'],
     ['inbox.flows.manage', ['inbox.enabled', 'inbox.flows'], '/inbox/flows'],
     ['inbox.catalog.manage', ['inbox.enabled', 'inbox.catalog'], '/inbox/catalog'],
     ['inbox.automation.manage', ['inbox.enabled', 'inbox.automation'], '/inbox/rules'],
     ['inbox.settings.manage', ['inbox.enabled'], '/inbox/canned-replies'],
-    ['inbox.channels.manage', ['inbox.enabled', 'inbox.templates'], '/inbox/templates'],
+    ['inbox.channels.manage', ['inbox.enabled', 'inbox.whatsapp'], '/inbox/templates'],
     ['inbox.channels.manage', ['inbox.enabled', 'inbox.flows'], '/inbox/flows'],
+    // The auto-reply board needs no module of its own.
+    ['inbox.automation.manage', ['inbox.enabled'], '/inbox/rules'],
+    ['inbox.channels.manage', ['inbox.enabled'], '/inbox/rules'],
   ])('lands %s on %s when its features are open', (capability, features, expected) => {
     const identity = withFeatures([capability], features)
     expect(firstAllowedPath(identity)).toBe(expected)
@@ -272,8 +284,6 @@ describe('inbox landing and root fallback for single-capability roles', () => {
     ['inbox.templates.manage', ['inbox.enabled'], '/account'],
     ['inbox.flows.manage', ['inbox.enabled'], '/account'],
     ['inbox.catalog.manage', ['inbox.enabled'], '/account'],
-    ['inbox.automation.manage', ['inbox.enabled'], '/account'],
-    ['inbox.channels.manage', ['inbox.enabled'], '/settings/apps/inbox/channels'],
   ])('does not fall back into a feature-gated inbox page for %s when its sub-feature is off', (capability, features, expectedFirst) => {
     const identity = withFeatures([capability], features)
     expect(appRootFallback(identity, '/inbox')).toBeNull()
@@ -285,18 +295,20 @@ const CAPABILITIES = [
   'inbox.conversations.read', 'inbox.conversations.reply', 'inbox.settings.manage', 'inbox.channels.manage', 'inbox.campaigns.manage',
   'inbox.templates.manage', 'inbox.flows.manage', 'inbox.automation.manage', 'inbox.catalog.manage', 'inbox.reports.read',
 ]
-const FEATURES = ['inbox.enabled', 'inbox.campaigns', 'inbox.templates', 'inbox.flows', 'inbox.automation', 'inbox.catalog', 'inbox.reports']
+const FEATURES = ['inbox.enabled', 'inbox.whatsapp', 'inbox.tiktok', 'inbox.team', 'inbox.campaigns', 'inbox.flows', 'inbox.automation', 'inbox.catalog', 'inbox.reports']
 const READ_PAGES = [
   '/inbox', '/inbox/5', '/inbox/5/info', '/inbox/campaigns', '/inbox/campaigns/3', '/inbox/campaigns/audiences', '/inbox/campaigns/audiences/3',
     '/inbox/templates', TEMPLATES, `${TEMPLATES}/9`, '/inbox/flows', '/inbox/flows/channels/4', '/inbox/flows/channels/4/9', '/inbox/flows/9',
-    '/inbox/canned-replies', '/inbox/catalog', '/inbox/catalog/2', '/inbox/catalog/2/items/7', '/inbox/rules', '/inbox/rules/3', '/inbox/reports', '/inbox/orders',
-    '/settings/apps/inbox', '/settings/apps/inbox/working-hours', '/settings/apps/inbox/auto-messages/4', CHANNEL, `${CHANNEL}/health`,
-    `${CHANNEL}/profile`, `${CHANNEL}/automation`, `${CHANNEL}/shortcuts`, `${CHANNEL}/import`,
+    '/inbox/canned-replies', '/inbox/catalog', '/inbox/catalog/2', '/inbox/catalog/2/items/7', '/inbox/rules', '/inbox/reports', '/inbox/orders',
+]
+const SETTINGS_PAGES = [
+    '/settings/apps/inbox', CHANNEL, `${CHANNEL}/health`,
+    `${CHANNEL}/profile`, `${CHANNEL}/import`,
 ]
 const WRITE_PAGES = [
     '/inbox/campaigns/new', '/inbox/campaigns/audiences/new', `${TEMPLATES}/new`, '/inbox/flows/channels/4/new', '/inbox/canned-replies/new',
-    '/inbox/canned-replies/3/edit', '/inbox/catalog/new', '/inbox/catalog/2/items/new', '/inbox/rules/new',
-    '/settings/apps/inbox/channels/new', '/settings/apps/inbox/departments/new', '/settings/apps/inbox/departments/3/edit',
+    '/inbox/canned-replies/3/edit', '/inbox/catalog/new', '/inbox/catalog/2/items/new',
+    '/settings/apps/inbox/channels/new',
 ]
 
 describe.each([false, true])('a tenant that can only read the inbox (demo %s)', (is_demo) => {
@@ -304,6 +316,11 @@ describe.each([false, true])('a tenant that can only read the inbox (demo %s)', 
 
   it.each(READ_PAGES)('opens %s', (path) => {
     expect(canReachPath(reader, path)).toBe(true)
+    expect(planDenialCode(reader, path)).toBeNull()
+  })
+
+  it.each(SETTINGS_PAGES)('keeps ordinary read-only settings and refuses demo settings at %s', path => {
+    expect(canReachPath(reader, path)).toBe(!is_demo)
     expect(planDenialCode(reader, path)).toBeNull()
   })
 
@@ -320,7 +337,7 @@ describe.each([false, true])('a tenant that can only read the inbox (demo %s)', 
 describe('a tenant that can write the inbox', () => {
   const writer = { capabilities: CAPABILITIES, platform: { readable_features: FEATURES, writable_features: FEATURES } }
 
-  it.each([...READ_PAGES, ...WRITE_PAGES])('opens %s', (path) => {
+  it.each([...READ_PAGES, ...SETTINGS_PAGES, ...WRITE_PAGES])('opens %s', (path) => {
     expect(canReachPath(writer, path)).toBe(true)
     expect(planDenialCode(writer, path)).toBeNull()
   })
@@ -330,5 +347,12 @@ describe('a tenant that can write the inbox', () => {
     expect(setupTargetAccess(writer, 'channels').kind).toBe('open')
     // The channels tab opens for a reader too, but connecting one does not.
     expect(setupTargetAccess({ ...writer, platform: { readable_features: FEATURES, writable_features: [] } }, 'channels').kind).toBe('permission')
+  })
+})
+
+describe('demo inbox hosting restrictions with stale management grants', () => {
+  const demo = { capabilities: CAPABILITIES, platform: { readable_features: FEATURES, writable_features: FEATURES, is_demo: true } }
+  it.each([...SETTINGS_PAGES, ...WRITE_PAGES.filter(path => path.startsWith('/settings/'))])('refuses sensitive settings %s', path => {
+    expect(canReachPath(demo, path)).toBe(false)
   })
 })

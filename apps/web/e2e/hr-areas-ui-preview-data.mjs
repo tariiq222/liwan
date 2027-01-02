@@ -1,6 +1,7 @@
 // Synthetic rows for the five employee-lifecycle HR areas (shifts, assets, recruitment, onboarding,
 // offboarding) of the isolated mock (MODULE_UI_PREVIEW=1). Shapes follow packages/contracts/src/hr.
-// Reads only, except the administrative warnings and the medical insurance (below), which keep state like the payroll preview. Row 1 of each list is the row the specs open.
+// Reads only, except the shift request decisions, the shift week assignment and the administrative warnings and the medical
+// insurance (below); the last three keep state like the payroll preview. Row 1 of each list is the row the specs open.
 const OPS = { id: 1, name: 'إدارة العمليات' }
 const PEOPLE = { id: 2, name: 'الموارد البشرية' }
 const SARA = { id: 1, name: 'سارة محمد' }
@@ -8,6 +9,7 @@ const KHALID = { id: 2, name: 'خالد الشمري' }
 const MONA = { id: 3, name: 'منى القحطاني' }
 const LAILA = { id: 4, name: 'ليلى الدوسري' }
 const AHMAD = { id: 1, name: 'أحمد العتيبي' }
+const PEOPLE_MANAGER = { id: 2, name: 'نوف الحربي' }
 
 const page = (items, url) => {
   const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0) || 0)
@@ -28,24 +30,58 @@ const activeScope = (url, row) => {
 // ---- Shifts ----
 const workDays = ['6', '0', '1', '2', '3']
 const attendances = (from, to) => workDays.map(dayofweek => ({ dayofweek, day_period: 'full_day', hour_from: from, hour_to: to, week_type: null }))
+// The morning schedule splits Thursday around a lunch break, so the weekly table has one to show.
+const splitDay = (dayofweek) => [['morning', 8, 12], ['lunch', 12, 13], ['afternoon', 13, 17]]
+  .map(([day_period, hour_from, hour_to]) => ({ dayofweek, day_period, hour_from, hour_to, week_type: null }))
 const schedules = [
-  { id: 1, name: 'دوام صباحي', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 40, active: true, attendances: attendances(8, 16) },
-  { id: 2, name: 'دوام مسائي', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 40, active: true, attendances: attendances(14, 22) },
-  { id: 3, name: 'دوام رمضان', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 30, active: false, attendances: attendances(10, 16) },
+  { id: 1, name: 'دوام صباحي', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 40, active: true, is_default: true, attendances: [...attendances(8, 16).filter(line => line.dayofweek !== '3'), ...splitDay('3')] },
+  { id: 2, name: 'دوام مسائي', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 40, active: true, is_default: false, attendances: attendances(14, 22) },
+  { id: 3, name: 'دوام رمضان', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 30, active: false, is_default: false, attendances: attendances(10, 16) },
 ]
 const shiftAssignments = [
   { id: 1, employee: SARA, schedule: { id: 1, name: schedules[0].name }, date_start: '2026-01-01', date_end: null },
   { id: 2, employee: KHALID, schedule: { id: 2, name: schedules[1].name }, date_start: '2026-03-01', date_end: '2026-12-31' },
   { id: 3, employee: MONA, schedule: { id: 1, name: schedules[0].name }, date_start: null, date_end: null },
 ]
+const shiftRequest = (id, employee, state, decision = {}) => ({
+  id, employee, requested_by: AHMAD, date_start: '2027-01-03', date_end: null, note: 'دوام مسائي من الأحد إلى الخميس', state,
+  rejection_reason: null, decided_by: null, decided_at: null, assignment_id: null, can_withdraw: false, created_at: '2026-12-20T09:00:00Z', ...decision,
+})
+const decided = { decided_by: PEOPLE_MANAGER, decided_at: '2026-12-21T09:00:00Z' }
+const shiftRequests = [
+  shiftRequest(1, SARA, 'pending', { can_withdraw: true }),
+  shiftRequest(2, KHALID, 'applied', { ...decided, assignment_id: 2 }),
+  shiftRequest(3, MONA, 'rejected', { ...decided, rejection_reason: 'لا يوجد بديل في هذه الفترة' }),
+  shiftRequest(4, LAILA, 'withdrawn'),
+]
 const onDate = (row, day) => (!row.date_start || row.date_start <= day) && (!row.date_end || row.date_end >= day)
+const shiftEmployees = [SARA, KHALID, MONA, LAILA]
+let nextAssignmentId = 4
+const shiftDay = (date, days) => new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10)
+const shiftWeek = (employee, weekStart) => ({
+  employee,
+  days: Array.from({ length: 7 }, (_, offset) => {
+    const date = shiftDay(weekStart, offset)
+    const row = shiftAssignments.find(item => item.employee.id === employee.id && onDate(item, date))
+    // Odoo counts weekdays from Monday, JavaScript from Sunday.
+    const weekday = String((new Date(date).getUTCDay() + 6) % 7)
+    const lines = schedules.find(item => item.id === row?.schedule.id)?.attendances ?? []
+    return {
+      date,
+      schedule: row?.schedule ?? null,
+      shifts: lines.filter(line => line.dayofweek === weekday).map(({ hour_from, hour_to, day_period }) => ({ hour_from, hour_to, day_period })),
+    }
+  }),
+})
+const isWeekStart = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') && !Number.isNaN(Date.parse(value)) && shiftDay(value, 0) === value
+const invalidField = (field, message) => ({ status: 422, body: { code: 'invalid', message, field } })
+const badWeekStart = invalidField('week_start', 'تاريخ بداية الأسبوع غير صالح.')
 function shiftsData(route, url) {
   // The current mock company's calendar and signed-in user's timezone are Asia/Riyadh.
   // Match the server's unsaved default policy, including its company-local calendar day.
   if (route === '/api/v1/hr/shifts/settings') return {
     day_reference: 'company', company_timezone: 'Asia/Riyadh', effective_timezone: 'Asia/Riyadh',
     today: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
-    default_schedule: { id: 7, name: 'دوام الأحد إلى الخميس' },
     revision: 0,
   }
   if (route === '/api/v1/hr/shifts/schedules') {
@@ -60,8 +96,64 @@ function shiftsData(route, url) {
     return page(shiftAssignments.filter(row => (!employee || row.employee.id === employee)
       && (!schedule || row.schedule.id === schedule) && (!day || onDate(row, day))), url)
   }
+  if (route === '/api/v1/hr/shifts/roster') {
+    const weekStart = url.searchParams.get('week_start') || today
+    if (!isWeekStart(weekStart)) return { refusal: badWeekStart }
+    const { items, total } = page(shiftEmployees, url)
+    return { week_start: weekStart, items: items.map(employee => shiftWeek(employee, weekStart)), total }
+  }
+  if (route === '/api/v1/hr/shifts/me/week') {
+    const weekStart = url.searchParams.get('week_start') || today
+    if (!isWeekStart(weekStart)) return { refusal: badWeekStart }
+    return { week_start: weekStart, ...shiftWeek(SARA, weekStart) }
+  }
+  if (route === '/api/v1/hr/shifts/requests') return page(shiftRequests, url)
+  if (route.startsWith('/api/v1/hr/shifts/requests/')) return rowOf(shiftRequests, route, '/api/v1/hr/shifts/requests')
   if (route === '/api/v1/hr/shifts/me') return page(shiftAssignments.filter(row => row.employee.id === SARA.id), url)
   return undefined
+}
+
+/** The decision on or withdrawal of a waiting request; the mock keeps no state, so the list shows the seeded rows again. */
+export function hrShiftRequestsPreviewWrite(method, route, body) {
+  const decision = route.match(/^\/api\/v1\/hr\/shifts\/requests\/(\d+)\/(apply|reject|withdraw)$/)
+  if (method !== 'POST' || !decision) return undefined
+  const row = shiftRequests.find(item => item.id === Number(decision[1]))
+  if (!row) return { status: 404, body: { code: 'not_found', message: 'الطلب غير موجود.' } }
+  if (row.state !== 'pending') return { status: 409, body: { code: 'shift_request_decided', message: 'سبق البت في هذا الطلب.' } }
+  if (decision[2] === 'withdraw') {
+    if (!row.can_withdraw) return { status: 403, body: { code: 'shift_request_not_requester', message: 'يسحب الطلب صاحبه فقط.' } }
+    return { status: 200, body: { ...row, state: 'withdrawn', can_withdraw: false } }
+  }
+  const change = decision[2] === 'apply'
+    ? { state: 'applied', assignment_id: 1 }
+    : { state: 'rejected', rejection_reason: String(body.reason ?? '') }
+  return { status: 200, body: { ...row, ...decided, ...change, can_withdraw: false } }
+}
+
+/** One schedule for one employee's whole week; like the server, planning rows that meet the week are cut around it. */
+export function hrShiftRosterPreviewWrite(method, route, body) {
+  if (method !== 'POST' || route !== '/api/v1/hr/shifts/roster/week') return undefined
+  const employee = shiftEmployees.find(row => row.id === body.employee_id)
+  const schedule = schedules.find(row => row.id === body.schedule_id && row.active)
+  if (!isWeekStart(body.week_start)) return badWeekStart
+  if (!employee) return invalidField('employee_id', 'اختر موظفًا.')
+  if (!schedule) return invalidField('schedule_id', 'اختر جدول عمل فعّالًا.')
+  if (employee.id === SARA.id) return { status: 403, body: { code: 'forbidden', message: 'لا تخطط وردياتك بنفسك.' } }
+  const date_start = body.week_start
+  const date_end = shiftDay(date_start, 6)
+  const meeting = shiftAssignments.filter(row => row.employee.id === employee.id
+    && (!row.date_start || row.date_start <= date_end) && (!row.date_end || row.date_end >= date_start))
+  for (const row of meeting) {
+    const startsBefore = !row.date_start || row.date_start < date_start
+    const endsAfter = !row.date_end || row.date_end > date_end
+    if (startsBefore && endsAfter) shiftAssignments.push({ ...row, id: nextAssignmentId++, date_start: shiftDay(date_end, 1) })
+    if (startsBefore) row.date_end = shiftDay(date_start, -1)
+    else if (endsAfter) row.date_start = shiftDay(date_end, 1)
+    else shiftAssignments.splice(shiftAssignments.indexOf(row), 1)
+  }
+  const planned = { id: nextAssignmentId++, employee, schedule: { id: schedule.id, name: schedule.name }, date_start, date_end }
+  shiftAssignments.push(planned)
+  return { status: 200, body: planned }
 }
 
 // ---- Assets ----
@@ -197,7 +289,6 @@ function lifecycleData(area, plans, runs, route, url) {
 }
 
 function offboardingData(route, url) {
-  if (route === '/api/v1/hr/offboarding/reasons') return { items: departureReasons, total: departureReasons.length }
   if (route === '/api/v1/hr/offboarding/departures') {
     const q = url.searchParams.get('q') ?? ''
     const cleared = url.searchParams.get('cleared')
@@ -579,6 +670,23 @@ export function hrInsurancePreviewWrite(method, route, body) {
 }
 
 export function hrAreasPreviewData(route, url) {
+  if (route === '/api/v1/hr/departure-reasons') return { items: departureReasons, total: departureReasons.length }
+  const employeeDeparture = route.match(/^\/api\/v1\/hr\/employees\/(\d+)\/departure$/)
+  if (employeeDeparture) {
+    const id = Number(employeeDeparture[1])
+    const departure = departures.find(row => row.employee.id === id)
+    if (departure) {
+      const { clearance, ...record } = departure
+      return record
+    }
+    const employee = [SARA, KHALID, MONA, LAILA].find(row => row.id === id)
+    return employee ? { employee, active: true, departure_date: null, reason: null, description: null } : undefined
+  }
+  if (route === '/api/v1/hr/work-schedule') {
+    const { is_default, ...default_schedule } = schedules.find(row => row.is_default)
+    return { default_schedule, choices: schedules.filter(row => row.active).map(({ id, name }) => ({ id, name })), other_schedule_employee_count: 1 }
+  }
+
   if (route.startsWith('/api/v1/hr/shifts')) return shiftsData(route, url)
   if (route.startsWith('/api/v1/hr/assets')) return assetsData(route, url)
   if (route.startsWith('/api/v1/hr/warning')) return warningsData(route, url)

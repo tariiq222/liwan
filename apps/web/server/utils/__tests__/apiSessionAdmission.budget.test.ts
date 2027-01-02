@@ -159,7 +159,7 @@ const seal = (sid: string, secondsAgo = 0, target = TARGETS[0]): string => sessi
 /** Whether the upstream knows a session: by Odoo's id, or by an envelope the guard's codec opens. */
 function isKnownSession(value = ''): boolean {
   if (!value.includes('.')) return value.startsWith('verified')
-  try { return sessionCodec(SEAL_KEYS, 'test').open(value, TARGETS[0]).startsWith('verified') } catch { return false }
+  try { return sessionCodec(SEAL_KEYS, 'test').open(value, TARGETS[0]).sid.startsWith('verified') } catch { return false }
 }
 
 const CSRF = 'c'.repeat(40)
@@ -173,7 +173,7 @@ const CONFIG_CALLS = ['POST /api/v1/ai/config/authorize', ME_CALL]
 const OWN_ROUTES: OwnRoute[] = [
   { method: 'GET', path: '/api/commercial/v1/subscription', status: 200, odoo: [ME_CALL] },
   { method: 'POST', path: '/api/commercial/v1/quotes', body: { kind: 'new' }, status: 200, odoo: [ME_CALL] },
-  { method: 'POST', path: '/api/commercial/demo/quote', body: { message: 'Call me' }, demo: true, status: 202, odoo: [ME_CALL] },
+  { method: 'POST', path: '/api/commercial/demo/quote', body: { company: 'New Co', activity: 'Retail', contact: 'registered' }, demo: true, status: 202, odoo: [ME_CALL] },
   { method: 'GET', path: '/api/feedback/config', status: 200, odoo: [ME_CALL] },
   { method: 'POST', path: '/api/feedback', body: { type: 'feedback', subject: 'Slow list', body: 'It takes long.', page: '/crm/leads' }, status: 201, odoo: [ME_CALL] },
   { method: 'PATCH', path: '/api/me/profile', body: { lang: 'ar_001' }, status: 200, odoo: ['PATCH /api/v1/me/profile'] },
@@ -542,7 +542,7 @@ describe('session budget on the API route', () => {
   })
 
   describe('sealed envelopes', () => {
-    // The guard seals a new envelope whenever Odoo sets the session cookie again. Sealing with its real codec makes a new
+    // The guard seals a new envelope whenever Odoo sets the session cookie again or a session in use is renewed. Sealing with its real codec makes a new
     // envelope layout fail here instead of handing every envelope its own budget.
     it('charges two envelopes of one session to one budget, and another session to its own', async () => {
       const wire = await fixture()
@@ -570,15 +570,16 @@ describe('session budget on the API route', () => {
     })
 
     it.each([
-      ['a missing field', JSON.stringify([1, 'test', 'a', 1, 2_000])],
-      ['an extra field', JSON.stringify([1, 'test', 'a', 1, 2_000, SID, 'more'])],
-      ['another version', JSON.stringify([2, 'test', 'a', 1, 2_000, SID])],
-      ['a numeric id', JSON.stringify([1, 'test', 'a', 1, 2_000, 12345])],
-      ['an id in a list', JSON.stringify([1, 'test', 'a', 1, 2_000, [SID]])],
-      ['an id outside the alphabet', JSON.stringify([1, 'test', 'a', 1, 2_000, 'verified id'])],
-      ['an object', JSON.stringify({ 0: 1, 5: SID, length: 6 })],
+      ['a missing field', JSON.stringify([2, 'test', 'a', 1, 1_000, 2_000])],
+      ['an extra field', JSON.stringify([2, 'test', 'a', 1, 1_000, 2_000, SID, 'more'])],
+      ['the old layout', JSON.stringify([1, 'test', 'a', 1, 2_000, SID])],
+      ['another version', JSON.stringify([1, 'test', 'a', 1, 1_000, 2_000, SID])],
+      ['a numeric id', JSON.stringify([2, 'test', 'a', 1, 1_000, 2_000, 12345])],
+      ['an id in a list', JSON.stringify([2, 'test', 'a', 1, 1_000, 2_000, [SID]])],
+      ['an id outside the alphabet', JSON.stringify([2, 'test', 'a', 1, 1_000, 2_000, 'verified id'])],
+      ['an object', JSON.stringify({ 0: 2, 6: SID, length: 7 })],
       ['null', 'null'],
-      ['broken JSON', `[1,"test","a",1,2000,"${SID}"`],
+      ['broken JSON', `[2,"test","a",1,1000,2000,"${SID}"`],
     ])('refuses an envelope with %s before any probe', async (_layout, payload) => {
       const wire = await fixture()
       try {

@@ -5,7 +5,7 @@ import { logCode } from '../log-text.js'
 import { commercialProvisionAuthoritySql } from './commercial-enrollment-authority.js'
 import { recoverCommercialSystemJobs } from './commercial-recovery.js'
 import { releaseSinks } from '../entitlements/providers.js'
-import { blockingJobSql } from './job-store.js'
+import { heavyJobSql, blockingJobSql } from './job-store.js'
 import { expireSharedLeases, runSharedJob, type CaptureSlot, type SharedFencedAdapter } from './job-worker.js'
 
 // A queued `capture` is picked whatever its grant, tenant or binding now says: its claim checks them and closes a refused one as failed, so
@@ -18,6 +18,8 @@ const nextSharedJobSql = (captures: boolean) => `SELECT queued.id FROM shared_jo
     JOIN tenants tenant ON tenant.id=queued.control_tenant_id
     JOIN shared_registry_bindings binding ON binding.control_tenant_id=queued.control_tenant_id
     WHERE queued.state='queued' AND (queued.lease_until IS NULL OR queued.lease_until<=now())
+    AND (queued.payload->>'operation'='capture' OR NOT EXISTS (
+      SELECT 1 FROM shared_jobs heavy WHERE heavy.state='running' AND ${heavyJobSql('heavy')}))
     AND (${captures ? CAPTURE_PICK_SQL : 'false'} OR (tenant.commercial_mode='saas'
     AND tenant.operations_enabled=true AND (binding.enabled=true OR EXISTS (
       SELECT 1 FROM shared_onboardings onboarding WHERE onboarding.control_tenant_id=queued.control_tenant_id

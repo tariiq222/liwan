@@ -82,7 +82,7 @@ class TestSubscriptionEvents(SubscriptionEventsCase):
         subscription = self.make()
         subscription._liwan_set_lines([
             {'product_id': self.crm.id, 'quantity': 7}, {'product_id': self.desk.id, 'quantity': 5},
-        ], 'more seats')
+        ], 'more seats', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         subscription._liwan_change_cycle('yearly', {self.crm.id: 1000.0, self.desk.id: 400.0}, 'prepay')
         self.assertEqual(self.revisions(subscription), [('subscription.created', 1), ('subscription.updated', 2), ('subscription.updated', 3)])
         lines = self.events(subscription)[1]['data']['lines']
@@ -93,7 +93,7 @@ class TestSubscriptionEvents(SubscriptionEventsCase):
         subscription = self.make()
         subscription._liwan_set_lines([
             {'product_id': self.crm.id, 'quantity': 5, 'unit_price': 99.0}, {'product_id': self.desk.id, 'quantity': 5},
-        ], 'discount')
+        ], 'discount', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         self.assertEqual(self.revisions(subscription), [('subscription.created', 1)])
 
     def test_the_payment_and_the_end_are_typed(self):
@@ -263,5 +263,5 @@ class TestSubscriptionEvents(SubscriptionEventsCase):
         for name in self.TYPES:
             self.assertEqual((types[name]['owner'], types[name]['feature']), ('liwan_subscriptions', 'subscriptions.enabled'))
         scopes = registry._liwan_key_scope_map()
-        for name in ('subscriptions.read', 'subscriptions.delivery.write', 'subscriptions.usage.write'):
+        for name in ('subscriptions.read', 'subscriptions.delivery.write', 'subscriptions.usage.write', 'subscriptions.founding.execute'):
             self.assertEqual((scopes[name]['owner'], scopes[name]['binding_model'], scopes[name]['browser_safe']), ('liwan_subscriptions', None, False))

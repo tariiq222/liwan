@@ -16,7 +16,7 @@ describe.skipIf(!url)('what the demo keeps of a visitor', { timeout: 60_000 }, (
   beforeEach(async () => { await resetDemo(pool); host = await pretendHost() })
   afterAll(async () => { await resetDemo(pool); await pool.end() })
 
-  const QUOTE = 'please call me about fifty users'
+  const QUOTE = 'Retail for fifty users'
   /** Every table that could hold a visitor's text, as one string per table that still does. */
   async function tablesNaming(...texts: string[]): Promise<string[]> {
     const tables = (await pool.query<{ name: string }>("SELECT tablename AS name FROM pg_tables WHERE schemaname='public' AND (tablename LIKE 'demo\\_%' OR tablename IN ('commercial_outbox', 'audit_events')) ORDER BY 1")).rows
@@ -26,7 +26,7 @@ describe.skipIf(!url)('what the demo keeps of a visitor', { timeout: 60_000 }, (
     }
     return naming
   }
-  const visitorTexts = (email: string) => [email, VISITOR.name, VISITOR.company, VISITOR.mobile, VISITOR.pageUrl, QUOTE]
+  const visitorTexts = (email: string) => [email, VISITOR.name, VISITOR.company, VISITOR.mobile, VISITOR.pageUrl, QUOTE, 'Alternate Person', '+966500000099']
   const left = async (table: string) => (await pool.query<{ rows: number }>(`SELECT count(*)::int AS rows FROM ${table}`)).rows[0]!.rows
 
   it('keeps nothing the visitor typed once the demo is dropped, whichever form led to it', async () => {
@@ -35,7 +35,7 @@ describe.skipIf(!url)('what the demo keeps of a visitor', { timeout: 60_000 }, (
     const again = await acceptedRequest(pool, demo.email)
     await storeCode(pool, demo.email)
     await verifyCode(pool, again)
-    await requestQuote(pool, { tenantId: (await sessionRow(pool, demo.sessionId)).tenant_id, message: QUOTE })
+    await requestQuote(pool, { tenantId: (await sessionRow(pool, demo.sessionId)).tenant_id, quote: { company: 'New Co', activity: QUOTE, contact: 'alternate', contact_name: 'Alternate Person', contact_mobile: '+966500000099' } })
     expect(await tablesNaming(...visitorTexts(demo.email))).toEqual(['demo_quotes', 'demo_requests'])
     await ageSession(pool, demo.sessionId, '25 hours')
     await runUntilIdle(pool, host)
@@ -104,25 +104,37 @@ describe.skipIf(!url)('what the demo keeps of a visitor', { timeout: 60_000 }, (
     expect((await pool.query("SELECT status, payload->>'error' AS error FROM commercial_outbox WHERE aggregate_id=$1", [request.requestId])).rows).toEqual([{ status: 'failed', error: 'window_closed' }])
   })
 
-  it('deletes used-up codes and deliveries, and a demo a month after it was dropped unless its cooldown still runs', async () => {
-    await storeCode(pool, 'one@visitor.example.test')
+  it('expires request-bound SMS codes and clears remaining proofs when visitor data is purged', async () => {
+    const one = await acceptedRequest(pool, 'one@visitor.example.test')
+    await storeCode(pool, one.email)
     await pool.query("UPDATE demo_codes SET expires_at=now() - interval '1 second'")
-    await storeCode(pool, 'two@visitor.example.test')
+    const two = await acceptedRequest(pool, 'two@visitor.example.test')
+    await storeCode(pool, two.email)
+    await engineOf(pool, host).tick()
+    expect(await left('demo_codes')).toBe(1)
+    await pool.query("UPDATE demo_requests SET created_at=now() - interval '25 hours'")
+    await engineOf(pool, host).tick()
+    expect(await left('demo_codes')).toBe(0)
+  })
+
+  it('deletes used-up codes and deliveries, and a demo a month after it was dropped unless its cooldown still runs', async () => {
     const digest = Buffer.alloc(32)
-    await pool.query("INSERT INTO demo_deliveries(id, email_key, address_key, created_at) VALUES($1, $3, $3, now() - interval '49 hours'), ($2, $3, $3, now() - interval '47 hours')", [randomUUID(), randomUUID(), digest])
+    await pool.query("INSERT INTO demo_deliveries(id, recipient_key, address_key, created_at) VALUES($1, $3, $3, now() - interval '49 hours'), ($2, $3, $3, now() - interval '47 hours')", [randomUUID(), randomUUID(), digest])
     const demo = await startDemo(pool)
     await runUntilIdle(pool, host)
+    // A pending contact callback, rather than a forbidden lifecycle job, protects its receipt until settlement.
+    await requestQuote(pool, { tenantId: (await sessionRow(pool, demo.sessionId)).tenant_id, quote: { company: 'New Co', activity: QUOTE, contact: 'alternate', contact_name: 'Alternate Person', contact_mobile: '+966500000099' } })
     await endDemo(pool, demo.sessionId, 'operator')
     await runUntilIdle(pool, host)
     await ageSession(pool, demo.sessionId, '31 days')
     await pool.query("UPDATE demo_requests SET created_at=created_at - interval '32 days'")
     await engineOf(pool, host).tick()
-    expect([await left('demo_codes'), await left('demo_deliveries'), await left('demo_sessions'), await left('demo_requests')]).toEqual([1, 1, 1, 1])
+    expect([await left('demo_codes'), await left('demo_deliveries'), await left('demo_sessions'), await left('demo_requests')]).toEqual([0, 1, 1, 1])
 
     await pool.query('UPDATE demo_claims SET revoked_at=now()')
     await engineOf(pool, host).tick()
     expect([await left('demo_sessions'), await left('demo_handoffs'), await left('demo_claims'), await left('demo_requests')]).toEqual([0, 0, 0, 1])
-    await pool.query("UPDATE commercial_outbox SET status='done', processed_at=now() WHERE kind LIKE 'demo.%'")
+    await pool.query(`UPDATE commercial_outbox SET status='failed', processed_at=now(), payload=payload || '{"error":"window_closed"}'::jsonb WHERE kind='demo.quote' AND status='pending'`)
     await engineOf(pool, host).tick()
     expect(await left('demo_requests')).toBe(0)
   })

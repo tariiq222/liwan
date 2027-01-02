@@ -358,6 +358,12 @@ class LiwanAiAudit(models.Model):
         # so the free help agent starts and its tool rows are audited in a read-only tenant, from a read-only seat and in a
         # read-only branch; there only the help run's own read rows are taken (`_liwan_ai_require_help_trail`).
         entitlement = self.env['liwan.entitlement.service']
+        # Every run admission, including uncapped and free help, serializes
+        # with the restore hold. These paths can later bump quota, so take no
+        # shared lock that would need upgrading. Tool-only trails keep their
+        # existing concurrency. Dispatched runs still need an external drain.
+        if any(row['kind'] in MESSAGE_KINDS for row in rows):
+            entitlement._liwan_profile()._liwan_lock()
         read_only = self._liwan_ai_read_only()
         starts_run = any(row['kind'] in RUN_KINDS for row in rows) or (
             # A help message with no help tool for this user (the agent is off, kept from their roles, or its tool is off)
@@ -440,7 +446,14 @@ class LiwanAiAudit(models.Model):
         A demo is active until it expires: it runs the assistant within its caps although it sends nothing outward.
         The run policy names it (``liwan.ai.tool.registry._liwan_ai_policy``), so apps/web refuses a resume the same way.
         """
-        if self.env['liwan.entitlement.service']._liwan_effective_state() != 'active':
+        entitlement = self.env['liwan.entitlement.service']
+        if entitlement._liwan_restore_hold_active():
+            # Raising also closes the catalog policy used before every resume.
+            # Returning a read-only code alone would let free help resume. The
+            # receipt recorder has its independent prior-turn authorization.
+            code = 'tenant_read_only'
+            raise LiwanAccessRule(code, status=403)
+        if entitlement._liwan_effective_state() != 'active':
             return 'tenant_read_only'
         return write_refusal(self.browse(), 'create', vals_list=[{'company_id': self.env.company.id, 'user_id': self.env.uid}])
 

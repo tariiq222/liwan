@@ -62,6 +62,8 @@ access_liwan_hr_payroll_departure_reason_reader,hr.departure.reason.payroll_read
 access_liwan_hr_shift_settings_reader,liwan.hr.shift.settings.reader,model_liwan_hr_shift_settings,group_cap_hr_employees_read,1,0,0,0
 access_liwan_hr_shift_settings_manager,liwan.hr.shift.settings.manager,model_liwan_hr_shift_settings,group_cap_hr_shifts_manage,1,1,1,0
 access_liwan_hr_shift_settings_employee,liwan.hr.shift.settings.employee,model_liwan_hr_shift_settings,liwan_core.group_employee,1,0,0,0
+access_liwan_hr_shift_request_reader,liwan.hr.shift.request.reader,model_liwan_hr_shift_request,group_cap_hr_shifts_read,1,0,0,0
+access_liwan_hr_shift_request_manager,liwan.hr.shift.request.manager,model_liwan_hr_shift_request,group_cap_hr_shifts_manage,1,1,0,0
 access_liwan_hr_employee_public_reader,hr.employee.public.hr_reader,hr.model_hr_employee_public,group_cap_hr_employees_read,1,0,0,0
 access_liwan_hr_leave_settings_reader,liwan.hr.leave.settings.reader,model_liwan_hr_leave_settings,group_cap_hr_leave_read,1,0,0,0
 access_liwan_hr_leave_settings_config,liwan.hr.leave.settings.config,model_liwan_hr_leave_settings,group_cap_hr_leave_config,1,1,1,0
@@ -81,7 +83,7 @@ access_liwan_hr_audit_change_approve,liwan.hr.audit.change.approve,model_liwan_h
 access_liwan_hr_audit_event_log,liwan.hr.audit.event.log,model_liwan_hr_audit_event,group_cap_hr_payroll_read,0,0,1,0
 access_liwan_hr_audit_change_log,liwan.hr.audit.change.log,model_liwan_hr_audit_change,group_cap_hr_payroll_read,0,0,1,0
 access_liwan_hr_payroll_file_read,liwan.hr.payroll.file.read,model_liwan_hr_payroll_file,group_cap_hr_payroll_read,1,0,1,0
-access_liwan_hr_company_shifts_manager,liwan.hr.company.shifts.manager,base.model_res_company,group_cap_hr_shifts_manage,1,1,0,0
+access_liwan_hr_company_shifts_manager,liwan.hr.company.hr.manager,base.model_res_company,group_cap_hr_employees_manage,1,1,0,0
 access_liwan_hr_warning_reader,liwan.hr.warning.reader,model_liwan_hr_warning,group_cap_hr_warnings_read,1,0,0,0
 access_liwan_hr_warning_manager,liwan.hr.warning.manager,model_liwan_hr_warning,group_cap_hr_warnings_manage,1,1,1,0
 access_liwan_hr_warning_type_manager,liwan.hr.warning.type.manager,model_liwan_hr_warning_type,group_cap_hr_warnings_manage,1,1,1,0

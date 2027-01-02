@@ -14,7 +14,7 @@ export interface InboxConversationKpiScope {
   priority?: string
   channel?: string
   channelId?: number | null
-  departmentId?: number | null
+  teamId?: number | null
   csat?: string
   unreadOnly?: boolean
 }
@@ -47,7 +47,7 @@ export function inboxConversationCountsQuery(scope: InboxConversationKpiScope): 
     ...(scope.priority ? { priority: scope.priority } : {}),
     ...(scope.channel ? { channel_kind: scope.channel } : {}),
     ...(scope.channelId ? { channel_id: scope.channelId } : {}),
-    ...(scope.departmentId ? { department_id: scope.departmentId } : {}),
+    ...(scope.teamId ? { team_id: scope.teamId } : {}),
     ...(scope.csat ? { csat: scope.csat } : {}),
     ...(scope.unreadOnly ? { unread: 'true' } : {}),
   }
@@ -60,7 +60,7 @@ function conversationLinkScope(scope: InboxConversationKpiScope): Record<string,
     priority: scope.priority || undefined,
     channel: scope.channel || undefined,
     channel_id: scope.channelId ?? undefined,
-    department_id: scope.departmentId ?? undefined,
+    team_id: scope.teamId ?? undefined,
     csat: scope.csat || undefined,
     unread: scope.unreadOnly || undefined,
   }
@@ -71,8 +71,7 @@ function conversationLinkScope(scope: InboxConversationKpiScope): Record<string,
  * sidebar rows ask the same server route under the same key, so a page with no scope filter and its menu share one
  * cache entry and one request. The caller appends its owner (or whatever else separates one session from another).
  */
-export const inboxConversationCountsKey = (query: Query) =>
-  ['inbox', 'conversations', 'counts', query] as const
+export { inboxConversationCountsKey } from '../modules/inbox/countsKey'
 
 /** Cached conversation counts keyed by the sidebar's row-id convention. */
 type InboxConversationSidebarCounts = Record<'inbox-open' | 'inbox-pending' | 'inbox-unassigned' | 'inbox-mine', number>

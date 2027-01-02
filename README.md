@@ -1,5 +1,7 @@
 # liwan
 
+[رسم البنية التحتية المعتمدة](docs/operations/liwan-infrastructure.md) يوضح فصل إدارة ليوان ومحرك التحكم عن العملاء والاستيج، ومكان تجارب الزوّار والنسخ في الرياض. راجع [دليل التحقق والانتقال](docs/operations/environment-bringup.md#liwan-topology) لمعرفة ما يتطلب إثباتًا قبل التشغيل.
+
 **تعليمات ومراجع الواجهة: ابدأ من [DESIGN.md](DESIGN.md).** التنفيذ في `apps/web/app` باستخدام Nuxt UI.
 
 هذه نسخة عمل؛ راجع [خريطة مساحة العمل](docs/WORKSPACE.md) قبل مقارنتها بـ`main` أو بمهمة أخرى.

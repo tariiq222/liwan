@@ -23,6 +23,7 @@ class LiwanFinanceAuditEvent(models.Model):
     _description = 'LiwanOS finance audit event'
     _liwan_scope = 'company'
     _order = 'id desc'
+    _liwan_support_audit_event = True
 
     company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
     action = fields.Selection([
@@ -177,11 +178,14 @@ class LiwanFinanceAuditEvent(models.Model):
         company = company or (
             record.company_id if 'company_id' in record._fields and record.company_id else self.env.company
         )
-        return super().create([{
-            'company_id': company.id,
-            'action': action,
-            'res_model': record._name,
-            'res_id': record.id,
-            'fields_written': ', '.join(sorted(fields_written)) or False,
-            'outcome': outcome,
-        }])
+        with self.env.cr.savepoint():
+            event = super().create([{
+                'company_id': company.id,
+                'action': action,
+                'res_model': record._name,
+                'res_id': record.id,
+                'fields_written': ', '.join(sorted(fields_written)) or False,
+                'outcome': outcome,
+            }])
+            self.env['liwan.support.visit.audit']._liwan_link_event(event)
+            return event

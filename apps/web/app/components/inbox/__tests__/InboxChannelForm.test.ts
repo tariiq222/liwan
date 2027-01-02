@@ -5,14 +5,15 @@ import { channelKindLabelKey } from '../../../composables/inbox/inboxChannelKind
 import { connectionOptionLabel, resetChannelConnection, selectableAccounts } from '../../../composables/inbox/inboxChannelConnection'
 import { mountScript } from './scriptHarness'
 
-function mountForm() {
+function mountForm(teamOn = true) {
   const create = vi.fn(async (payload: unknown) => payload)
   const mounted = mountScript(new URL('../InboxChannelForm.vue', import.meta.url), {
     InboxMetaLinkFields: {},
     InboxChannelCreateSchema, InboxMetaPhoneNumberIdSchema, InboxTwilioPhoneNumberSchema,
     channelKindLabelKey, connectionOptionLabel, resetChannelConnection, selectableAccounts,
     useCreateInboxChannel: () => ({ mutateAsync: create, isPending: ref(false) }),
-    useInboxDepartments: () => ({ data: ref({ items: [] }) }),
+    useInboxTeams: () => ({ data: ref({ items: [] }) }),
+    useInboxTeamWritable: () => ref(teamOn),
     useInboxChannelAccounts: () => ({ data: ref({ items: [
       { id: 1, provider: 'meta', state: 'connected', label: 'Meta' },
       { id: 2, provider: 'twilio', state: 'connected', label: 'Twilio' },
@@ -44,7 +45,7 @@ describe('InboxChannelForm', () => {
     state.form.meta_phone_number_id = '100000000001'
     await state.submit()
     expect(create).toHaveBeenCalledWith({
-      name: 'Customer support', kind: 'whatsapp', connection_id: 2, department_id: null,
+      name: 'Customer support', kind: 'whatsapp', connection_id: 2, team_id: null,
       phone_number_id: '+966500000000', meta_connection_id: 1, meta_phone_number_id: '100000000001',
     })
 
@@ -53,6 +54,15 @@ describe('InboxChannelForm', () => {
     expect(state.form.connection).toBe('1')
     expect(state.form.meta_connection_id).toBe('none')
     expect(state.form.meta_phone_number_id).toBe('')
+    stop()
+  })
+
+  it('sends no team while the team module is off', async () => {
+    const { create, state, stop } = mountForm(false)
+    state.form.name = 'Customer support'
+    state.form.phone_number_id = '100000000001'
+    await state.submit()
+    expect(create).toHaveBeenCalledWith({ name: 'Customer support', kind: 'whatsapp', connection_id: 1, phone_number_id: '100000000001' })
     stop()
   })
 })

@@ -16,11 +16,6 @@ const asciiDigits = (text: string) => text.replace(/[\u0660-\u0669\u06f0-\u06f9]
   const code = digit.charCodeAt(0)
   return String.fromCharCode(code - (code >= PERSIAN_ZERO ? PERSIAN_ZERO : ARABIC_ZERO) + ASCII_ZERO)
 })
-// What the CRM lead intake refuses in a text, checked before anything is trimmed (`_has_control_character` in
-// odoo-addons/liwan_crm/serializers/intake.py): control characters and lone surrogates; in one line also what breaks or reorders it.
-// A text that passes here and not there is lost after the visitor was told it arrived.
-const FORBIDDEN_IN_MESSAGE = /(?![\n\r\t])\p{Cc}|\p{Cs}/u
-const multiline = z.string().refine(text => !FORBIDDEN_IN_MESSAGE.test(text))
 /** What demo_effect accepts as a display name: 1 to 120 characters on one line. */
 const displayName = oneLine.trim().min(1).max(120)
 
@@ -37,18 +32,24 @@ export const demoStartSchema = z.strictObject({
   turnstile_token: z.string().min(1).max(2048),
 })
 export type DemoStart = z.infer<typeof demoStartSchema>
-export const demoResendSchema = z.strictObject({ challenge_id: z.uuid() })
+export const demoResendSchema = z.strictObject({ challenge_id: z.uuid(), channel: z.enum(['email', 'sms']) })
 export const demoVerifySchema = z.strictObject({
-  challenge_id: z.uuid(),
+  challenge_id: z.uuid(), channel: z.enum(['email', 'sms']),
   code: z.string().max(20).transform(value => asciiDigits(value.trim())).pipe(z.string().regex(/^[0-9]{6}$/)),
 })
 const secret = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 export const demoStatusSchema = z.strictObject({ session_id: z.uuid(), status_secret: secret })
 export const demoRedeemSchema = z.strictObject({ token: secret })
-export const demoQuoteSchema = z.strictObject({ message: multiline.trim().max(2000).optional() })
+/** The visitor consents to these sales details; the registration identity is always read on the server. */
+export const demoQuoteSchema = z.discriminatedUnion('contact', [
+  z.strictObject({ company: displayName, activity: displayName, contact: z.literal('registered') }),
+  z.strictObject({ company: displayName, activity: displayName, contact: z.literal('alternate'), contact_name: displayName, contact_mobile: demoMobileSchema }),
+])
+export type DemoQuote = z.infer<typeof demoQuoteSchema>
 
 export const demoChallengeAnswerSchema = z.strictObject({ challenge_id: z.uuid(), resend_after_seconds: z.number().int().positive() })
 export const demoVerifyAnswerSchema = z.discriminatedUnion('outcome', [
+  z.strictObject({ outcome: z.literal('sms_required'), challenge_id: z.uuid(), resend_after_seconds: z.number().int().positive(), sent: z.boolean() }),
   z.strictObject({ outcome: z.literal('preparing'), session_id: z.uuid(), status_secret: secret }),
   z.strictObject({ outcome: z.literal('cooldown') }),
   z.strictObject({ outcome: z.literal('busy') }),
@@ -58,7 +59,7 @@ export const demoStatusAnswerSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.enum(['preparing', 'failed', 'expired']) }),
 ])
 export const demoRedeemAnswerSchema = z.strictObject({ login: z.string(), password: z.string(), device_token: z.string(), expires_at: z.iso.datetime() })
-export const demoQuoteAnswerSchema = z.strictObject({ status: z.literal('received') })
+export const demoQuoteAnswerSchema = z.strictObject({ status: z.enum(['received', 'already_received']) })
 
 /** Every refusal code the six routes answer; the web server forwards these and nothing else. */
 export const DEMO_REFUSALS = ['forbidden', 'not_found', 'rate_limited', 'invalid_email', 'invalid_mobile', 'turnstile_required', 'validation_failed',

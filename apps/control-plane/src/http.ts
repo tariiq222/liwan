@@ -48,8 +48,10 @@ import { isIP } from 'node:net'
 import { clientAddressBucket } from './client-address-bucket.js'
 import { isPublicSiteEndpoint, PUBLIC_CONTACT_BODY_LIMIT, publicSiteHandler } from './public-site/http.js'
 import { DEMO_BODY_LIMIT, demoHandler, isDemoEndpoint } from './demo/http.js'
+import { vendorDemosHttp } from './demo/vendor-http.js'
 import { createCrmClient } from './demo/crm-client.js'
 import { DEMO_MAIL_TIMEOUT_MS } from './demo/mail.js'
+import { demoSmsFromEnv } from './demo/sms.js'
 import { mailAdapterFromEnv, type MailAdapter } from './commercial/mail-adapter.js'
 import type { Pool, PoolClient } from 'pg'
 import { abandonJobRequestSchema, auditListQuerySchema, operationListStatusSchema, operationRequestSchema, operationsGrantSchema, operationStatusesOf, reasonRequestSchema, retryRequestSchema, sharedBackupListSchema, sharedRestoreApprovalRequestSchema, sharedRestoreApprovalSchema, tenantCreateSchema, type VendorCapability } from '@liwan/commercial-contracts'
@@ -418,7 +420,7 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
     let mail: MailAdapter | undefined
     try { mail = mailAdapterFromEnv(process.env, DEMO_MAIL_TIMEOUT_MS) } catch (e) { console.error('demo mail adapter unavailable: %s', logCode(e)) }
     demo = demoHandler(pool, { service: bffService, settings: config.demo, domainSuffix: () => loadSharedRuntimeConfig(config.sharedRuntimeConfigPath!).domainSuffix,
-      crm: createCrmClient({ url: config.demo.crmUrl }), mail, humanCheck, overLimit, bucket: clientAddressBucket })
+      crm: createCrmClient({ url: config.demo.crmUrl }), mail, sms: demoSmsFromEnv(process.env), humanCheck, overLimit, bucket: clientAddressBucket })
   }
   const handler = async (req: IncomingMessage, res: ServerResponse) => {
     try {
@@ -495,6 +497,8 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
       const platformResponse=await platformHttp(pool,config.platform,{method,pathname,path,raw,headers:req.headers,remoteAddress:req.socket.remoteAddress})
       if(platformResponse)return respond(res,platformResponse.status,platformResponse.data)
       const auth = await authorize(pool, req, upload?.content ?? raw, config)
+      const demosResponse = await vendorDemosHttp(pool, { method, pathname, search: url.search, raw, auth, requireCapability })
+      if (demosResponse) return respond(res, demosResponse.status, demosResponse.data)
       const accountsResponse = await accountsHttp(pool, { method, pathname, raw, auth, requireCapability, fail: (status, code) => new ApiError(status, code, code) })
       if (accountsResponse) {
         if (accountsResponse.data !== undefined) return respond(res, accountsResponse.status, accountsResponse.data)
@@ -812,7 +816,7 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
       }
       throw new ApiError(404, 'not_found', 'Endpoint not found')
     } catch (error) {
-      const known = error instanceof Error && ['shared_job_unavailable','shared_backup_unavailable','shared_restore_approval_unavailable','shared_artifact_mismatch','backup_format_retired','shared_job_forbidden','tenant_operations_unavailable','restore_target_reserved','shared_replay_forbidden','shared_onboarding_forbidden','idempotency_conflict','published_catalog_missing','catalog_tier_missing','shared_adapter_unavailable','shared_onboarding_missing','shared_job_not_recoverable','shared_job_not_abandonable','shared_reconciliation_required','tenant_unavailable','workspace_slug_unavailable'].includes(error.message) ? new ApiError(error.message.endsWith('forbidden') ? 403 : error.message === 'shared_adapter_unavailable' ? 503 : error.message === 'shared_onboarding_missing' ? 404 : 409,error.message,'Shared onboarding request rejected') : null
+      const known = error instanceof Error && ['shared_job_unavailable','shared_backup_unavailable','shared_restore_approval_unavailable','shared_artifact_mismatch','backup_format_retired','shared_job_forbidden','tenant_operations_unavailable','restore_target_reserved','shared_replay_forbidden','shared_onboarding_forbidden','idempotency_conflict','published_catalog_missing','catalog_tier_missing','shared_adapter_unavailable','shared_onboarding_missing','shared_job_not_recoverable','shared_job_cleaned','shared_job_not_abandonable','shared_reconciliation_required','tenant_unavailable','workspace_slug_unavailable'].includes(error.message) ? new ApiError(error.message.endsWith('forbidden') ? 403 : error.message === 'shared_adapter_unavailable' ? 503 : error.message === 'shared_onboarding_missing' ? 404 : 409,error.message,'Shared onboarding request rejected') : null
       const failure = error instanceof UnsupportedRecoveryOperation || error instanceof UnsupportedAbandonOperation ? new ApiError(409, error.message, error.detail) : known ?? (error instanceof z.ZodError ? new ApiError(422,'invalid','Invalid request body',String(error.issues[0]?.path[0]??'body')) : error instanceof ApiError ? error : error instanceof RegistryError ? new ApiError(error.status, error.code, 'Registry operation rejected') : new ApiError(503, 'service_unavailable', 'Control service is unavailable'))
       if (error instanceof CatalogGateError) return respond(res, error.status, catalogGatePayload(error))
       if (error instanceof CommercialHttpError) {

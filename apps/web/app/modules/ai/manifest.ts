@@ -11,7 +11,13 @@ const manifest: AppManifest = {
   nav: [
     { to: '/ai', labelKey: 'nav.ai', icon: 'i-lucide-sparkles', shortcut: 'q', goKey: 'i', capability: 'ai.use' },
   ],
-  assistant: { capability: 'ai.use', labelKey: 'nav.ai', to: '/ai', load: () => import('../../components/ai/AiSheet.vue') },
+  assistant: {
+    capability: 'ai.use',
+    labelKey: 'nav.ai',
+    to: '/ai',
+    load: () => import('../../components/ai/AiSheet.vue'),
+    loadSidebar: () => import('../../components/ai/AiSidebar.vue'),
+  },
   landing: [{ path: '/ai', capability: 'ai.use', late: true }],
   returnToPaths: ['/ai'],
   // `ai.use` opens the page and the caller's own history, notes and the free help agent, which the server serves to a

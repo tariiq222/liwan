@@ -57,7 +57,7 @@ const ARCHIVED = [run('r_9', 'قديمة', true)]
 const apps: Vue.App[] = []
 afterEach(() => { for (const app of apps.splice(0)) app.unmount() })
 
-function mountList(props: { disclosure?: boolean } = {}, hydrated = Vue.ref(true)) {
+function mountList(props: { disclosure?: boolean; archived?: boolean; 'onUpdate:archived'?: (v: boolean) => void } = {}, hydrated = Vue.ref(true)) {
   const actions = { rename: vi.fn(async (_id: string, _title: string) => {}), setArchived: vi.fn(async (_id: string, _archived: boolean) => {}) }
   const toast = { add: vi.fn() }
   const asked: boolean[] = []
@@ -114,17 +114,23 @@ function mountList(props: { disclosure?: boolean } = {}, hydrated = Vue.ref(true
 }
 
 describe('AiRunList actions', () => {
-  it('disables search until hydration and enables it when hydration completes', async () => {
+  it('disables search toggle until hydration and enables it when hydration completes', async () => {
     const hydrated = Vue.ref(false)
     const list = mountList({}, hydrated)
-    expect(list.control('ai-run-search').props.disabled).toBe(true)
+    expect(list.control('ai-run-search-toggle').props.disabled).toBe(true)
     hydrated.value = true
     await Vue.nextTick()
-    expect(list.control('ai-run-search').props.disabled).toBe(false)
+    expect(list.control('ai-run-search-toggle').props.disabled).toBe(false)
   })
 
-  it('filters the loaded conversations live by title and says so when nothing matches', async () => {
+  it('reveals search on demand, filters loaded conversations live by title, and clears when collapsed', async () => {
     const list = mountList()
+    expect(list.find('ai-run-search')).toBeUndefined()
+    const toggle = list.control('ai-run-search-toggle')
+    expect(toggle.props['aria-expanded']).toBe(false)
+    ;(toggle.props.onClick as () => void)()
+    await Vue.nextTick()
+    expect(list.control('ai-run-search-toggle').props['aria-expanded']).toBe(true)
     const search = list.control('ai-run-search')
     ;(search.props['onUpdate:modelValue'] as (v: string) => void)('مهامي')
     await Vue.nextTick()
@@ -134,6 +140,10 @@ describe('AiRunList actions', () => {
     await Vue.nextTick()
     expect(list.titles()).toHaveLength(0)
     expect(text(list.host)).toContain('لا مطابقة')
+    ;(list.control('ai-run-search-toggle').props.onClick as () => void)()
+    await Vue.nextTick()
+    expect(list.find('ai-run-search')).toBeUndefined()
+    expect(list.titles()).toHaveLength(2)
   })
 
   it('groups the rows under date headings', () => {
@@ -141,21 +151,17 @@ describe('AiRunList actions', () => {
     expect(text(list.host)).toContain('أقدم')
   })
 
-  it('shows the active conversations first and the archived ones after the toggle, with the matching empty text', async () => {
-    const list = mountList()
-    expect(list.titles()).toHaveLength(2)
-    expect(text(list.host)).toContain('ما مهامي؟')
-    expect(text(list.host)).not.toContain('قديمة')
-    expect(list.control('ai-view-active').props['aria-pressed']).toBe(true)
-    expect(list.control('ai-view-archived').props['aria-pressed']).toBe(false)
-    ;(list.control('ai-view-archived').props.onClick as () => void)()
-    await Vue.nextTick()
+  it('binds archived view and returns to active conversations from the back button', async () => {
+    const onUpdate = vi.fn()
+    const list = mountList({ archived: true, 'onUpdate:archived': onUpdate })
     expect(list.titles()).toHaveLength(1)
     expect(text(list.host)).toContain('قديمة')
-    expect(list.control('ai-view-archived').props['aria-pressed']).toBe(true)
     expect(list.action('إلغاء الأرشفة')).toBeTruthy()
     expect(list.action('أرشفة', 0)).toBeUndefined()
     expect(list.asked).toContain(true)
+    ;(list.control('ai-view-active').props.onClick as () => void)()
+    await Vue.nextTick()
+    expect(onUpdate).toHaveBeenCalledWith(false)
   })
 
   it('renames in place: Enter saves the trimmed name, the editor closes and the change is announced', async () => {
@@ -253,9 +259,7 @@ describe('AiRunList actions', () => {
   })
 
   it('unarchives from the archived view', async () => {
-    const list = mountList()
-    ;(list.control('ai-view-archived').props.onClick as () => void)()
-    await Vue.nextTick()
+    const list = mountList({ archived: true })
     await list.choose('إلغاء الأرشفة')
     expect(list.actions.setArchived).toHaveBeenCalledExactlyOnceWith('r_9', false)
     expect(text(list.control('ai-run-announcement'))).toBe('أُعيدت')
@@ -314,7 +318,20 @@ describe('AiRunList as a mobile disclosure', () => {
     expect(list.find('ai-run-list-body')).toBeUndefined()
   })
 
-  it('has no toggle and always shows the list when it is the desktop sidebar panel', () => {
+  it('switches between active and archived views inside the mobile disclosure', async () => {
+    const list = mountList({ disclosure: true })
+    ;(list.control('ai-history-toggle').props.onClick as () => void)()
+    await Vue.nextTick()
+    expect(list.control('ai-view-active').props['aria-pressed']).toBe(true)
+    expect(list.control('ai-view-archived').props['aria-pressed']).toBe(false)
+    ;(list.control('ai-view-archived').props.onClick as () => void)()
+    await Vue.nextTick()
+    expect(list.titles()).toHaveLength(1)
+    expect(text(list.host)).toContain('قديمة')
+    expect(list.control('ai-view-archived').props['aria-pressed']).toBe(true)
+  })
+
+  it('has no toggle and always shows the list in the default desktop sidebar mode', () => {
     const list = mountList()
     expect(list.find('ai-history-toggle')).toBeUndefined()
     expect(list.titles()).toHaveLength(2)

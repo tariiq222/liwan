@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { useMediaQuery } from '@vueuse/core'
 import type { InboxAttachment, InboxConversationDetail, InboxReplyCreate, InboxTemplate } from '@liwan/contracts'
+import InboxChannelOffNotice from '@/components/inbox/InboxChannelOffNotice.vue'
 import InboxTemplatePicker from '@/components/inbox/InboxTemplatePicker.vue'
 import { ApiError } from '@/composables/useApi'
 import { useInboxCannedReplies, useInboxTyping, useSendInboxNote, useSendInboxReply, useUploadInboxFile } from '@/composables/inbox/useInbox'
+import { useInboxChannelKindOff, useInboxChannelRefusal, useInboxFlowsOpen } from '@/composables/inbox/inboxFeatures'
 import { TWILIO_TEXT_MAX } from '@/composables/inbox/inboxAutomation'
 import { INBOX_CAPTION_MAX, inboxAcceptsCaption, inboxFileSize, inboxUploadAccept, inboxUploadProblem } from '@/composables/inbox/inboxAttachments'
 import { channelCarriesTemplates, inboxComposerActions } from '@/composables/inbox/inboxComposerKind'
@@ -23,7 +25,8 @@ import { cannedSuggestions, replyWindowOpen, replyWindowRemaining, windowClosedD
 // replies; typing tells the customer's phone the agent is writing.
 // The kind decides what a reply may carry (D3): TikTok takes a text, one image of up to 3 MB without a caption and a
 // button card, and has no template, location, product, list or link, so those controls are not offered there.
-// `commerceReady`: the conversation's channel has a catalog, so products can be sent from it.
+// `commerceReady`: the catalog module is on and the conversation's channel has a catalog, so products can be sent from it.
+// A kind whose module is off sends nothing: a notice stands in for the reply and only the internal note is written.
 const props = defineProps<{ conversation: InboxConversationDetail; replyTo?: { id: number; preview: string } | null; commerceReady?: boolean }>()
 const emit = defineEmits<{ 'update:replyTo': [target: { id: number; preview: string } | null] }>()
 const { t, locale } = useI18n()
@@ -41,7 +44,15 @@ const tiktok = computed(() => kind.value === 'tiktok')
 // TikTok takes images only, and limits them to some country pairs: where it refuses, the attachment control is off.
 const imageBlocked = computed(() => tiktok.value && !props.conversation.image_send_capable)
 const actions = computed(() => inboxComposerActions(kind.value, { commerceReady: !!props.commerceReady, twilio: twilio.value, hasMeta: props.conversation.channel.has_meta }))
-const mode = ref<'reply' | 'note'>('reply')
+const flowsOpen = useInboxFlowsOpen()
+const formsAvailable = computed(() => flowsOpen.value && (!twilio.value || props.conversation.channel.has_meta === true))
+const channelOff = useInboxChannelKindOff(() => kind.value)
+const channelRefused = useInboxChannelRefusal(() => kind.value)
+const chosenMode = ref<'reply' | 'note'>('reply')
+const mode = computed({
+  get: () => (channelOff.value ? 'note' : chosenMode.value),
+  set: (value: 'reply' | 'note') => { chosenMode.value = value },
+})
 // Reply and note keep their own text, so switching the mode never loses what was typed.
 const texts = reactive({ reply: '', note: '' })
 const draft = computed({ get: () => texts[mode.value], set: (value: string) => { texts[mode.value] = value } })
@@ -379,6 +390,7 @@ async function submit() {
       emit('update:replyTo', null)
     }
   } catch (e) {
+    if (channelRefused(e)) return
     // The draft stays so nothing typed is lost; the server's reason (for example a closed window) is shown translated,
     // and the closed window says the line of this conversation's kind, not one shared sentence for both kinds.
     const key = windowClosedErrorKey(e, kind.value) ?? inboxTikTokErrorKey(e)
@@ -389,6 +401,7 @@ async function submit() {
 
 <template>
   <form class="flex flex-col gap-2.5 border-t border-default bg-default px-4 py-3 md:px-5" data-testid="inbox-composer" @submit.prevent="submit">
+    <InboxChannelOffNotice :kind="kind" :description="t('inbox.channelOff.conversation')" />
     <div v-if="closedWindow" class="flex flex-col overflow-hidden rounded-card border-[1.5px] border-default bg-default">
       <div
         class="liwan-touch-target-row-actions flex items-center justify-between gap-2 bg-status-info-soft/55 px-3.5 py-2"
@@ -443,7 +456,7 @@ async function submit() {
             >
               <div class="flex flex-wrap items-center gap-2">
                 <SharedFileField :accept="HEADER_MEDIA_ACCEPT[headerNeeds.media]" :label="t('inbox.composer.attach')" :show-file-name="false" :disabled="!hydrated || sending || headerUploading" data-testid="inbox-template-header-file" @change="onHeaderPicked" />
-                <span v-if="headerUpload" class="inline-flex min-w-0 items-center gap-1.5 text-sm"><UIcon name="i-lucide-paperclip" class="size-4 shrink-0 text-muted" aria-hidden="true" /><bdi class="truncate">{{ headerUpload.name }}</bdi><UIcon v-if="headerUploading" name="i-lucide-loader-circle" class="size-3.5 animate-spin text-muted" aria-hidden="true" /></span>
+                <span v-if="headerUpload" class="inline-flex min-w-0 items-center gap-1.5 text-sm"><UIcon name="i-lucide-paperclip" class="size-4 shrink-0 text-muted" aria-hidden="true" /><bdi class="truncate">{{ headerUpload.name }}</bdi><UIcon v-if="headerUploading" name="i-sadu-loader" class="size-3.5 motion-safe:animate-spin text-muted" aria-hidden="true" /></span>
                 <UButton v-if="headerUpload" type="button" color="neutral" variant="ghost" size="sm" icon="i-lucide-x" :aria-label="t('inbox.composer.removeFile')" @click="discardHeaderUpload" />
               </div>
             </UFormField>
@@ -475,7 +488,7 @@ async function submit() {
         : 'border-default bg-default focus-within:border-(--app-accent,var(--primary)) focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--app-accent,var(--primary))_14%,transparent)]'"
     >
       <div
-        v-if="quoted || uploadError || upload || captionTooLong || textTooLong || !captionAllowed || suggestions.length"
+        v-if="!channelOff && (quoted || uploadError || upload || captionTooLong || textTooLong || !captionAllowed || suggestions.length)"
         class="flex flex-col gap-2 px-3 pt-2.5"
         :class="{ 'pb-2.5': !(mode === 'note' || (!panel && captionAllowed)) }"
       >
@@ -489,7 +502,7 @@ async function submit() {
           <UIcon name="i-lucide-paperclip" class="size-4 shrink-0 text-muted" aria-hidden="true" />
           <span class="min-w-0 flex-1 truncate">{{ upload.name }}</span>
           <span class="shrink-0 text-xs text-muted">{{ inboxFileSize(upload.size, t) }}</span>
-          <span v-if="uploading" class="inline-flex shrink-0 items-center gap-1 text-xs text-muted" role="status"><UIcon name="i-lucide-loader-circle" class="size-3.5 animate-spin" aria-hidden="true" />{{ t('inbox.composer.uploading') }}</span>
+          <span v-if="uploading" class="inline-flex shrink-0 items-center gap-1 text-xs text-muted" role="status"><UIcon name="i-sadu-loader" class="size-3.5 motion-safe:animate-spin" aria-hidden="true" />{{ t('inbox.composer.uploading') }}</span>
           <UButton type="button" color="neutral" variant="ghost" size="sm" icon="i-lucide-x" :aria-label="t('inbox.composer.removeFile')" @click="discardUpload" />
         </div>
         <p v-if="captionTooLong" class="text-xs text-error" role="alert" data-testid="inbox-caption-too-long">{{ t('inbox.composer.captionTooLong', { max: INBOX_CAPTION_MAX }) }}</p>
@@ -525,7 +538,7 @@ async function submit() {
         </div>
         <div class="liwan-thin-scroll max-h-[min(44svh,22rem)] overflow-y-auto px-3 py-2.5" data-testid="inbox-panel-body">
           <InboxLocationForm v-if="panel === 'location'" v-model="location" />
-          <InboxInteractiveBuilder v-else-if="panel === 'interactive'" v-model="interactive" :channel-id="props.conversation.channel.id" :kind="kind" :twilio="twilio" :forms-available="!twilio || props.conversation.channel.has_meta === true" />
+          <InboxInteractiveBuilder v-else-if="panel === 'interactive'" v-model="interactive" :channel-id="props.conversation.channel.id" :kind="kind" :twilio="twilio" :forms-available="formsAvailable" />
           <InboxCommerceContentEditor v-else-if="panel === 'products'" v-model="commerce" :twilio="twilio" :source="{ conversationId: props.conversation.id }" />
         </div>
       </div>
@@ -551,7 +564,7 @@ async function submit() {
         @keydown="onKeydown"
       />
       <div class="liwan-touch-target-row-actions flex flex-wrap items-center gap-1.5 border-t border-default/60 px-2.5 py-2">
-        <UTooltip :text="mode === 'note' ? t('inbox.composer.reply') : t('inbox.composer.note')">
+        <UTooltip v-if="!channelOff" :text="mode === 'note' ? t('inbox.composer.reply') : t('inbox.composer.note')">
           <UButton
             type="button"
             size="sm"

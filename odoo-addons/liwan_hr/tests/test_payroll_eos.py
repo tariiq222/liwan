@@ -9,6 +9,7 @@ from psycopg2 import IntegrityError
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
+from .common import set_hr_feature
 from .payroll_common import PayrollCase
 from odoo.addons.liwan_hr.models.payroll_math import (
     ABSENCE_ALL_DAYS,
@@ -54,6 +55,8 @@ class TestPayrollEos(PayrollCase):
             'role_id': cls.env.ref('liwan_hr.role_hr_manager').id, 'company_id': cls.env.company.id,
         }])
         cls.resigned = cls.env.ref('hr.departure_resigned')
+        # Keep the rehire version in the future so stock hr retains the departed version as current.
+        cls.future_contract_start = date(max(DEPARTURE.year, date.today().year) + 1, 1, 1)
         cls.leaver = cls.make_employee(cls, 'Eos Leaver', start=date(2023, 12, 1))
         cls.set_compensation(
             cls, cls.leaver, 8000, 2000, 500, iban=LEAVER_IBAN, gosi_registration_date=date(2020, 1, 1),
@@ -87,6 +90,24 @@ class TestPayrollEos(PayrollCase):
         res = self._confirm(self.approver, self.leaver)
         self.assertEqual(res.status_code, 200, res.text)
         return res.json()
+
+    def test_base_departure_can_be_settled_without_offboarding(self):
+        set_hr_feature(self, 'hr.offboarding', False)
+        employee = self.make_employee('Eos Base Departure', start=date(2023, 12, 1))
+        self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN)
+        self._login(self.offboarder)
+        departure = self.api('POST', f'/api/v1/hr/employees/{employee.id}/departure', json={
+            'departure_date': '2026-11-30', 'departure_reason_id': self.resigned.id,
+        })
+        self.assertEqual(departure.status_code, 201, departure.text)
+        draft = self._put_settlement(self.officer, employee, {'case': 'resignation', 'open_deductions': 0})
+        self.assertEqual(draft.status_code, 200, draft.text)
+        self.assertEqual((draft.json()['state'], draft.json()['departure_date']), ('draft', '2026-11-30'))
+        confirmed = self._confirm(self.approver, employee)
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual(confirmed.json()['state'], 'confirmed')
+        with patch('odoo.fields.Date.context_today', return_value=DEPARTURE):
+            self.assertEqual(employee._liwan_exit_blockers(), [])
 
     def test_eos_award_boundaries(self):
         wage = Decimal(10000)
@@ -304,8 +325,8 @@ class TestPayrollEos(PayrollCase):
     def test_estimate_ignores_contract_after_requested_departure(self):
         self.leaver.version_id.contract_date_end = DEPARTURE
         self.env['hr.version'].create({
-            'employee_id': self.leaver.id, 'date_version': date(2027, 1, 1),
-            'contract_date_start': date(2027, 1, 1),
+            'employee_id': self.leaver.id, 'date_version': self.future_contract_start,
+            'contract_date_start': self.future_contract_start,
         })
         res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
         self.assertEqual(res.status_code, 200, res.text)
@@ -315,8 +336,8 @@ class TestPayrollEos(PayrollCase):
     def test_settlement_ignores_contract_after_departure(self):
         self.leaver.version_id.contract_date_end = DEPARTURE
         self.env['hr.version'].create({
-            'employee_id': self.leaver.id, 'date_version': date(2027, 1, 1),
-            'contract_date_start': date(2027, 1, 1),
+            'employee_id': self.leaver.id, 'date_version': self.future_contract_start,
+            'contract_date_start': self.future_contract_start,
         })
         res = self._put_settlement(self.officer, self.leaver, {'case': 'resignation', 'open_deductions': 300})
         self.assertEqual(res.status_code, 200, res.text)

@@ -9,6 +9,7 @@ import * as appointmentReasons from '../../composables/appointments/useAppointme
 import * as appointmentSettings from '../../composables/appointments/useAppointmentSettings'
 import * as useApi from '../../composables/useApi'
 import * as appointmentKpis from '../appointmentKpis'
+import * as appointmentTime from '../appointmentTime'
 import {
   APPOINTMENT_KPI_KEYS,
   appointmentAttendanceOptions,
@@ -116,6 +117,7 @@ describe('appointmentAttendanceOptions & record actions', () => {
       state: 'confirmed',
       attendance: 'no_show',
       is_modifiable: true,
+      timezone: 'Asia/Riyadh',
       start: '2026-11-25T10:00:00Z',
       type_name: 'استشارة',
       duration_minutes: 30,
@@ -132,7 +134,7 @@ describe('appointmentAttendanceOptions & record actions', () => {
         ...DEFAULT_STUBS,
         // The body renders after the actions, so it sees the confirmation the action menu stub opened.
         SharedRecordPage: Vue.defineComponent({
-          setup: (_, { slots }) => () => Vue.h('div', [slots.actions?.(), Vue.h(Vue.defineComponent({ setup: () => () => slots.default?.() }))]),
+          setup: (_, { slots }) => () => Vue.h('div', [slots.summary?.(), slots.actions?.(), Vue.h(Vue.defineComponent({ setup: () => () => slots.default?.() }))]),
         }),
         SharedRowActions: Vue.defineComponent({
           props: { actions: { type: Array, default: () => [] } },
@@ -142,7 +144,7 @@ describe('appointmentAttendanceOptions & record actions', () => {
             return () => Vue.h('div', { 'data-testid': 'secondary-actions' }, actions.map(action => action.label).join('|'))
           },
         }),
-        SharedRecordHero: Vue.defineComponent({ setup: () => () => null }),
+        SharedRecordHero: Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', [slots.title?.()]) }),
         SharedRecordSection: Vue.defineComponent({ setup: () => () => null }),
         SharedPropertiesPanel: Vue.defineComponent({ setup: () => () => null }),
         SharedPropertyRow: Vue.defineComponent({ setup: () => () => null }),
@@ -174,6 +176,7 @@ describe('appointmentAttendanceOptions & record actions', () => {
         '@liwan/ui/app/utils/statusTone': statusTone,
         '@/composables/useApi': useApi,
         '@/utils/appointmentKpis': appointmentKpis,
+        '@/utils/appointmentTime': appointmentTime,
         '@/composables/appointments/useAppointmentReasons': { ...appointmentReasons, useAppointmentReasons: query(reasons) },
         '@/composables/appointments/useAppointmentSettings': { ...appointmentSettings, useAppointmentSettings: query(settings) },
         '@/composables/appointments/useAppointments': {
@@ -183,6 +186,19 @@ describe('appointmentAttendanceOptions & record actions', () => {
       },
     })
 }
+
+  it('shows the start in the booking zone, not the browser zone', async () => {
+    const originalTimezone = process.env.TZ
+    process.env.TZ = 'America/New_York'
+    try {
+      const html = await renderRecord({ start: '2026-12-28T03:00:00Z', timezone: 'Asia/Riyadh' })
+      expect(html).toContain('28/12/2026 06:00')
+      expect(html).not.toContain('27/12/2026')
+    } finally {
+      if (originalTimezone === undefined) delete process.env.TZ
+      else process.env.TZ = originalTimezone
+    }
+  })
 
   it('offers Mark arrived on a confirmed no_show booking and hides invitation on a canceled booking', async () => {
     const noShowHtml = await renderRecord({ state: 'confirmed', attendance: 'no_show' })

@@ -98,6 +98,7 @@
       "lineKindAnalogGatewayHint": "An on-site gateway registers to Liwan to bridge landline trunks.",
       "lineKindMobileGateway": "Mobile SIM gateway (GSM)",
       "lineKindMobileGatewayHint": "An on-site gateway registers to Liwan to bridge mobile SIM cards.",
+      "lineKindPbxLink": "PBX link",
       "lineKindExistingPbx": "Existing PBX",
       "lineKindExistingPbxHint": "Connect an existing on-premise PBX to Liwan.",
       "lineKindExistingPbxSoon": "Coming soon — not available for selection yet.",
@@ -379,6 +380,7 @@
       "noAnswerHint": "Where the caller goes when the wait runs out or the queue is full.",
       "noAnswerDestination": "Fallback destination",
       "recordingTitle": "Recording",
+      "stepFallback": "Fallback & recording",
       "recordingLabel": "Recording this queue's calls",
       "recording": {
         "policy": "Follow the recording policy",

@@ -186,6 +186,64 @@
     },
     {
       "addon": "liwan_chat",
+      "file": "odoo-addons/liwan_chat/models/bus.py",
+      "line": 22,
+      "class": "LiwanChatBus",
+      "model": "bus.bus",
+      "method": "_poll",
+      "stock": [
+        {
+          "module": "bus",
+          "file": "addons/bus/models/bus.py",
+          "line": 171,
+          "class": "BusBus",
+          "decorators": [
+            "api.model"
+          ],
+          "params": "self, channels, last ~ 0, ignore_ids ~ None",
+          "body_sha256": "7c2e00ced9cb32b8"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_chat",
+      "file": "odoo-addons/liwan_chat/models/bus.py",
+      "line": 62,
+      "class": "LiwanChatIrWebsocket",
+      "model": "ir.websocket",
+      "method": "_build_bus_channel_list",
+      "stock": [
+        {
+          "module": "bus",
+          "file": "addons/bus/models/ir_websocket.py",
+          "line": 15,
+          "class": "IrWebsocket",
+          "decorators": [],
+          "params": "self, channels",
+          "body_sha256": "d88c87ea36fc074b"
+        },
+        {
+          "module": "html_editor",
+          "file": "addons/html_editor/models/ir_websocket.py",
+          "line": 11,
+          "class": "IrWebsocket",
+          "decorators": [],
+          "params": "self, channels",
+          "body_sha256": "307e1bc22959005f"
+        },
+        {
+          "module": "mail",
+          "file": "addons/mail/models/discuss/ir_websocket.py",
+          "line": 14,
+          "class": "IrWebsocket",
+          "decorators": [],
+          "params": "self, channels",
+          "body_sha256": "54a9746b4797ed6e"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_chat",
       "file": "odoo-addons/liwan_chat/models/discuss_channel.py",
       "line": 27,
       "class": "DiscussChannel",
@@ -535,7 +593,7 @@
     {
       "addon": "liwan_customers",
       "file": "odoo-addons/liwan_customers/models/res_partner.py",
-      "line": 169,
+      "line": 170,
       "class": "ResPartner",
       "model": "res.partner",
       "method": "_fields_sync",
@@ -1147,6 +1205,34 @@
     },
     {
       "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/invoice_print.py",
+      "line": 131,
+      "class": "IrActionsReport",
+      "model": "ir.actions.report",
+      "method": "_render_qweb_pdf",
+      "stock": [
+        {
+          "module": "stock",
+          "file": "addons/stock/models/ir_actions_report.py",
+          "line": 18,
+          "class": "IrActionsReport",
+          "decorators": [],
+          "params": "self, report_ref, res_ids ~ None, data ~ None",
+          "body_sha256": "aa95d14ac968a398"
+        },
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/ir_actions_report.py",
+          "line": 1033,
+          "class": "IrActionsReport",
+          "decorators": [],
+          "params": "self, report_ref, res_ids ~ None, data ~ None",
+          "body_sha256": "198304e111fa4361"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_reminder.py",
       "line": 363,
       "class": "AccountMove",
@@ -1517,7 +1603,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/zatca_seller.py",
-      "line": 54,
+      "line": 58,
       "class": "ResCompany",
       "model": "res.company",
       "method": "_compute_display_name",
@@ -1538,7 +1624,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/zatca_seller.py",
-      "line": 90,
+      "line": 198,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_compute_qr_code_str",
@@ -1570,7 +1656,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/zatca_seller.py",
-      "line": 115,
+      "line": 223,
       "class": "AccountJournal",
       "model": "account.journal",
       "method": "_l10n_sa_prepare_compliance_xml",
@@ -1589,7 +1675,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/zatca_seller.py",
-      "line": 124,
+      "line": 232,
       "class": "AccountEdiXmlUbl21Zatca",
       "model": "account.edi.xml.ubl_21.zatca",
       "method": "_get_party_node",
@@ -1617,7 +1703,7 @@
     {
       "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/zatca_seller.py",
-      "line": 144,
+      "line": 252,
       "class": "CertificateCertificate",
       "model": "certificate.certificate",
       "method": "_l10n_sa_get_csr_vals",
@@ -1765,7 +1851,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 189,
+      "line": 204,
       "class": "LiwanHrEmployee",
       "model": "hr.employee",
       "method": "_search",
@@ -1797,7 +1883,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 225,
+      "line": 240,
       "class": "LiwanHrEmployee",
       "model": "hr.employee",
       "method": "_has_field_access",
@@ -1827,7 +1913,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 237,
+      "line": 252,
       "class": "LiwanHrEmployee",
       "model": "hr.employee",
       "method": "_compute_leave_status",
@@ -1846,7 +1932,7 @@
     {
       "addon": "liwan_hr",
       "file": "odoo-addons/liwan_hr/models/hr_employee.py",
-      "line": 573,
+      "line": 588,
       "class": "LiwanHrEmployeePublic",
       "model": "hr.employee.public",
       "method": "_search",
@@ -2302,7 +2388,7 @@
     {
       "addon": "liwan_notify",
       "file": "odoo-addons/liwan_notify/models/mail_mail.py",
-      "line": 83,
+      "line": 113,
       "class": "LiwanMailMail",
       "model": "mail.mail",
       "method": "_postprocess_sent_message",
@@ -2315,6 +2401,25 @@
           "decorators": [],
           "params": "self, success_pids, success_emails, failure_reason ~ False, failure_type ~ None",
           "body_sha256": "7562adc3be279a63"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_notify",
+      "file": "odoo-addons/liwan_notify/models/mail_mail.py",
+      "line": 210,
+      "class": "LiwanMailMail",
+      "model": "mail.mail",
+      "method": "_send",
+      "stock": [
+        {
+          "module": "mail",
+          "file": "addons/mail/models/mail_mail.py",
+          "line": 769,
+          "class": "MailMail",
+          "decorators": [],
+          "params": "self, auto_commit ~ False, raise_exception ~ False, smtp_session ~ None, alias_domain_id ~ False, mail_server ~ False, post_send_callback ~ None",
+          "body_sha256": "9cf9126f834152ae"
         }
       ]
     },
@@ -2399,7 +2504,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/account_move.py",
-      "line": 48,
+      "line": 108,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_compute_invoice_default_sale_person",
@@ -2420,7 +2525,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/account_move.py",
-      "line": 66,
+      "line": 128,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_compute_access_url",
@@ -2448,7 +2553,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_provider.py",
-      "line": 366,
+      "line": 400,
       "class": "PaymentProvider",
       "model": "payment.provider",
       "method": "_toggle_post_processing_cron",
@@ -2469,7 +2574,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_provider.py",
-      "line": 399,
+      "line": 458,
       "class": "PaymentProvider",
       "model": "payment.provider",
       "method": "_send_api_request",
@@ -2488,7 +2593,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_provider.py",
-      "line": 416,
+      "line": 481,
       "class": "PaymentProvider",
       "model": "payment.provider",
       "method": "_log_request",
@@ -2507,7 +2612,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_provider.py",
-      "line": 423,
+      "line": 488,
       "class": "PaymentProvider",
       "model": "payment.provider",
       "method": "_parse_response_error",
@@ -2535,7 +2640,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_provider.py",
-      "line": 434,
+      "line": 499,
       "class": "PaymentProvider",
       "model": "payment.provider",
       "method": "_log_response",
@@ -2977,7 +3082,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction_moyasar.py",
-      "line": 44,
+      "line": 45,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_get_specific_rendering_values",
@@ -3005,7 +3110,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction_moyasar.py",
-      "line": 127,
+      "line": 128,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_extract_amount_data",
@@ -3033,7 +3138,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction_moyasar.py",
-      "line": 135,
+      "line": 136,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_apply_updates",
@@ -3061,7 +3166,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 39,
+      "line": 64,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_compute_access_url",
@@ -3089,7 +3194,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 294,
+      "line": 319,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_send_order_confirmation_mail",
@@ -3108,7 +3213,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 299,
+      "line": 324,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_create_upsell_activity",
@@ -3127,7 +3232,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/sale_order.py",
-      "line": 304,
+      "line": 329,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_action_cancel",
@@ -3240,7 +3345,26 @@
     {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/ir_http.py",
-      "line": 112,
+      "line": 111,
+      "class": "LiwanPlatformIrHttp",
+      "model": "ir.http",
+      "method": "_generate_routing_rules",
+      "stock": [
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/ir_http.py",
+          "line": 381,
+          "class": "IrHttp",
+          "decorators": [],
+          "params": "self, modules, converters",
+          "body_sha256": "83843b347a2462e8"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_platform",
+      "file": "odoo-addons/liwan_platform/models/ir_http.py",
+      "line": 138,
       "class": "LiwanPlatformIrHttp",
       "model": "ir.http",
       "method": "_auth_method_bearer",
@@ -3261,7 +3385,7 @@
     {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/ir_http.py",
-      "line": 135,
+      "line": 161,
       "class": "LiwanPlatformIrHttp",
       "model": "ir.http",
       "method": "_auth_method_user",
@@ -3282,7 +3406,7 @@
     {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/ir_http.py",
-      "line": 152,
+      "line": 178,
       "class": "LiwanPlatformIrHttp",
       "model": "ir.http",
       "method": "_match",
@@ -3314,7 +3438,39 @@
     {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/ir_http.py",
-      "line": 171,
+      "line": 237,
+      "class": "LiwanPlatformIrHttp",
+      "model": "ir.http",
+      "method": "_post_logout",
+      "stock": [
+        {
+          "module": "web",
+          "file": "addons/web/models/ir_http.py",
+          "line": 67,
+          "class": "IrHttp",
+          "decorators": [
+            "classmethod"
+          ],
+          "params": "cls",
+          "body_sha256": "7742be33c01572ed"
+        },
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/ir_http.py",
+          "line": 363,
+          "class": "IrHttp",
+          "decorators": [
+            "classmethod"
+          ],
+          "params": "cls",
+          "body_sha256": "d3fd7bddbb4aee42"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_platform",
+      "file": "odoo-addons/liwan_platform/models/ir_http.py",
+      "line": 252,
       "class": "LiwanPlatformIrHttp",
       "model": "ir.http",
       "method": "_authenticate_explicit",
@@ -3335,7 +3491,7 @@
     {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/ir_http.py",
-      "line": 187,
+      "line": 269,
       "class": "LiwanPlatformIrHttp",
       "model": "ir.http",
       "method": "_serve_fallback",
@@ -3356,7 +3512,7 @@
     {
       "addon": "liwan_platform",
       "file": "odoo-addons/liwan_platform/models/ir_http.py",
-      "line": 204,
+      "line": 287,
       "class": "LiwanPlatformIrHttp",
       "model": "ir.http",
       "method": "_pre_dispatch",
@@ -3746,7 +3902,7 @@
     {
       "addon": "liwan_sales",
       "file": "odoo-addons/liwan_sales/models/sale_order.py",
-      "line": 314,
+      "line": 318,
       "class": "SaleOrder",
       "model": "sale.order",
       "method": "_is_confirmation_amount_reached",
@@ -3958,7 +4114,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 87,
+      "line": 86,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_prepare_product_base_line_for_taxes_computation",
@@ -3977,7 +4133,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 155,
+      "line": 139,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_post",
@@ -4041,7 +4197,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 246,
+      "line": 231,
       "class": "AccountMove",
       "model": "account.move",
       "method": "_invoice_paid_hook",
@@ -4069,7 +4225,7 @@
     {
       "addon": "liwan_subscriptions_finance",
       "file": "odoo-addons/liwan_subscriptions_finance/models/account_move.py",
-      "line": 270,
+      "line": 262,
       "class": "AccountMoveLine",
       "model": "account.move.line",
       "method": "_reconcile_post_hook",

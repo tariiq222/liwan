@@ -23,6 +23,13 @@ PAYMOB_CREDENTIALS = {
 TAX_EXCLUDED = 'tax_excluded'
 TAX_INCLUDED = 'tax_included'
 
+# The capabilities of applications this addon does not depend on, with the stock group each one gives its holder. A
+# standalone install has none of them, so ``role`` creates the ones it is asked for.
+APPLICATION_CAPABILITIES = {
+    'finance.invoices.read': 'account.group_account_readonly',
+    'sales.read': 'sales_team.group_sale_salesman',
+}
+
 
 def company_values(name, price_mode=TAX_EXCLUDED, **values):
     """Values for a company that states the price mode its expected figures are computed under.
@@ -65,6 +72,27 @@ class LiwanPaymentsCase(LiwanApiCase):
         cls.paymob = cls.env['payment.provider'].search([
             ('code', '=', 'paymob'), ('company_id', '=', cls.env.company.id),
         ], limit=1)
+
+    @classmethod
+    def role(cls, key, *capabilities):
+        """A role that holds exactly ``capabilities``."""
+        Permission = cls.env['liwan.access.permission']
+        permissions = Permission
+        for capability in capabilities:
+            permissions |= Permission.search([('key', '=', capability)]) or Permission.create({
+                'key': capability, 'name_ar': 'اختبار', 'name_en': 'Test', 'domain': capability.partition('.')[0],
+                'resource': 'test', 'action': 'read', 'description_ar': 'اختبار', 'group_xmlid': APPLICATION_CAPABILITIES[capability],
+            })
+        return cls.env['liwan.access.role'].create({
+            'key': key, 'name_ar': key, 'name_en': key, 'type': 'built_in', 'permission_ids': [Command.set(permissions.ids)],
+        })
+
+    @classmethod
+    def grant(cls, user, key, *capabilities, company=None):
+        """The assignment of a new role ``key`` that gives ``user`` the ``capabilities`` in ``company`` (the current one)."""
+        return cls.env['liwan.access.assignment'].create({
+            'user_id': user.id, 'role_id': cls.role(key, *capabilities).id, 'company_id': (company or cls.env.company).id,
+        })
 
     def login_admin(self):
         self.authenticate('payments_admin', 'payments_admin_pass_123')
@@ -129,6 +157,21 @@ class LiwanPayerCase(LiwanPaymentsCase):
         zatca = cls.env.ref('l10n_sa_edi.edi_sa_zatca', raise_if_not_found=False)
         if zatca and company.liwan_establishment_vat_registered:
             cls.env['account.journal'].search([('company_id', '=', company.id)]).edi_format_ids = [Command.unlink(zatca.id)]
+
+    def owe_zatca(self):
+        """Register the company for VAT with sales journals that send ZATCA documents and are not linked: ``liwan_finance``
+        refuses its new online orders. A test that needs that rule itself is skipped in a run without the addon."""
+        if 'liwan.finance.settings' not in self.env:
+            self.skipTest('liwan_finance, which refuses an order that cannot be invoiced, is not installed')
+        company = self.env.company
+        company.write({'vat': '300000000000003', 'liwan_vat_registered': True, 'account_fiscal_country_id': self.env.ref('base.sa').id})
+        self.env['account.journal'].search([('company_id', '=', company.id), ('type', '=', 'sale')]).edi_format_ids = [
+            Command.link(self.env.ref('l10n_sa_edi.edi_sa_zatca').id),
+        ]
+
+    def zatca_linked(self):
+        """A context in which every journal is linked to ZATCA."""
+        return patch.object(self.registry['account.journal'], '_liwan_zatca_linked', lambda _journal: True)
 
     @classmethod
     def customer_invoice(cls, amount=115.0, move_type='out_invoice', post=True):

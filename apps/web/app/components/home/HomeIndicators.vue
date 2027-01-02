@@ -28,7 +28,9 @@ const tiles = computed(() => WORK_KINDS.map(kind => ({
 </script>
 
 <template>
-  <section v-if="available" :aria-label="t('home.indicators')" :aria-busy="pending || undefined" class="grid grid-cols-3 gap-(--liwan-gap-card) max-md:gap-2" data-testid="home-indicators">
+  <section v-if="available" :aria-label="t('home.indicators')" :aria-busy="pending || undefined" class="relative grid grid-cols-3 gap-(--liwan-gap-card) max-md:gap-2" data-testid="home-indicators">
+    <div v-if="!settled" class="pointer-events-none absolute inset-0 z-1 flex items-center justify-center"><SharedSaduLoader /></div>
+    <div v-else-if="stillLoading" class="pointer-events-none absolute end-2 top-2" data-slot="indicator-updating"><SharedSaduLoader class="[&_svg]:size-4" /></div>
     <NuxtLink
       v-for="tile in tiles"
       :key="tile.kind"
@@ -39,10 +41,9 @@ const tiles = computed(() => WORK_KINDS.map(kind => ({
     >
       <div>
         <div data-slot="indicator-figure" class="flex h-(--liwan-fs-display) items-center gap-2">
-          <USkeleton v-if="tile.loading" class="h-full w-12" data-slot="indicator-skeleton" />
+          <USkeleton v-if="tile.loading" aria-hidden="true" class="h-full w-12 opacity-30" data-slot="indicator-skeleton" />
           <template v-else>
             <b class="liwan-soft-in block w-fit max-w-full font-display text-(length:--liwan-fs-display) font-bold leading-none tracking-tight tabular-nums text-highlighted" dir="ltr">{{ tile.value ?? '—' }}</b>
-            <SharedSaduLoader v-if="stillLoading" variant="dots" class="opacity-60" data-slot="indicator-updating" />
           </template>
         </div>
         <span class="mt-1 block text-sm text-muted">{{ tile.label }}</span>

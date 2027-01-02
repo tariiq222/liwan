@@ -12,8 +12,8 @@ class LiwanInboxConversationCycleHook(models.Model):
         Cycle = self.env['liwan.inbox.conversation.cycle']
         if ending:
             Cycle._liwan_end_for(ending, vals['state'])
-        if 'department_id' in vals:
-            Cycle.search([('conversation_id', 'in', self.ids), ('ended_at', '=', False)]).department_id = vals['department_id']
+        if 'team_id' in vals:
+            Cycle.search([('conversation_id', 'in', self.ids), ('ended_at', '=', False)]).team_id = vals['team_id']
         return result
 
 

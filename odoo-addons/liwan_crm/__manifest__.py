@@ -2,7 +2,7 @@
 {
     'name': 'liwan CRM',
     'summary': 'liwan platform: the CRM application — /api/v1/crm opportunities, calls and follow-up',
-    'version': '19.0.1.14.0',
+    'version': '19.0.1.16.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -15,7 +15,7 @@
         'crm_phonecall',
     ],
     # liwan_integrations_sa: the integration keys and the Turnstile connection of the lead intake (it registers its key
-    # scope and provider there). liwan_customers: the one phone normaliser (E.164 in the tenant's phone country). liwan_products: the one writer
+    # scopes there). liwan_customers: the one phone normaliser (E.164 in the tenant's phone country). liwan_products: the one writer
     # and price function of a product; CRM only picks the products it offers as packages.
     'external_dependencies': {'python': ['openpyxl']},
     'data': [

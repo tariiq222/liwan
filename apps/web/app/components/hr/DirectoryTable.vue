@@ -7,6 +7,8 @@ import { ApiError } from '@/composables/useApi'
 import { useHrDepartments } from '@/composables/useHrDepartments'
 import { useArchiveHrEmployee, useHrEmployees, useUnarchiveHrEmployee, type HrEmployee } from '@/composables/useHrEmployees'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
+import { formatDate } from '@liwan/ui/app/utils/formatDate'
+import type { ColumnChoice } from '@liwan/ui/app/composables/useTableColumns'
 import { hasPendingHrSearch, hrCommittedListParams } from '@/composables/useHrSearch'
 import { refDebounced } from '@vueuse/core'
 
@@ -145,27 +147,54 @@ function employeeTo(id: number) {
 function rowTo(employee: HrEmployee) { return employeeTo(employee.id) }
 
 // Narrow columns are fixed px (a pill or an avatar never clips), the name absorbs the rest and truncates; the table's
-// minimum width is the sum of its columns, and below it the table scrolls sideways (the same recipe as ProjectTable).
+// minimum width is the sum of its visible columns, and below it the table scrolls sideways.
 const WIDTH = {
-  name: 'min-w-[240px]',
-  department: 'w-[176px] min-w-[176px]',
-  manager: 'w-[104px] min-w-[104px]',
-  status: 'w-[112px] min-w-[112px]',
-  access: 'w-[144px] min-w-[144px]',
-  manage: 'w-[56px] min-w-[56px]',
+  name: { px: 240, class: 'min-w-[240px]' },
+  department: { px: 176, class: 'w-[176px] min-w-[176px]' },
+  manager: { px: 104, class: 'w-[104px] min-w-[104px]' },
+  joinedOn: { px: 120, class: 'w-[120px] min-w-[120px]' },
+  employeeNumber: { px: 128, class: 'w-[128px] min-w-[128px]' },
+  email: { px: 220, class: 'w-[220px] min-w-[220px]' },
+  status: { px: 112, class: 'w-[112px] min-w-[112px]' },
+  access: { px: 144, class: 'w-[144px] min-w-[144px]' },
+  manage: { px: 56, class: 'w-[56px] min-w-[56px]' },
 }
-function column(id: string, header: string, width: string, fit = true, actions = false): TableColumn<HrEmployee> {
-  const cell = fit ? 'whitespace-nowrap' : 'max-w-0 overflow-hidden text-ellipsis whitespace-nowrap'
-  return { id, header, meta: { class: { th: `text-start ${width}`, td: `${cell} ${width}` }, ...(actions ? { actions: true } : {}) } as TableColumn<HrEmployee>['meta'] }
-}
-const columns = computed<TableColumn<HrEmployee>[]>(() => [
-  column('name', t('hr.directory.columns.name'), WIDTH.name, false),
-  column('department', t('hr.directory.columns.department'), WIDTH.department, false),
-  column('manager', t('hr.directory.columns.manager'), WIDTH.manager),
-  column('status', t('hr.directory.columns.status'), WIDTH.status),
-  ...(canSeeAccess.value ? [column('access', t('hr.directory.columns.account'), WIDTH.access)] : []),
-  ...(showActions.value ? [column('manage', t('hr.directory.columns.actions'), WIDTH.manage, true, true)] : []),
+type ColumnId = keyof typeof WIDTH
+type DirectoryColumn = ColumnChoice & { id: ColumnId; truncate?: boolean }
+// A column the caller may not see is not offered, so a stored choice cannot draw it.
+const offeredColumns = computed<DirectoryColumn[]>(() => [
+  { id: 'name', label: t('hr.directory.columns.name'), locked: true, truncate: true },
+  { id: 'department', label: t('hr.directory.columns.department'), truncate: true },
+  { id: 'manager', label: t('hr.directory.columns.manager') },
+  ...(canManage.value
+    ? [
+        { id: 'joinedOn', label: t('hr.directory.columns.joinedOn'), defaultHidden: true },
+        { id: 'employeeNumber', label: t('hr.directory.columns.employeeNumber'), defaultHidden: true, truncate: true },
+      ] satisfies DirectoryColumn[]
+    : []),
+  { id: 'email', label: t('hr.directory.columns.email'), defaultHidden: true, truncate: true },
+  { id: 'status', label: t('hr.directory.columns.status') },
+  ...(canSeeAccess.value ? [{ id: 'access', label: t('hr.directory.columns.account') } satisfies DirectoryColumn] : []),
+  ...(showActions.value ? [{ id: 'manage', label: t('hr.directory.columns.actions'), locked: true } satisfies DirectoryColumn] : []),
 ])
+const { choices: columnChoices, isVisible, setVisible } = useTableColumns('hr-directory', offeredColumns)
+const visibleColumns = computed(() => offeredColumns.value.filter(column => isVisible(column.id)))
+const tableMinWidth = computed(() => `${visibleColumns.value.reduce((sum, column) => sum + WIDTH[column.id].px, 0)}px`)
+function tableColumn({ id, label, truncate }: DirectoryColumn): TableColumn<HrEmployee> {
+  const cell = truncate ? 'max-w-0 overflow-hidden text-ellipsis whitespace-nowrap' : 'whitespace-nowrap'
+  const width = WIDTH[id].class
+  return { id, header: label, meta: { class: { th: `text-start ${width}`, td: `${cell} ${width}` }, ...(id === 'manage' ? { actions: true } : {}) } as TableColumn<HrEmployee>['meta'] }
+}
+const columns = computed(() => visibleColumns.value.map(tableColumn))
+
+// The cells that print one value of the row, or the no-value dash.
+type TextColumn = Extract<ColumnId, 'department' | 'joinedOn' | 'employeeNumber' | 'email'>
+const TEXT_CELLS: Record<TextColumn, (employee: HrEmployee) => string | null | undefined> = {
+  department: employee => employee.department?.name,
+  joinedOn: employee => employee.joined_on && formatDate(employee.joined_on),
+  employeeNumber: employee => employee.employee_number,
+  email: employee => employee.work_email,
+}
 
 function onDepartmentChange(value: unknown) {
   departmentId.value = value === 'all' || !value ? null : Number(value)
@@ -207,6 +236,12 @@ function clearFilters() {
               @update:model-value="onScopeChange"
             />
           </template>
+          <template #actions>
+            <!-- Below md the table draws its mobile row, which has no columns to choose. -->
+            <div class="hidden md:block" data-testid="hr-directory-columns">
+              <SharedColumnPicker :choices="columnChoices" @toggle="setVisible" />
+            </div>
+          </template>
           <template #active>
             <div v-if="hasActiveFilters" class="flex flex-wrap items-center gap-2">
               <SharedFilterChip v-if="search.trim()" :label="t('hr.directory.searchValue', { value: search })" @remove="clearSearch" />
@@ -241,7 +276,7 @@ function clearFilters() {
     <SharedEmptyState :icon="hasActiveFilters ? 'i-lucide-filter-x' : 'i-lucide-users'" v-if="showEmpty" class="m-(--liwan-card-pad-dense)" :title="t(hasActiveFilters ? 'hr.directory.filteredEmpty' : 'hr.directory.empty')" :description="hasActiveFilters ? t('hr.directory.filteredEmptyHint') : undefined">
       <template v-if="hasActiveFilters" #action><UButton color="neutral" variant="outline" size="sm" :disabled="!hydrated" :label="t('hr.directory.clear')" @click="clearFilters" /></template>
     </SharedEmptyState>
-    <div v-else class="min-w-0 [&_table]:w-full [&_table]:min-w-[max(100%,832px)] [&_table]:table-fixed">
+    <div v-else class="min-w-0 [&_table]:w-full [&_table]:min-w-[max(100%,var(--hr-directory-min))] [&_table]:table-fixed" :style="{ '--hr-directory-min': tableMinWidth }">
       <SharedDataTable
         bare
         :rows="items"
@@ -262,7 +297,10 @@ function clearFilters() {
             </div>
           </div>
         </template>
-        <template #department-cell="{ row }"><template v-if="row.original.department?.name">{{ row.original.department.name }}</template><template v-else><span aria-hidden="true" class="text-muted">—</span><span class="sr-only">{{ t('states.noValue') }}</span></template></template>
+        <template v-for="(text, id) in TEXT_CELLS" :key="id" #[`${id}-cell`]="{ row }">
+          <bdi v-if="text(row.original)">{{ text(row.original) }}</bdi>
+          <template v-else><span aria-hidden="true" class="text-muted">—</span><span class="sr-only">{{ t('states.noValue') }}</span></template>
+        </template>
         <template #manager-cell="{ row }"><SharedPersonAvatar :people="row.original.manager ? [row.original.manager] : []" /></template>
         <template #status-cell="{ row }"><SharedStatusBadge size="sm" :tone="row.original.active ? 'success' : 'neutral'" :label="t(row.original.active ? 'hr.directory.status.active' : 'hr.directory.status.archived')" /></template>
         <template v-if="canSeeAccess" #access-cell="{ row }"><SharedStatusBadge size="sm" data-testid="hr-access-badge" :tone="hrAccessBadge(row.original.access).tone" :label="t(hrAccessBadge(row.original.access).labelKey)" /></template>

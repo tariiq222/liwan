@@ -57,8 +57,9 @@ MESSAGE_KEYS = {
 
 # Every key of InboxChannelSchema (packages/contracts/src/inbox/index.ts).
 CHANNEL_KEYS = {
-    'id', 'name', 'kind', 'state', 'department', 'connection', 'phone_number_id', 'last_error', 'last_event_at', 'health',
+    'id', 'company_id', 'name', 'kind', 'state', 'team', 'connection', 'phone_number_id', 'last_error', 'last_event_at', 'health',
     'needs_reconnect', 'tiktok_welcome_audit', 'tiktok_questions_enabled', 'tiktok_prompts_enabled',
+    'tiktok_pauses',
 }
 # Every key of the `connection` object of a channel.
 CONNECTION_KEYS = {'id', 'provider', 'external_id', 'label', 'app_id', 'state', 'status_message'}
@@ -72,7 +73,7 @@ TEMPLATE_KEYS = {
 
 
 class LiwanInboxCase(LiwanApiCase):
-    """Agents, a supervisor and a manager, one department, one channel and a conversation factory."""
+    """Agents, a supervisor and a manager, one team, one channel and a conversation factory."""
 
     @classmethod
     def setUpClass(cls):
@@ -90,8 +91,8 @@ class LiwanInboxCase(LiwanApiCase):
         cls.outsider = new_test_user(
             cls.env, login='inbox_outsider', password=PASSWORD, name='No inbox access', groups='base.group_user',
         )
-        cls.department = cls.env['liwan.inbox.department'].create({'name': 'Support', 'member_ids': [(6, 0, cls.agent.ids)]})
-        cls.other_department = cls.env['liwan.inbox.department'].create({'name': 'Sales'})
+        cls.team = cls.env['liwan.inbox.team'].create({'name': 'Support', 'member_ids': [(6, 0, cls.agent.ids)]})
+        cls.other_team = cls.env['liwan.inbox.team'].create({'name': 'Sales'})
         # The pinned public origin provisioning writes; the hook URL of a channel is built from it.
         cls.env['ir.config_parameter'].sudo().set_param('web.base.url', 'https://liwan.test')
         cls.channel = cls.make_channel()

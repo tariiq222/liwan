@@ -7,6 +7,9 @@ FEATURE_TYPES = ('boolean', 'limit')
 # Fields that describe an application's modules: they mean nothing on a limit.
 HIERARCHY_FIELDS = ('parent', 'requires', 'presets')
 PRESET_TEXT_FIELDS = ('id', 'label_ar', 'label_en')
+# Text pairs shown to people: a definition declares both languages or neither.
+WARNING_FIELDS = ('off_warning_ar', 'off_warning_en')
+LIMIT_LABEL_FIELDS = ('label_ar', 'label_en')
 
 
 def _frozen(value):
@@ -80,7 +83,36 @@ class LiwanFeatureRegistry(models.AbstractModel):
                     ))
         if kind == 'feature':
             self._liwan_validate_hierarchy(seen)
+            for key, item in seen.items():
+                self._liwan_validate_warnings(key, item)
+                self._liwan_validate_limit_labels(key, item)
         return seen
+
+    @api.model
+    def _liwan_validate_warnings(self, key, item):
+        """A switch-off warning belongs to a module and is written in both languages."""
+        if not any(field in item for field in WARNING_FIELDS):
+            return
+        if 'parent' not in item:
+            raise ValidationError(self.env._(
+                'liwan_platform: feature %(key)s has a switch-off warning but no parent',
+                key=key,
+            ))
+        if not all(item.get(field) and isinstance(item[field], str) for field in WARNING_FIELDS):
+            raise ValidationError(self.env._(
+                'liwan_platform: feature %(key)s needs both off_warning_ar and off_warning_en',
+                key=key,
+            ))
+
+    @api.model
+    def _liwan_validate_limit_labels(self, key, item):
+        if item['type'] != 'limit' or not any(field in item for field in LIMIT_LABEL_FIELDS):
+            return
+        if not all(item.get(field) and isinstance(item[field], str) for field in LIMIT_LABEL_FIELDS):
+            raise ValidationError(self.env._(
+                'liwan_platform: limit %(key)s needs both label_ar and label_en',
+                key=key,
+            ))
 
     @api.model
     def _liwan_validate_hierarchy(self, definitions):

@@ -99,6 +99,14 @@ describe('top bar on a phone', () => {
     expect(phone).toContain('.liwan-tools { display: contents; }')
   })
 
+  it('hides the search label from sight only, so it still names the icon button', () => {
+    const label = phone.match(/\.liwan-shell-header \.liwan-search-trigger-label \{([^}]*)\}/)?.[1] ?? ''
+    for (const declaration of ['position: absolute;', 'width: 1px;', 'height: 1px;', 'overflow: hidden;', 'clip-path: inset(50%);']) expect(label).toContain(declaration)
+    expect(label).not.toMatch(/display: none|visibility: hidden/)
+    expect(shell).not.toMatch(/\.liwan-search-trigger-label[^{}]*\{[^}]*(display: none|visibility: hidden)/)
+    expect(phone).toContain('.liwan-shell-header .liwan-search-trigger kbd { display: none; }')
+  })
+
   it('gives search, call chip and notifications one icon size', () => {
     expect(phone).toMatch(/\.liwan-shell-header \{ --liwan-bar-icon: 20px;/)
     for (const selector of ['.liwan-shell-header .liwan-search-trigger .iconify', '.liwan-tool .iconify', '.liwan-call-trigger .iconify']) {
@@ -142,5 +150,22 @@ describe('slide-over header controls', () => {
     expect(close).toContain('inline-size: var(--liwan-control-h);')
     expect(close).toContain('block-size: var(--liwan-control-h);')
     expect(close).toContain('background: var(--ui-bg-muted);')
+  })
+})
+
+describe('collapsed sidebar flyout marker', () => {
+  const rail = [...shell.matchAll(/@media \(min-width: 768px\) and \(max-width: 1099px\) \{([\s\S]*?)\n\}/g)].map(match => match[1]).join('\n')
+
+  it('centres the branch marker beside the icon instead of pinning it to the bottom corner', () => {
+    const marker = rail.match(/\.liwan-sidebar\[data-surface="sidebar"\] \.liwan-side-marker \{([^}]*)\}/)?.[1] ?? ''
+    expect(marker).toContain('inset-block-start: 50%;')
+    expect(marker).toContain('translate: 0 -50%;')
+    expect(marker).toContain('inset-inline-end: -11px;')
+    expect(marker).not.toContain('inset-block-end: 1px;')
+    expect(rail).toContain('.liwan-sidebar[data-surface="sidebar"] .liwan-side-row[data-active="true"] .liwan-side-marker { color: currentColor; }')
+  })
+
+  it('keeps the marker inside the 44px touch target on coarse pointers', () => {
+    expect(shell).toMatch(/@media \(pointer: coarse\) and \(min-width: 768px\) and \(max-width: 1099px\) \{\s*\.liwan-sidebar\[data-surface="sidebar"\] \.liwan-side-marker \{ inset-inline-end: 2px; \}\s*\}/)
   })
 })

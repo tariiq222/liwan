@@ -1,5 +1,5 @@
 import type { MaybeRefOrGetter } from 'vue'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/vue-query'
 import {
   InboxCannedReplyListSchema,
   InboxCannedReplySchema,
@@ -10,8 +10,8 @@ import {
   InboxChannelProviderRefSchema,
   InboxEventListSchema,
   InboxEventSchema,
-  InboxDepartmentListSchema,
-  InboxDepartmentSchema,
+  InboxTeamListSchema,
+  InboxTeamSchema,
   InboxAttachmentSchema,
   InboxPresetPreviewSchema,
   InboxSettingsSchema,
@@ -19,24 +19,28 @@ import {
   InboxTagSchema,
   InboxTemplateListSchema,
   InboxTemplateSchema,
+  type InboxAssignmentPolicy,
   type InboxCannedReplyWrite,
   type InboxChannelCreate,
   type InboxChannelKind,
   type InboxEventState,
   type InboxChannelPatch,
-  type InboxDepartmentWrite,
+  type InboxTeamWrite,
   type InboxPresetKey,
   type InboxSettingsPatch,
   type InboxTagWrite,
   type InboxTemplateWrite,
 } from '@liwan/contracts'
 import { fileToBase64 } from '../../utils/attachmentFile'
+import { fetchAllPages } from '../../utils/pagedList'
 import { inboxKeys } from './useInbox'
+import { inboxAutomationKeys } from './useInboxAutomation'
+import { useInboxTeamOpen } from './inboxFeatures'
 
 // Same 'inbox' root as the staff keys, so the bus invalidation of ['inbox'] refreshes the settings too.
 export const inboxSettingsKeys = {
   settings: ['inbox', 'settings'] as const,
-  departments: ['inbox', 'departments'] as const,
+  teams: ['inbox', 'teams'] as const,
   channels: ['inbox', 'channels'] as const,
   workChannels: ['inbox', 'channels', 'work'] as const,
   channel: (id: number) => ['inbox', 'channel', id] as const,
@@ -45,6 +49,9 @@ export const inboxSettingsKeys = {
   channelEvents: (id: number) => ['inbox', 'channel-events', id] as const,
   presetPreview: (key: InboxPresetKey) => ['inbox', 'preset-preview', key] as const,
 }
+
+/** Who a conversation without an assignee goes to; the first one leaves it to the agents. */
+export const ASSIGNMENT_POLICIES: readonly InboxAssignmentPolicy[] = ['manual', 'round_robin', 'least_open']
 
 export function useInboxSettings(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
@@ -75,7 +82,7 @@ export function useInboxPresetPreview(key: MaybeRefOrGetter<InboxPresetKey | nul
   })
 }
 
-/** A sector preset adds its missing departments, tags and canned replies and sets the policy; every list is reloaded. */
+/** A sector preset adds its missing teams, tags and canned replies and sets the policy; every list is reloaded. */
 export function useApplyInboxPreset() {
   const { $api } = useApi()
   const qc = useQueryClient()
@@ -85,33 +92,45 @@ export function useApplyInboxPreset() {
   })
 }
 
-export function useInboxDepartments(enabled: MaybeRefOrGetter<boolean> = true) {
+/** The teams belong to the team module: while it is off no screen shows one, so the list is not asked for. */
+export function useInboxTeams(enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
+  const teamsOpen = useInboxTeamOpen()
   return useQuery({
-    queryKey: inboxSettingsKeys.departments,
-    enabled: computed(() => toValue(enabled)),
+    queryKey: inboxSettingsKeys.teams,
+    enabled: computed(() => teamsOpen.value && toValue(enabled)),
     retry: false,
-    queryFn: () => $api('/api/v1/inbox/departments', { schema: InboxDepartmentListSchema }),
+    // Every page: a picker needs them all, and so does telling who is in no team.
+    queryFn: () => fetchAllPages(offset => $api('/api/v1/inbox/teams', { query: { limit: 200, offset }, schema: InboxTeamListSchema })),
   })
 }
 
-export function useSaveInboxDepartment() {
+/** The channels and the rules carry the name of their team, and lose a deleted one. */
+const refreshTeams = (qc: QueryClient) => Promise.all(
+  [inboxSettingsKeys.teams, inboxSettingsKeys.channels, inboxAutomationKeys.rules].map(queryKey => qc.invalidateQueries({ queryKey })),
+)
+
+export function useSaveInboxTeam() {
   const { $api } = useApi()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, body }: { id?: number; body: InboxDepartmentWrite | Partial<InboxDepartmentWrite> }) => id
-      ? $api(`/api/v1/inbox/departments/${id}`, { method: 'PATCH', body, schema: InboxDepartmentSchema })
-      : $api('/api/v1/inbox/departments', { method: 'POST', body, schema: InboxDepartmentSchema }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: inboxSettingsKeys.departments }),
+    mutationFn: ({ id, body }: { id?: number; body: InboxTeamWrite | Partial<InboxTeamWrite> }) => id
+      ? $api(`/api/v1/inbox/teams/${id}`, { method: 'PATCH', body, schema: InboxTeamSchema })
+      : $api('/api/v1/inbox/teams', { method: 'POST', body, schema: InboxTeamSchema }),
+    onSuccess: () => refreshTeams(qc),
   })
 }
 
-export function useDeleteInboxDepartment() {
+/** `accepted` runs before the lists change on the screen, so that a form stops guarding its draft first. */
+export function useDeleteInboxTeam(accepted: () => void) {
   const { $api } = useApi()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (id: number) => $api(`/api/v1/inbox/departments/${id}`, { method: 'DELETE' }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: inboxSettingsKeys.departments }),
+    mutationFn: (id: number) => $api(`/api/v1/inbox/teams/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      accepted()
+      return refreshTeams(qc)
+    },
   })
 }
 

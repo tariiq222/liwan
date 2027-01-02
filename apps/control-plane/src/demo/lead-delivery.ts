@@ -1,111 +1,110 @@
 import type { Pool } from 'pg'
+import { demoQuoteSchema } from '@liwan/commercial-contracts'
 import { claimOutbox, completeOutbox, deferOutbox, failOutbox, releaseOutbox, type OutboxRow } from '../commercial/outbox.js'
+import { transaction } from '../db.js'
 import { raiseDemoAlert } from './alerts.js'
-import { CrmError, type CrmClient, type LeadReference } from './crm-client.js'
+import { CrmError, type CrmClient } from './crm-client.js'
 import { submitIntake } from './intake.js'
 import type { LeadDelivery } from './scheduler.js'
 import { INTAKE_WINDOW_HOURS, type DemoSettings } from './settings.js'
-import { DEMO_INTAKE_KIND, DEMO_QUOTE_KIND, DEMO_REFERENCE_KIND } from './transitions.js'
+import { clearQuoteDetails, DEMO_INTAKE_KIND, DEMO_QUOTE_KIND, DEMO_REFERENCE_KIND } from './transitions.js'
 
-// The worker's side of the lead (design 5): pending intakes, reference writes and quote requests, from the shared outbox. A row holds
-// ids only; what is sent is read from the demo tables at the time of sending.
-
+// New registrations export the four submitted fields; explicit sales requests add structured details. Old jobs are settled by migration.
+// Jobs carry ids only. Sales details are cleared on delivery, permanent refusal or visitor purge.
 const BATCH = 5
-const REFERENCE_WINDOW_HOURS = 7 * 24
-const REFERENCE_TITLE = 'تجربة النظام'
-const SEATS_DETAIL = 'المقاعد ممتلئة'
-const QUOTE_DETAIL = 'طلب عرض سعر'
-const UNCONFIRMED_DETAIL = 'لم يُؤكَّد البريد'
 
-type ReferenceView = {
-  lead_id: number; state: LeadReference['state']; reported_at: Date; expires_at: Date | null
-  confirmed: boolean; quoted: boolean; latest: boolean; pending: string[]
-}
-type QuoteView = { message: string | null; sent_at: Date | null; name: string | null; email: string; phone: string; company: string }
-
+type CallbackJob = Pick<OutboxRow, 'id' | 'aggregate_id' | 'dedupe_key'>
+type CallbackView = { sent_at: Date | null; delivered: boolean; name: string | null; registration_company: string | null; email: string | null; phone: string | null; purged_at: Date | null;
+  company: string | null; activity: string | null; contact: 'registered' | 'alternate' | null; contact_name: string | null; contact_mobile: string | null }
 const requestOf = (row: OutboxRow) => (row.payload as { request_id: string }).request_id
 
-/** Every demo was made from a confirmed form, so an end without a confirmation is the end of the form alone. */
-function detailOf(view: ReferenceView): string | undefined {
-  if (view.state === 'refused') return SEATS_DETAIL
-  if (view.state === 'ended' && !view.confirmed) return UNCONFIRMED_DETAIL
-  return view.quoted ? QUOTE_DETAIL : undefined
-}
-
-/** The worker's settings: the engine refuses to start a worker whose demo is on without the quote key. */
+/** The worker refuses to start with demo delivery enabled but no dedicated callback intake key. */
 export function createLeadDelivery({ pool, crm, settings }: { pool: Pool; crm: CrmClient; settings: DemoSettings }): LeadDelivery {
-  const { crmKey } = settings
+  const { crmKey, crmQuoteKey } = settings
+  if (!crmQuoteKey) throw new Error('LIWAN_DEMO_CRM_QUOTE_KEY is required for demo callback delivery')
+  const callbackKey = crmQuoteKey
 
-  /**
-   * Backs a row off, or ends it once its window has passed; `error` is a class, never a message. The owner is told when no further try
-   * fits the window, so also about an intake that the sweep closes. A quote has no window of its own: it lasts as long as the fields.
-   */
+  /** Only a registration has a separate window; a callback lasts as long as its registration contact fields. */
   async function postpone(row: OutboxRow, error: string): Promise<void> {
-    const hours = row.kind === DEMO_INTAKE_KIND ? INTAKE_WINDOW_HOURS : row.kind === DEMO_REFERENCE_KIND ? REFERENCE_WINDOW_HOURS : null
-    if (hours === null) return deferOutbox(pool, row.id, error)
+    if (row.kind !== DEMO_INTAKE_KIND) return deferOutbox(pool, row.id, error)
     const { closed, last } = (await pool.query<{ closed: boolean; last: boolean }>(
       `SELECT now() >= $1::timestamptz + make_interval(hours => $2) AS closed,
               now() + least(power(2, $3::int), 60) * interval '1 minute' >= $1::timestamptz + make_interval(hours => $2) AS last`,
-      [row.created_at, hours, row.attempts])).rows[0]!
+      [row.created_at, INTAKE_WINDOW_HOURS, row.attempts])).rows[0]!
     if (last) await raiseDemoAlert(pool, 'lead_window_closed', row.kind)
     if (closed) await failOutbox(pool, row.id, 'window_closed')
     else await deferOutbox(pool, row.id, error)
   }
 
-  /** The newest state of the request, read in one statement with the rows it answers for: those are completed with it. */
-  async function sendReference(row: OutboxRow, signal: AbortSignal, settled: Set<string>): Promise<void> {
-    const id = requestOf(row)
-    const view = (await pool.query<ReferenceView>(`SELECT r.lead_id, r.reference_state AS state, clock_timestamp() AS reported_at,
-        (SELECT s.expires_at FROM demo_sessions s WHERE s.state='active' AND (s.request_id=r.id OR s.id IN (SELECT h.session_id FROM demo_handoffs h WHERE h.request_id=r.id))
-           ORDER BY s.created_at DESC LIMIT 1) AS expires_at,
-        r.verified_at IS NOT NULL AS confirmed,
-        EXISTS(SELECT 1 FROM demo_quotes q WHERE q.request_id=r.id) AS quoted,
-        NOT EXISTS(SELECT 1 FROM demo_requests o WHERE o.lead_id=r.lead_id AND o.id<>r.id AND o.reference_at > r.reference_at) AS latest,
-        ARRAY(SELECT p.id::text FROM commercial_outbox p WHERE p.kind=$2 AND p.aggregate_id=r.id::text AND p.status='pending') AS pending
-      FROM demo_requests r WHERE r.id=$1 AND r.reference_state IS NOT NULL`, [id, DEMO_REFERENCE_KIND])).rows[0]
-    if (!view) return completeOutbox(pool, row.id)
-    if (!view.latest) return failOutbox(pool, row.id, 'superseded')
-    const detail = detailOf(view)
-    const applied = await crm.putReference(crmKey, view.lead_id, {
-      kind: 'demo', id, title: REFERENCE_TITLE, state: view.state, ...(detail ? { detail } : {}),
-      ...(view.state === 'active' && view.expires_at ? { expires_at: view.expires_at.toISOString() } : {}),
-      reported_at: view.reported_at.toISOString(),
-    }, signal)
-    // The workspace holds a newer time than this clock gives (a restored control plane): the next attempt carries a fresh one.
-    if (!applied) return postpone(row, 'not_applied')
-    await pool.query("UPDATE commercial_outbox SET status='done', processed_at=now() WHERE id=ANY($1::uuid[]) AND status='pending'", [view.pending])
-    for (const done of view.pending) settled.add(done)
+  /**
+   * Lock the registration through the send and receipt: concurrent closing retries serialize here, as does contact purge. CRM's
+   * intake deduplication matches email or phone if a process dies after the CRM accepts but before this transaction commits.
+   */
+  async function sendCallback(job: CallbackJob, signal: AbortSignal): Promise<void> {
+    const windowClosed = await transaction(pool, async client => {
+      await client.query('SELECT id FROM demo_requests WHERE id=$1 FOR UPDATE', [job.aggregate_id])
+      const quote = (await client.query<CallbackView>(
+        `SELECT q.sent_at,r.name,r.company AS registration_company,r.email,r.mobile AS phone,r.purged_at,
+           q.company,q.activity,q.contact,q.contact_name,q.contact_mobile,
+           EXISTS (SELECT 1 FROM demo_quotes sent WHERE sent.request_id=q.request_id AND sent.structured AND sent.sent_at IS NOT NULL) AS delivered
+         FROM demo_quotes q JOIN demo_requests r ON r.id=q.request_id
+           JOIN commercial_outbox o ON o.id=$2 AND o.kind=$3 AND o.aggregate_id=q.request_id::text AND o.dedupe_key=q.id::text
+         WHERE q.id=$1 AND q.request_id=$4 AND q.structured AND o.status='pending'`, [job.dedupe_key, job.id, DEMO_QUOTE_KIND, job.aggregate_id])).rows[0]
+      if (!quote) {
+        await failOutbox(client, job.id, 'request_missing')
+        return false
+      }
+      if (quote.sent_at) {
+        await clearQuoteDetails(client, [job.aggregate_id])
+        await completeOutbox(client, job.id)
+        return false
+      }
+      // Historical receipts may remain after upgrade; only the explicit structured request may be delivered.
+      if (quote.delivered) {
+        await clearQuoteDetails(client, [job.aggregate_id])
+        await failOutbox(client, job.id, 'superseded')
+        return false
+      }
+      if (quote.purged_at || !quote.name || !quote.registration_company || !quote.email || !quote.phone) {
+        await clearQuoteDetails(client, [job.aggregate_id])
+        await failOutbox(client, job.id, 'window_closed')
+        return true
+      }
+      const details = demoQuoteSchema.safeParse({ company: quote.company, activity: quote.activity, contact: quote.contact,
+        ...(quote.contact === 'alternate' ? { contact_name: quote.contact_name, contact_mobile: quote.contact_mobile } : {}) })
+      if (!details.success) {
+        await clearQuoteDetails(client, [job.aggregate_id])
+        await failOutbox(client, job.id, 'delivery_disabled')
+        return false
+      }
+      try {
+        await crm.submitLead(callbackKey, { name: quote.name, company: quote.registration_company, email: quote.email, phone: quote.phone,
+          sales_request: { id: job.dedupe_key, ...details.data } }, signal)
+      } catch (error) {
+        if (!(error instanceof CrmError) || !['http_422', 'invalid_form'].includes(error.code)) throw error
+        await clearQuoteDetails(client, [job.aggregate_id])
+        await failOutbox(client, job.id, error.code)
+        await raiseDemoAlert(client, 'sales_request_refused', error.code)
+        return false
+      }
+      await client.query('UPDATE demo_quotes SET sent_at=now() WHERE id=$1', [job.dedupe_key])
+      await clearQuoteDetails(client, [job.aggregate_id])
+      await completeOutbox(client, job.id)
+      return false
+    })
+    if (windowClosed) await raiseDemoAlert(pool, 'lead_window_closed', DEMO_QUOTE_KIND)
   }
 
-  /** One quote to the quote intake; its text goes once the CRM has it. A form the intake will never take ends the row. */
-  async function sendQuote(quoteId: string, outboxId: string, signal: AbortSignal): Promise<void> {
-    const quote = (await pool.query<QuoteView>(
-      'SELECT q.message,q.sent_at,r.name,r.email,r.mobile AS phone,r.company FROM demo_quotes q JOIN demo_requests r ON r.id=q.request_id WHERE q.id=$1', [quoteId])).rows[0]
-    if (!quote || quote.sent_at) return completeOutbox(pool, outboxId)
-    if (quote.name === null) {
-      await failOutbox(pool, outboxId, 'window_closed')
-      return raiseDemoAlert(pool, 'lead_window_closed', DEMO_QUOTE_KIND)
-    }
-    try {
-      await crm.submitLead(settings.crmQuoteKey!, { name: quote.name, email: quote.email, phone: quote.phone, company: quote.company, ...(quote.message ? { message: quote.message } : {}) }, signal)
-    } catch (error) {
-      if (error instanceof CrmError && error.code === 'http_422') return failOutbox(pool, outboxId, error.code)
-      throw error
-    }
-    await pool.query('UPDATE demo_quotes SET sent_at=now(), message=NULL WHERE id=$1', [quoteId])
-    await completeOutbox(pool, outboxId)
-  }
-
-  async function send(row: OutboxRow, signal: AbortSignal, settled: Set<string>): Promise<void> {
+  async function send(row: OutboxRow, signal: AbortSignal): Promise<void> {
     if (row.kind === DEMO_INTAKE_KIND) await submitIntake(pool, crm, crmKey, { requestId: requestOf(row), outboxId: row.id }, signal)
-    else if (row.kind === DEMO_REFERENCE_KIND) await sendReference(row, signal, settled)
-    else await sendQuote(row.dedupe_key, row.id, signal)
+    else if (row.kind === DEMO_REFERENCE_KIND) await failOutbox(pool, row.id, 'delivery_disabled')
+    else await sendCallback(row, signal)
   }
 
-  /** False when the CRM did not answer usefully: the pass stops there, so an outage costs the worker one timeout. */
-  async function attempt(row: OutboxRow, signal: AbortSignal, settled: Set<string>): Promise<boolean> {
+  /** False when the CRM did not answer usefully: an outage costs the worker one timeout. */
+  async function attempt(row: OutboxRow, signal: AbortSignal): Promise<boolean> {
     try {
-      await send(row, signal, settled)
+      await send(row, signal)
       return true
     } catch (error) {
       if (!(error instanceof CrmError)) throw error
@@ -122,22 +121,21 @@ export function createLeadDelivery({ pool, crm, settings }: { pool: Pool; crm: C
   return {
     async deliverDue(signal) {
       const rows = await claimOutbox(pool, [DEMO_INTAKE_KIND, DEMO_REFERENCE_KIND, DEMO_QUOTE_KIND], BATCH)
-      const settled = new Set<string>()
       let reachable = true
       for (const row of rows) {
-        if (settled.has(row.id)) continue
-        if (reachable && !signal.aborted) reachable = await attempt(row, signal, settled)
+        if (reachable && !signal.aborted) reachable = await attempt(row, signal)
         else await releaseOutbox(pool, row.id)
       }
     },
     async lastQuotes(requestId, signal) {
-      const unsent = await pool.query<{ id: string; dedupe_key: string }>(
-        "SELECT id::text AS id, dedupe_key FROM commercial_outbox WHERE kind=$1 AND aggregate_id=$2 AND status='pending' ORDER BY created_at", [DEMO_QUOTE_KIND, requestId])
+      const unsent = await pool.query<CallbackJob>(
+        "SELECT id::text AS id, aggregate_id, dedupe_key FROM commercial_outbox WHERE kind=$1 AND aggregate_id=$2 AND status='pending' ORDER BY created_at,id", [DEMO_QUOTE_KIND, requestId])
       for (const row of unsent.rows) {
         if (signal.aborted) return
-        try { await sendQuote(row.dedupe_key, row.id, signal) }
+        try { await sendCallback(row, signal) }
         catch (error) {
           if (!(error instanceof CrmError)) throw error
+          if (error.code === 'http_404') await raiseDemoAlert(pool, 'crm_refused', error.code)
           return
         }
       }

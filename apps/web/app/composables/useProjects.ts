@@ -7,6 +7,7 @@ import { invalidateProjectCaches, projectKeys } from './projectKeys'
 import { parseOffset } from '../utils/routeQuery'
 import { projectPicker } from '../modules/pmo/recordPicker'
 import { PROJECT_ATTENTION_STATUSES } from './projectStatus'
+import { plainTextToHtml } from '../utils/htmlText'
 
 export const PROJECT_PAGE = 50
 
@@ -179,11 +180,16 @@ export function isStaleProjectWrite(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.code === 'stale_write'
 }
 
+/** The project description is stored as HTML and every form edits it as plain text: the writes encode it here. */
+function withDescriptionHtml<Body extends { description?: string | null }>(body: Body): Body {
+  return typeof body.description === 'string' ? { ...body, description: plainTextToHtml(body.description) } : body
+}
+
 export function useCreateProject() {
   const qc = useQueryClient()
   const { $api } = useApi()
   return useMutation({
-    mutationFn: (body: ProjectCreate) => $api('/api/v1/projects', { method: 'POST', body, schema: ProjectDetailSchema }),
+    mutationFn: (body: ProjectCreate) => $api('/api/v1/projects', { method: 'POST', body: withDescriptionHtml(body), schema: ProjectDetailSchema }),
     onSuccess: (detail) => {
       qc.setQueryData(projectKeys.detail(detail.id), detail)
       invalidateProjectCaches(qc)
@@ -210,7 +216,7 @@ export function useUpdateProject() {
   const { $api } = useApi()
   return useMutation({
     mutationFn: ({ id, patch }: { id: number; patch: ProjectPatch }) =>
-      $api(`/api/v1/projects/${id}`, { method: 'PATCH', body: patch, schema: ProjectDetailSchema }),
+      $api(`/api/v1/projects/${id}`, { method: 'PATCH', body: withDescriptionHtml(patch), schema: ProjectDetailSchema }),
     onMutate: async ({ id, patch }) => {
       await qc.cancelQueries({ queryKey: projectKeys.detail(id) })
       const prev = qc.getQueryData<ProjectDetail>(projectKeys.detail(id))
@@ -220,7 +226,7 @@ export function useUpdateProject() {
         qc.setQueryData(projectKeys.detail(id), {
           ...prev,
           ...(patch.name !== undefined ? { name: patch.name } : {}),
-          ...(patch.description !== undefined ? { description_html: patch.description } : {}),
+          ...(patch.description !== undefined ? { description_html: withDescriptionHtml(patch).description } : {}),
         })
       }
       return { prev }

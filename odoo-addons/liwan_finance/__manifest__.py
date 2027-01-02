@@ -2,7 +2,7 @@
 {
     'name': 'liwan Finance',
     'summary': 'liwan platform: the Finance application — /api/v1/finance over account and l10n_sa',
-    'version': '19.0.1.32.0',
+    'version': '19.0.1.33.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -51,6 +51,8 @@
         'data/zatca_expiry_cron.xml',
         'data/payment_reminder_cron.xml',
         'views/report_invoice.xml',
+        'views/report_invoice_roll.xml',
+        'views/invoice_paper.xml',
         'views/payment_reminder_mail.xml',
         'views/report_cheque.xml',
     ],

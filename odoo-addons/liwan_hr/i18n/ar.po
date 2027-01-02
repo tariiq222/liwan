@@ -878,3 +878,44 @@ msgstr "طلب إجازة %(employee)s بانتظار اعتمادك"
 #: code:addons/liwan_hr/models/leave_notifications.py:0
 msgid "%(actor)s decided your leave request"
 msgstr "بتّ %(actor)s في طلب إجازتك"
+
+#. module: liwan_hr
+#: code:addons/liwan_hr/controllers/shifts/hr_shifts.py:0
+msgid "Edit the company work week in HR settings (/settings/apps/hr?tab=leave#work-week)."
+msgstr "عدّل أسبوع العمل للشركة من إعدادات الموارد البشرية (/settings/apps/hr?tab=leave#work-week)."
+
+#. module: liwan_hr
+#: code:addons/liwan_hr/models/hr_departure_wizard.py:0
+msgid "Employee management access is required to record a departure."
+msgstr "يلزم امتلاك صلاحية إدارة الموظفين لتسجيل المغادرة."
+
+#. module: liwan_hr
+#: code:addons/liwan_hr/models/hr_departure_wizard.py:0
+msgid "Departure requires HR staff with access to all affected leave records."
+msgstr "يتطلب تسجيل المغادرة موظف موارد بشرية لديه صلاحية الاطلاع على جميع سجلات الإجازات المتأثرة."
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/shift_request.py:0
+msgid "A shift change was requested"
+msgstr "طُلب تغيير دوام"
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/shift_request.py:0
+msgid "Your shift change request was decided"
+msgstr "بُتّ في طلبك لتغيير الدوام"
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/shift_request.py:0
+msgid "The employee of a shift request belongs to another company."
+msgstr "موظف طلب تغيير الدوام يتبع شركة أخرى."
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/hr_employee.py:0
+msgid ""
+"An employee with administrative warnings, insurance records or shift change "
+"requests cannot move to another company."
+msgstr "لا يمكن نقل موظف له إنذارات إدارية أو سجلات تأمين أو طلبات تغيير دوام إلى شركة أخرى."

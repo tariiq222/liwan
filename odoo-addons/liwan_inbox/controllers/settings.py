@@ -18,6 +18,7 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
     parse_ids,
     parse_text,
     reject,
+    require_in_working_company,
     unique_as_invalid,
 )
 from odoo.addons.liwan_inbox.models.access_service import (
@@ -28,12 +29,15 @@ from odoo.addons.liwan_inbox.models.access_service import (
     MANAGE_SETTINGS,
     READ,
 )
-from odoo.addons.liwan_inbox.models.constants import AUTOMATION_FEATURE, FLOWS_FEATURE
+from odoo.addons.liwan_inbox.models.constants import (
+    AUTOMATION_FEATURE,
+    FLOWS_FEATURE,
+    TEAM_FEATURE,
+)
 from odoo.addons.liwan_inbox.models.presets import PRESETS
 from odoo.addons.liwan_inbox.models.settings import (
-    ALERT_OFF_MINUTES,
     ASSIGNMENT_POLICIES,
-    MANUAL_ASSIGNMENT,
+    FEATURE_SETTINGS,
     MAX_ALERT_MINUTES,
     MAX_AUTO_CLOSE_HOURS,
     MAX_RETENTION_MONTHS,
@@ -43,19 +47,16 @@ from odoo.addons.liwan_inbox.models.settings import (
 )
 from odoo.addons.liwan_inbox.serializers.settings import (
     dump_canned_reply,
-    dump_department,
     dump_preset_preview,
     dump_settings,
     dump_tag,
+    dump_team,
 )
 
 SETTINGS_FIELDS = {
     'visibility_policy', 'auto_close_hours', 'retention_months', 'assignment_policy', 'first_response_alert_minutes',
     'report_retention_months', 'agent_shifts_enabled', 'unavailable_release',
 }
-# These two settings only act while the automation feature is writable (the assignment and first-response crons);
-# turning one off (the value each takes at its model default) stays possible without the feature.
-AUTOMATION_SETTINGS = {'assignment_policy': MANUAL_ASSIGNMENT, 'first_response_alert_minutes': ALERT_OFF_MINUTES}
 
 
 def list_page(model, dump):
@@ -87,7 +88,7 @@ def parse_settings(payload):
     return values
 
 
-def parse_department(payload, partial=False):
+def parse_team(payload, partial=False):
     check_fields(
         payload,
         {'name', 'member_ids', 'assignment_policy'},
@@ -119,6 +120,7 @@ class SettingsController(http.Controller):
     @requires_feature('inbox.enabled', operation='read')
     @requires_capability(MANAGE_SETTINGS)
     def get_settings(self, **_):
+        require_in_working_company(MANAGE_SETTINGS)
         return dump_settings(request.env['liwan.inbox.settings']._liwan_read_for_company())
 
     @http.route('/api/v1/settings/inbox', type='json2', auth='user', methods=['PATCH'], readonly=False)
@@ -126,10 +128,12 @@ class SettingsController(http.Controller):
     @requires_feature('inbox.enabled', operation='write')
     @requires_capability(MANAGE_SETTINGS)
     def patch_settings(self, **payload):
+        require_in_working_company(MANAGE_SETTINGS)
         settings = request.env['liwan.inbox.settings']._get_for_company()
         values = parse_settings(payload)
-        if any(key in values and values[key] not in (settings[key], off) for key, off in AUTOMATION_SETTINGS.items()):
-            request.env['liwan.entitlement.service'].require(AUTOMATION_FEATURE)
+        for key, (feature, default) in FEATURE_SETTINGS.items():
+            if key in values and values[key] not in (settings[key], default):
+                request.env['liwan.entitlement.service'].require(feature)
         settings.write(values)
         return dump_settings(settings)
 
@@ -140,6 +144,7 @@ class SettingsController(http.Controller):
     def preview_preset(self, key, **_):
         if key not in PRESETS:
             raise ApiError(404, 'not_found', 'preset does not exist')
+        require_in_working_company(MANAGE_SETTINGS)
         return dump_preset_preview(key, request.env['liwan.inbox.settings']._liwan_read_for_company()._liwan_preset_preview(key))
 
     @http.route('/api/v1/settings/inbox/presets/<string:key>', type='json2', auth='user', methods=['POST'], readonly=False)
@@ -149,19 +154,22 @@ class SettingsController(http.Controller):
     def apply_preset(self, key, **_):
         if key not in PRESETS:
             raise ApiError(404, 'not_found', 'preset does not exist')
+        require_in_working_company(MANAGE_SETTINGS)
         settings = request.env['liwan.inbox.settings']._get_for_company()
-        automation = holds(MANAGE_AUTOMATION, request.env.company)
-        flows = holds(MANAGE_FLOWS, request.env.company) and request.env['liwan.entitlement.service']._liwan_feature_write(FLOWS_FEATURE)
-        return dump_settings(settings._liwan_apply_preset(key, automation=automation, flows=flows))
+        entitlement = request.env['liwan.entitlement.service']
+        automation = holds(MANAGE_AUTOMATION, request.env.company) and entitlement._liwan_feature_write(AUTOMATION_FEATURE)
+        flows = holds(MANAGE_FLOWS, request.env.company) and entitlement._liwan_feature_write(FLOWS_FEATURE)
+        team = entitlement._liwan_feature_write(TEAM_FEATURE)
+        return dump_settings(settings._liwan_apply_preset(key, automation=automation, flows=flows, team=team))
 
-    # departments
+    # teams
 
-    @http.route('/api/v1/inbox/departments', type='json2', auth='user', methods=['GET'], readonly=True)
+    @http.route('/api/v1/inbox/teams', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
-    @requires_feature('inbox.enabled', operation='read')
+    @requires_feature('inbox.enabled', TEAM_FEATURE, operation='read')
     @requires_capability(READ, MANAGE_SETTINGS, MANAGE_AUTOMATION, MANAGE_CHANNELS, match='any')
-    def list_departments(self, **_):
-        """The departments to pick from; a channel manager reads them for the channel form and writes none.
+    def list_teams(self, **_):
+        """The teams to pick from; a channel manager reads them for the channel form and writes none.
 
         A channel-only role needs the id and name, not the staff list: the member references are returned only to a
         reader with a settings, automation or conversation right.
@@ -170,40 +178,36 @@ class SettingsController(http.Controller):
             holds(capability, request.env.company) for capability in (READ, MANAGE_SETTINGS, MANAGE_AUTOMATION)
         )
         return list_page(
-            'liwan.inbox.department', lambda department: dump_department(department, members=include_members),
+            'liwan.inbox.team', lambda team: dump_team(team, members=include_members),
         )
 
-    @http.route('/api/v1/inbox/departments', type='json2', auth='user', methods=['POST'], readonly=False)
+    @http.route('/api/v1/inbox/teams', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature('inbox.enabled', operation='write')
+    @requires_feature('inbox.enabled', TEAM_FEATURE, operation='write')
     @requires_capability(MANAGE_SETTINGS)
-    def create_department(self, **payload):
-        values = parse_department(payload)
-        if values.get('assignment_policy') not in (None, False, MANUAL_ASSIGNMENT):
-            request.env['liwan.entitlement.service'].require(AUTOMATION_FEATURE)
-        with unique_as_invalid('name', 'a department with this name exists', 'inbox_department_name_taken'):
-            department = request.env['liwan.inbox.department'].create(values)
-        return dump_department(department)
+    def create_team(self, **payload):
+        values = parse_team(payload)
+        with unique_as_invalid('name', 'a team with this name exists', 'inbox_team_name_taken'):
+            team = request.env['liwan.inbox.team'].create(values)
+        return dump_team(team)
 
-    @http.route('/api/v1/inbox/departments/<int:department_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
+    @http.route('/api/v1/inbox/teams/<int:team_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
-    @requires_feature('inbox.enabled', operation='write')
+    @requires_feature('inbox.enabled', TEAM_FEATURE, operation='write')
     @requires_capability(MANAGE_SETTINGS)
-    def patch_department(self, department_id, **payload):
-        department = get_record('liwan.inbox.department', department_id)
-        values = parse_department(payload, partial=True)
-        if 'assignment_policy' in values and values['assignment_policy'] not in (department.assignment_policy, False, MANUAL_ASSIGNMENT):
-            request.env['liwan.entitlement.service'].require(AUTOMATION_FEATURE)
-        with unique_as_invalid('name', 'a department with this name exists', 'inbox_department_name_taken'):
-            department.write(values)
-        return dump_department(department)
+    def patch_team(self, team_id, **payload):
+        team = get_record('liwan.inbox.team', team_id)
+        values = parse_team(payload, partial=True)
+        with unique_as_invalid('name', 'a team with this name exists', 'inbox_team_name_taken'):
+            team.write(values)
+        return dump_team(team)
 
-    @http.route('/api/v1/inbox/departments/<int:department_id>', type='json2', auth='user', methods=['DELETE'], readonly=False)
+    @http.route('/api/v1/inbox/teams/<int:team_id>', type='json2', auth='user', methods=['DELETE'], readonly=False)
     @api_handler
-    @requires_feature('inbox.enabled', operation='write')
+    @requires_feature('inbox.enabled', TEAM_FEATURE, operation='write')
     @requires_capability(MANAGE_SETTINGS)
-    def delete_department(self, department_id, **_):
-        get_record('liwan.inbox.department', department_id).unlink()
+    def delete_team(self, team_id, **_):
+        get_record('liwan.inbox.team', team_id).unlink()
         return no_content()
 
     # tags

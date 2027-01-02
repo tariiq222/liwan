@@ -7,7 +7,7 @@ import { moduleUiCapabilities, moduleUiPreviewData } from './module-ui-preview-d
 import { hrPayrollPreviewWrite } from './hr-payroll-ui-preview-data.mjs'
 import { financeGapsPreview } from './finance-documents-ui-preview-data.mjs'
 import { capabilitiesForRequest, featuresOffForRequest, optInGrantForRequest } from './mock-capabilities.mjs'
-import { hrInsurancePreviewWrite, hrWarningsPreviewWrite } from './hr-areas-ui-preview-data.mjs'
+import { hrInsurancePreviewWrite, hrShiftRequestsPreviewWrite, hrShiftRosterPreviewWrite, hrWarningsPreviewWrite } from './hr-areas-ui-preview-data.mjs'
 import { crmPreviewWrite } from './crm-ui-preview-data.mjs'
 import { INBOX_CAPABILITIES, INBOX_FEATURES, inboxPreviewData, resetInboxPreview } from './inbox-ui-preview-data.mjs'
 import { handleCommercial } from './commercial-mock-routes.mjs'
@@ -21,8 +21,9 @@ import { handleProducts, PRODUCTS_CAPABILITIES } from './products-mock-routes.mj
 import { handleIntegrations, INTEGRATIONS_MANAGE, INTEGRATIONS_READ } from './integrations-mock-routes.mjs'
 import { handlePublicSales, handleSales, SALES_CAPABILITIES } from './sales-mock-routes.mjs'
 import { handleInventory, INVENTORY_CAPABILITIES } from './inventory-mock-routes.mjs'
-import { handlePayments, handlePublicPayments, PAYMENTS_LINKS_MANAGE, PAYMENTS_MANAGE, PAYMENTS_SETTINGS_MANAGE } from './payments-mock-routes.mjs'
+import { handlePayments, handlePublicPayments, PAYMENTS_LINKS_MANAGE, PAYMENTS_MANAGE, PAYMENTS_ORDERS_READ, PAYMENTS_REFUND, PAYMENTS_SETTINGS_MANAGE } from './payments-mock-routes.mjs'
 import { handleMessageTemplates, MAIL_TEMPLATES_MANAGE } from './message-templates-mock-routes.mjs'
+import { branchSessionOverrides, handleHealthcare } from './healthcare-mock-routes.mjs'
 import { handleSsrFixtures, hasFixtureSession } from './ssr-fixture-sessions.mjs'
 import crypto from 'node:crypto'
 import { URL } from 'node:url'
@@ -45,7 +46,7 @@ const CAPABILITIES = [
   'hr.departments.read', 'hr.departments.manage', 'documents.items.read', 'documents.items.manage',
   'pmo.projects.read', 'pmo.projects.create', 'pmo.projects.manage', 'pmo.settings.manage',
   'pmo.tasks.read', 'pmo.tasks.create', 'pmo.tasks.write', 'pmo.tasks.approve',
-  'settings.branding.manage', 'settings.company.read', 'settings.company.manage', 'settings.company.vat.manage', 'ai.use', MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE,
+  'settings.branding.manage', 'settings.company.read', 'settings.company.manage', 'settings.company.vat.manage', 'ai.use', MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, PAYMENTS_ORDERS_READ, PAYMENTS_REFUND, INTEGRATIONS_READ, INTEGRATIONS_MANAGE,
   ...INBOX_CAPABILITIES,
   ...CUSTOMERS_CAPABILITIES,
   ...PRODUCTS_CAPABILITIES,
@@ -54,7 +55,7 @@ const CAPABILITIES = [
 ]
 
 // The HR area sub-features (`hr.<area>`) gate the recruitment, shifts, onboarding, offboarding, assets and warnings pages on top of their capabilities.
-const HR_AREA_FEATURES = ['hr.assets', 'hr.leave', 'hr.offboarding', 'hr.onboarding', 'hr.payroll', 'hr.recruitment', 'hr.shifts', 'hr.warnings', 'hr.insurance']
+const HR_AREA_FEATURES = ['hr.assets', 'hr.expenses', 'hr.offboarding', 'hr.onboarding', 'hr.payroll', 'hr.recruitment', 'hr.shifts', 'hr.warnings', 'hr.insurance']
 
 const ME = {
   id: 2, name: 'Admin', login: 'admin', email: 'admin@example.com', lang: 'ar_001', tz: 'Asia/Riyadh',
@@ -532,6 +533,7 @@ async function handle(req, res) {
   if (method === 'GET' && EXPORT_PATHS.has(path) && /(?:^|;\s*)mock_export=too_large(?:;|$)/.test(req.headers.cookie ?? '')) return json(res, 422, EXPORT_TOO_LARGE)
   if (await handlePayments(req, res, path, { json, readBody })) return
   if (await handleMessageTemplates(req, res, path, url, { json, readBody })) return
+  if (await handleHealthcare(req, res, path, { json, readBody })) return
   if (await handleIntegrations(req, res, path, { json, readBody })) return
   if (await handleCustomers(req, res, path, url, { json, readBody })) return
   if (await handleProducts(req, res, path, url, { json, readBody })) return
@@ -674,6 +676,20 @@ async function handle(req, res) {
     if (write) return json(res, write.status, write.body)
   }
 
+  if (process.env.MODULE_UI_PREVIEW === '1' && method !== 'GET' && path.startsWith('/api/v1/hr/shifts/requests/')) {
+    let body = {}
+    try { body = JSON.parse(await readBody(req) || '{}') } catch { body = {} }
+    const write = hrShiftRequestsPreviewWrite(method, path, body)
+    if (write) return json(res, write.status, write.body)
+  }
+
+  if (process.env.MODULE_UI_PREVIEW === '1' && method !== 'GET' && path === '/api/v1/hr/shifts/roster/week') {
+    let body = {}
+    try { body = JSON.parse(await readBody(req) || '{}') } catch { body = {} }
+    const write = hrShiftRosterPreviewWrite(method, path, body)
+    if (write) return json(res, write.status, write.body)
+  }
+
   if (process.env.MODULE_UI_PREVIEW === '1' && method !== 'GET' && /^\/api\/v1\/(hr\/insurance|__mock\/reset-insurance$)/.test(path)) {
     let body = {}
     try { body = JSON.parse(await readBody(req) || '{}') } catch { body = {} }
@@ -728,7 +744,7 @@ async function handle(req, res) {
           }
         : closedPlatform
       const withGrant = { ...base, entitlements: { ...base.entitlements, ...grantFeatures }, modules: grant ? [...base.modules, ...grant.modules] : base.modules }
-      return json(res, 200, { ...withGrant, ...(noPolicy ? {} : { platform: grantPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES, ...INVENTORY_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
+      return json(res, 200, { ...withGrant, ...branchSessionOverrides(cookie), ...(noPolicy ? {} : { platform: grantPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, MAIL_TEMPLATES_MANAGE, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, PAYMENTS_ORDERS_READ, PAYMENTS_REFUND, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES, ...INVENTORY_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
     }
     const preview = moduleUiPreviewData(path, url)
     if (preview?.refusal) return json(res, preview.refusal.status, preview.refusal.body)
@@ -1026,8 +1042,11 @@ async function handle(req, res) {
   if (method === 'GET' && path === '/api/v1/hr/departments') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/admin/users') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/admin/roles') return json(res, 200, { items: [], total: 0 })
-  if (method === 'GET' && path === '/api/v1/admin/support-access') return json(res, 200, { approval_settings: false, version: 'p1-v1' })
-  if (method === 'PATCH' && path === '/api/v1/admin/support-access') return json(res, 200, { approval_settings: JSON.parse(await readBody(req)).approval_settings, version: 'p1-v2' })
+  if (method === 'GET' && path === '/api/v1/admin/support-access') return json(res, 200, { support_access_enabled: true, approval_settings: false, version: 'p1-v1' })
+  if (method === 'PATCH' && path === '/api/v1/admin/support-access') {
+    const { support_access_enabled, approval_settings } = JSON.parse(await readBody(req))
+    return json(res, 200, { support_access_enabled, approval_settings, version: 'p1-v2' })
+  }
   if (method === 'GET' && path === '/api/v1/chat/conversations') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/me/personal-stages') return json(res, 200, { items: [], total: 0 })
   if (method === 'GET' && path === '/api/v1/people') return json(res, 200, [{ id: 5, name: 'نورة الحربي', user_id: 5 }, { id: 6, name: 'سارة محمد', user_id: 6 }])

@@ -30,7 +30,7 @@ const AI_LIMITS = { 'ai.messages.monthly': null, 'ai.tool_calls.per_run': null, 
 const DAY_MS = 86_400_000
 
 /**
- * Every customer below bought on a release that has no leave module; the latest one says payroll requires it. The latest is
+ * Every customer below bought on a release that has no maps module; the latest fixture says routes requires maps. The latest is
  * created without the push that follows a publication, as for a customer the push does not reach.
  */
 suite('a delivery compiled on an older release carries what the latest one requires', () => {
@@ -140,10 +140,17 @@ suite('a delivery compiled on an older release carries what the latest one requi
     api = client(pool)
     await migrate(pool, { allowEmptyDatabase: true })
     latest = JSON.parse((await readFile(new URL('../../../../deploy/catalog/solutions/platform_v5.json', import.meta.url))).toString())
+    // A test-only dependency: the release HR modules themselves are independent.
+    const peopleTier = latest.tiers.find((tier: any) => tier.id === 'people')
+    peopleTier.features.push('boolean:fieldwork.maps', 'boolean:fieldwork.routes')
+    Object.assign(peopleTier.feature_modules, {
+      'fieldwork.maps': { parent: 'hr.enabled' },
+      'fieldwork.routes': { parent: 'hr.enabled', requires: ['fieldwork.maps'] },
+    })
     const older = structuredClone(latest)
     for (const tier of older.tiers) {
       delete tier.feature_modules
-      tier.features = tier.features.filter((feature: string) => feature !== 'boolean:hr.leave')
+      tier.features = tier.features.filter((feature: string) => feature !== 'boolean:fieldwork.maps')
     }
     const old = await release(older)
     people = await sell(old, 'people')
@@ -154,9 +161,9 @@ suite('a delivery compiled on an older release carries what the latest one requi
     const owner = await tenantCustomer(), other = await tenantCustomer(), waiting = await tenantCustomer(), trial = await tenantCustomer()
     // Before the latest release nothing states a requirement, so the set goes out as it was compiled.
     const first = await deliver((await buy(owner.customer, request(plan.id, [people]))).id)
-    expect(first.delivered.entitlement.features['hr.payroll']).toBe(true)
+    expect(first.delivered.entitlement.features['fieldwork.routes']).toBe(true)
     expect(first.delivered.entitlement).toEqual(first.stored.entitlement)
-    expect(first.delivered.entitlement.features).not.toHaveProperty('hr.leave')
+    expect(first.delivered.entitlement.features).not.toHaveProperty(['fieldwork.maps'])
     existing = await subscriptionOf(owner)
     await deliver((await buy(other.customer, request(plan.id, [projects]))).id)
     plain = await subscriptionOf(other)
@@ -178,8 +185,8 @@ suite('a delivery compiled on an older release carries what the latest one requi
     const order = await addBranch(existing)
     const { stored, delivered } = await deliver(order.id)
     expect(delivered.branches.apply).toHaveLength(1)
-    expect(stored.entitlement.features).not.toHaveProperty('hr.leave')
-    expect(delivered.entitlement.features).toEqual({ ...stored.entitlement.features, 'hr.leave': true })
+    expect(stored.entitlement.features).not.toHaveProperty(['fieldwork.maps'])
+    expect(delivered.entitlement.features).toEqual({ ...stored.entitlement.features, 'fieldwork.maps': true })
     // The digest names the revision, so the tenant, the receipt and a retry agree on it whatever the completion added.
     expect(delivered.entitlement.digest).toBe(stored.entitlement.digest)
     expect((await pool.query('SELECT fulfillment_state FROM orders WHERE id=$1', [order.id])).rows[0].fulfillment_state).toBe('applied')
@@ -187,15 +194,15 @@ suite('a delivery compiled on an older release carries what the latest one requi
 
   it('an order accepted on the old release and fulfilled after the new one', async () => {
     const { stored, delivered } = await deliver(queuedOrder)
-    expect(delivered.entitlement.features).toEqual({ ...stored.entitlement.features, 'hr.leave': true })
+    expect(delivered.entitlement.features).toEqual({ ...stored.entitlement.features, 'fieldwork.maps': true })
     expect((await pool.query('SELECT applied_revision_id=$2 AS applied FROM subscriptions WHERE id=$1', [queued.subscription, delivered.target_revision_id])).rows[0].applied).toBe(true)
   })
 
   it('a trial that paid for HR: the fallback the tenant keeps for its trial end, and the lock that ends the trial', async () => {
     const during = await deliver(trialOrder)
-    expect(during.stored.post_trial_features).toMatchObject({ 'hr.payroll': true, 'pmo.enabled': false })
-    expect(during.delivered.entitlement.features).toEqual({ ...during.stored.entitlement.features, 'hr.leave': true })
-    expect(during.delivered.post_trial_features).toEqual({ ...during.stored.post_trial_features, 'hr.leave': true })
+    expect(during.stored.post_trial_features).toMatchObject({ 'fieldwork.routes': true, 'pmo.enabled': false })
+    expect(during.delivered.entitlement.features).toEqual({ ...during.stored.entitlement.features, 'fieldwork.maps': true })
+    expect(during.delivered.post_trial_features).toEqual({ ...during.stored.post_trial_features, 'fieldwork.maps': true })
     expect(during.delivered.post_trial_digest).toBe(during.stored.post_trial_digest)
 
     const ended = new Date(Date.now() + 15 * DAY_MS)
@@ -205,15 +212,15 @@ suite('a delivery compiled on an older release carries what the latest one requi
     const lock = (await pool.query("SELECT id FROM orders WHERE subscription_id=$1 AND idempotency_key LIKE 'free-base-lock:%'", [trialing.subscription])).rows[0]
     const after = await deliver(lock.id)
     expect(after.delivered.trial_ends_at).toBeNull()
-    expect(after.stored.entitlement.features).toMatchObject({ 'hr.payroll': true, 'pmo.enabled': false })
-    expect(after.delivered.entitlement.features).toEqual({ ...after.stored.entitlement.features, 'hr.leave': true })
+    expect(after.stored.entitlement.features).toMatchObject({ 'fieldwork.routes': true, 'pmo.enabled': false })
+    expect(after.delivered.entitlement.features).toEqual({ ...after.stored.entitlement.features, 'fieldwork.maps': true })
   })
 
   it('a customer without HR receives the compiled set byte for byte', async () => {
     const { stored, delivered } = await deliver((await change(plain, plan.id, [projects], { requested_users: 5 })).id)
     expect(JSON.stringify(delivered.entitlement.features)).toBe(JSON.stringify(stored.entitlement.features))
     expect(delivered).toEqual(stored)
-    expect(delivered.entitlement.features).not.toHaveProperty('hr.leave')
+    expect(delivered.entitlement.features).not.toHaveProperty(['fieldwork.maps'])
   })
 
   it('an AI push carries the applied set as it is, because the tenant takes only its AI values', async () => {
@@ -236,12 +243,12 @@ suite('a delivery compiled on an older release carries what the latest one requi
       features: { 'ai.balance.granted': 1, 'ai.allowance.trial': 0, 'ai.allowance.monthly': 0 } })
     const repair = await reconcileAfterRestore(pool, { tenant_id: existing.tenant, restore_id: restore, runner })
     const { stored, delivered } = await run(repair.job_id!)
-    expect(delivered.entitlement.features).toEqual({ ...stored.entitlement.features, 'hr.leave': true })
+    expect(delivered.entitlement.features).toEqual({ ...stored.entitlement.features, 'fieldwork.maps': true })
   })
 
   it('refuses, before anything is sent, a set that names a required feature as closed', async () => {
     const stricter = structuredClone(latest)
-    stricter.tiers.find((tier: any) => tier.id === 'people').feature_modules['hr.payroll'].requires = ['hr.leave', 'pmo.enabled']
+    stricter.tiers.find((tier: any) => tier.id === 'people').feature_modules['fieldwork.routes'].requires = ['fieldwork.maps', 'pmo.enabled']
     const order = await addBranch(queued)
     await release(stricter)
     const jobId = await jobOf(order.id)

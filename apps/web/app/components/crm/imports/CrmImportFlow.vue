@@ -10,9 +10,13 @@ import { useCrmTerms } from '@/composables/crm/useCrmTerms'
 import { CRM_LIST_PATH } from '@/utils/crmOpportunity'
 import { crmImportErrorMessage, importFileMessageKey, importFileProblem, mappingBody, mappingIsComplete, readImportFile, type MappingDraft } from '@/utils/crmImport'
 
-// The import in three steps inside the route-backed panel: the file, the column mapping with the source (and the agent
+// The import in three steps inside the route-backed action modal: the file, the column mapping with the source (and the agent
 // when distribution is "on import"), then the preview and the confirmation. Nothing is created before the last button.
+type Step = 'upload' | 'mapping' | 'preview'
+
 const props = defineProps<{ cancelTo: string }>()
+const emit = defineEmits<{ 'preview-invalidated': [] }>()
+const step = defineModel<Step>('step', { default: 'upload' })
 const { t } = useI18n()
 const toast = useToast()
 const { can } = useAccess()
@@ -22,9 +26,6 @@ const profiles = useCrmImportMappings()
 const sources = useCrmSourceChoices()
 const settings = useCrmSettings()
 
-type Step = 'upload' | 'mapping' | 'preview'
-const STEPS: Step[] = ['upload', 'mapping', 'preview']
-const step = ref<Step>('upload')
 const file = ref<CrmImportFile | null>(null)
 const info = ref<{ columns: string[]; rows: number } | null>(null)
 const reading = ref(false)
@@ -49,11 +50,28 @@ const agentMode = computed<'required' | 'optional' | 'none'>(() => {
   const mode = settings.data.value?.values.distribution_mode
   return mode === 'on_import' ? 'required' : 'none'
 })
-const stepNumber = computed(() => STEPS.indexOf(step.value) + 1)
-const stepTitle = computed(() => t('crm.imports.flow.step', { current: stepNumber.value, total: STEPS.length, name: t(`crm.imports.flow.steps.${step.value}`) }))
 const fileInfo = computed(() => (file.value && info.value ? t('crm.imports.flow.upload.info', { name: file.value.file_name, columns: info.value.columns.length, rows: info.value.rows }) : ''))
 const dirty = computed(() => file.value !== null && !finished.value)
+const busy = computed(() => reading.value || checking.value)
 const chosenAgent = computed(() => (agentMode.value !== 'none' ? agentId.value : null))
+const errorStep = computed<Step | null>(() => (
+  fileError.value ? 'upload'
+    : mappingError.value ? 'mapping'
+      : confirmError.value ? 'preview'
+        : null
+))
+
+watch(step, () => {
+  fileError.value = ''
+  mappingError.value = ''
+  confirmError.value = ''
+})
+
+watch([mapping, profileId, sourceId, agentId, saveProfile, profileName], () => {
+  if (!preview.value || step.value !== 'mapping') return
+  preview.value = null
+  emit('preview-invalidated')
+}, { deep: true })
 
 function requestBody(): CrmImportRequest | null {
   if (!file.value || !sourceId.value) return null
@@ -67,6 +85,7 @@ function requestBody(): CrmImportRequest | null {
 }
 
 async function choose(chosen: File) {
+  if (busy.value) return
   fileError.value = ''
   const problem = importFileProblem(chosen)
   if (problem) {
@@ -78,20 +97,26 @@ async function choose(chosen: File) {
   try {
     const read = await readImportFile(chosen)
     const result = await actions.columns.mutateAsync(read)
+    if (step.value !== 'upload') return
     file.value = read
     info.value = result
     mapping.value = {}
     profileId.value = null
+    preview.value = null
     step.value = 'mapping'
+    emit('preview-invalidated')
   } catch (error) {
-    fileError.value = crmImportErrorMessage(error, t)
-    upload.value?.reset()
+    if (step.value === 'upload') {
+      fileError.value = crmImportErrorMessage(error, t)
+      upload.value?.reset()
+    }
   } finally {
     reading.value = false
   }
 }
 
 async function toPreview() {
+  if (busy.value) return
   mappingError.value = ''
   const body = requestBody()
   const needsAgent = agentMode.value === 'required' && !agentId.value
@@ -101,11 +126,15 @@ async function toPreview() {
   }
   checking.value = true
   try {
-    preview.value = await actions.preview.mutateAsync(body)
+    const result = await actions.preview.mutateAsync(body)
+    if (step.value !== 'mapping') return
+    preview.value = result
     confirmError.value = ''
     step.value = 'preview'
   } catch (error) {
-    mappingError.value = crmImportErrorMessage(error, t, { agentChosen: Boolean(chosenAgent.value) })
+    if (step.value === 'mapping') {
+      mappingError.value = crmImportErrorMessage(error, t, { agentChosen: Boolean(chosenAgent.value) })
+    }
   } finally {
     checking.value = false
   }
@@ -120,7 +149,7 @@ async function saveChosenProfile(columns: CrmImportColumns) {
 }
 
 async function commitImport() {
-  if (!requestBody() || checking.value) return
+  if (!requestBody() || busy.value) return
   confirmError.value = ''
   checking.value = true
   try {
@@ -147,19 +176,19 @@ async function removeProfile(id: number) {
 
 function back() {
   mappingError.value = ''
+  confirmError.value = ''
   step.value = step.value === 'preview' ? 'mapping' : 'upload'
 }
 const submit = () => (step.value === 'mapping' ? toPreview() : step.value === 'preview' ? commitImport() : undefined)
+
+defineExpose({ errorStep, busy })
 </script>
 
 <template>
   <UForm novalidate :state="{}" class="liwan-form" data-testid="crm-import-flow" @submit="submit">
-    <SharedUnsavedChanges :dirty="dirty && !checking" />
+    <SharedUnsavedChanges :dirty="dirty" />
     <div class="grid gap-(--liwan-gap-card)">
-      <div class="grid gap-1">
-        <p class="text-sm font-semibold text-highlighted" data-testid="crm-import-step">{{ stepTitle }}</p>
-        <p v-if="fileInfo" class="text-sm text-muted" data-testid="crm-import-file-info"><bdi>{{ fileInfo }}</bdi></p>
-      </div>
+      <p v-if="fileInfo" class="text-sm text-muted" data-testid="crm-import-file-info"><bdi>{{ fileInfo }}</bdi></p>
       <CrmImportUploadStep v-if="step === 'upload'" ref="upload" :reading="reading" :error="fileError" @choose="choose" />
       <CrmImportMappingStep
         v-else-if="step === 'mapping' && info"
@@ -174,10 +203,40 @@ const submit = () => (step.value === 'mapping' ? toPreview() : step.value === 'p
       </template>
     </div>
     <SharedFormActions>
-      <UButton v-if="step === 'upload'" type="button" color="neutral" variant="outline" :to="props.cancelTo" :label="t('app.cancel')" />
-      <UButton v-else type="button" color="neutral" variant="outline" :disabled="checking" :label="t('crm.imports.flow.back')" data-testid="crm-import-back" @click="back" />
-      <UButton v-if="step === 'mapping'" type="submit" class="ms-auto" :loading="checking" :disabled="checking" :label="t('crm.imports.flow.next')" data-testid="crm-import-next" />
-      <UButton v-else-if="step === 'preview'" type="submit" class="ms-auto" :loading="checking" :disabled="checking || !preview?.new" :label="t('crm.imports.flow.preview.confirm', { count: preview?.new ?? 0 })" data-testid="crm-import-confirm" />
+      <UButton v-if="step === 'upload'" color="neutral" variant="outline" :to="props.cancelTo" :disabled="busy" :label="t('app.cancel')" />
+      <UButton
+        v-else
+        type="button"
+        color="neutral"
+        variant="outline"
+        icon="i-lucide-arrow-left"
+        :ui="{ leadingIcon: 'rtl:rotate-180' }"
+        :disabled="checking"
+        :label="t('crm.imports.flow.back')"
+        data-testid="crm-import-back"
+        @click="back"
+      />
+      <UButton
+        v-if="step === 'mapping'"
+        type="submit"
+        class="ms-auto"
+        trailing-icon="i-lucide-arrow-right"
+        :ui="{ trailingIcon: 'rtl:rotate-180' }"
+        :loading="checking"
+        :disabled="checking"
+        :label="t('crm.imports.flow.next')"
+        data-testid="crm-import-next"
+      />
+      <UButton
+        v-else-if="step === 'preview'"
+        type="submit"
+        class="ms-auto"
+        icon="i-lucide-check"
+        :loading="checking"
+        :disabled="checking || !preview?.new"
+        :label="t('crm.imports.flow.preview.confirm', { count: preview?.new ?? 0 })"
+        data-testid="crm-import-confirm"
+      />
     </SharedFormActions>
   </UForm>
 </template>

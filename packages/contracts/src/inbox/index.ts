@@ -7,6 +7,7 @@ export * from './refs'
 export * from './flows'
 export * from './catalog'
 export * from './tiktok'
+export * from './board'
 
 // Wire shapes of /api/v1/inbox and /api/v1/settings/inbox. Every schema mirrors one
 // serializer in odoo-addons/liwan_inbox/serializers exactly (strict objects).
@@ -42,6 +43,7 @@ const validChannelProviderRef = (value: { kind: string; provider?: string; has_m
 export const InboxChannelStateSchema = z.enum(['draft', 'connected', 'error', 'disabled'])
 export const InboxAutomationChannelSchema = z.object({
   ...InboxChannelRefFields,
+  company_id: Id,
   state: InboxChannelStateSchema,
 }).strict().refine(validChannelProviderRef)
 export const InboxAutomationChannelListSchema = list(InboxAutomationChannelSchema)
@@ -49,7 +51,7 @@ export const InboxConversationStateSchema = z.enum(['open', 'pending', 'resolved
 export const InboxPrioritySchema = z.enum(['low', 'normal', 'high', 'urgent'])
 export const InboxDirectionSchema = z.enum(['in', 'out', 'note'])
 export const InboxDeliveryStateSchema = z.enum(['received', 'queued', 'sent', 'delivered', 'read', 'failed'])
-export const InboxVisibilityPolicySchema = z.enum(['assigned_only', 'department', 'all'])
+export const InboxVisibilityPolicySchema = z.enum(['assigned_only', 'team', 'all'])
 export const InboxPresetKeySchema = z.enum(['clinic', 'store', 'public_service'])
 
 // ---------------------------------------------------------------- conversations
@@ -79,12 +81,12 @@ export const InboxConversationSchema = z.object({
   id: Id,
   contact: InboxContactSchema,
   channel: z.object(InboxChannelRefFields).strict().refine(validChannelProviderRef),
-  department: InboxRefSchema.nullable(),
+  team: InboxRefSchema.nullable(),
   assignee: InboxRefSchema.nullable(),
   state: InboxConversationStateSchema,
   priority: InboxPrioritySchema,
   tags: z.array(InboxRefSchema),
-  // Counts the changes of state, priority, tags, assignee and department; a PATCH names the one it was made from.
+  // Counts the changes of state, priority, tags, assignee and team; a PATCH names the one it was made from.
   revision: z.number().int().positive(),
   last_message_at: UtcDateTime.nullable(),
   // Since when the customer waits for an agent (null once an agent replied), and whether that wait passed the company's first-response alert threshold.
@@ -127,7 +129,7 @@ export const InboxConversationPatchSchema = z.object({
   priority: InboxPrioritySchema.optional(),
   tag_ids: z.array(Id).optional(),
   assignee_id: Id.nullable().optional(),
-  department_id: Id.nullable().optional(),
+  team_id: Id.nullable().optional(),
 }).strict()
 
 export const InboxAttachmentSchema = z.object({
@@ -439,15 +441,15 @@ export const InboxTemplateWriteSchema = z.union([StandardTemplateWrite, Authenti
 
 export const InboxAssignmentPolicySchema = z.enum(['manual', 'round_robin', 'least_open'])
 
-export const InboxDepartmentSchema = z.object({
+export const InboxTeamSchema = z.object({
   id: Id,
   name: z.string(),
   members: z.array(InboxRefSchema),
-  // Department's own assignment policy, or null to follow the company's setting.
+  // Team's own assignment policy, or null to follow the company's setting.
   assignment_policy: InboxAssignmentPolicySchema.nullable(),
 }).strict()
-export const InboxDepartmentListSchema = list(InboxDepartmentSchema)
-export const InboxDepartmentWriteSchema = z.object({
+export const InboxTeamListSchema = list(InboxTeamSchema)
+export const InboxTeamWriteSchema = z.object({
   name: z.string().min(1).max(128),
   member_ids: z.array(Id),
   assignment_policy: InboxAssignmentPolicySchema.nullable(),
@@ -463,7 +465,7 @@ export const InboxSettingsSchema = z.object({
   visibility_policy: InboxVisibilityPolicySchema,
   auto_close_hours: z.number().int().min(0).max(720),
   retention_months: z.number().int().min(1).max(120),
-  // Who gets a new unassigned conversation, among its department's members (or all agents without one).
+  // Who gets a new unassigned conversation, among its team's members (or all agents without one).
   assignment_policy: InboxAssignmentPolicySchema,
   // Alert agents when a customer has waited this long for a first reply; 0 turns the alert off.
   first_response_alert_minutes: z.number().int().min(0).max(1440),
@@ -482,7 +484,7 @@ const PresetItem = z.object({ name: z.string(), exists: z.boolean() }).strict()
 export const InboxPresetPreviewSchema = z.object({
   key: InboxPresetKeySchema,
   applied: z.boolean(),
-  departments: z.array(PresetItem),
+  teams: z.array(PresetItem),
   tags: z.array(PresetItem),
   canned_replies: z.array(z.object({ shortcut: z.string(), body: z.string(), exists: z.boolean() }).strict()),
   welcome: z.object({ body: z.string(), buttons: z.array(z.string()).max(3) }).strict(),
@@ -492,7 +494,7 @@ export const InboxPresetPreviewSchema = z.object({
     // The title of the welcome button that triggers the rule.
     button: z.string(),
     reply: z.string(),
-    department: z.string().nullable(),
+    team: z.string().nullable(),
     tags: z.array(z.string()),
     exists: z.boolean(),
   }).strict()),
@@ -631,12 +633,20 @@ export const InboxChannelConnectionSchema = z.object({
 // holder of the channels capability who may not read the integrations page.
 export const InboxChannelAccountListSchema = list(InboxChannelConnectionSchema)
 
+export const InboxTikTokPauseStateSchema = z.enum(['stopping', 'stopped', 'restoring'])
+export const InboxTikTokPauseSchema = z.object({
+  type: z.enum(['welcome', 'question', 'prompt']),
+  state: InboxTikTokPauseStateSchema,
+  error: z.string().nullable(),
+}).strict()
+
 export const InboxChannelSchema = z.object({
   id: Id,
+  company_id: Id,
   name: z.string(),
   kind: InboxChannelKindSchema,
   state: InboxChannelStateSchema,
-  department: InboxRefSchema.nullable(),
+  team: InboxRefSchema.nullable(),
   // The Meta phone number ID or Twilio E.164 sender. TikTok has no number.
   phone_number_id: z.string().nullable(),
   connection: InboxChannelConnectionSchema,
@@ -653,6 +663,8 @@ export const InboxChannelSchema = z.object({
   tiktok_welcome_audit: z.enum(['reviewing', 'approved', 'rejected']).nullable().default(null),
   tiktok_questions_enabled: z.boolean().default(false),
   tiktok_prompts_enabled: z.boolean().default(false),
+  // What TikTok is being told to stop while its module is off, or to restore; empty when nothing is held.
+  tiktok_pauses: z.array(InboxTikTokPauseSchema).default([]),
 }).strict().refine((value) => {
   const { connection, meta_connection: meta, meta_phone_number_id: number } = value
   return connection.provider === 'twilio'
@@ -664,7 +676,8 @@ export const InboxChannelListSchema = list(InboxChannelSchema)
 // health) is part of this reference.
 export const InboxChannelWorkSchema = z.object({
   ...InboxChannelRefFields,
-  department: InboxRefSchema.nullable(),
+  company_id: Id,
+  team: InboxRefSchema.nullable(),
 }).strict().refine(validChannelProviderRef)
 export const InboxChannelWorkListSchema = list(InboxChannelWorkSchema)
 
@@ -685,7 +698,7 @@ export const InboxChannelCreateSchema = z.discriminatedUnion('kind', [
   z.object({
     name: z.string().min(1).max(128),
     kind: z.literal('whatsapp'),
-    department_id: Id.nullable().optional(),
+    team_id: Id.nullable().optional(),
     connection_id: Id,
     phone_number_id: z.union([InboxMetaPhoneNumberIdSchema, InboxTwilioPhoneNumberSchema]),
     ...metaLinkFields,
@@ -695,14 +708,14 @@ export const InboxChannelCreateSchema = z.discriminatedUnion('kind', [
   z.object({
     name: z.string().min(1).max(128),
     kind: z.literal('tiktok'),
-    department_id: Id.nullable().optional(),
+    team_id: Id.nullable().optional(),
     connection_id: Id,
   }).strict(),
 ])
 
 export const InboxChannelPatchSchema = z.object({
   name: z.string().min(1).max(128).optional(),
-  department_id: Id.nullable().optional(),
+  team_id: Id.nullable().optional(),
   state: z.literal('disabled').optional(),
   ...metaLinkFields,
 }).strict().refine(completeMetaLink, { path: ['meta_phone_number_id'] })
@@ -727,8 +740,8 @@ export const InboxWorkingHoursSchema = z.object({
   holidays: z.array(z.object({ name: z.string().min(1).max(128), date_from: IsoDate, date_to: IsoDate }).strict()
     .refine(holiday => holiday.date_from <= holiday.date_to, 'a holiday ends on or after its start')).max(100),
 }).strict()
-// A department's own hours, or null to follow the company's.
-export const InboxDepartmentWorkingHoursSchema = z.object({ working_hours: InboxWorkingHoursSchema.nullable() }).strict()
+// A team's own hours, or null to follow the company's.
+export const InboxTeamWorkingHoursSchema = z.object({ working_hours: InboxWorkingHoursSchema.nullable() }).strict()
 
 // What an automatic message says: plain text or an interactive message (buttons or list; a CTA url is allowed too).
 export const InboxAutoContentSchema = z.union([
@@ -810,12 +823,14 @@ const ruleShape = (rule: {
 
 export const InboxRuleSchema = z.object({
   id: Id,
+  // A parent session also reads the rules of its branches.
+  company_id: Id,
   sequence: z.number().int(),
   channel: InboxRefSchema.nullable(),
   ...RuleFields,
   // The form whose submission triggers the rule, for match_kind flow.
   flow: InboxRefSchema.nullable(),
-  department: InboxRefSchema.nullable(),
+  team: InboxRefSchema.nullable(),
   assignee: InboxRefSchema.nullable(),
   tags: z.array(InboxRefSchema),
   priority: InboxPrioritySchema.nullable(),
@@ -826,13 +841,13 @@ export const InboxRuleWriteSchema = z.object({
   channel_id: Id.nullable(),
   ...RuleFields,
   flow_id: Id.nullable(),
-  department_id: Id.nullable(),
+  team_id: Id.nullable(),
   assignee_id: Id.nullable(),
   tag_ids: z.array(Id).max(20),
   priority: InboxPrioritySchema.nullable(),
 }).strict()
   .refine(ruleShape, 'keywords go with contains, exact and starts_with; an option id with option; a form and optional field/answer pair with flow')
-  .refine(rule => rule.reply !== null || rule.department_id !== null || rule.assignee_id !== null || rule.tag_ids.length > 0
+  .refine(rule => rule.reply !== null || rule.team_id !== null || rule.assignee_id !== null || rule.tag_ids.length > 0
     || rule.priority !== null || rule.resolve, 'a rule needs at least one action')
 
 export const InboxRuleReorderSchema = z.object({ ids: z.array(Id).min(1).max(500) }).strict()
@@ -900,8 +915,8 @@ export type InboxTemplateHeader = z.infer<typeof InboxTemplateHeaderSchema>
 export type InboxTemplateButton = z.infer<typeof InboxTemplateButtonSchema>
 export type InboxTemplateButtonWrite = z.infer<typeof InboxTemplateButtonWriteSchema>
 export type InboxTemplateWrite = z.infer<typeof InboxTemplateWriteSchema>
-export type InboxDepartment = z.infer<typeof InboxDepartmentSchema>
-export type InboxDepartmentWrite = z.infer<typeof InboxDepartmentWriteSchema>
+export type InboxTeam = z.infer<typeof InboxTeamSchema>
+export type InboxTeamWrite = z.infer<typeof InboxTeamWriteSchema>
 export type InboxTag = z.infer<typeof InboxTagSchema>
 export type InboxTagWrite = z.infer<typeof InboxTagWriteSchema>
 export type InboxSettings = z.infer<typeof InboxSettingsSchema>
@@ -923,6 +938,7 @@ export type InboxRuleTestResult = z.infer<typeof InboxRuleTestResultSchema>
 export type InboxPresetPreview = z.infer<typeof InboxPresetPreviewSchema>
 export type InboxSettingsPatch = z.infer<typeof InboxSettingsPatchSchema>
 export type InboxChannel = z.infer<typeof InboxChannelSchema>
+export type InboxTikTokPauseState = z.infer<typeof InboxTikTokPauseStateSchema>
 export type InboxChannelAccountList = z.infer<typeof InboxChannelAccountListSchema>
 export type InboxChannelConnection = z.infer<typeof InboxChannelConnectionSchema>
 export type InboxChannelWork = z.infer<typeof InboxChannelWorkSchema>

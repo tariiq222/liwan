@@ -55,10 +55,11 @@ export const abandonmentSchema = z.strictObject({
   state: z.enum(['pending', 'abandoned', 'effect_present', 'failed']), error: z.string().nullable(), requested_at: z.iso.datetime(),
 })
 export type Abandonment = z.infer<typeof abandonmentSchema>
-/** Operations whose stuck shared job is reconciled by observation when recovered; a `reconfigure` job has its own receipt protocol (shared/job-recovery.ts). */
+/** Operations the console offers to recover by observation; a stopped `billing_source` `reconfigure` delivery is settled by the same request without
+ *  a button (shared/job-recovery.ts). */
 export const RECOVERABLE_OPERATIONS = ['provision', 'backup', 'restore'] as const
 export const recoverySchema = z.strictObject({
-  state: z.enum(['pending', 'verified', 'still_needs_intervention', 'failed']), error: z.string().nullable(), requested_at: z.iso.datetime(),
+  state: z.enum(['pending', 'verified', 'still_needs_intervention', 'failed', 'requeued', 'cleaned', 'not_applied']), error: z.string().nullable(), requested_at: z.iso.datetime(),
 })
 export type Recovery = z.infer<typeof recoverySchema>
 
@@ -88,6 +89,7 @@ export * from './shared/provisioning.js'
 export * from './admin.js'
 export * from './audit.js'
 export * from './demo.js'
+export * from './vendor-demo.js'
 export * from './receipts.js'
 export * from './leads.js'
 export * from './ai-provider.js'

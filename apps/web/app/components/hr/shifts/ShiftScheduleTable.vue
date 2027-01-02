@@ -33,7 +33,7 @@ function scheduleTo(schedule: HrShiftSchedule) {
 }
 
 function actions(schedule: HrShiftSchedule): RowAction[] {
-  if (!props.canManage || !schedule.active) return []
+  if (!props.canManage || !schedule.active || schedule.is_default) return []
   return [{
     label: t('hrShifts.archive'),
     icon: 'i-lucide-archive',
@@ -55,7 +55,7 @@ function actions(schedule: HrShiftSchedule): RowAction[] {
     :caption="props.caption"
     @retry="emit('retry')"
   >
-    <template #name-cell="{ row }">{{ row.original.name }}</template>
+    <template #name-cell="{ row }"><div class="flex flex-wrap items-center gap-2">{{ row.original.name }}<SharedStatusBadge v-if="row.original.is_default" size="sm" tone="neutral" :label="t('hr.workWeek.defaultBadge')" /></div></template>
     <template #tz-cell="{ row }"><bdi>{{ row.original.tz || 'UTC' }}</bdi></template>
     <template #hours_per_week-cell="{ row }"><span class="tabular-nums">{{ n(row.original.hours_per_week) }}</span></template>
     <template #attendances-cell="{ row }">{{ t('hrShifts.lines', { count: row.original.attendances.length }, row.original.attendances.length) }}</template>
@@ -71,7 +71,7 @@ function actions(schedule: HrShiftSchedule): RowAction[] {
       <SharedRowActions :actions="actions(row.original)" :label="t('hrShifts.actionsForSchedule', { name: row.original.name })" />
     </template>
     <template #mobile-row="{ row }">
-      <p class="font-semibold text-highlighted">{{ row.name }}</p>
+      <div class="flex flex-wrap items-center gap-2"><p class="font-semibold text-highlighted">{{ row.name }}</p><SharedStatusBadge v-if="row.is_default" size="sm" tone="neutral" :label="t('hr.workWeek.defaultBadge')" /></div>
       <p class="mt-1 text-xs text-muted">
         <bdi>{{ row.tz || 'UTC' }}</bdi> · <span class="tabular-nums">{{ n(row.hours_per_week) }}</span>
         · {{ t('hrShifts.lines', { count: row.attendances.length }, row.attendances.length) }}

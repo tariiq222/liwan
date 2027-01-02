@@ -13,7 +13,7 @@ const flat = (o: unknown, prefix = ''): string[] => (o && typeof o === 'object' 
 describe('vendor commercial pages: structure and gating', () => {
   it('uses the route-backed parent pattern for /new like catalog', () => {
     expect(page('addons.vue')).toContain("=== '/addons/new'"); expect(page('plans.vue')).toContain("=== '/plans/new'")
-    expect(page('addons/new.vue')).toContain('SharedCreatePanel'); expect(page('plans/new.vue')).toContain('SharedCreatePanel')
+    expect(page('addons/new.vue')).toContain('SharedActionModal'); expect(page('plans/new.vue')).toContain('SharedActionModal')
   })
   it('gates reads on vendor.read and writes on catalog (plans also pricing)', () => {
     expect(page('addons/index.vue')).toContain("capability: 'vendor.read'"); expect(page('plans/[id].vue')).toContain("capability: 'vendor.read'")

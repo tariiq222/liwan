@@ -174,6 +174,35 @@
       ]
     },
     {
+      "reason": "A buy link authorizes only its own product through a constant-time token check. Buyer verification is scoped to this link and the eligible customer. A quote needs current proof, and creating an order also requires a matching server price confirmation. The anonymous purchaser has no staff capability or session.",
+      "routes": [
+        "liwan_payments/controllers/buy_links.py:challenge",
+        "liwan_payments/controllers/buy_links.py:order",
+        "liwan_payments/controllers/buy_links.py:preview",
+        "liwan_payments/controllers/buy_links.py:quote",
+        "liwan_payments/controllers/buy_links.py:verify"
+      ]
+    },
+    {
+      "reason": "A queue device being paired under /api/v1/public/ (auth='public', no session): asking for a code opens nothing until a manager binds it, and the device's own pairing secret, compared in constant time by liwan.queue.guest, is the authorization of the status poll; every refusal is the same 404 and no capability applies.",
+      "routes": [
+        "liwan_queue/controllers/public_pairing.py:create_pairing",
+        "liwan_queue/controllers/public_pairing.py:pairing_status"
+      ]
+    },
+    {
+      "reason": "A paired queue device or a visitor under /api/v1/public/ (auth='public', no session): the token of the device, of the branch's entry link or of one ticket, sent in the body and compared in constant time by liwan.queue.guest, is the authorization of that device, branch or ticket alone; every identity refusal is the same 404 and no capability applies.",
+      "routes": [
+        "liwan_queue/controllers/public_devices.py:display_board",
+        "liwan_queue/controllers/public_devices.py:kiosk_config",
+        "liwan_queue/controllers/public_devices.py:kiosk_issue",
+        "liwan_queue/controllers/public_visitors.py:entry_config",
+        "liwan_queue/controllers/public_visitors.py:entry_issue",
+        "liwan_queue/controllers/public_visitors.py:public_ticket",
+        "liwan_queue/controllers/public_visitors.py:public_ticket_cancel"
+      ]
+    },
+    {
       "reason": "Anonymous payer under /api/v1/public/ (auth='public', no session): the access token of one customer invoice or online order, checked by the stock portal check, or of one customer's statement link, checked by _liwan_statement_open, is the authorization; no capability applies.",
       "routes": [
         "liwan_payments/controllers/cards.py:begin_statement_card",
@@ -241,6 +270,12 @@
       ]
     },
     {
+      "reason": "The server-to-server support entry starts without an authenticated employee in this workspace. The tenant validates a one-use signed ticket for this workspace, checks its support switch and resolves both original live grants through the private support broker before opening a rotated session. Customer capabilities are evaluated after admission.",
+      "routes": [
+        "liwan_api/controllers/support_entry.py:enter_support"
+      ]
+    },
+    {
       "reason": "The second step of a sign-in runs with no session (auth='public'): the password step named the account and the session holds only pre_uid, so no capability and no application feature applies. Every answer is limited to that one pending account's own channels, send and code.",
       "routes": [
         "liwan_api/controllers/auth.py:channels",
@@ -291,6 +326,18 @@
       "reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the re-encoded logo of one subscription's customer, for the workspace the control plane founds.",
       "routes": [
         "liwan_subscriptions/controllers/integration.py:read_logo"
+      ]
+    },
+    {
+      "reason": "Machine read under /api/v1/integration (owner decision F): subscriptions.read integration key, dedicated machine ACLs and company rules, subscriptions.enabled, no sudo or session capability, and the single 404 on authentication or visibility refusal. It reads one subscription's current failed-delivery retry deadline and refund decision without changing its clock or executing a workspace effect.",
+      "routes": [
+        "liwan_subscriptions/controllers/integration.py:read_founding_retry_eligibility"
+      ]
+    },
+    {
+      "reason": "Machine route under /api/v1/integration (owner decision F): the unbound subscriptions.founding.execute scope, company rules, dedicated machine ACLs and subscriptions.enabled guard one durable activation or verified closure. No session capability or sudo is accepted. Authentication and record access refusals share one 404.",
+      "routes": [
+        "liwan_subscriptions/controllers/integration.py:write_founding_execution"
       ]
     },
     {

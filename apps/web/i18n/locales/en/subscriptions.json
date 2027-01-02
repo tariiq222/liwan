@@ -1,6 +1,18 @@
 {
   "subscriptions": {
     "title": "Subscriptions",
+    "foundingEdit": {
+      "title": "Edit founding details",
+      "description": "Correct the customer administrator email and workspace address before successful delivery.",
+      "adminEmail": "Customer administrator email",
+      "workspaceHint": "Optional. Leave empty to generate it automatically. It can be changed before successful workspace delivery.",
+      "reasonRequired": "Enter a reason of at most 500 characters.",
+      "unavailable": "Founding details cannot be edited",
+      "delivered": "The workspace was delivered successfully. Changing its administrator requires a separate audited action.",
+      "saveError": "Founding details could not be saved",
+      "stale": "The subscription changed since this page opened. Your changes were not saved. Reload and review the details before trying again.",
+      "reload": "Discard changes and reload"
+    },
     "recordTitle": "Subscription",
     "new": "New subscription",
     "search": "Search by reference or customer",
@@ -91,6 +103,9 @@
       "details": "Details",
       "delivery": "Workspace delivery",
       "freeUntil": "Free until",
+      "wholeApplication": "The whole application",
+      "modules": "Modules",
+      "baseOnly": "Base only, no modules",
       "perCycle": "Amount per cycle ({cycle})",
       "seller": "Salesperson",
       "noSeller": "No salesperson",
@@ -154,6 +169,7 @@
         "country_unsupported": "The customer's country is not supported yet. Check the country on the customer.",
         "catalog_missing": "The workspace setup is not published yet. Tell the operations team.",
         "founding_failed": "The workspace could not be created. Tell the operations team.",
+        "founding_execution_aborted": "Workspace setup has stopped. Contact the operations team for the next step.",
         "unmapped_product_code": "A product of this subscription is not set up for delivery. Tell the operations team.",
         "configuration_refused": "The subscription cannot be set up with its current lines. Check the lines or tell the operations team.",
         "delivery_failed": "The workspace could not be delivered. Tell the operations team.",
@@ -162,7 +178,8 @@
       "address": "Workspace address",
       "workspace": "Workspace link",
       "failedSince": "Failed since",
-      "refundDue": "Refund due since {date}"
+      "refundDue": "Refund due since {date}",
+      "refundDueHeld": "Original refund due date: {date}"
     },
     "usage": {
       "title": "Usage",
@@ -172,12 +189,15 @@
     },
     "refund": {
       "title": "Refund",
-      "allowed": "Refund allowed",
+      "allowed": "Paid amounts eligible for refund",
+      "pendingVerification": "Awaiting verification",
       "notAllowed": "No refund",
       "reason": {
         "payment_on_ended": "The subscription has ended and holds a payment that is due for refund.",
         "within_founding": "It is before the first billing day, so what was paid can be refunded.",
         "delivery_failed": "The workspace could not be delivered, so what was paid is refunded.",
+        "founding_execution_held_due": "Refund disbursement is on hold until the operations team verifies that workspace setup has stopped. The original due date remains recorded; disbursement has not been confirmed.",
+        "founding_execution_held": "Refunds are on hold until the operations team verifies that workspace setup has stopped. This is not a final denial or confirmation that money is due.",
         "after_founding": "The founding period is over, and this page has no payment to refund. Open customer credit is in Finance."
       }
     },
@@ -271,6 +291,7 @@
     },
     "errors": {
       "conflict": {
+        "founding_execution_held": "Ending the subscription and refunds are on hold until the operations team verifies that workspace setup has stopped. Contact the operations team; keep the subscription status unchanged until verification is complete.",
         "founding_not_ended": "The founding period has not ended, so there is no manual activation before the first billing day.",
         "not_activatable": "Manual activation is for a founding or suspended subscription only.",
         "not_active": "Covering by hand is for an active subscription only.",
@@ -287,7 +308,8 @@
         "overdue": "A payment is overdue. Settle it first, then stop renewal.",
         "not_stopped": "Renewal is not stopped.",
         "not_editable": "Lines change in a founding or active subscription only.",
-        "other": "The current status of the subscription does not allow this. Refresh the page and check its status."
+        "other": "The current status of the subscription does not allow this. Refresh the page and check its status.",
+        "revision_changed": "The subscription changed since your review. Close the editor, refresh, and review the current lines before saving."
       },
       "invalid": {
         "unchanged": "This is the current value. Choose a different one.",

@@ -36,10 +36,12 @@ def refused_as(reason, message=None):
 class SaleOrder(models.Model):
     _inherit = 'sale.order'
 
-    def _liwan_subscription_lines(self):
-        """The product lines the subscription takes: no section, note, down payment or line of quantity zero."""
+    def _liwan_public_subscription_terms(self):
+        """Agreed billing terms, retained like the PDF even when Subscriptions is closed."""
         self.ensure_one()
-        return self._liwan_lines().filtered(lambda line: not line.display_type and line.product_uom_qty)
+        if self.liwan_subscription_cycle and not self.liwan_founding_ends_on:
+            invalid('founding_ends_on', 'the first billing day is missing: save the subscription terms again', 'founding_ends_on_missing')
+        return {'cycle': self.liwan_subscription_cycle, 'founding_ends_on': self.liwan_founding_ends_on.isoformat()} if self.liwan_subscription_cycle else None
 
     def _liwan_subscription_prices(self):
         """``{line: price of one unit for one cycle}``, tax exclusive, from what each line charges after its discount.
@@ -49,30 +51,19 @@ class SaleOrder(models.Model):
         """
         self.ensure_one()
         currency = self.currency_id
-        lines = self._liwan_subscription_lines()
+        lines = self._liwan_quantity_lines()
         step = currency.rounding
         prices = {
             line: float_round(line.price_subtotal / line.product_uom_qty, precision_rounding=step, rounding_method='DOWN')
             for line in lines
         }
-        while currency.compare_amounts(self._liwan_cycle_total(prices), self.amount_total) > 0:
+        while currency.compare_amounts(self._liwan_total_at_prices(prices), self.amount_total) > 0:
             priced = lines.filtered(lambda line: currency.compare_amounts(prices[line], 0.0) > 0)
             if not priced:
                 break
             lowered = min(priced, key=lambda line: line.product_uom_qty)
             prices[lowered] = currency.round(prices[lowered] - step)
         return prices
-
-    def _liwan_cycle_total(self, prices):
-        """The total of one cycle's invoice at ``prices``, in the ``total_excluded`` mode a subscription invoice uses."""
-        AccountTax = self.env['account.tax']
-        base_lines = [
-            line._prepare_base_line_for_taxes_computation(price_unit=price, discount=0.0, special_mode='total_excluded')
-            for line, price in prices.items()
-        ]
-        AccountTax._add_tax_details_in_base_lines(base_lines, self.company_id)
-        AccountTax._round_base_lines_tax_details(base_lines, self.company_id)
-        return AccountTax._get_tax_totals_summary(base_lines, self.currency_id, self.company_id)['total_amount_currency']
 
     def _liwan_env_of(self, user):
         """The environment of ``user`` working in the company of this order alone, with no elevation left on."""
@@ -87,7 +78,7 @@ class SaleOrder(models.Model):
     def _liwan_check_subscription(self, user, needs_lines=True):
         """422 ``invalid`` with ``details.reason`` unless this quotation can open its subscription in the name of ``user``
         now. Writes nothing. Without ``needs_lines`` a quotation that has no product line yet is judged on the rest."""
-        self.ensure_one()
+        self._liwan_public_subscription_terms()
         company = self.company_id
         closed = not self.env['liwan.entitlement.service']._liwan_feature_write(FEATURE)
         refuse_first(
@@ -108,11 +99,11 @@ class SaleOrder(models.Model):
             [('partner_id', '=', customer.id), ('status', '!=', 'ended')],
         ):
             invalid(None, 'this customer already has a live subscription', 'customer_has_live_subscription')
-        if needs_lines or self._liwan_subscription_lines():
+        if needs_lines or self._liwan_quantity_lines():
             self._liwan_check_subscription_lines(Subscription, customer)
 
     def _liwan_check_subscription_lines(self, Subscription, customer):
-        lines = self._liwan_subscription_lines()
+        lines = self._liwan_quantity_lines()
         refuse_first(
             (not lines, 'no_product_line', 'a subscription has at least one product line'),
             (any(not line.product_uom_qty.is_integer() for line in lines), 'quantity_not_whole', 'a subscription is sold in whole quantities'),
@@ -132,13 +123,12 @@ class SaleOrder(models.Model):
         return [{
             'product_id': line.product_id.product_tmpl_id.id, 'quantity': int(line.product_uom_qty),
             'unit_price': line.liwan_subscription_price,
-        } for line in self._liwan_subscription_lines()]
+        } for line in self._liwan_quantity_lines()]
 
     def _liwan_require_openable(self):
-        """Refuse a quotation that could not open its subscription for its customer, whose answer or payment may open it
-        in the name of the salesperson."""
+        """Refuse terms that could not open a subscription in the salesperson's name on acceptance or payment."""
         self.ensure_one()
-        if self.liwan_subscription_cycle and self.state in QUOTATION_STATES:
+        if self._liwan_public_subscription_terms() and self.state in QUOTATION_STATES:
             self._liwan_check_subscription(self.user_id)
 
     def _liwan_subscription_problem(self):

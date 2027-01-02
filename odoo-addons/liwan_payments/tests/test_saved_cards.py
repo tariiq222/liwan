@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import os
+from copy import deepcopy
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -51,6 +52,7 @@ from odoo.addons.liwan_payments.models.payments_charge_service import (
     FRESH_ATTEMPT,
     KEY_CHANGE_LOOKUP_BATCH,
 )
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 TOKEN_ID = 'token_9f8e7d6c5b4a'
 OTHER_TOKEN_ID = 'token_0a1b2c3d4e5f'
@@ -1539,6 +1541,60 @@ class TestProviderChangeWithCards(SavedCardCase):
 class CommittedChargeCase(TransactionCase):
     """Real cursors, as the reconciliation race tests use: what these runs commit stays committed until discarded."""
 
+    def payment_policy_values(self, env):
+        """Every policy field changed by committed payment fixture initialization or hold tests."""
+        profile = env.ref('liwan_platform.tenant_profile')
+        return {key: deepcopy(profile[key]) for key in (
+            'status', 'suspension_reason', 'is_demo', 'demo_expires_at', 'valid_until', 'features',
+            'retained_read_features', 'terminology', 'support_access_enabled', 'policy_revision', 'quota_revision',
+        )}
+
+    def snapshot_payment_policy(self, context):
+        """Register a complete, once-only restore before any fixture write can commit."""
+        with self.registry.cursor() as cursor:
+            pending = {'values': self.payment_policy_values(api.Environment(cursor, SUPERUSER_ID, context))}
+        self.addCleanup(self.restore_payment_policy, context, pending)
+        return pending
+
+    def snapshot_payment_runtime(self, context):
+        """Keep native provider activation's shared state before the fixture commits it."""
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, context)
+            methods = env['payment.method'].with_context(active_test=False).search([])
+            lines = env['account.payment.method.line'].search([]).read(
+                ['name', 'payment_provider_id', 'journal_id', 'payment_method_id', 'payment_account_id'], load=None,
+            )
+            pending = {'values': {
+                'cron_active': env.ref('payment.cron_post_process_payment_tx').active,
+                'sar_active': env.ref('base.SAR').active,
+                'methods': {method.id: method.active for method in methods},
+                'method_lines': {line.pop('id'): line for line in lines},
+            }}
+        self.addCleanup(self.restore_payment_runtime, context, pending)
+        return pending
+
+    def restore_payment_runtime(self, context, pending):
+        """Restore once; a provider unlink does not undo cron, method or journal-line changes."""
+        values = pending['values']
+        if values is None:
+            return
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, context)
+            for method in env['payment.method'].browse(list(values['methods'])):
+                active = values['methods'][method.id]
+                if method.active != active:
+                    method.active = active
+            for line_id, original in values['method_lines'].items():
+                line = env['account.payment.method.line'].browse(line_id)
+                current = line.read(list(original), load=None)[0]
+                changed = {field: value for field, value in original.items() if current[field] != value}
+                if changed:
+                    line.write(changed)
+            env.ref('base.SAR').active = values['sar_active']
+            env.ref('payment.cron_post_process_payment_tx').active = values['cron_active']
+            cursor.commit()
+        pending['values'] = None
+
     def committed_world(self):
         """Commit a live Moyasar gateway, a customer with a saved card and a posted 115 SAR invoice."""
         self.assertTrue(self.env.cr.dbname.startswith('liwan_scratch_'), 'committed fixtures require a scratch database')
@@ -1548,8 +1604,18 @@ class CommittedChargeCase(TransactionCase):
         company_id = self.env.ref('base.main_company').id
         context = {'allowed_company_ids': [company_id]}
         label = f'Saved card committed {uuid4().hex}'
+        policy_restore = self.snapshot_payment_policy(context)
+        runtime_restore = self.snapshot_payment_runtime(context)
         with self.registry.cursor() as cursor:
             env = api.Environment(cursor, SUPERUSER_ID, context)
+            profile = env.ref('liwan_platform.tenant_profile')
+            service = env['liwan.entitlement.service']
+            if not service._liwan_feature_included('payments.enabled'):
+                profile._liwan_initialize_legacy_policy(env['liwan.feature.registry']._liwan_installed_module_ids())
+                if not service._liwan_feature_included('payments.enabled'):
+                    profile.with_context(**{OPERATOR_CONTEXT: True}).write({
+                        'features': {**profile.features, 'payments.enabled': True},
+                    })
             sar = env.ref('base.SAR')
             sar.active = True
             provider = env['payment.provider'].create({
@@ -1569,21 +1635,48 @@ class CommittedChargeCase(TransactionCase):
             world = SimpleNamespace(
                 context=context, label=label, provider_id=provider.id, partner_id=partner.id, card_id=card.id,
                 move_id=move.id,
+                policy_restore=policy_restore,
+                runtime_restore=runtime_restore,
             )
             cursor.commit()
         return world
 
     def discard(self, world):
+        try:
+            with self.registry.cursor() as cursor:
+                env = api.Environment(cursor, SUPERUSER_ID, world.context)
+                move = env['account.move'].browse(world.move_id)
+                transactions = env['payment.transaction'].search([('partner_id', '=', world.partner_id)])
+                transactions.unlink()
+                env['payment.token'].with_context(active_test=False).search([('partner_id', '=', world.partner_id)]).unlink()
+                method_lines = env['account.payment.method.line'].search([('payment_provider_id', '=', world.provider_id)])
+                original_lines = world.runtime_restore['values']['method_lines']
+                created_lines = method_lines - env['account.payment.method.line'].browse(list(original_lines))
+                env['payment.provider'].browse(world.provider_id).unlink()
+                env.invalidate_all()
+                created_lines.unlink()
+                move.with_context(force_delete=True).unlink()
+                env['res.partner'].browse(world.partner_id).unlink()
+                cursor.commit()
+        finally:
+            try:
+                self.restore_payment_runtime(world.context, world.runtime_restore)
+            finally:
+                self.restore_payment_policy(world.context, world.policy_restore)
+
+    def restore_payment_policy(self, context, pending):
+        """Restore once, including when a committed fixture fails before returning its world."""
+        if pending['values'] is None:
+            return
         with self.registry.cursor() as cursor:
-            env = api.Environment(cursor, SUPERUSER_ID, world.context)
-            move = env['account.move'].browse(world.move_id)
-            transactions = env['payment.transaction'].search([('partner_id', '=', world.partner_id)])
-            transactions.unlink()
-            env['payment.token'].with_context(active_test=False).search([('partner_id', '=', world.partner_id)]).unlink()
-            env['payment.provider'].browse(world.provider_id).unlink()
-            move.with_context(force_delete=True).unlink()
-            env['res.partner'].browse(world.partner_id).unlink()
+            env = api.Environment(cursor, SUPERUSER_ID, context)
+            values = deepcopy(pending['values'])
+            # Odoo's Json fields read empty objects/lists as False; policy validators accept None instead.
+            for key in ('features', 'retained_read_features', 'terminology'):
+                values[key] = values[key] or None
+            env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True}).write(values)
             cursor.commit()
+        pending['values'] = None
 
     def call(self, world):
         """One charge call from a caller of its own, on a real cursor."""

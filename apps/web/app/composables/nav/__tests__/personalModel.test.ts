@@ -21,6 +21,13 @@ const desk: AppManifest = {
 }
 
 describe('personal employee destinations', () => {
+  it('keeps the demo account sidebar free of blocked identity settings links', () => {
+    const demo = { ...identity([]), platform: { ...identity([]).platform, is_demo: true } }
+    const paths = model.personalContextLinks(demo).map(link => link.to)
+    expect(paths).toContain('/account')
+    expect(paths).not.toContain('/account/settings')
+  })
+
   it('keeps application-owned personal routes outside the application rail selection', () => {
     withManifests([desk], () => {
       expect(activeShellModule('/account/leave')).toBeNull()

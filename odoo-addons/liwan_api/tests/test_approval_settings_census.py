@@ -9,16 +9,16 @@ from odoo.addons.liwan_core.models.account_fence import ALL_FIELDS
 from odoo.addons.liwan_core.models.approval_fence import SCOPE_FIELDS
 
 # The models a record of new work is given to, whose members then read it.
-READER_MODELS = ('res.users', 'helpdesk.ticket.team', 'liwan.inbox.department')
+READER_MODELS = ('res.users', 'helpdesk.ticket.team', 'liwan.inbox.team')
 # What sends new work to its readers without being a settings model or an intake.
-ROUTING_FIELDS = {('liwan.helpdesk.request.type', 'team_id'), ('liwan.inbox.channel', 'department_id')}
+ROUTING_FIELDS = {('liwan.helpdesk.request.type', 'team_id'), ('liwan.inbox.channel', 'team_id')}
 # Where the round robin stands: the application writes it, and it chooses nobody the pool does not hold.
 ROUTING_CURSORS = {('liwan.inbox.settings', 'round_robin_user_id')}
 
 
 def undeclared_routing(env):
     """The ``(model, field)`` that sends new work to its readers and is not an approval field: any field of a settings model
-    or an intake that names people, a team or a department, and the ones above, in the models that declare approval fields."""
+    or an intake that names people or a team, and the ones above, in the models that declare approval fields."""
     found = {(model, name) for model, name in ROUTING_FIELDS if model in env.registry}
     for model in env.registry:
         if model.endswith('.intake') or (model.endswith('.settings') and env[model]._liwan_approval_fields is not None):

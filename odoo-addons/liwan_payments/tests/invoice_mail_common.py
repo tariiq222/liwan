@@ -42,10 +42,15 @@ class MailRuns:
     def let_days_pass(self, transactions, days):
         """Move ``transactions``, the last try of each and their documents ``days`` back in time."""
         self.age(transactions, days=days)
-        for query, records in (
-            ("UPDATE payment_transaction SET liwan_invoice_tried_at = liwan_invoice_tried_at - %s * interval '1 day' WHERE id IN %s", transactions),
-            ('UPDATE account_move SET invoice_date = invoice_date - %s WHERE id IN %s', transactions.invoice_ids),
-        ):
-            if records:
-                self.env.cr.execute(query, [days, tuple(records.ids)])
+        self.env.cr.execute(
+            "UPDATE payment_transaction SET liwan_invoice_tried_at = liwan_invoice_tried_at - %s * interval '1 day' WHERE id IN %s",
+            [days, tuple(transactions.ids)],
+        )
+        self.age_documents(transactions.invoice_ids, days)
+
+    def age_documents(self, documents, days):
+        """Move the date of ``documents`` ``days`` back in time."""
+        self.env.flush_all()
+        if documents:
+            self.env.cr.execute('UPDATE account_move SET invoice_date = invoice_date - %s WHERE id IN %s', [days, tuple(documents.ids)])
         self.env.invalidate_all()

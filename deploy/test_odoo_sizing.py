@@ -170,7 +170,7 @@ class TestWorkerCountIsComputed(unittest.TestCase):
         self.assertEqual(assumptions['proxy_address_budget'], odoo_sizing.DEFAULT_PROXY_ADDRESS_BUDGET)
         report = odoo_sizing.compute(BOX_A1_4_32, odoo_sizing.Assumptions()).as_report()
         self.assertEqual(report['proxy'], {
-            'address_budget': 1000, 'bytes_per_address': 273780, 'zones': 18, 'limit_mib': 320, 'gomemlimit_mib': 280,
+            'address_budget': 1000, 'bytes_per_address': 274660, 'zones': 19, 'limit_mib': 320, 'gomemlimit_mib': 280,
         })
         for field in odoo_sizing.OPTIONAL_SERVICES.values():
             self.assertIn(field, assumptions)
@@ -331,7 +331,8 @@ class TestConnectionChain(unittest.TestCase):
         self.assertEqual(names, {'connections_fit_pgbouncer', 'pgbouncer_fits_postgres', 'memory_fits_box',
                                  'databases_fit_in_ram', 'only_non_customer_facing_overcommits',
                                  'database_outlives_odoo', 'workers_within_cpu_formula', 'workers_at_least_two',
-                                 'guard_buffers_fit', 'web_buffers_fit'})
+                                 'guard_buffers_fit', 'web_buffers_fit',
+                                 'ledger_writer_progress', 'tenant_pool_within_ceiling'})
         self.assertTrue(all(item['holds'] for item in self.sizing.invariants))
 
 
@@ -876,13 +877,10 @@ def _compose_scores(text):
     return scores
 
 
-def scale_rows():
-    """The scale-up table of the operations page, one line per box, produced by ``compute`` (the page cannot drift).
-
-    A row is ``(box label, plan)``; the line prints the plan's figures, so every cell is computed, none typed.
-    """
+def scale_plans():
+    """The plans of the operations page's scale-up table, one ``(box label, plan)`` per box."""
     staging = odoo_sizing.BOX_PROFILES['staging_12g']
-    plans = (
+    return (
         ('4 / 24', odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())),
         ('staging 2 / 12', odoo_sizing.compute(staging.box, replace(staging.assumptions, tenants=10))),
         ('4 / 28', odoo_sizing.compute(odoo_sizing.Box('4/28', 4, 28), odoo_sizing.Assumptions())),
@@ -891,13 +889,70 @@ def scale_rows():
         ('e5 6 / 48', odoo_sizing.plan_for_profile('e5_6ocpu_48g')),
         ('16 / 96', odoo_sizing.compute(odoo_sizing.Box('16/96', 16, 96), odoo_sizing.Assumptions())),
     )
-    for label, sizing in plans:
+
+
+def scale_rows():
+    """The scale-up table of the operations page, one line per box, produced by ``compute`` (the page cannot drift).
+
+    The line prints the plan's figures, so every cell is computed, none typed.
+    """
+    for label, sizing in scale_plans():
         variables = odoo_sizing.compose_variables(sizing)
         yield (f'| {label} | {sizing.workers} | {sizing.web_admission.session_active} / {sizing.web_admission.session_queued} '
                f'| {sizing.tenants_served} | {sizing.pgbouncer_max_db_connections} '
                f'| {variables["LIWAN_DB_MEM_LIMIT"]} | {variables["LIWAN_ODOO_MEM_LIMIT"]} / '
                f'{variables["LIWAN_ODOO_MEM_RESERVATION"]} | {sizing.memory_total_mib} / {sizing.box.memory_gib * 1024} '
                f'| {sizing.overcommit_mib} | {" ".join(sizing.caps_applied) or "-"} |')
+
+
+class TestLedgerWriterPool(unittest.TestCase):
+    """One connection of a tenant's pool always remains for a storage ledger writer."""
+
+    def assert_progress(self, sizing):
+        pinned = sizing.workers + 2 * sizing.max_cron_threads
+        settings = sizing.pgbouncer_settings()
+        self.assertGreaterEqual(settings['default_pool_size'], pinned + 1)
+        self.assertLessEqual(settings['default_pool_size'] + settings['reserve_pool_size'], settings['max_db_connections'])
+        invariants = {item['name']: item['holds'] for item in sizing.invariants}
+        self.assertIs(invariants['ledger_writer_progress'], True)
+        self.assertIs(invariants['tenant_pool_within_ceiling'], True)
+
+    def test_each_profile_has_its_pool_and_reserve(self):
+        for name, expected in (('jeddah_a1', (8, 2)), ('e5_6ocpu_48g', (14, 3)), ('staging_12g', (5, 2))):
+            with self.subTest(profile=name):
+                report = odoo_sizing.plan_for_profile(name).as_report()['pgbouncer']
+                self.assertEqual((report['default_pool_size'], report['reserve_pool_size']), expected)
+
+    def test_one_tenant_takes_the_ceiling_and_the_reserve_shrinks_to_fit(self):
+        for name, expected in (('jeddah_a1', (50, 0)), ('staging_12g', (20, 0))):
+            with self.subTest(profile=name):
+                sizing = odoo_sizing.plan_for_profile(name, tenants=1)
+                settings = sizing.pgbouncer_settings()
+                self.assertEqual((settings['default_pool_size'], settings['reserve_pool_size']), expected)
+                self.assert_progress(sizing)
+
+    def test_the_floor_binds_and_the_reserve_is_cut_to_what_the_ceiling_has_left(self):
+        # No default plan gets here (its largest pool is under its smallest ceiling), so the assumptions are custom: many
+        # cron threads on one-connection processes. The floor is 2 + 8 x 2 + 1 = 19 under a ceiling of 20, and the
+        # reserve's own rule (19 // 4 = 4) is cut to 1.
+        sizing = odoo_sizing.compute(odoo_sizing.Box('16/96', 16, 96), odoo_sizing.Assumptions(
+            tenants=2, fixed_workers=2, max_cron_threads=8, db_maxconn_per_process=1, db_maxconn_gevent=2))
+        settings = sizing.pgbouncer_settings()
+        self.assertEqual((settings['default_pool_size'], settings['reserve_pool_size'], settings['max_db_connections']),
+                         (19, 1, 20))
+        self.assert_progress(sizing)
+
+    def test_every_documented_plan_keeps_the_progress_connection(self):
+        for label, sizing in scale_plans():
+            with self.subTest(box=label):
+                self.assert_progress(sizing)
+
+    def test_fixed_workers_at_the_gate_keep_the_progress_connection(self):
+        box = odoo_sizing.Box('16/96', 16, 96)
+        gate = odoo_sizing.compute(box, odoo_sizing.Assumptions()).max_workers_ceiling
+        sizing = odoo_sizing.compute(box, odoo_sizing.Assumptions(fixed_workers=gate))
+        self.assertEqual(sizing.workers, gate)
+        self.assert_progress(sizing)
 
 
 class TestOperationsRecord(unittest.TestCase):
@@ -911,6 +966,8 @@ class TestOperationsRecord(unittest.TestCase):
             f'`{sizing.pgbouncer_max_client_conn}`',
             f'`{sizing.pgbouncer_max_db_connections}`',
             f'`{sizing.postgres_max_connections}`',
+            f'| `pgbouncer default_pool_size` | `{sizing.pgbouncer_pool_size}` |',
+            f'| `pgbouncer reserve_pool_size` | `{sizing.pgbouncer_reserve_pool_size}` |',
             f'**{sizing.memory_total_mib}**',
             f'**{sizing.memory_free_mib}**',
         ):
@@ -919,6 +976,14 @@ class TestOperationsRecord(unittest.TestCase):
         self.assertIn(str(sizing.tenants), text)
         self.assertIn('RPO', text)
         self.assertIn('RTO', text)
+
+    def test_the_recorded_page_carries_each_profiles_pool_and_reserve(self):
+        pools = {}
+        for name in ('jeddah_a1', 'e5_6ocpu_48g', 'staging_12g'):
+            sizing = odoo_sizing.plan_for_profile(name)
+            pools[name] = f'{sizing.pgbouncer_pool_size} + {sizing.pgbouncer_reserve_pool_size} على `{name}`'
+        sentence = 'الناتج: ' + '، و'.join(pools.values()) + '.'
+        self.assertIn(sentence, ' '.join(SIZING_DOC.read_text(encoding='utf-8').split()))
 
     def test_the_recorded_memory_table_adds_up_to_the_computed_total(self):
         sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
@@ -967,7 +1032,7 @@ class TestOperationsRecord(unittest.TestCase):
                        odoo_sizing.SIZING_SERVICES_KEY, 'job-loop.ts',
                        'liwan-effect.socket', 'set_limit_memory_hard',
                        odoo_sizing.WEB_SESSION_POOL_ACTIVE_KEY, odoo_sizing.WEB_SESSION_POOL_QUEUED_KEY,
-                       odoo_sizing.PROXY_GOMEMLIMIT_KEY, '273,780', 'reverse_proxy/upstreams',
+                       odoo_sizing.PROXY_GOMEMLIMIT_KEY, '274,660', 'reverse_proxy/upstreams',
                        'deploy/control-plane/Caddyfile.snippet', 'deploy/vendor-admin/Caddyfile.snippet',
                        'deploy/control-plane/Caddyfile.platform.snippet',
                        '2026-12-25', '1.25 vCPU'):
@@ -987,7 +1052,7 @@ class TestProxySizing(unittest.TestCase):
             ],
         )
         zones = odoo_sizing.caddyfile_rate_zones()
-        self.assertEqual(len(zones), 18)
+        self.assertEqual(len(zones), 19)
         by_name = {zone.name: zone for zone in zones}
         self.assertEqual(by_name['liwan_payment_events'].events, 120)
         self.assertEqual(by_name['liwan_admin'].events, 600)
@@ -998,7 +1063,7 @@ class TestProxySizing(unittest.TestCase):
                 self.assertTrue(zone.name)
                 self.assertGreater(zone.events, 0)
                 self.assertTrue(zone.window)
-        self.assertEqual(odoo_sizing.proxy_bytes_per_address(zones), 273780)
+        self.assertEqual(odoo_sizing.proxy_bytes_per_address(zones), 274660)
 
     def test_rate_limit_blocks_with_matchers_are_parsed_alongside_plain_blocks(self):
         text = (
@@ -1178,9 +1243,9 @@ class TestProxySizing(unittest.TestCase):
         self.assertEqual(odoo_sizing.PROXY_BASE_MIB, 16)
         self.assertEqual((odoo_sizing.PROXY_GOMEMLIMIT_SHARE.numerator, odoo_sizing.PROXY_GOMEMLIMIT_SHARE.denominator), (7, 8))
         self.assertEqual(odoo_sizing.PROXY_LIMIT_STEP_MIB, 64)
-        self.assertEqual(odoo_sizing.compute_proxy_memory(750, 273780), (256, 224))
-        self.assertEqual(odoo_sizing.compute_proxy_memory(1000, 273780), (320, 280))
-        self.assertEqual(odoo_sizing.compute_proxy_memory(4000, 273780), (1216, 1064))
+        self.assertEqual(odoo_sizing.compute_proxy_memory(750, 274660), (256, 224))
+        self.assertEqual(odoo_sizing.compute_proxy_memory(1000, 274660), (320, 280))
+        self.assertEqual(odoo_sizing.compute_proxy_memory(4000, 274660), (1216, 1064))
 
         cases = (
             ('e5_6ocpu_48g', 40, 4000, 1216, 1064),
@@ -1191,7 +1256,7 @@ class TestProxySizing(unittest.TestCase):
             with self.subTest(profile=name):
                 sizing = odoo_sizing.plan_for_profile(name, tenants=tenants)
                 self.assertEqual(sizing.assumptions.proxy_address_budget, budget)
-                self.assertEqual(sizing.proxy_bytes_per_address, 273780)
+                self.assertEqual(sizing.proxy_bytes_per_address, 274660)
                 self.assertEqual(sizing.proxy_mib, limit_mib)
                 self.assertEqual(sizing.proxy_gomemlimit_mib, gomemlimit_mib)
                 self.assertTrue(all(item['holds'] for item in sizing.invariants))

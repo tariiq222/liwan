@@ -1,0 +1,255 @@
+name: staging-web-publish
+
+# Deliberately separate from whole-release publication. This dispatch publishes
+# only the prereviewed shared customer web tree and a short-lived signed carrier.
+on:
+  workflow_dispatch:
+    inputs:
+      approved_main_sha:
+        description: Exact protected main controller commit approved for this run
+        required: true
+        type: string
+      approved_candidate_tree:
+        description: Exact checked-in prereviewed staging web candidate tree
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-web-internal-canary
+  cancel-in-progress: false
+
+env:
+  APPROVED_MAIN_SHA: ${{ inputs.approved_main_sha }}
+  APPROVED_CANDIDATE_TREE: ${{ inputs.approved_candidate_tree }}
+
+jobs:
+  plan:
+    if: github.repository == 'tariiq222/liwan' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      evidence: ${{ steps.evidence.outputs.evidence }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Preserve pristine controller outside the disposable source checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          publish_root="$(mktemp -d "$HOME/liwan-web-publish.XXXXXXXX")"
+          mkdir "$publish_root/controller"
+          git archive --format=tar "$GITHUB_SHA" | tar -x -C "$publish_root/controller"
+          printf 'PUBLISH_ROOT=%s\n' "$publish_root" >> "$GITHUB_ENV"
+      - name: Verify both full source verdicts and exact approved tree
+        id: evidence
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -I -B "$GITHUB_WORKSPACE/deploy/ci/lib/web_publish.py" qualify >> "$GITHUB_OUTPUT"
+      - name: Remove disposable publisher state
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${PUBLISH_ROOT:-}" ]; then
+            rm -rf -- "$PUBLISH_ROOT"
+          fi
+
+  build-amd64:
+    needs: plan
+    if: github.repository == 'tariiq222/liwan' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    env:
+      EXPECTED_EVIDENCE: ${{ needs.plan.outputs.evidence }}
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGUSER: odoo
+      PGPASSWORD: odoo
+      ODOO_PORT: '8169'
+    services:
+      postgres:
+        image: postgres:16@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
+        env:
+          POSTGRES_USER: odoo
+          POSTGRES_PASSWORD: odoo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U odoo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    outputs:
+      image_receipt: ${{ steps.publish.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Preserve pristine controller outside the disposable source checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          publish_root="$(mktemp -d "$HOME/liwan-web-publish.XXXXXXXX")"
+          mkdir "$publish_root/controller"
+          git archive --format=tar "$GITHUB_SHA" | tar -x -C "$publish_root/controller"
+          printf 'PUBLISH_ROOT=%s\n' "$publish_root" >> "$GITHUB_ENV"
+      - name: Independently reverify source verdicts before native build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -I -B "$GITHUB_WORKSPACE/deploy/ci/lib/web_publish.py" qualify
+      - name: Build shared customer web and scan its exact native image
+        run: python3 -I -B "$PUBLISH_ROOT/controller/deploy/ci/lib/web_publish.py" build
+      - name: Publish only the scanned per-run native web tag and reread identity
+        id: publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -I -B "$PUBLISH_ROOT/controller/deploy/ci/lib/web_publish.py" push >> "$GITHUB_OUTPUT"
+      - name: Remove disposable publisher state
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${PUBLISH_ROOT:-}" ]; then
+            rm -rf -- "$PUBLISH_ROOT"
+          fi
+
+  build-arm64:
+    needs: plan
+    if: github.repository == 'tariiq222/liwan' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    env:
+      EXPECTED_EVIDENCE: ${{ needs.plan.outputs.evidence }}
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGUSER: odoo
+      PGPASSWORD: odoo
+      ODOO_PORT: '8169'
+    services:
+      postgres:
+        image: postgres:16@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
+        env:
+          POSTGRES_USER: odoo
+          POSTGRES_PASSWORD: odoo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U odoo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    outputs:
+      image_receipt: ${{ steps.publish.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Preserve pristine controller outside the disposable source checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          publish_root="$(mktemp -d "$HOME/liwan-web-publish.XXXXXXXX")"
+          mkdir "$publish_root/controller"
+          git archive --format=tar "$GITHUB_SHA" | tar -x -C "$publish_root/controller"
+          printf 'PUBLISH_ROOT=%s\n' "$publish_root" >> "$GITHUB_ENV"
+      - name: Independently reverify source verdicts before native build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -I -B "$GITHUB_WORKSPACE/deploy/ci/lib/web_publish.py" qualify
+      - name: Build shared customer web and scan its exact native image
+        run: python3 -I -B "$PUBLISH_ROOT/controller/deploy/ci/lib/web_publish.py" build
+      - name: Publish only the scanned per-run native web tag and reread identity
+        id: publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -I -B "$PUBLISH_ROOT/controller/deploy/ci/lib/web_publish.py" push >> "$GITHUB_OUTPUT"
+      - name: Remove disposable publisher state
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${PUBLISH_ROOT:-}" ]; then
+            rm -rf -- "$PUBLISH_ROOT"
+          fi
+
+  sign:
+    needs: [plan, build-amd64, build-arm64]
+    if: github.repository == 'tariiq222/liwan' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: staging-web
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    env:
+      EXPECTED_EVIDENCE: ${{ needs.plan.outputs.evidence }}
+      AMD64_OUTPUT: ${{ needs.build-amd64.outputs.image_receipt }}
+      ARM64_OUTPUT: ${{ needs.build-arm64.outputs.image_receipt }}
+      LIWAN_STAGING_WEB_AUDIENCE: ${{ vars.LIWAN_STAGING_WEB_AUDIENCE }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Preserve pristine controller outside the disposable source checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          publish_root="$(mktemp -d "$HOME/liwan-web-publish.XXXXXXXX")"
+          mkdir "$publish_root/controller"
+          git archive --format=tar "$GITHUB_SHA" | tar -x -C "$publish_root/controller"
+          printf 'PUBLISH_ROOT=%s\n' "$publish_root" >> "$GITHUB_ENV"
+      - name: Reverify both full checks from fresh pristine main before signing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -I -B "$GITHUB_WORKSPACE/deploy/ci/lib/web_publish.py" qualify
+      - name: Reread both native digests and sign the exact short-lived envelope
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LIWAN_STAGING_WEB_SIGNING_KEY: ${{ secrets.LIWAN_STAGING_WEB_SIGNING_KEY }}
+        run: python3 -I -B "$PUBLISH_ROOT/controller/deploy/ci/lib/web_publish.py" sign
+      - name: Publish private scratch amd64 carrier and verify its exact registry bytes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -I -B "$PUBLISH_ROOT/controller/deploy/ci/lib/web_publish.py" carrier
+      - name: Recheck the signed carrier and wake the dedicated internal staging job once
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LIWAN_STAGING_WEB_HOOK_URL: ${{ secrets.LIWAN_STAGING_WEB_HOOK_URL }}
+          LIWAN_STAGING_WEB_HOOK_TOKEN: ${{ secrets.LIWAN_STAGING_WEB_HOOK_TOKEN }}
+        run: python3 -I -B "$PUBLISH_ROOT/controller/deploy/ci/lib/web_publish.py" wake
+      - name: Remove disposable publisher state
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${PUBLISH_ROOT:-}" ]; then
+            rm -rf -- "$PUBLISH_ROOT"
+          fi

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { tenantDeletionStateSchema, tenantDeletionStepRowSchema } from '../index.js'
+import { tenantDeletionStateSchema, tenantDeletionStepRowSchema } from '../commercial/tenant-deletion.js'
 import { platformInstantSchema } from './read/common.js'
 
 /** The reason a person types for an action; it is written to the audit log. */
@@ -71,3 +71,21 @@ export const platformDeletionStateSchema = z.strictObject({
   }).nullable(),
 })
 export type PlatformDeletionState = z.infer<typeof platformDeletionStateSchema>
+
+/** Extend the expiry the operator observed; a changed expiry is refused rather than extended twice. */
+export const platformDemoExtendInputSchema = z.strictObject({
+  hours: z.int().min(1).max(24), expected_expires_at: platformInstantSchema, reason: platformReasonSchema,
+})
+export type PlatformDemoExtendInput = z.infer<typeof platformDemoExtendInputSchema>
+
+/** End a demo and optionally release its cooldown. The confirmation always repeats the target slug. */
+export const platformDemoDropInputSchema = z.strictObject({
+  confirm_slug: z.string().regex(/^demo-[a-f0-9]{12}$/), clear_cooldown: z.boolean().default(false), reason: platformReasonSchema,
+})
+export type PlatformDemoDropInput = z.infer<typeof platformDemoDropInputSchema>
+
+/** `dropped` means cleanup was requested; the worker still has to remove the database and files. */
+export const platformDemoActionSchema = z.strictObject({
+  slug: z.string(), outcome: z.enum(['extended', 'dropped', 'cooldown_cleared', 'already_ended']), expires_at: platformInstantSchema.nullable(),
+})
+export type PlatformDemoAction = z.infer<typeof platformDemoActionSchema>

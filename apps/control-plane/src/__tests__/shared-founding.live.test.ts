@@ -6,6 +6,11 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pool, type PoolClient } from 'pg'
+import { createSourceClient } from '../billing-source/client.js'
+import { readFoundingExecution } from '../billing-source/founding-execution.js'
+import { foundingExecutionRequestSchema, sameExecutionBinding, sameExecutionGrant, type FoundingExecutionBinding, type FoundingExecutionGrant, type FoundingExecutionState } from '../billing-source/founding-execution-wire.js'
+import { applySnapshot } from '../billing-source/snapshot-store.js'
+import { stubClient } from '../billing-source/__tests__/source-support.js'
 import { stoppingPool } from '../billing-source/__tests__/founding-support.js'
 import { MAPPING, snapshotOf } from '../billing-source/__tests__/support.js'
 import { lockCandidates, recordPaidInvoice, resolveHeldCredits } from '../billing-source/credits.js'
@@ -25,7 +30,8 @@ import { hostOperatorActor } from '../shared/registry-store.js'
 import { loadSharedRuntimeConfig } from '../shared/runtime-config.js'
 import { setup, url } from './commercial-helpers.js'
 
-vi.mock('../shared/effect-channel.js', () => ({ openEffectChannel: vi.fn() }))
+vi.mock('../shared/effect-channel.js', async original => ({ ...await original<typeof import('../shared/effect-channel.js')>(), openEffectChannel: vi.fn() }))
+vi.mock('../billing-source/client.js', async original => ({ ...await original<typeof import('../billing-source/client.js')>(), createSourceClient: vi.fn() }))
 
 const suite = url ? describe : describe.skip
 const PAYLOAD: FoundingPayload = { supportAccount: { name: 'فريق ليوان', login: 'team@liwan.test' }, profile: { legalName: 'شركة "المدار" للتجارة', city: 'الرياض' }, logo: { contentType: 'image/png', dataBase64: 'iVBORw0KGgo=' } }
@@ -36,11 +42,41 @@ suite('a workspace founded from a Liwan subscription', () => {
   const withDb = (name: string) => { const u = new URL(url!); u.pathname = `/${name}`; return u.toString() }
   let pool: Pool, config: Config, catalogVersion: string
   let created = false, counter = 0
+  const source = stubClient()
+  // Source authority is independent of local execution records and keeps one immutable generation per job.
+  const executions = new Map<string, { binding: FoundingExecutionBinding; grant: FoundingExecutionGrant; state: FoundingExecutionState }>()
+  source.foundingExecution.mockImplementation(async raw => {
+    const request = foundingExecutionRequestSchema.parse(raw)
+    let execution = executions.get(request.binding.job_id)
+    if (!execution) {
+      if (request.action !== 'issue') return { ok: false, reason: 'refused' }
+      execution = { binding: structuredClone(request.binding), grant: { execution_id: randomUUID(), generation: 1,
+        deadline_at: new Date(Date.now() + 72 * 3_600_000).toISOString().replace(/\.\d{3}Z$/, 'Z') }, state: 'issued' }
+      executions.set(request.binding.job_id, execution)
+    }
+    if (!sameExecutionBinding(request.binding, execution.binding) || ('grant' in request && !sameExecutionGrant(request.grant, execution.grant))) return { ok: false, reason: 'conflict' }
+    if (['consume', 'publish', 'deliver', 'confirm'].includes(request.action) && execution.state !== 'confirmed'
+      && Date.now() >= Date.parse(execution.grant.deadline_at!)) return { ok: false, reason: 'expired' }
+    const allowed: Record<typeof request.action, FoundingExecutionState[]> = {
+      issue: ['issued', 'consumed', 'publishing', 'delivered', 'confirmed', 'closing', 'closed'], status: ['issued', 'consumed', 'publishing', 'delivered', 'confirmed', 'closing', 'closed'],
+      consume: ['issued', 'consumed'], publish: ['consumed', 'publishing'], deliver: ['publishing', 'delivered'], confirm: ['delivered', 'confirmed'],
+      abort: ['issued', 'consumed', 'publishing', 'delivered', 'closing', 'closed'], close: ['closing', 'closed'],
+    }
+    if (!allowed[request.action].includes(execution.state)) return { ok: false, reason: 'terminal' }
+    const next: Partial<Record<typeof request.action, FoundingExecutionState>> = { consume: 'consumed', publish: 'publishing', deliver: 'delivered', confirm: 'confirmed', abort: execution.state === 'closed' ? 'closed' : 'closing', close: 'closed' }
+    execution.state = next[request.action] ?? execution.state
+    return { ok: true, ...structuredClone(execution) }
+  })
 
   /** The effect gate, over what it has built. It refuses a payload its job does not name, as `require_founding_digest` does. */
   const gate = { built: new Set<string>(), requests: [] as Record<string, any>[], dies: false, during: async () => {} }
   const gateAnswers = async (request: Record<string, any>, say: (line: unknown) => void, permitted: Promise<void>): Promise<number> => {
-    if (request.job.foundingSha256 !== (request.founding && foundingDigest(request.founding))) { say({ error_code: 'shared_effect_unverified' }); return 1 }
+    const proof = request.foundingExecution
+    const execution = proof && executions.get(proof.binding.job_id)
+    const matches = request.founding ? request.job.foundingSha256 === foundingDigest(request.founding)
+      : request.action === 'observe' && execution?.state === 'confirmed' && proof.binding.founding_digest === request.job.foundingSha256
+        && sameExecutionBinding(proof.binding, execution.binding) && sameExecutionGrant(proof.grant, execution.grant)
+    if (!matches) { say({ error_code: 'shared_effect_unverified' }); return 1 }
     const database = request.job.binding.database
     if (request.action === 'observe') {
       say({ result: gate.built.has(database) ? { state: 'present', binding: request.job.binding, businessKey: request.businessKey, payloadDigest: request.payloadDigest, verified: true, foundingSkipped: ['logo'] } : { state: 'absent' } })
@@ -65,9 +101,12 @@ suite('a workspace founded from a Liwan subscription', () => {
     const runtime = { schemaVersion: 1, projectName: 'liwan-saas-founded', composeFile: join(root, 'compose.yml'), envFile: join(root, 'runtime.env'), stateDir: root, domainSuffix: 'founded.test' }
     await writeFile(runtime.composeFile, 'services: {}\n'); await writeFile(runtime.envFile, '')
     await writeFile(join(root, 'runtime.json'), JSON.stringify(runtime))
-    config = { installationId: `founded-${randomUUID()}`, repositoryRoot: fileURLToPath(new URL('../../../..', import.meta.url)), python: 'python3', sharedRuntimeConfigPath: join(root, 'runtime.json'), tenantRegistryPath: join(root, 'registry.json') } as Config
+    config = { installationId: `founded-${randomUUID()}`, repositoryRoot: fileURLToPath(new URL('../../../..', import.meta.url)), python: 'python3', founding: { supportAccount: PAYLOAD.supportAccount },
+      billingSource: { mapping: MAPPING, sourceUrl: 'https://source.example.test', key: 'test', pullIntervalMs: 300_000, alertAfterMs: 60_000 }, sharedRuntimeConfigPath: join(root, 'runtime.json'), tenantRegistryPath: join(root, 'registry.json') } as Config
   })
   beforeEach(() => {
+    vi.mocked(createSourceClient).mockReturnValue(source)
+    source.foundingExecution.mockClear()
     Object.assign(gate, { requests: [], dies: false, during: async () => {} })
     vi.mocked(openEffectChannel).mockImplementation(input => {
       let permit = () => {}, closed = false
@@ -97,8 +136,8 @@ suite('a workspace founded from a Liwan subscription', () => {
   /** The reservation transaction of the billing source: subscription, customer, onboarding, binding, entitlement state, then the authority. */
   async function reserve(): Promise<Founded> {
     const requestId = randomUUID(), customerId = randomUUID(), customerRef = `CUST-${requestId}`, id = Date.now() * 10 + ++counter
-    await pool.query("INSERT INTO billing_source_subscriptions(subscription_id,revision,snapshot,origin,founding_mode) VALUES($1,1,$2,'pull','auto')",
-      [id, JSON.stringify(snapshotOf({ id, revision: 1, status: 'active', customer: { id, external_ref: customerRef } }))])
+    await transaction(pool, client => applySnapshot(client, snapshotOf({ id, revision: 1, status: 'active', customer: { id, external_ref: customerRef } }),
+      'pull', { mapping: MAPPING, now: () => new Date(), supportAccount: PAYLOAD.supportAccount }))
     await transaction(pool, async client => {
       await client.query('SELECT 1 FROM billing_source_subscriptions WHERE subscription_id=$1 FOR UPDATE', [id])
       await client.query('INSERT INTO customers(id,name,admin_login,enrollment_request_id) VALUES($1,$2,$3,$4)', [customerId, 'Founded company', `${requestId}@example.test`, requestId])
@@ -148,16 +187,29 @@ suite('a workspace founded from a Liwan subscription', () => {
       expect(await onboarding(requestId)).toMatchObject({ stage: 'active', founding: null, founding_sha256: foundingDigest(PAYLOAD) })
       expect(await foundedStageOf(pool, requestId)).toBe('active')
       expect((await pool.query('SELECT t.status,b.enabled FROM tenants t JOIN shared_registry_bindings b ON b.control_tenant_id=t.id WHERE t.id=$1', [requestId])).rows).toEqual([{ status: 'active', enabled: true }])
+      const job = await jobOf(requestId)
+      expect(await readFoundingExecution(pool, job.id)).toMatchObject({ state: 'confirmed' })
+      expect(source.foundingExecution.mock.calls.map(([request]) => request.action)).toEqual(expect.arrayContaining(['issue', 'consume', 'publish', 'deliver', 'confirm']))
+      expect(await adapter().observe(job.payload)).toMatchObject({ state: 'present', verified: true })
+      const cleaned = gate.requests.at(-1)!
+      expect(cleaned).not.toHaveProperty('founding')
+      expect(cleaned.foundingExecution.binding.founding_digest).toBe(foundingDigest(PAYLOAD))
     })
 
-    it('completes a subscription that is suspended while it runs', async () => {
+    it('quarantines a subscription suspended while it runs without publishing or clearing its payload', async () => {
       const founded = await reserve()
       await publish(founded.requestId)
       gate.during = async () => { await setStatus(founded, 'suspended') }
-      expect((await build(founded.requestId)).state).toBe('verified')
+      await expect(build(founded.requestId)).rejects.toThrow('founding_execution_source_changed')
       gate.during = async () => {}
+      const job = await jobOf(founded.requestId)
+      expect(job.state).toBe('needs_intervention')
+      expect(await readFoundingExecution(pool, job.id)).toMatchObject({ state: 'closing' })
       await activate()
-      expect(await onboarding(founded.requestId)).toMatchObject({ stage: 'active', founding: null })
+      expect(await onboarding(founded.requestId)).toMatchObject({ founding: PAYLOAD })
+      expect((await onboarding(founded.requestId)).stage).not.toBe('active')
+      expect((await pool.query('SELECT enabled FROM shared_registry_bindings WHERE control_tenant_id=$1', [founded.requestId])).rows).toEqual([{ enabled: false }])
+      expect(source.foundingExecution.mock.calls.some(([request]) => request.binding.request_id === founded.requestId && ['publish', 'deliver', 'confirm'].includes(request.action))).toBe(false)
     })
 
     it('stays queued when its claim deadlocks with a pack credit, and the worker goes on and runs it', async () => {
@@ -193,7 +245,7 @@ suite('a workspace founded from a Liwan subscription', () => {
       await publish(requestId)
       const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const applyFenced = vi.fn(async () => { throw Object.assign(new Error('deadlock detected'), { code: '40P01' }) })
-      const undone = { observe: async () => ({ state: 'absent' }), applyFenced }
+      const undone = { foundingExecution: source.foundingExecution, observe: async () => ({ state: 'absent' }), applyFenced }
       expect(await dispatchSharedOnce(pool, undone)).toEqual({ state: 'contended' })
       const job = await jobOf(requestId)
       expect(job.state).toBe('needs_intervention')
@@ -203,7 +255,7 @@ suite('a workspace founded from a Liwan subscription', () => {
       warned.mockRestore()
     })
 
-    it('is verified by observation after a quarantine behind a finished effect: the payload is still there, and goes with the activation', async () => {
+    it('verifies a finished effect by observation after quarantine but retains the payload and refuses activation of its closing execution', async () => {
       const { requestId } = await reserve()
       await publish(requestId)
       gate.dies = true
@@ -216,8 +268,11 @@ suite('a workspace founded from a Liwan subscription', () => {
       expect((await recoverSharedJob(pool, job.id, hostOperatorActor(), 'The effect had finished', adapter())).state).toBe('verified')
       expect(gate.requests.map(request => request.action)).toEqual(['observe', 'observe'])
       expect(await foundingSkippedOf(pool, requestId)).toEqual(['logo'])
+      expect(await readFoundingExecution(pool, job.id)).toMatchObject({ state: 'closing' })
       await activate()
-      expect(await onboarding(requestId)).toMatchObject({ stage: 'active', founding: null, founding_sha256: foundingDigest(PAYLOAD) })
+      expect(await onboarding(requestId)).toMatchObject({ stage: 'needs_intervention', founding: PAYLOAD, founding_sha256: foundingDigest(PAYLOAD) })
+      expect((await pool.query('SELECT enabled FROM shared_registry_bindings WHERE control_tenant_id=$1', [requestId])).rows).toEqual([{ enabled: false }])
+      expect(source.foundingExecution.mock.calls.some(([request]) => request.binding.request_id === requestId && ['publish', 'deliver', 'confirm'].includes(request.action))).toBe(false)
     })
   })
 

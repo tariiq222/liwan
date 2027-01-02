@@ -15,7 +15,9 @@ import { loadSharedRuntimeConfig } from './shared/runtime-config.js'
 import { startInternalEffectServer } from './shared/internal-effect-server.js'
 import { runSharedWorker } from './shared/job-runner.js'
 import { createMaintenanceRunner, type MaintenanceStep } from './shared/job-loop.js'
-import { processJobRecoveries } from './shared/job-recovery.js'
+import { processJobRecoveries, retireCleanedRoutes } from './shared/job-recovery.js'
+import { processFoundingRetryRequests } from './billing-source/founding-retry.js'
+import { processFoundingClosures } from './billing-source/founding-closure.js'
 import { processJobAbandonments } from './shared/job-abandon.js'
 import { onShutdownSignal } from './shutdown.js'
 import { createDeletionEffects } from './shared/tenant-deletion-effects-runner.js'
@@ -109,7 +111,10 @@ export async function runSharedWorkerMain(): Promise<void> {
       raiseAlert: (code, detail) => raiseDemoAlert(pool, code, detail),
     })
     const maintenance: MaintenanceStep[] = [
+      { name: 'founding-closures', run: () => processFoundingClosures(pool, config, adapter, { log }) },
+      { name: 'founding-retries', run: () => processFoundingRetryRequests(pool, config, adapter) },
       { name: 'job-recoveries', run: () => processJobRecoveries(pool, adapter, { log }) },
+      { name: 'cleaned-routes', run: () => retireCleanedRoutes(pool, config.tenantRegistryPath!) },
       { name: 'job-abandonments', run: () => processJobAbandonments(pool, adapter, { log }) },
       { name: 'onboarding-reconcile', run: () => reconcileOdooOnboardings(pool, config, adapter, log) },
       { name: 'commercial-scheduler', run: () => commercial.tick() },

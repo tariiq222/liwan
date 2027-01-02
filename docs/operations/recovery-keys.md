@@ -1,5 +1,16 @@
 # Recovery keys: the escrow bundle
 
+Scope follows the [approved host roles](environment-bringup.md#liwan-topology): company/primary CP on ARM, customer
+runtime/executor on production x86, on-demand isolated test/acceptance on staging x86. Keep independent recovery scopes and
+least-privilege access for each. The collector below reads the **current co-located configuration layout**; it neither
+splits that layout nor proves that all three target roles have recoverable files/configuration. Do not install every
+CP key on customer hosts merely to satisfy this collector. Inventory the required material by role, back up the necessary
+DB/files/config encrypted to existing Riyadh storage, escrow keys independently and rehearse each restore before relying
+on the new topology. The public demo planned beside the website at OVH uses disposable DB/files excluded from permanent
+backups. Never clone or migrate them. Conversion creates a clean paid Saudi workspace. See the [Saudi CRM rules](environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Keep the intake keys on the server.
+Commercial/company/customer/primary-CP recovery material stays Saudi-only. No resource or transfer is authorized here.
+
 A backup artifact is encrypted, and a restored control database is useless without the rings that seal its stored values. If the host is lost, the keys on it are lost too. `deploy/recovery_bundle.py` collects the whole recovery set into one passphrase-encrypted file, kept off the host, and proves that file can open a real backup.
 
 Status: implemented and covered by offline tests (`deploy/test_recovery_bundle.py`, real `openssl`, no server). The bring-up item `post-run-recovery-record` reads the verification record and compares its fingerprints with the keys now on the host (`environment-bringup.md`, row A6.1e). `verify` proves the bundle opens a backup; `restore-keys` (below) writes its keys back onto a rebuilt host. Neither has been run on a staging or production host. `restore-keys` is covered by offline tests only and is not yet drilled on a host.

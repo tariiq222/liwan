@@ -10,29 +10,47 @@ import { useApprovalSettingsLock } from '@/composables/settings/useApprovalSetti
 import { refDebounced } from '@vueuse/core'
 import type { RouteLocationRaw } from 'vue-router'
 
-const props = defineProps<{ employee?: HrEmployee | null; departments: HrDepartment[]; employees: HrEmployee[]; backTo: RouteLocationRaw }>()
-const emit = defineEmits<{ saved: [employee: HrEmployee] }>()
+type EmployeeStep = 'general' | 'assignment'
+// The server's rule for the number (the stock badge ID): Latin letters and digits, at most 18.
+const EMPLOYEE_NUMBER = /^[A-Za-z0-9]{1,18}$/
+
+const props = defineProps<{ employee?: HrEmployee | null; departments: HrDepartment[]; employees: HrEmployee[]; backTo: RouteLocationRaw; activeStep?: EmployeeStep }>()
+const emit = defineEmits<{ saved: [employee: HrEmployee]; next: []; prev: []; 'error-step': [step: EmployeeStep] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const { locked: supportLocked, reason: supportReason } = useApprovalSettingsLock()
 const { can } = useAccess()
 const toast = useToast()
+const isStepped = computed(() => props.activeStep !== undefined)
 const formError = ref<unknown>(null)
-const errorMessage = computed(() => formError.value ? saveErrorMessage(formError.value, t('errors.generic'), t('errors.saveUncertain')) : undefined)
+// A badly formed number never leaves the form, so a server refusal of this field means another employee holds it.
+const numberTaken = computed(() => formError.value instanceof ApiError && formError.value.field === 'employee_number' ? t('hr.employee.employeeNumberTaken') : undefined)
+const errorMessage = computed(() => formError.value ? numberTaken.value ?? saveErrorMessage(formError.value, t('errors.generic'), t('errors.saveUncertain')) : undefined)
 const nameError = ref<string>()
 const emailError = ref<string>()
 const noticeError = ref<string>()
+const numberError = ref<string>()
+const GENERAL_SERVER_FIELDS = new Set(['name', 'job_title', 'employee_number', 'work_email', 'work_phone', 'nationality_id'])
+const ASSIGNMENT_SERVER_FIELDS = new Set(['department_id', 'parent_id'])
+function stepForServerField(field: string | undefined): EmployeeStep | null {
+  if (!field) return null
+  if (GENERAL_SERVER_FIELDS.has(field)) return 'general'
+  if (ASSIGNMENT_SERVER_FIELDS.has(field)) return 'assignment'
+  return null
+}
 function fieldError(field: string) {
   if (field === 'name' && nameError.value) return nameError.value
   if (field === 'work_email' && emailError.value) return emailError.value
   if (field === 'contract.notice_period_days' && noticeError.value) return noticeError.value
+  if (field === 'employee_number') return numberError.value ?? numberTaken.value
   return formError.value instanceof ApiError && formError.value.field === field ? formError.value.message : undefined
 }
 const canManage = computed(() => can('hr.employees.manage'))
 // The manager is always the customer's; the work email once the record exists, and the phone of someone with an account.
 const emailLocked = computed(() => supportLocked.value && !!props.employee)
 const phoneLocked = computed(() => supportLocked.value && !!props.employee?.user_id)
-const name = ref(''); const email = ref(''); const originalEmail = ref(''); const phone = ref(''); const jobTitle = ref(''); const departmentId = ref<number | null>(null); const managerId = ref<number | null>(null); const nationalityId = ref<number | null>(null)
+const name = ref(''); const email = ref(''); const originalEmail = ref(''); const phone = ref(''); const jobTitle = ref(''); const departmentId = ref<number | null>(null); const managerId = ref<number | null>(null); const nationalityId = ref<number | null>(null); const employeeNumber = ref('')
+watch(employeeNumber, () => { numberError.value = undefined; if (numberTaken.value) formError.value = null })
 watch(name, () => { nameError.value = undefined })
 watch(email, () => { emailError.value = undefined })
 // The contract block exists on the detail shape of a managed employee; the form edits its dates and notice period.
@@ -48,6 +66,7 @@ const summaryErrors = computed<ErrorSummaryItem[]>(() => {
   const add = (field: string, message?: string) => { if (message) list.push({ field, message }) }
   add('name', fieldError('name'))
   add('job_title', fieldError('job_title'))
+  add('employee_number', fieldError('employee_number'))
   add('work_email', fieldError('work_email'))
   add('work_phone', fieldError('work_phone'))
   add('nationality_id', fieldError('nationality_id'))
@@ -88,7 +107,7 @@ const { mutateAsync: create, isPending: creating } = useCreateHrEmployee()
 const { mutateAsync: update, isPending: updating } = useUpdateHrEmployee()
 const isPending = computed(() => creating.value || updating.value)
 const emailChanged = computed(() => !!props.employee && email.value !== originalEmail.value)
-function state() { return JSON.stringify([name.value, email.value, phone.value, jobTitle.value, departmentId.value, managerId.value, nationalityId.value, contractStart.value, contractEnd.value, probationEnd.value, identityExpiry.value, noticeDays.value]) }
+function state() { return JSON.stringify([name.value, email.value, phone.value, jobTitle.value, departmentId.value, managerId.value, nationalityId.value, contractStart.value, contractEnd.value, probationEnd.value, identityExpiry.value, noticeDays.value, employeeNumber.value]) }
 const dirty = computed(() => savedState.value !== state())
 watch(() => props.employee, (employee) => {
   name.value = employee?.name ?? ''
@@ -99,6 +118,7 @@ watch(() => props.employee, (employee) => {
   departmentId.value = employee?.department?.id ?? null
   managerId.value = employee?.manager?.id ?? null
   nationalityId.value = employee?.nationality?.id ?? null
+  employeeNumber.value = employee?.employee_number ?? ''
   contractStart.value = employee?.contract?.start_date ?? null
   contractEnd.value = employee?.contract?.end_date ?? null
   probationEnd.value = employee?.contract?.probation_end_date ?? null
@@ -114,32 +134,67 @@ async function focusFirstInvalid(field?: string) {
   const target = field || summaryErrors.value[0]?.field
   if (target) focusFormField(document, target)
 }
+const off = computed(() => !canManage.value || !hydrated.value || isPending.value)
+function checkEmployeeNumber() {
+  const number = employeeNumber.value.trim()
+  numberError.value = number && !EMPLOYEE_NUMBER.test(number) ? t('hr.employee.employeeNumberInvalid') : undefined
+}
+function validateStep(target: EmployeeStep): boolean {
+  if (target === 'general') {
+    attempted.value = true
+    nameError.value = undefined
+    emailError.value = undefined
+    if (!name.value.trim()) nameError.value = t('hr.employee.nameRequired')
+    checkEmployeeNumber()
+    const emailInput = typeof document === 'undefined' ? null : document.getElementById('hr-employee-email') as HTMLInputElement | null
+    if (email.value.trim() && emailInput && !emailInput.validity.valid) emailError.value = t('hr.employee.emailInvalid')
+    const firstGeneral = nameError.value ? 'name' : numberError.value ? 'employee_number' : emailError.value ? 'work_email' : undefined
+    if (firstGeneral) {
+      void focusFirstInvalid(firstGeneral)
+      return false
+    }
+    return true
+  }
+  return true
+}
 let submitting = false
 async function submit() {
-  if (!canManage.value || !hydrated.value || isPending.value || submitting) return
+  if (off.value || submitting) return
   attempted.value = true
   nameError.value = undefined
   emailError.value = undefined
   noticeError.value = undefined
   formError.value = null
-  if (!name.value.trim()) nameError.value = t('hr.employee.nameRequired')
-  const emailInput = typeof document === 'undefined' ? null : document.getElementById('hr-employee-email') as HTMLInputElement | null
-  if (email.value.trim() && emailInput && !emailInput.validity.valid) emailError.value = t('hr.employee.emailInvalid')
-  if (hasContract.value && !noticeValid.value) noticeError.value = t('hr.employee.contract.noticeInvalid')
-  const firstClientField = nameError.value
-    ? 'name'
-    : emailError.value
-      ? 'work_email'
-      : hasContract.value && contractOrderError.value
-        ? 'contract.end_date'
-        : noticeError.value
-          ? 'contract.notice_period_days'
-          : undefined
-  if (firstClientField) {
-    await focusFirstInvalid(firstClientField)
-    return
+  if (isStepped.value) {
+    if (!validateStep('general')) {
+      emit('error-step', 'general')
+      return
+    }
+  } else {
+    if (!name.value.trim()) nameError.value = t('hr.employee.nameRequired')
+    checkEmployeeNumber()
+    const emailInput = typeof document === 'undefined' ? null : document.getElementById('hr-employee-email') as HTMLInputElement | null
+    if (email.value.trim() && emailInput && !emailInput.validity.valid) emailError.value = t('hr.employee.emailInvalid')
+    if (hasContract.value && !noticeValid.value) noticeError.value = t('hr.employee.contract.noticeInvalid')
+    const firstClientField = nameError.value
+      ? 'name'
+      : numberError.value
+        ? 'employee_number'
+        : emailError.value
+        ? 'work_email'
+        : hasContract.value && contractOrderError.value
+          ? 'contract.end_date'
+          : noticeError.value
+            ? 'contract.notice_period_days'
+            : undefined
+    if (firstClientField) {
+      await focusFirstInvalid(firstClientField)
+      return
+    }
   }
   submitting = true
+  const number = employeeNumber.value.trim()
+  const numberChanged = number !== (props.employee?.employee_number ?? '')
   // A locked field is left out, so a stale form never sends it as a change.
   const guarded = {
     ...(emailLocked.value ? {} : { work_email: email.value.trim() }),
@@ -148,8 +203,8 @@ async function submit() {
   }
   try {
     const employee = props.employee
-      ? await update({ id: props.employee.id, patch: { name: name.value.trim(), ...guarded, job_title: jobTitle.value, department_id: departmentId.value, nationality_id: nationalityId.value, contract: contractPatch() } })
-      : await create({ name: name.value.trim(), ...guarded, job_title: jobTitle.value, department_id: departmentId.value, nationality_id: nationalityId.value })
+      ? await update({ id: props.employee.id, patch: { name: name.value.trim(), ...guarded, job_title: jobTitle.value, department_id: departmentId.value, nationality_id: nationalityId.value, ...(numberChanged ? { employee_number: number || null } : {}), contract: contractPatch() } })
+      : await create({ name: name.value.trim(), ...guarded, job_title: jobTitle.value, department_id: departmentId.value, nationality_id: nationalityId.value, ...(number ? { employee_number: number } : {}) })
     savedState.value = state()
     formError.value = null
     attempted.value = false
@@ -157,84 +212,164 @@ async function submit() {
     toast.add({ title: t('hr.employee.saved'), color: 'success' })
   } catch (error) {
     formError.value = error
-    if (error instanceof ApiError && error.field) await focusFirstInvalid(error.field)
+    if (error instanceof ApiError && error.field) {
+      if (isStepped.value) {
+        const targetStep = stepForServerField(error.field)
+        if (targetStep) emit('error-step', targetStep)
+      }
+      await focusFirstInvalid(error.field)
+    }
   } finally { submitting = false }
 }
+function onFormSubmit() {
+  if (off.value || submitting) return
+  if (isStepped.value && props.activeStep !== 'assignment') {
+    emit('next')
+    return
+  }
+  return submit()
+}
+defineExpose({ validateStep, submit, isPending })
 </script>
 
 <template>
   <SharedUnsavedChanges :dirty="dirty" />
-  <UForm :state="{ name, email, phone, jobTitle, departmentId, managerId, nationalityId, contractStart, contractEnd, probationEnd, identityExpiry, noticeDays }" class="liwan-form" method="post" :loading-auto="false" novalidate @submit="submit">
-    <UAlert v-if="formError" role="alert" color="error" variant="subtle" :title="t('hr.form.saveError')" :description="errorMessage" />
+  <UForm :state="{ name, employeeNumber, email, phone, jobTitle, departmentId, managerId, nationalityId, contractStart, contractEnd, probationEnd, identityExpiry, noticeDays }" class="liwan-form" method="post" :loading-auto="false" novalidate data-testid="hr-employee-form" @submit="onFormSubmit">
+    <UAlert v-if="formError" role="alert" color="error" variant="subtle" :title="t('hr.form.saveError')" :description="errorMessage" data-testid="hr-employee-error" />
     <SharedErrorSummary v-if="summaryErrors.length > 1" :title="t('hr.form.errorSummary')" :errors="summaryErrors" />
-    <SharedFormSection panel :title="t('hr.employee.general')" :description="t('hr.employee.generalHint')">
-      <div class="liwan-auto-grid">
-        <UFormField :label="t('hr.employee.name')" name="hr-employee-name" data-field="name" required :error="fieldError('name')">
-          <UInput id="hr-employee-name" v-model="name" class="w-full" :disabled="!canManage || !hydrated || isPending" required />
-        </UFormField>
-        <UFormField :label="t('hr.employee.jobTitle')" name="hr-employee-job" data-field="job_title" :error="fieldError('job_title')">
-          <UInput id="hr-employee-job" v-model="jobTitle" class="w-full" :disabled="!canManage || !hydrated || isPending" />
-        </UFormField>
-        <UFormField :label="t('hr.employee.workEmail')" name="hr-employee-email" data-field="work_email" :error="fieldError('work_email')" :help="emailLocked ? supportReason : props.employee?.access && emailChanged ? t('hr.employee.fixedLogin') : undefined">
-          <UInput id="hr-employee-email" v-model="email" type="email" dir="ltr" class="w-full" :disabled="!canManage || !hydrated || isPending || emailLocked" />
-        </UFormField>
-        <UFormField :label="t('hr.employee.workPhone')" name="hr-employee-phone" data-field="work_phone" :error="fieldError('work_phone')" :help="phoneLocked ? supportReason : undefined">
-          <UInput id="hr-employee-phone" v-model="phone" type="tel" dir="ltr" class="w-full" :disabled="!canManage || !hydrated || isPending || phoneLocked" />
-        </UFormField>
-        <UFormField :label="t('hr.employee.nationality')" name="hr-employee-nationality" data-field="nationality_id" :help="t('hr.employee.nationalityHint')" :error="fieldError('nationality_id')">
-          <USelectMenu
-            id="hr-employee-nationality" v-model:search-term="countrySearch" :model-value="nationalityId ?? undefined" class="w-full" value-key="value" :items="countryItems" ignore-filter
-            :loading="countriesQuery.isFetching.value" :placeholder="t('hr.employee.nationalityPlaceholder')" :search-input="{ placeholder: t('hr.employee.nationalitySearch') }" :disabled="!canManage || !hydrated || isPending"
-            data-testid="hr-employee-nationality" @update:model-value="nationalityId = idOrNull($event)"
-          />
-        </UFormField>
-      </div>
-    </SharedFormSection>
-    <SharedFormSection panel :title="t('hr.employee.assignment')">
-      <div class="liwan-auto-grid">
-        <UFormField :label="t('hr.employee.department')" name="hr-employee-department" data-field="department_id" :error="fieldError('department_id')">
-          <USelect :model-value="departmentId ? String(departmentId) : 'none'" :items="departmentOptions" class="w-full" :disabled="!canManage || !hydrated || isPending" @update:model-value="departmentId = idOrNull($event)" />
-        </UFormField>
-        <UFormField :label="t('hr.employee.manager')" name="hr-employee-manager" data-field="parent_id" class="min-w-0" :error="fieldError('parent_id')" :help="supportReason">
-          <EmployeeSearchSelect
-            id="hr-employee-manager"
-            managers
-            :model-value="managerId"
-            :any-label="t('hr.depts.none')"
-            :placeholder="t('hr.depts.none')"
-            :initial-options="props.employees"
-            :current-option="props.employee?.manager"
-            :exclude-id="props.employee?.id"
-            :disabled="!canManage || !hydrated || isPending || supportLocked"
-            test-id="hr-employee-manager"
-            @update:model-value="managerId = $event"
-          />
-        </UFormField>
-      </div>
-    </SharedFormSection>
+    <div v-show="!isStepped || props.activeStep === 'general'" data-testid="hr-employee-step-general">
+      <SharedFormSection panel :title="t('hr.employee.general')" :description="t('hr.employee.generalHint')">
+        <div class="liwan-auto-grid">
+          <UFormField :label="t('hr.employee.name')" name="hr-employee-name" data-field="name" required :error="fieldError('name')">
+            <UInput id="hr-employee-name" v-model="name" class="w-full" :disabled="off" required />
+          </UFormField>
+          <UFormField :label="t('hr.employee.jobTitle')" name="hr-employee-job" data-field="job_title" :error="fieldError('job_title')">
+            <UInput id="hr-employee-job" v-model="jobTitle" class="w-full" :disabled="off" />
+          </UFormField>
+          <UFormField :label="t('hr.employee.employeeNumber')" name="hr-employee-number" data-field="employee_number" :help="t('hr.employee.employeeNumberHint')" :error="fieldError('employee_number')">
+            <UInput id="hr-employee-number" v-model="employeeNumber" dir="ltr" class="w-full" :disabled="off" />
+          </UFormField>
+          <UFormField :label="t('hr.employee.workEmail')" name="hr-employee-email" data-field="work_email" :error="fieldError('work_email')" :help="emailLocked ? supportReason : props.employee?.access && emailChanged ? t('hr.employee.fixedLogin') : undefined">
+            <UInput id="hr-employee-email" v-model="email" type="email" dir="ltr" class="w-full" :disabled="off || emailLocked" />
+          </UFormField>
+          <UFormField :label="t('hr.employee.workPhone')" name="hr-employee-phone" data-field="work_phone" :error="fieldError('work_phone')" :help="phoneLocked ? supportReason : undefined">
+            <UInput id="hr-employee-phone" v-model="phone" type="tel" dir="ltr" class="w-full" :disabled="off || phoneLocked" />
+          </UFormField>
+          <UFormField :label="t('hr.employee.nationality')" name="hr-employee-nationality" data-field="nationality_id" :help="t('hr.employee.nationalityHint')" :error="fieldError('nationality_id')">
+            <USelectMenu
+              id="hr-employee-nationality" v-model:search-term="countrySearch" :model-value="nationalityId ?? undefined" class="w-full" value-key="value" :items="countryItems" ignore-filter
+              :loading="countriesQuery.isFetching.value" :placeholder="t('hr.employee.nationalityPlaceholder')" :search-input="{ placeholder: t('hr.employee.nationalitySearch') }" :disabled="off"
+              data-testid="hr-employee-nationality" @update:model-value="nationalityId = idOrNull($event)"
+            />
+          </UFormField>
+        </div>
+      </SharedFormSection>
+    </div>
+    <div v-show="!isStepped || props.activeStep === 'assignment'" data-testid="hr-employee-step-assignment">
+      <SharedFormSection panel :title="t('hr.employee.assignment')">
+        <div class="liwan-auto-grid">
+          <UFormField :label="t('hr.employee.department')" name="hr-employee-department" data-field="department_id" :error="fieldError('department_id')">
+            <USelect :model-value="departmentId ? String(departmentId) : 'none'" :items="departmentOptions" class="w-full" :disabled="off" @update:model-value="departmentId = idOrNull($event)" />
+          </UFormField>
+          <UFormField :label="t('hr.employee.manager')" name="hr-employee-manager" data-field="parent_id" class="min-w-0" :error="fieldError('parent_id')" :help="supportReason">
+            <EmployeeSearchSelect
+              id="hr-employee-manager"
+              managers
+              :model-value="managerId"
+              :any-label="t('hr.depts.none')"
+              :placeholder="t('hr.depts.none')"
+              :initial-options="props.employees"
+              :current-option="props.employee?.manager"
+              :exclude-id="props.employee?.id"
+              :disabled="off || supportLocked"
+              test-id="hr-employee-manager"
+              @update:model-value="managerId = $event"
+            />
+          </UFormField>
+        </div>
+      </SharedFormSection>
+    </div>
     <SharedFormSection v-if="hasContract" panel :title="t('hr.employee.contract.title')" :description="t('hr.employee.contract.hint')">
       <div class="liwan-auto-grid" data-testid="hr-employee-contract">
         <UFormField :label="t('hr.employee.contract.start')" name="hr-contract-start" data-field="contract.start_date" :error="fieldError('contract.start_date')">
-          <SharedDateField id="hr-contract-start" v-model="contractStart" :disabled="!canManage || !hydrated || isPending" />
+          <SharedDateField id="hr-contract-start" v-model="contractStart" :disabled="off" />
         </UFormField>
         <UFormField :label="t('hr.employee.contract.end')" name="hr-contract-end" data-field="contract.end_date" :error="contractOrderError ?? fieldError('contract.end_date')">
-          <SharedDateField id="hr-contract-end" v-model="contractEnd" :min-value="contractStart" :disabled="!canManage || !hydrated || isPending" />
+          <SharedDateField id="hr-contract-end" v-model="contractEnd" :min-value="contractStart" :disabled="off" />
         </UFormField>
         <UFormField :label="t('hr.employee.contract.probationEnd')" name="hr-contract-probation" data-field="contract.probation_end_date" :error="fieldError('contract.probation_end_date')">
-          <SharedDateField id="hr-contract-probation" v-model="probationEnd" :disabled="!canManage || !hydrated || isPending" />
+          <SharedDateField id="hr-contract-probation" v-model="probationEnd" :disabled="off" />
         </UFormField>
         <UFormField :label="t('hr.employee.contract.identityExpiry')" name="hr-contract-identity" data-field="contract.identity_expiry_date" :error="fieldError('contract.identity_expiry_date')">
-          <SharedDateField id="hr-contract-identity" v-model="identityExpiry" :disabled="!canManage || !hydrated || isPending" />
+          <SharedDateField id="hr-contract-identity" v-model="identityExpiry" :disabled="off" />
         </UFormField>
         <UFormField :label="t('hr.employee.contract.noticeDays')" name="hr-contract-notice" data-field="contract.notice_period_days" :error="fieldError('contract.notice_period_days')">
-          <UInput id="hr-contract-notice" v-model="noticeDays" type="number" min="0" dir="ltr" inputmode="numeric" class="w-full" :disabled="!canManage || !hydrated || isPending" />
+          <UInput id="hr-contract-notice" v-model="noticeDays" type="number" min="0" dir="ltr" inputmode="numeric" class="w-full" :disabled="off" />
         </UFormField>
       </div>
     </SharedFormSection>
-    <SharedFormActions>
+    <SharedFormActions v-if="isStepped">
+      <div class="flex flex-wrap items-center gap-2">
+        <UButton
+          v-if="props.activeStep === 'general'"
+          type="button"
+          color="neutral"
+          variant="outline"
+          :to="props.backTo"
+          :disabled="off"
+          :label="t('app.cancel')"
+          data-testid="hr-employee-cancel"
+        />
+        <template v-else>
+          <UButton
+            type="button"
+            color="neutral"
+            variant="outline"
+            icon="i-lucide-arrow-left"
+            :ui="{ leadingIcon: 'rtl:rotate-180' }"
+            :disabled="off"
+            :label="t('states.previous')"
+            data-testid="hr-employee-prev"
+            @click="emit('prev')"
+          />
+          <UButton
+            type="button"
+            color="neutral"
+            variant="ghost"
+            :to="props.backTo"
+            :disabled="off"
+            :label="t('app.cancel')"
+            data-testid="hr-employee-cancel"
+          />
+        </template>
+      </div>
+      <div class="ms-auto flex flex-wrap items-center gap-2">
+        <UButton
+          v-if="props.activeStep !== 'assignment'"
+          type="submit"
+          color="primary"
+          trailing-icon="i-lucide-arrow-right"
+          :ui="{ trailingIcon: 'rtl:rotate-180' }"
+          :disabled="off"
+          :label="t('states.next')"
+          data-testid="hr-employee-next"
+        />
+        <UButton
+          v-else
+          type="submit"
+          color="primary"
+          icon="i-lucide-check"
+          :disabled="off"
+          :loading="isPending"
+          :label="t(props.employee ? 'app.saveChanges' : 'app.create')"
+          data-testid="hr-employee-submit"
+        />
+      </div>
+    </SharedFormActions>
+    <SharedFormActions v-else>
       <span class="me-auto text-xs text-muted">{{ t('hr.employee.formHint') }}</span>
       <UButton type="button" color="neutral" variant="outline" :to="props.backTo" :label="t('app.cancel')" />
-      <UButton type="submit" color="primary" :disabled="!canManage || !hydrated || isPending" :loading="isPending" :label="t(props.employee ? 'app.saveChanges' : 'app.create')" />
+      <UButton type="submit" color="primary" :disabled="off" :loading="isPending" :label="t(props.employee ? 'app.saveChanges' : 'app.create')" data-testid="hr-employee-submit" />
     </SharedFormActions>
   </UForm>
 </template>

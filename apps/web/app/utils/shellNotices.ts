@@ -69,7 +69,7 @@ const REVIEW_DELETION = { labelKey: 'subscription.notice.actions.reviewDeletion'
 const RESUME = { labelKey: 'subscription.notice.actions.resume', to: '/subscription' }
 const READ_SUBSCRIPTION = { labelKey: 'subscription.notice.actions.viewSubscription', to: '/subscription' }
 const DAILY = { hours: NOTICE_DISMISS_HOURS }
-const REQUEST_QUOTE = { labelKey: 'demo.notice.requestQuote', to: '/demo/quote' }
+const REQUEST_CALL = { labelKey: 'demo.notice.requestCall', to: '/demo/quote' }
 
 /** The dismissal id: the key, plus the band when the notice has one. */
 export function noticeId(notice: Pick<ShellNotice, 'key' | 'level'>): string {
@@ -101,7 +101,7 @@ function demoNotice(demo: NonNullable<ShellNoticeInputs['demo']>, now: Date): Sh
   const minutes = Math.max(0, Math.ceil((Date.parse(demo.expiresAt) - now.getTime()) / 60_000))
   const time = [Math.floor(minutes / 60), minutes % 60].map(part => String(part).padStart(2, '0')).join(':')
   return {
-    key: 'demo_active', severity: minutes <= DEMO_WARNING_MINUTES ? 'warning' : 'info', dismissible: false, action: REQUEST_QUOTE,
+    key: 'demo_active', severity: minutes <= DEMO_WARNING_MINUTES ? 'warning' : 'info', dismissible: false, action: REQUEST_CALL,
     params: { time }, messageKey: demo.readOnlyApplication ? 'demo.notice.activeReadOnly' : 'demo.notice.active',
   }
 }
@@ -178,7 +178,7 @@ const SUPPORT_MESSAGES: Record<Exclude<ShellNoticeKey, 'demo_active'>, string> =
 
 /**
  * The same fact as the vendor support account reads it: about the customer, with a link that only opens the subscription.
- * A demo's countdown keeps its words and loses its quote request: a demo has no subscription to open.
+ * A demo's countdown keeps its words and loses its call request: a demo has no subscription to open.
  */
 function forSupport({ action: _action, ...fact }: ShellNotice): ShellNotice {
   if (fact.key === 'demo_active' || fact.messageKey === REVIEW_MESSAGE) return fact

@@ -26,6 +26,7 @@ export interface CrmIntakeDraft {
   sourceId: number | null
   userId: number | null
   dedup: CrmIntakeDedup
+  allowSalesRequests: boolean
   businessEmailOnly: boolean
   rateLimit: string
   perClientLimit: string
@@ -40,6 +41,7 @@ export function crmIntakeDraftOf(intake?: CrmIntake): CrmIntakeDraft {
     userId: intake?.user_id ?? null,
     dedup: intake?.dedup ?? 'email_or_phone',
     businessEmailOnly: intake?.business_email_only ?? false,
+    allowSalesRequests: intake?.allow_sales_requests ?? false,
     rateLimit: String(intake?.rate_limit_per_minute ?? 60),
     perClientLimit: String(intake?.per_client_limit_per_minute ?? 5),
   }
@@ -70,6 +72,7 @@ export function crmIntakeCreateBody(draft: CrmIntakeDraft): { body: CrmIntakeCre
     user_id: draft.userId,
     dedup: draft.dedup,
     business_email_only: draft.businessEmailOnly,
+    allow_sales_requests: draft.mode === 'server' && draft.allowSalesRequests,
     human_check: humanCheckOf(draft.mode),
     rate_limit_per_minute: number(draft.rateLimit),
     per_client_limit_per_minute: number(draft.perClientLimit),
@@ -85,6 +88,7 @@ export function crmIntakePatchBody(intake: CrmIntake, draft: CrmIntakeDraft): { 
   if (draft.sourceId !== intake.source_id) changes.source_id = draft.sourceId ?? Number.NaN
   if (draft.userId !== intake.user_id) changes.user_id = draft.userId
   if (draft.dedup !== intake.dedup) changes.dedup = draft.dedup
+  if (draft.mode === 'server' && draft.allowSalesRequests !== intake.allow_sales_requests) changes.allow_sales_requests = draft.allowSalesRequests
   if (draft.businessEmailOnly !== intake.business_email_only) changes.business_email_only = draft.businessEmailOnly
   if (number(draft.rateLimit) !== intake.rate_limit_per_minute) changes.rate_limit_per_minute = number(draft.rateLimit)
   if (number(draft.perClientLimit) !== intake.per_client_limit_per_minute) changes.per_client_limit_per_minute = number(draft.perClientLimit)

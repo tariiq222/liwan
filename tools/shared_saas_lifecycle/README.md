@@ -8,10 +8,11 @@ and `apps/control-plane/src/shared/admin-password-runner.ts`.
 |---|---|
 | `odoo_effect.py` | Provision one scratch Odoo database from a catalog solution and read it back. The database is a copy of the release's sealed tenant template (`deploy/release/tenant_template.py`, described in `deploy/release/README.md`), built first when it is missing; the copy gets its own `database.secret` and `database.uuid` before the policy is applied. A request may carry a founding payload (below). |
 | `odoo_backup.py` | Back up and restore one tenant database and filestore. A backup is the one `deploy.backup.capture()` run while the shared Odoo keeps serving: one `candidate` artifact in the backup's own store at `<stateDir>/backups/<backupId>/store/`, beside `reservation.json`. The effect only supplies the compose transports (dump and table listings through `db`, the referenced files through `odoo`). No constant limits the size of a workspace or the time of a stage: a stream is bounded by the sizes the source or the authenticated manifest states and by the free disk, and is stopped when nothing has moved for 20 minutes (`deploy/OPERATIONS.md`, "Size, disk and time"). `reconcile` removes the plaintext directory a killed attempt left. A finished restore leaves its receipt at `<stateDir>/restore-effects/<requestId>.complete`: the identity of the approved restore (approval, backup, job digest, manifest digest, target database) and the inventory of the restored target, one row per attachment, so the receipt grows with the workspace and no reader limits its size. `subscription_effect.py` uses the restored target only when the whole receipt parses and its identity equals the request's. |
-| `subscription_effect.py` | Observe and reconfigure a tenant against its subscription (no module install). |
+| `subscription_effect.py` | Observe and reconfigure a tenant against its subscription; missing modules are installed, none is ever uninstalled. `observe` is read-only and asks for no permit. Its optional `quiet: true` first looks once for running effect containers of the whole project (other observations excepted) and answers `runtime_writer_present` instead of reading while one runs. The schema refuses `quiet` on `reconfigure`. |
 | `admin_password_effect.py` | Set the tenant administrator password for one accepted invitation. |
 | `tenant_status_effect.py` | Set the tenant profile status (`active` or `suspended`) so a suspended subscription stops the tenant's users. |
 | `tenant_drop_effect.py` | Final deletion of a tenant workspace in separate idempotent stages (see `docs/operations/tenant-deletion-effects.md`). `tenant_drop_files.py` is its stdlib-only file removal, also run inside the Odoo containers. |
+| `provision_cleanup_effect.py` | Remove what one failed provision left behind, so the same database name can be reserved again and the project gate is free (see "Provision cleanup effect"). |
 | `tenant_storage_effect.py` | Provision one tenant's object storage: bucket, IAM user, policy and secret key on OCI, wired into the tenant's `fs.storage` record (see "Tenant storage effect"). Its `drop` removes the same resources of a tenant being deleted. `oci_provision.py` is the OCI side, run only inside the one-shot `tenant-storage` container. |
 | `tenant_deletion_arm_effect.py` | `arm`, `disarm` and `status` of the gate's own deletion ledger (`deletion_ledger.py`, `<stateDir>/deletion-ledger/<tenantId>.json`): the gate's record that one tenant's deletion may run, written with the gate's clock, in the local instance only. |
 | `demo_effect.py` | `clone`, `rotate_credentials`, `extend` and `drop` of one disposable 24-hour demo database (`liwan_demo_<12 hex>`), cloned from the sealed golden demo template (`deploy/release/demo_template.py`). A missing template is built lazily under an advisory lock on `<stateDir>/demo-template.lock`, which only `init-host.sh` creates (shared with `deploy/release/demo_template.py build`), and writes `{"progress":true}` lines meanwhile; a missing base tenant template is refused with `demo_template_failed`, never built here. It never takes `runtime-gate` and refuses `runtime_busy` while another effect holds it. |
@@ -49,6 +50,56 @@ bucket. The archive step reports only after each whole file, so one file stays s
 30 minutes (`CAPTURE_SILENCE_MS` in `apps/control-plane/src/shared/odoo-adapter.ts`), before the gate's own 45 (`SILENCE_LIMIT`). At an assumed local disk
 speed of 100 MiB/s, only a single file above about 175 GiB takes that long. The operator then sees `shared_effect_timeout`; the scheduled copy has no
 silence limit and still covers the workspace.
+
+## Provision cleanup effect
+
+`provision_cleanup_effect.py` (`clean_up`, `local` scope only) is the one supported way to remove the leftovers of a provision that failed
+half-way. The operator asks for it with `operation-retry --clean-up` (`deploy/control-plane/OPERATIONS.md`). The worker builds the request
+from the job row: the job, its digest and business key, the attempt, its fence, the control tenant, the host and, for a founded job, the
+execution proof with the proof's own fence. Nobody types a database name, and only the job's own `liwan_scratch_<32 hex>` name is accepted.
+
+Everything runs under the project's runtime lock, in this order. A run that stopped at any point is finished by the next one:
+
+1. the database;
+2. the filestore directory;
+3. the credential file, `<stateDir>/credentials/<database>.json`;
+4. the classification file, `<stateDir>/classifications/<database>.json`;
+5. the interrupted write of a founded job, `<stateDir>/founding-executions/<database>.pending`;
+6. the reservation, `<stateDir>/reservations/<database>.json`, which is the proof that the steps before it belong to this attempt;
+7. the runtime gate, which moves to `<stateDir>/runtime-gate-history/<attemptId>` and is not erased.
+
+The founding admission and its `.stopped` receipt stay. Before its first change the effect asks for one permit, `{"permit":"clean-up"}`, and
+takes only the exact answer `{"proceed":true}`, also for a founded job. It then proves everything again. When nothing is left it asks for no
+permit and every step reports `absent`. `dryRun: true` runs the same checks and reports what would go. The control side never sends it.
+
+| Code | Meaning |
+|---|---|
+| `provision_completed` | The `.complete` file exists: the workspace was built. It is never removed here. |
+| `provision_attempt_mismatch` | The gate, the reservation or the `.pending` record belongs to another attempt. |
+| `provision_gate_unreadable` | The gate is there and its `owner.json` is missing or cannot be read. |
+| `provision_unreserved` | Something is left and no reservation of this attempt proves whose it is. |
+| `state_unreadable` | Reading `.complete`, the gate or its owner, the reservation, `.pending`, the credential or the classification failed with anything but "not found". It is not taken as absent, and nothing changes. |
+| `runtime_requires_intervention` | Another effect holds the runtime lock. |
+| `runtime_writer_present` | An effect or template container, an SQL statement or a filestore copy still works on the database. |
+| `writer_observation_invalid` | The check for live writers gave no clear answer. |
+| `database_still_present`, `files_still_present` | A removal was reported done and the thing is still there. |
+| `filestore_ambiguous`, `path_invalid`, `path_symlink` | The path is not the plain directory or file it must be. |
+| `authority_lost` | The control side did not give the permit, or the effect was stopped. Ask again. |
+
+The remaining codes name the command or the input that failed. Anything else is `provision_cleanup_failed`.
+
+Limits:
+
+- Copies a release made of the half-built database are neither removed nor reported: the database `liwan_pre_<hash>` and the filestore
+  directory `<database>.pre`. They stay until the release prunes them. A rollback in that window brings the database back without its
+  reservation, and the cleanup then refuses it as `provision_unreserved`.
+- The `filestore/` root of the Odoo volume is required only while the job's database exists: without the root the cleanup refuses `path_invalid`
+  and changes nothing. A failure that left only the gate, a torn reservation or a reserved attempt that failed before the clone is cleaned
+  without the root.
+- If a cleanup stops right after the database drop and `filestore/` is gone at the rerun, the rerun reports the filestore absent and removes the
+  reservation. If that directory comes back later, the next provision of the same name stops on `existing_target_refused` (the control plane
+  shows `shared_effect_unverified`) and the cleanup of that attempt refuses `provision_unreserved`. Only then does the operator remove the
+  leftover directory `filestore/<database>` by hand, after checking that no database of that name exists, and ask for the cleanup again.
 
 ## Tenant storage effect
 

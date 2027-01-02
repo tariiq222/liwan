@@ -105,7 +105,7 @@ class TestEndedAndProtectedWrites(IndependentCase):
             'activate': lambda: subscription._liwan_manual_settle('r', 'activate', *billing_period(self.day())),
             'cover': lambda: subscription._liwan_manual_settle('r', 'cover', *billing_period(self.day())),
             'edit': lambda: subscription._liwan_edit({'admin_name': 'Zed'}, 'r'),
-            'lines': lambda: subscription._liwan_set_lines(lines, 'r'),
+            'lines': lambda: subscription._liwan_set_lines(lines, 'r', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines()),
             'cycle': lambda: subscription._liwan_change_cycle('yearly', {self.crm.id: 1, self.desk.id: 1}, 'r'),
             'created': lambda: subscription._liwan_report_invoice_created(due, 4242),
         }
@@ -257,18 +257,18 @@ class TestRevision(IndependentCase):
 
         step('founding end', lambda: subscription._liwan_set_founding_end(self.day(20), 'r'), 1)
         step('price only', lambda: subscription._liwan_set_lines(
-            [{'product_id': self.crm.id, 'quantity': 5, 'unit_price': 99.0}, {'product_id': self.desk.id, 'quantity': 5}], 'r'), 0)
+            [{'product_id': self.crm.id, 'quantity': 5, 'unit_price': 99.0}, {'product_id': self.desk.id, 'quantity': 5}], 'r', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines()), 0)
         step('quantity', lambda: subscription._liwan_set_lines(
-            [{'product_id': self.crm.id, 'quantity': 6}, {'product_id': self.desk.id, 'quantity': 5}], 'r'), 1)
+            [{'product_id': self.crm.id, 'quantity': 6}, {'product_id': self.desk.id, 'quantity': 5}], 'r', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines()), 1)
         step('quantity and free day and price at once', lambda: subscription._liwan_set_lines(
             [{'product_id': self.crm.id, 'quantity': 7, 'unit_price': 98.0, 'free_until': self.day(3)},
-             {'product_id': self.desk.id, 'quantity': 4}], 'r'), 1)
+             {'product_id': self.desk.id, 'quantity': 4}], 'r', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines()), 1)
         step('same lines again', lambda: subscription._liwan_set_lines(
             [{'product_id': self.crm.id, 'quantity': 7, 'unit_price': 98.0, 'free_until': self.day(3)},
-             {'product_id': self.desk.id, 'quantity': 4}], 'r'), 0)
-        step('line removed', lambda: subscription._liwan_set_lines([{'product_id': self.crm.id, 'quantity': 7}], 'r'), 1)
+             {'product_id': self.desk.id, 'quantity': 4}], 'r', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines()), 0)
+        step('line removed', lambda: subscription._liwan_set_lines([{'product_id': self.crm.id, 'quantity': 7}], 'r', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines()), 1)
         step('line added', lambda: subscription._liwan_set_lines(
-            [{'product_id': self.crm.id, 'quantity': 7}, {'product_id': self.desk.id, 'quantity': 1}], 'r'), 1)
+            [{'product_id': self.crm.id, 'quantity': 7}, {'product_id': self.desk.id, 'quantity': 1}], 'r', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines()), 1)
         step('seller user', lambda: subscription._liwan_edit({'user_id': self.reader.id}, 'r'), 0)
         step('admin name', lambda: subscription._liwan_edit({'admin_name': 'New'}, 'r'), 1)
         step('admin name same', lambda: subscription._liwan_edit({'admin_name': 'New'}, 'r'), 0)
@@ -520,6 +520,7 @@ class TestBridgeIdempotency(IndependentCase):
         described = sorted((item['product'].id, item['quantity'], item['unit_price']) for item in due['lines'])
         subscription._liwan_set_lines(
             [{'product_id': self.crm.id, 'quantity': 5, 'unit_price': 500.0}, {'product_id': self.desk.id, 'quantity': 9}], 'raise',
+         expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines(),
         )
         try:
             charge = subscription._liwan_report_invoice_created(due, 7140)
@@ -913,7 +914,7 @@ class TestMoneyEdgeCases(IndependentCase):
                 subscription._liwan_set_lines([
                     {'product_id': self.crm.id, 'quantity': 1, 'unit_price': 10.0, 'free_until': free_until},
                     {'product_id': self.desk.id, 'quantity': 1, 'unit_price': 5.0},
-                ], 'r')
+                ], 'r', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
                 self.today = date(2027, 3, 10)
                 due = subscription._liwan_due_charge(self.today)
                 self.assertEqual(due['amount'], 15.0 if billed else 5.0)
@@ -935,6 +936,7 @@ class TestMoneyEdgeCases(IndependentCase):
         frozen = sorted((line.product_id.id, line.quantity, line.unit_price) for line in charge.line_ids)
         subscription._liwan_set_lines(
             [{'product_id': self.crm.id, 'quantity': 1, 'unit_price': 1.0}, {'product_id': self.desk.id, 'quantity': 1, 'unit_price': 1.0}], 'cut',
+         expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines(),
         )
         self.assertEqual(sorted((line.product_id.id, line.quantity, line.unit_price) for line in charge.line_ids), frozen)
         self.assertIsNone(subscription._liwan_due_charge(self.today))
@@ -946,7 +948,7 @@ class TestMoneyEdgeCases(IndependentCase):
         subscription = self.make(founding_in=0)
         self.bill(subscription, 8310)
         self.refused(
-            lambda: subscription._liwan_set_lines([{'product_id': self.crm.id, 'quantity': 1, 'unit_price': 1.0}], 'r'),
+            lambda: subscription._liwan_set_lines([{'product_id': self.crm.id, 'quantity': 1, 'unit_price': 1.0}], 'r', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines()),
             409, 'conflict', reason='charge_invoiced',
         )
 
@@ -956,7 +958,7 @@ class TestMoneyEdgeCases(IndependentCase):
         subscription = self.make(founding_in=0)
         self.bill(subscription, 8320)
         subscription._liwan_report_invoice_voided(8320)
-        subscription._liwan_set_lines([{'product_id': self.crm.id, 'quantity': 1, 'unit_price': 10.0}], 'fix after void')
+        subscription._liwan_set_lines([{'product_id': self.crm.id, 'quantity': 1, 'unit_price': 10.0}], 'fix after void', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         charge = self.bill(subscription, 8321)
         self.assertEqual(sorted(charge.line_ids.mapped('unit_price')), [10.0])
 
@@ -974,6 +976,7 @@ class TestMoneyEdgeCases(IndependentCase):
         subscription._liwan_report_invoice_voided(8340)
         subscription._liwan_set_lines(
             [{'product_id': self.crm.id, 'quantity': 2, 'unit_price': 50.0}, {'product_id': self.desk.id, 'quantity': 1, 'unit_price': 1.0}], 'r',
+         expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines(),
         )
         charge = self.bill(subscription, 8341)
         self.assertEqual(sorted(charge.line_ids.mapped(lambda line: line.quantity * line.unit_price)), [1.0, 100.0])
@@ -1013,8 +1016,8 @@ class TestRouteAuthorization(IndependentCase):
             ('GET', f'{base}/log', None, READ),
             ('GET', f'{SUBSCRIPTIONS}/settings', None, READ),
             ('POST', SUBSCRIPTIONS, {'customer_id': self.new_party().id, 'lines': [{'product_id': self.crm.id, 'quantity': 1}], 'admin_name': 'A', 'admin_login': 'a@x.sa'}, MANAGE),
-            ('PATCH', base, {'reason': 'r', 'admin_name': 'N'}, MANAGE),
-            ('PUT', f'{base}/lines', {'reason': 'r', 'lines': [{'product_id': self.crm.id, 'quantity': 2}]}, MANAGE),
+            ('PATCH', base, {'reason': 'r', 'admin_name': 'N', 'expected_revision': self.subscription.revision}, MANAGE),
+            ('PUT', f'{base}/lines', {**self.lines_review(self.subscription), 'reason': 'r', 'lines': [{'product_id': self.crm.id, 'quantity': 2}]}, MANAGE),
             ('POST', f'{base}/cycle', {'reason': 'r', 'cycle': 'yearly', 'prices': [{'product_id': self.crm.id, 'unit_price': 1}, {'product_id': self.desk.id, 'unit_price': 1}]}, MANAGE),
             ('POST', f'{base}/founding-end', {'reason': 'r', 'founding_ends_on': self.day(40).isoformat()}, MANAGE),
             ('POST', f'{base}/renewal/stop', {'reason': 'r'}, MANAGE),
@@ -1082,7 +1085,7 @@ class TestRouteAuthorization(IndependentCase):
                     'admin_name': 'A', 'admin_login': 'a@x.sa', key: value,
                 }, expect=422)
                 self.assertEqual((body['code'], body['field']), ('invalid', key))
-                body = self.call(self.manager, 'PATCH', self.base, {'reason': 'r', 'admin_name': 'B', key: value}, expect=422)
+                body = self.call(self.manager, 'PATCH', self.base, {'reason': 'r', 'admin_name': 'B', 'expected_revision': self.subscription.revision, key: value}, expect=422)
                 self.assertEqual((body['code'], body['field']), ('invalid', key))
         self.assertEqual((self.subscription.status, self.rev(self.subscription)), ('founding', 1))
 

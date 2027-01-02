@@ -1,9 +1,10 @@
+import type { Me } from '@liwan/contracts'
 import type { Component, Ref } from 'vue'
 import type { ZodType } from 'zod'
 import type { CallChipSeam } from '@liwan/ui/app/composables/useCallChip'
 import type { IconTint } from '@liwan/ui/app/types/shell'
 
-/** The 14 top-level mental domains of Settings navigation (6 platform + 8 app domains). */
+/** The 15 top-level mental domains of Settings navigation (6 platform + 9 app domains). */
 export type SettingsDomainId =
   | 'company'
   | 'team'
@@ -18,6 +19,7 @@ export type SettingsDomainId =
   | 'telephony-appointments'
   | 'inventory-purchase'
   | 'work-projects'
+  | 'healthcare'
   | 'ai'
 
 /**
@@ -217,6 +219,8 @@ export interface AppAssistantSurface {
   /** The full page the sheet's "open full page" link goes to. */
   to: string
   load: () => Promise<{ default: Component }>
+  /** Optional unified sidebar rendered on the assistant's own pages, loaded lazily (R3). */
+  loadSidebar?: () => Promise<{ default: Component }>
 }
 
 /**
@@ -229,7 +233,7 @@ export interface AppCallChipHostContext {
     opts?: { method?: string; body?: unknown; query?: Record<string, unknown>; schema?: ZodType<T>; signal?: AbortSignal },
   ) => Promise<T>
   t: (key: string, params?: Record<string, unknown>) => string
-  me: Ref<{ id: number; tz?: string; company: { id: number }; capabilities?: readonly string[] } | null>
+  me: Ref<{ id: number; tz?: string; company: { id: number }; capabilities?: readonly string[]; platform?: Me['platform'] } | null>
   can: (capability: string) => boolean
   currentPath: () => string
   /** Tells the user that an action they took did not happen. */
@@ -450,6 +454,15 @@ export interface AppManifest {
   contextLinks?: (path: string | undefined) => AppContextLink[]  // keyed by rail id via link module in nav
   routeCapabilities?: Array<{
     pattern: RegExp; capability: string; feature?: string; capabilityFeature?: string
+    /** The rule is for this one link into the page, query included, such as a step it opens; a rule without it matches the path alone. */
+    link?: string
+    /** At least one of these features, at the path's read or write level, on top of the capability (the server's `match='any'`). */
+    anyFeatures?: readonly string[]
+    /**
+     * The module whose part of the page the link opens. One that is switched off stays readable while the tenant may write the
+     * application, and the page draws nothing of it; a tenant that can only read keeps it.
+     */
+    openModule?: string
     /** The tenant's switch (`AppSection.key`) the route needs on top of its capability. */
     section?: string
     /**
@@ -493,6 +506,8 @@ export interface AppManifest {
    * forces read semantics).
    */
   subFeatures?: Record<string, string>
+  /** The sub-features one of which a new connection of this application needs: with none writable, none is offered. */
+  connectFeatures?: readonly string[]
   bell?: { capabilities: string[]; kinds?: AppBellKind[] }
   search?: AppSearchProvider[]
   /** Palette actions (Actions group of the command palette). */

@@ -3,7 +3,7 @@
     "active": true,
     "login": "status_visibility_user",
     "role": "employee",
-    "user_id": 630
+    "user_id": 527
   },
   "active": true,
   "contract": {
@@ -18,12 +18,14 @@
     "id": 2,
     "name": "HR Separation"
   },
+  "employee_number": null,
   "id": 1,
   "job_title": "",
+  "joined_on": null,
   "manager": null,
   "name": "Separation Employee",
   "nationality": null,
-  "user_id": 630,
+  "user_id": 527,
   "work_email": "s.s@example.com",
   "work_phone": ""
 }

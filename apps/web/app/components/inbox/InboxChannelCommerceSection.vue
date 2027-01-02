@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { INBOX_COMMERCE_LIMITS } from '@liwan/contracts'
+import { useInboxWhatsAppWritable } from '@/composables/inbox/inboxFeatures'
 import { useInboxChannelCommerce, usePatchInboxChannelCommerce } from '@/composables/inbox/useInboxCatalog'
 
 // A channel's commerce block: the catalog its WhatsApp account uses (a link to the catalog page, or a link to connect
-// one) and the two Meta switches of this number. A switch changes Meta first; a refusal leaves it where it was.
+// one) and the two Meta switches of this number. A switch changes Meta first; a refusal leaves it where it was. With the
+// WhatsApp module off Meta is not asked, so connecting and the two switches are off; the paid notice is LiwanOS's own.
 const props = defineProps<{ channelId: number; manage: boolean }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
@@ -11,6 +13,8 @@ const toast = useToast()
 const commerce = useInboxChannelCommerce(() => props.channelId)
 const { mutate: patch, isPending } = usePatchInboxChannelCommerce()
 const off = computed(() => !hydrated.value || isPending.value || !props.manage)
+const whatsappWritable = useInboxWhatsAppWritable()
+const metaOff = computed(() => off.value || !whatsappWritable.value)
 const fail = (e: unknown) => toast.add({ title: e instanceof Error ? e.message : t('errors.generic'), color: 'error' })
 function toggle(body: { cart_enabled: boolean } | { catalog_visible: boolean } | { paid_notice_enabled: boolean }) {
   patch({ channelId: props.channelId, body }, { onError: fail })
@@ -37,14 +41,14 @@ function saveNotice() {
       </p>
       <template v-else>
         <p class="text-sm text-muted" data-testid="inbox-channel-no-catalog">{{ t('inbox.catalog.channelBlock.none') }}</p>
-        <UButton v-if="props.manage" to="/inbox/catalog/new" class="self-start" color="neutral" variant="outline" icon="i-lucide-plus" :label="t('inbox.catalog.connect.title')" :disabled="!hydrated" />
+        <UButton v-if="props.manage && whatsappWritable" to="/inbox/catalog/new" class="self-start" color="neutral" variant="outline" icon="i-lucide-plus" :label="t('inbox.catalog.connect.title')" :disabled="!hydrated" />
       </template>
       <template v-if="commerce.data.value.catalog">
         <label class="flex items-center gap-3 text-sm">
-          <USwitch :model-value="commerce.data.value.cart_enabled ?? false" :disabled="off" :aria-label="t('inbox.catalog.cartEnabled')" data-testid="inbox-channel-cart" @update:model-value="toggle({ cart_enabled: $event })" />{{ t('inbox.catalog.cartEnabled') }}
+          <USwitch :model-value="commerce.data.value.cart_enabled ?? false" :disabled="metaOff" :aria-label="t('inbox.catalog.cartEnabled')" data-testid="inbox-channel-cart" @update:model-value="toggle({ cart_enabled: $event })" />{{ t('inbox.catalog.cartEnabled') }}
         </label>
         <label class="flex items-center gap-3 text-sm">
-          <USwitch :model-value="commerce.data.value.catalog_visible ?? false" :disabled="off" :aria-label="t('inbox.catalog.catalogVisible')" data-testid="inbox-channel-visible" @update:model-value="toggle({ catalog_visible: $event })" />{{ t('inbox.catalog.catalogVisible') }}
+          <USwitch :model-value="commerce.data.value.catalog_visible ?? false" :disabled="metaOff" :aria-label="t('inbox.catalog.catalogVisible')" data-testid="inbox-channel-visible" @update:model-value="toggle({ catalog_visible: $event })" />{{ t('inbox.catalog.catalogVisible') }}
         </label>
         <label class="flex items-start gap-3 text-sm">
           <USwitch :model-value="commerce.data.value.paid_notice_enabled" class="mt-0.5" :disabled="off" :aria-label="t('inbox.catalog.channelBlock.paidNotice')" data-testid="inbox-channel-paid-notice" @update:model-value="toggle({ paid_notice_enabled: $event })" />

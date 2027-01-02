@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Query parsing of the report routes: local-day ranges and the channel, department and agent filters."""
+"""Query parsing of the report routes: local-day ranges and the channel, team and agent filters."""
 from datetime import date
 
 from dateutil.relativedelta import relativedelta
@@ -11,7 +11,7 @@ from odoo.addons.liwan_inbox.controllers.helpers import not_found, reject
 
 MAX_REPORT_DAYS = 366
 MAX_TEMPLATE_DAYS = 90
-QUERY_KEYS = {'from', 'to', 'channel_id', 'department_id', 'agent_id', 'by'}
+QUERY_KEYS = {'from', 'to', 'channel_id', 'team_id', 'agent_id', 'by'}
 
 
 def parse_day(args, key):
@@ -56,11 +56,11 @@ def find_filter(args, key, model, domain=()):
 
 
 def parse_filters(args, allow_agent=True):
-    """The channel, department and agent filters, each checked to belong to the current company."""
+    """The channel, team and agent filters, each checked to belong to the current company."""
     company = request.env.company
     filters = {
         'channel': find_filter(args, 'channel_id', 'liwan.inbox.channel', [('owner_company_id', '=', company.id)]),
-        'department': find_filter(args, 'department_id', 'liwan.inbox.department', [('company_id', '=', company.id)]),
+        'team': find_filter(args, 'team_id', 'liwan.inbox.team', [('company_id', '=', company.id)]),
     }
     if allow_agent:
         filters['agent'] = find_filter(args, 'agent_id', 'res.users', [('company_ids', 'in', company.id)])

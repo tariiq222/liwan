@@ -237,7 +237,7 @@ class TestThePageAndTheActionsAgree(SettlePeriodCase):
 
     def free_next_period(self, days=0):
         subscription = self.active()
-        subscription._liwan_set_lines(self.free_lines(), 'free from now on')
+        subscription._liwan_set_lines(self.free_lines(), 'free from now on', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         self.today = self.day(days, subscription.renewal_date)
         return subscription
 
@@ -282,7 +282,7 @@ class TestThePageAndTheActionsAgree(SettlePeriodCase):
         subscription = self.active()
         self.today = subscription.renewal_date
         charge = self.bill(subscription)
-        subscription._liwan_set_lines(self.free_lines(), 'free from now on')
+        subscription._liwan_set_lines(self.free_lines(), 'free from now on', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         self.activate_suspension_due(subscription=subscription)
         subscription._liwan_settle_timers()
         subscription._liwan_report_invoice_voided(charge.invoice_id)

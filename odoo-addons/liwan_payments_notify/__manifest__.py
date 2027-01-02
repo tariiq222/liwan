@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 {
     'name': 'liwan payments notifications',
-    'summary': 'liwan platform: mails the customer the invoice of an online payment and the credit note of its refund, and tells the team when it cannot',
+    'summary': 'liwan platform: mails the customer the invoice of an online payment and the credit notes of its refund and unpaid part, and tells the team when it cannot',
     'version': '19.0.1.0.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',

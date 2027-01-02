@@ -5,9 +5,9 @@ import PageContainer from '@liwan/ui/app/components/shared/layout/PageContainer.
 import { storyContext } from '../support/context'
 
 const roles = [
-  { id: 1, key: 'employee', name: { ar: 'موظف', en: 'Employee' }, company_id: null, active: true },
-  { id: 2, key: 'hr_manager', name: { ar: 'مدير الموارد البشرية', en: 'HR manager' }, company_id: null, active: true },
-  { id: 3, key: 'finance_manager', name: { ar: 'مدير المالية', en: 'Finance manager' }, company_id: null, active: true },
+  { id: 1, key: 'employee', name: { ar: 'موظف', en: 'Employee' }, company_id: null, active: true, offered: true },
+  { id: 2, key: 'hr_manager', name: { ar: 'مدير الموارد البشرية', en: 'HR manager' }, company_id: null, active: true, offered: true },
+  { id: 3, key: 'finance_manager', name: { ar: 'مدير المالية', en: 'Finance manager' }, company_id: null, active: true, offered: true },
 ]
 const branches = [{ id: 2, name: 'فرع الرياض', inherit: false, role_ids: [] }, { id: 3, name: 'فرع جدة', inherit: false, role_ids: [] }]
 const policy = (preset: BranchPolicy['preset'], rows = branches): BranchPolicy => ({

@@ -5,7 +5,8 @@ JSON stdin/stdout, no shell. Actions: ``reconfigure`` and ``observe``. Odoo
 scripts run through an injectable runner (the Compose runner reuses the
 odoo_effect execution mechanism). Modules are only ever installed, never
 uninstalled; downgrades never delete data and are refused when usage exceeds
-the new limits. A journal (exclusive-create, symlink-checked) makes reruns
+the new limits (application limits excepted when the request accepts their
+excess). A journal (exclusive-create, symlink-checked) makes reruns
 observe first and continue without duplicating branches.
 """
 from __future__ import annotations
@@ -35,7 +36,7 @@ SCRIPT_ERRORS = frozenset({
 BRANCH_LIMIT = 'branches.extra_limit'
 TRIAL_POLICY_KEYS = ('trial_ends_at', 'post_trial_features', 'post_trial_modules', 'post_trial_digest')
 EXCESS_LIMITS = frozenset({'users.limit', 'storage.limit_mb', BRANCH_LIMIT})
-OPTIONAL_OBSERVATION_KEYS = frozenset({'post_trial_supported', 'excess_supported', 'excess_settled', 'excess', 'storage_bytes', 'over_limit_storage_bytes', *TRIAL_POLICY_KEYS})
+OPTIONAL_OBSERVATION_KEYS = frozenset({'suspension_reason', 'post_trial_supported', 'excess_supported', 'excess_settled', 'excess', 'storage_bytes', 'over_limit_storage_bytes', *TRIAL_POLICY_KEYS})
 BRANCH_ITEM_KEYS = frozenset({'branch_id', 'state', 'odoo_company_id', 'active', 'parent_is_root'})
 
 
@@ -127,6 +128,8 @@ def validate_reconfigure(request):
             if identity in identifiers or revision_id == request['target_revision_id']:
                 raise EffectError('input_invalid')
             identifiers.add(identity)
+    if 'accept_application_excess' in request and request['accept_application_excess'] is not True:
+        raise EffectError('input_invalid')
     ai_post_digest = request.get('ai_expected_post_trial_digest')
     if 'ai_expected_post_trial_digest' in request and (
             request.get('ai_push') is not True or not isinstance(ai_post_digest, str)
@@ -256,7 +259,7 @@ def collect(profile):
         owner = item['module']
         gates[key] = sorted(k for k, other in definitions.items()
                             if other['type'] == 'boolean' and other['module'] == owner and owner != 'liwan_platform')
-    result = {'database': env.cr.dbname, 'root_company_id': root.id, 'status': profile.status, 'commercial_revision_id': profile.commercial_revision_id or None,
+    result = {'database': env.cr.dbname, 'root_company_id': root.id, 'status': profile.status, 'suspension_reason': getattr(profile, 'suspension_reason', None) or None, 'commercial_revision_id': profile.commercial_revision_id or None,
             'commercial_digest': profile.commercial_digest or None,
             'commercial_applied_at': str(profile.commercial_applied_at) if profile.commercial_applied_at else None,
             'commercial_valid_until': str(profile.commercial_valid_until) if getattr(profile, 'commercial_valid_until', None) else None,
@@ -488,6 +491,10 @@ def validate_observation(value):
     if (type(value['root_company_id']) is not int or value['root_company_id'] < 1
             or value['status'] not in ('active', 'suspended')):
         raise EffectError('observation_invalid')
+    if 'suspension_reason' in value:
+        reason = value['suspension_reason']
+        if reason not in (None, 'vendor', 'non_payment') or (value['status'] == 'active' and reason is not None):
+            raise EffectError('observation_invalid')
     validate_features(value['features'])
     for field in ('commercial_revision_id', 'commercial_digest', 'commercial_applied_at'):
         if value[field] is not None and not isinstance(value[field], str):
@@ -537,18 +544,22 @@ def check_downgrade(request, observed):
     when its application reopens (closed now, open in the target). It is SKIPPED when the
     target closes its application (it has gates and every one is false; an absent gate
     key is not false). Usage equal to the limit is allowed. Platform limits have no gates.
+
+    ``accept_application_excess`` skips every application limit: the tenant keeps what it has and
+    refuses new additions itself (``require_within_limit``). Users, storage and branches stay checked.
     """
     features, usage, br = request['entitlement']['features'], observed['usage'], request['branches']
     previous, gates = observed['features'], observed['limit_gates']
     settle = request.get('excess_settle') is True
     if settle and observed.get('excess_supported') is not True:
         raise EffectError('tenant_upgrade_required')
+    accept_application = request.get('accept_application_excess') is True
 
     def closed(keys, values):
         return bool(keys) and all(values.get(gate) is False for gate in keys)
 
     for key, used in sorted(usage.items()):
-        if key == BRANCH_LIMIT or (settle and key in EXCESS_LIMITS):
+        if key == BRANCH_LIMIT or (settle if key in EXCESS_LIMITS else accept_application):
             continue
         limit = features.get(key)
         if limit is None or isinstance(limit, bool):
@@ -718,7 +729,7 @@ class Journal:
 
 class SubscriptionEffect:
     """runner: database_exists()->bool, run_script(script, stage, mutate=False)->str,
-    install_modules(names)."""
+    install_modules(names), assert_no_effect_containers(ignore_observe=False)."""
 
     def __init__(self, runner, journal_dir, clock=utc_now):
         self.runner, self.journal_dir, self.clock = runner, journal_dir, clock
@@ -731,6 +742,9 @@ class SubscriptionEffect:
 
     def observe(self, request):
         database = validate_tenant(request['tenant'])['database']
+        if 'quiet' in request:
+            # The caller settles a stopped delivery on this answer: a live writer could still change what is read here.
+            self.runner.assert_no_effect_containers(ignore_observe=True)
         observed = self._observe(database)
         return {**observed, 'observed_at': self.clock()}
 

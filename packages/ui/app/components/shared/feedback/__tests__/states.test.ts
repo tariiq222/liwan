@@ -6,23 +6,34 @@ import { renderShared } from '../../../../../test/helpers/renderShared'
 const modules = { '../../../utils/errorState': errorState }
 
 describe('LoadingSkeleton', () => {
-  it('announces one loading status with three rows by default', async () => {
+  it('announces one loading status and shows one Sadu mark above three layout rows', async () => {
     const html = await renderShared('LoadingSkeleton')
     expect(html).toContain('role="status"')
     expect(html).toContain('aria-label="app.loading"')
     expect(html).toContain('data-slot="loading-skeleton"')
     expect(html).toContain('data-variant="rows"')
+    expect(html.match(/data-slot="sadu-loader"/g)).toHaveLength(1)
+    expect(html.match(/role="status"/g)).toHaveLength(1)
     expect(html.match(/<div class="h-12"/g)).toHaveLength(3)
   })
 
   it.each(['record', 'cards'] as const)('renders the %s variant', async variant => {
     const html = await renderShared('LoadingSkeleton', { variant, count: 4 })
     expect(html).toContain(`data-variant="${variant}"`)
+    expect(html.match(/data-slot="sadu-loader"/g)).toHaveLength(1)
     expect(html.match(/role="status"/g)).toHaveLength(1)
   })
 })
 
 describe('SaduLoader', () => {
+  it('can decorate an already announced loading surface without another status', async () => {
+    const html = await renderShared('SaduLoader', { decorative: true })
+    expect(html).toContain('data-slot="sadu-loader"')
+    expect(html).toContain('aria-hidden="true"')
+    expect(html).not.toContain('role="status"')
+    expect(html).not.toContain('aria-label')
+  })
+
   it('is one status with the courtyard and its four lighting triangles by default', async () => {
     const html = await renderShared('SaduLoader')
     expect(html.match(/role="status"/g)).toHaveLength(1)

@@ -74,11 +74,11 @@ describe('agent availability', () => {
 
   it('saves a shift with PUT and keeps the saved ranges in the cache', async () => {
     const { useSaveInboxAgentShifts } = await import('../useInboxAgentShifts')
-    useSaveInboxAgentShifts(5)
+    useSaveInboxAgentShifts()
     const options = seen.at(-1)!
-    await options.mutationFn!({ ranges: [] } as never)
+    await options.mutationFn!({ userId: 5, body: { ranges: [] } } as never)
     expect($api).toHaveBeenCalledWith('/api/v1/inbox/agents/5/shifts', expect.objectContaining({ method: 'PUT', body: { ranges: [] } }))
-    await options.onSuccess!({ ranges: [] })
+    await options.onSuccess!({ ranges: [] }, { userId: 5, body: { ranges: [] } })
     expect(queryClient.setQueryData).toHaveBeenCalledWith(['inbox', 'agents', 'shifts', 5], { ranges: [] })
   })
 })

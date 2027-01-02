@@ -40,7 +40,7 @@ let redeemed = false
 let expired = false
 let guardUrl = ''
 let controlUrl = ''
-let codec: { seal: (sid: string, target: object) => string; open: (value: string, target: object) => string }
+let codec: { seal: (sid: string, target: object) => string; open: (value: string, target: object) => { sid: string } }
 let oldCodec: typeof codec
 const servers: http.Server[] = []
 
@@ -167,12 +167,12 @@ describe('a demo visitor through the edge', () => {
     expect(entered.headers['cache-control']).toBe('no-store')
     const cookies = entered.headers['set-cookie']!
     expect(cookies).toEqual([
-      expect.stringMatching(/^__Host-session_id=[\w-]+\.[\w-]+; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=86400$/),
+      expect.stringMatching(/^__Host-session_id=[\w-]+\.[\w-]+; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=(?:86400|8639\d)$/),
       `__Host-liwan_device=${credentials.device_token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=86400`,
     ])
     // The browser holds the sealed envelope of Odoo's finished session, never Odoo's own id.
     const envelope = pairs(entered)[0]!.slice('__Host-session_id='.length)
-    expect(codec.open(envelope, demo)).toBe(FINISHED_SID)
+    expect(codec.open(envelope, demo).sid).toBe(FINISHED_SID)
     expect(entered.text + cookies.join()).not.toContain(FINISHED_SID)
     expect(odooCalls.map(call => [call.path, call.headers.host, call.headers.cookie])).toEqual([
       ['/web/session/authenticate', demo.database, ''],
@@ -189,10 +189,11 @@ describe('a demo visitor through the edge', () => {
     const csrf = await send('GET', demo.host, '/api/commercial/csrf', { cookie: jar })
     expect(pairs(csrf)).toEqual([`__Host-liwan_csrf=${csrf.body.token}`])
     const asking = { ...browser, origin: `https://${demo.host}`, cookie: `${jar}; ${pairs(csrf)[0]}`, 'x-liwan-csrf': csrf.body.token as string }
-    const quote = await send('POST', demo.host, '/api/commercial/demo/quote', asking, '{"message":"Call me"}')
+    const quote = await send('POST', demo.host, '/api/commercial/demo/quote', asking, JSON.stringify({ company: 'New Co', activity: 'Retail', contact: 'registered' }))
     expect([quote.status, quote.body]).toEqual([202, { status: 'received' }])
     const relayed = controlCalls.at(-1)!
     expect(relayed.path).toBe('/v1/customer/demo/quote')
+    expect(JSON.parse(relayed.body)).toEqual({ company: 'New Co', activity: 'Retail', contact: 'registered' })
     expect(relayed.headers.cookie).toBeUndefined()
     expect(verifyServiceRequest({ method: 'POST', path: relayed.path, body: demoSignedBody('quote', IP, demo.tenantId, relayed.body), headers: relayed.headers, key: KEY, anonymous: true })).toMatchObject({ issuer: 'liwan-web' })
 

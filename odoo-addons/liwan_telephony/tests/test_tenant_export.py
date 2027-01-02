@@ -15,9 +15,11 @@ from odoo.addons.liwan_telephony.models.telephony_prompt import _PROMPT_UPLOAD_T
 KEYS = (
     'telephony_lines',
     'telephony_line_numbers',
+    'telephony_line_remote_ranges',
     'telephony_extensions',
     'telephony_queues',
     'telephony_queue_members',
+    'telephony_queue_offers',
     'telephony_break_reasons',
     'telephony_calls',
     'telephony_settings',
@@ -60,6 +62,9 @@ class TestTelephonyTenantExport(TransactionCase):
             'destination_type': 'extension',
             'extension_id': extension.id,
         })
+        remote_range = self.env['liwan.telephony.line.remote.range'].create({
+            'line_id': line.id, 'first': '101', 'last': '154',
+        })
         queue = self.env['liwan.telephony.queue'].create({
             'name': 'Export queue', 'number': '9902', 'company_id': branch.id,
             'member_ids': [(0, 0, {'extension_id': extension.id, 'position': 1})],
@@ -73,11 +78,16 @@ class TestTelephonyTenantExport(TransactionCase):
             'extension_number': extension.number,
             'company_id': branch.id,
         })
+        offer = self.env['liwan.telephony.queue.offer'].create({
+            'queue_id': queue.id, 'extension_id': extension.id, 'user_id': self.env.uid,
+            'occurred_at': '2026-12-31 09:00:00', 'company_id': branch.id,
+        })
         datasets = assert_contribution(self, KEYS, required={
             'telephony_lines': ('id', 'name', 'kind', 'mode', 'provider_host', 'company_id'),
             'telephony_line_numbers': (
                 'id', 'line_id', 'number', 'destination_type', 'extension_id', 'queue_id', 'company_id',
             ),
+            'telephony_line_remote_ranges': ('id', 'line_id', 'first', 'last', 'company_id'),
             'telephony_extensions': (
                 'id', 'number', 'user_id', 'active', 'agent_status', 'break_reason_id', 'agent_status_changed_at',
                 'agent_auto_reason', 'routing_dnd', 'routing_ring_seconds', 'routing_dnd_extension_id',
@@ -88,6 +98,7 @@ class TestTelephonyTenantExport(TransactionCase):
                 'callback_prompt_id', 'company_id',
             ),
             'telephony_queue_members': ('id', 'queue_id', 'extension_id', 'position', 'company_id'),
+            'telephony_queue_offers': ('id', 'queue_id', 'extension_id', 'user_id', 'occurred_at', 'company_id'),
             'telephony_break_reasons': ('id', 'name', 'active', 'sequence'),
             'telephony_calls': (
                 'id', 'linkedid', 'direction', 'state', 'recording_state', 'line_id', 'queue_id', 'wait_seconds',
@@ -97,12 +108,14 @@ class TestTelephonyTenantExport(TransactionCase):
                 'id', 'recording_policy', 'recording_announcement', 'recording_retention_days',
                 'queue_default_strategy', 'queue_default_max_waiting_callers', 'queue_default_hold_music',
                 'queue_ring_seconds', 'queue_wrap_up_seconds', 'abandoned_threshold_seconds', 'agent_status_policy',
-                'agent_auto_unavailable_missed_calls',
+                'agent_auto_unavailable_missed_calls', 'report_handle_time_mode', 'report_export_policy',
+                'monitor_agent_notice',
             ),
         })
         for key, record in (
             ('telephony_queues', queue), ('telephony_queue_members', queue.member_ids),
-            ('telephony_break_reasons', reason),
+            ('telephony_break_reasons', reason), ('telephony_line_remote_ranges', remote_range),
+            ('telephony_queue_offers', offer),
         ):
             self.assertIn(record.id, column(datasets[key], rows_of(datasets[key]), 'id'))
         self.assertFalse(set(datasets['telephony_queues']['header']) & {
@@ -126,6 +139,8 @@ class TestTelephonyTenantExport(TransactionCase):
         self.assertEqual(technical['liwan.telephony.report.attempt'], 'log')
         self.assertEqual(technical['liwan.telephony.event'], 'runtime_state')
         self.assertEqual(technical['liwan.telephony.recording.access'], 'log')
+        self.assertNotIn('liwan.telephony.queue.offer', technical)
+        self.assertEqual(technical['liwan.telephony.call.monitor'], 'log')
 
     def _ivr_rows(self, company, label):
         ivr_mutation = {'_liwan_ivr_mutation': _IVR_TOKEN}

@@ -7,12 +7,13 @@ const section = Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('sect
 const empty = Vue.defineComponent({ setup: () => () => null })
 const button = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('button', { ...attrs }, String(attrs.label ?? attrs['aria-label'] ?? '')) })
 
-function render({ canWrite = false, canRequest = false, canUpload = false } = {}) {
+function render({ canWrite = false, canRequest = false, canUpload = false, demo = false } = {}) {
   const mutation = { isPending: Vue.ref(false), mutateAsync: vi.fn() }
   return renderShared(resolve(import.meta.dirname, '../HelpdeskThread.vue'), {
-    ticketId: 4, closed: false, canWrite, canRequest, canUpload,
+    ticketId: 4, closed: false, canWrite, canRequest, canUpload, attachmentsReadonly: demo,
     attachments: [{ id: 2, name: 'screen.txt', mimetype: 'text/plain', size: 4, created_at: '' }],
   }, {}, {
+    globals: { useMe: () => { throw new Error('HelpdeskThread must use parent-supplied attachment policy') } },
     modules: {
       '@liwan/ui/app/utils/formatDate': { formatDate: (value: string) => value },
       '@/composables/helpdesk/useHelpdesk': {
@@ -26,6 +27,14 @@ function render({ canWrite = false, canRequest = false, canUpload = false } = {}
 }
 
 describe('helpdesk thread capability gates', () => {
+  it('keeps demo replies and sample downloads while hiding file upload', async () => {
+    const html = await render({ canWrite: true, demo: true })
+    expect(html).toContain('helpdesk-comment-send')
+    expect(html).toContain('/attachments/2/download')
+    expect(html).not.toContain('helpdesk-file')
+    expect(html).not.toContain('helpdesk.attachments.remove')
+  })
+
   it('lets an own requester reply and upload but reserves deletion for agents', async () => {
     const html = await render({ canRequest: true, canUpload: true })
     expect(html).toContain('helpdesk-comment-send')

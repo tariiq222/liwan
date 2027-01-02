@@ -1,10 +1,27 @@
 # Control plane deployment
 
-The control plane is where customer creation, billing, renewals, customer notices, owner alerts and tenant suspension run. This runbook defines how it and the vendor console run in production. Files: `deploy/control-plane/compose.production.yml`, `compose.host-link.yml`, `Dockerfile`, `env.production.example`, `shared-worker.env.example`, `Caddyfile.snippet`, `Caddyfile.platform.snippet`, `liwan-shared-worker.service`, and `deploy/vendor-admin/{env.example,Caddyfile.snippet}`.
+## Approved placement and implementation boundary
+
+The [2026-12-29 host topology](environment-bringup.md#liwan-topology) places the **primary CP on the Jeddah ARM company host**,
+with Liwan Odoo/web and the unified staff interface in separately protected services. CP and company databases, credentials
+and backup scopes stay separate. Production Jeddah x86 serves customer workloads and a local executor only; staging Jeddah
+x86 has on-demand isolated test/acceptance control only and can simulate demos with synthetic data. The complete public
+24-hour visitor service is planned beside the website at OVH in isolated services, with the topology's cost, privacy/transfer,
+resource, purge and logging gates. No new resource, foreign transfer or live move is authorized here.
+
+The compose projects, process table, networks and commands below describe the **current co-located implementation**.
+The shared worker currently combines the commercial scheduler with host-local effects. It is not a ready cross-host
+executor transport. Never deploy this whole CP stack to customer production to satisfy the target, expose its database or
+Docker socket remotely, or copy CP secrets into the company Odoo/web or customer images. A reviewed split must preserve
+request authorization, bounded effects, replay safety, release fencing and reconciliation before an authorized transition.
+The unified interface requires role-specific acceptance and seven actual operating days before the protected old console
+can be proposed for retirement; elapsed time alone and this document do not authorize disabling it.
+
+The control plane is where customer creation, billing, renewals, customer notices, owner alerts and tenant suspension run. The commands below define the current co-located CP/vendor-console runtime; the approved production placement is the protected ARM role above. Files: `deploy/control-plane/compose.production.yml`, `compose.host-link.yml`, `Dockerfile`, `env.production.example`, `shared-worker.env.example`, `Caddyfile.snippet`, `Caddyfile.platform.snippet`, `liwan-shared-worker.service`, and `deploy/vendor-admin/{env.example,Caddyfile.snippet}`.
 
 Status (2026-12-06): the definition is written and checked statically (`python3 -B -m unittest deploy/control-plane/test_production_compose.py`, and `docker compose config` renders it). The evidence recorded on this page is that static check and one staging measurement (27 seconds on staging on 2026-12-03, under "New workspace creation"). Beyond it, two statements exist and neither is a check recorded here: the owner stated on 2026-12-05 that production serves release `19.0.1.0.16` or newer and that payroll is in live use there, and the release flow record in `docs/agents/integration-rules.md` ("From task branch to each environment") says the hosts `liwanos-staging` and `liwanos-prod` were registered in the Openship panel on 2026-11-21. Not verified for this status line: that this compose definition is what production runs, which image tag and certificate it runs with, whether an image is published, and which items under "What the owner must provide" are closed. Nothing here is deployment authorization.
 
-## Processes
+## Current co-located processes
 
 | Process | Entry point | Runs as | Instances |
 | --- | --- | --- | --- |
@@ -15,9 +32,9 @@ Status (2026-12-06): the definition is written and checked statically (`python3 
 | Admin CLI | `src/admin.ts` | Compose `control-admin`, profile `admin` | One-shot. |
 | Vendor console | `apps/vendor-admin` (Nuxt server, port 3100) | Compose `vendor-console` | One. |
 
-Why the shared worker stays a systemd unit: it runs `tools/shared_saas_lifecycle` effects through a Docker client and reads and writes the shared stack's host files. A container for it would need the Docker socket, which no container in this design gets. The unit was already the chosen mechanism (`saas-commercial-runbook.md`, "Running the shared worker"); the compose file does not duplicate it, and a test fails if it does.
+Why the existing shared worker stays a systemd unit: it runs `tools/shared_saas_lifecycle` effects through a Docker client and reads and writes the shared stack's host files. A container for it would need the Docker socket, which no container in this design gets. The unit was already the chosen mechanism (`saas-commercial-runbook.md`, "Running the shared worker"); the compose file does not duplicate it, and a test fails if it does.
 
-## Topology
+## Current co-located network topology
 
 ```
 Internet
@@ -61,7 +78,7 @@ All networks except `control_egress` are `internal: true`. Only the API has a ro
 
 `shared-runtime.json` names absolute host paths (`composeFile`, `envFile`, `stateDir`). The API loads it and must see the same paths, so `compose.production.yml` mounts them at identical paths: the config directory read-only, the state directory and the registry directory read-write (the API publishes registry mutations and restore routes). The compose file and env file of the shared stack are only checked for existence by the API, so an empty placeholder is mounted at those two paths; the shared stack's real env file, which holds its secrets, never enters the API container. The API and the host worker run under the same uid and gid (`LIWAN_CONTROL_UID`, `LIWAN_CONTROL_GID`, the `liwan-worker` account) so both can write those directories. The registry directory must also be traversable by the reading containers (mode `0755`), because the guard, web, tiktok-relay and ai read `registry.json` as other users.
 
-## First deployment
+## First deployment of the current co-located implementation
 
 On a host run by `deploy/release/release.py` (staging, production), do steps 1 and 2 and install the unit before the first release; the release run then migrates the control database and starts `control-api` (steps 3 to 5 and 7, which stay as the manual form for a host without it) and starts the shared worker (step 8) once it has written the worker permit at its `committed` step. Steps 6 and 9 to 11 come after the first run. The order for a whole environment is in [environment-bringup.md](environment-bringup.md) section A.
 
@@ -112,7 +129,7 @@ Health checks:
 - API: `docker compose ... ps` shows `control-api` healthy (the probe calls `GET /healthz`, which includes `SELECT 1`). From the web tier network, `GET https://control-api:4187/healthz` returns 200.
 - Migrate: exits 0; running it again is a no-op.
 - Shared worker: `systemctl status liwan-shared-worker`; `journalctl -u liwan-shared-worker | grep commercial_scheduler_tick` shows ticks.
-- Service health: the Services section of the console overview shows every component as running, and `systemctl list-timers liwan-service-health-alert.timer` lists the host alert timer (see Service health below).
+- Service health: the platform center overview (`/platform-center`, capability `health.read`) shows every component as running, and `systemctl list-timers liwan-service-health-alert.timer` lists the host alert timer (see Service health below).
 - Console: `vendor-console` healthy; the admin host serves the sign-in page; sign in with the enrollment link.
 - Webhook: from outside, `POST` to another path of the control host answers 404; `GET` of the event path answers 404; a Moyasar test event reaches the log as an accepted or a named rejection (`signature_invalid`, `merchant_mismatch`, `mode_mismatch`).
 - Mail and alerts: no dry-run command exists. Use test recipients on a test customer, and one Telegram test event. Turnstile is exercised by one test contact request on an authorized deployment.
@@ -120,7 +137,7 @@ Health checks:
 
 ## Service health
 
-The vendor console overview has a Services section, and a service that stops raises an attention item and a host alert. The design is `docs/superpowers/specs/2026-11-22-service-health-console-design.md`. It is read only: nothing in it starts, stops or restarts anything.
+The platform center overview (`/platform-center`, capability `health.read`) has a Services section, and a service that stops raises an attention item and a host alert. The design is `docs/superpowers/specs/2026-11-22-service-health-console-design.md`. It is read only: nothing in it starts, stops or restarts anything.
 
 What reports, into the table `service_heartbeats` (one row per component, updated in place, no history):
 
@@ -135,7 +152,7 @@ A heartbeat that cannot be written is logged and never stops a tick or the worke
 
 Thresholds live in one place, the SQL function `service_health_states(at)` created by the migration: `shared_worker` is stale after 2 minutes without a beat; `commercial_scheduler` after 5 minutes without a tick, or after 2 hours while a `shared_jobs` row other than an on-demand backup (`capture`, which runs beside the tick) is `running` with an unexpired `lease_until` (the tick does not run then, the same grace as a running operation; a row left `running` by a worker that stopped renewing its lease gives no grace). The scheduler beats between its jobs, so a long tick is not mistaken for a stopped scheduler; only one job that itself runs longer than 5 minutes is; adapters are `ok` or `unavailable` as recorded and never stale. Every beat is stamped, and every read judged, with the control database's own clock (`now()`), so a host whose clock is fast or slow cannot make a dead service look alive or a healthy one stale, and the console and the host alert agree. A component that never wrote a row is `never_seen`, shown plainly and never alerted on (a fresh install, or dedicated mode without the shared worker). In shared mode (`LIWAN_TENANCY_MODE=shared`) the control API registers `shared_worker` and `commercial_scheduler` when it starts (a row dated then, never overwriting an existing beat), so a worker that never started, or cannot start, is `stale` after its threshold and alerted on, which a first shared deploy needs; the mode alone decides, not whether the runtime config is readable, because a worker that cannot start for its config is exactly the case to catch. A release shows the same: it starts the API in its private start and the worker only at `committed`, after the customer ingress is open. Dedicated mode registers nothing. The console and the host alert both read that function, so they cannot disagree. The adapters of the worker are shown as unknown while the worker is stale, and are not listed as down then: the worker is.
 
-What the console shows: `GET /v1/overview` carries `health` for everyone with `vendor.read` (state and times); the reason codes and the scheduler's failed job names only for `vendor.operations.run` holders. An unreadable table gives `health: null` and the page says so; the counts and the attention list never fail because of health. A stale or unavailable component is an attention item of kind `service_down`, ahead of the customer items, named by the component, with no customer. The scheduler's owner alert (`vendor-alerts`) skips this kind: the host timer below is the only sender of a service alert, so an unavailable adapter is announced once, and it works when the worker or the mail adapter is down.
+What is shown: the platform center overview (`/platform-center`) reads `POST /v1/platform/health` (capability `health.read`): each component's state and time since its last beat, the reason codes, the scheduler's failed job names, and the workspace and operation counts. An unreadable table fails that call alone (503). A stale or unavailable component is an attention item of kind `service_down`, ahead of the customer items, named by the component, with no customer. The scheduler's owner alert (`vendor-alerts`) skips this kind: the host timer below is the only sender of a service alert, so an unavailable adapter is announced once, and it works when the worker or the mail adapter is down.
 
 Host alert (works with the control API and the worker both down): `deploy/control-plane/service_health_alert.py`, run every minute by `liwan-service-health-alert.timer`, asks the control database with `psql` through the role `liwan_control_health` (password only through `PGPASSFILE`), which holds `EXECUTE` on `service_health_states(timestamptz)` and no table privilege: the function is `SECURITY DEFINER` with a pinned `search_path` and revoked from `PUBLIC`, because it also reads `shared_jobs` and a table grant would expose their payloads, so the host holds no read credential for the control plane's data. The operator creates the role (step A6.3) and sends the `service_down` and `service_recovered` events of `deploy/alerts.py`, one message per transition. What it already announced is kept in `/var/lib/liwan-service-health/service-health-alert.json`; a message that no channel delivered is sent again on the next run, while one that at least one channel delivered is recorded and never repeated (that run still exits 1 and the journal names the failed channel, which is the operator's to fix: the other channel is not spammed every minute). The monitor watches itself: when it cannot read the table (database down, `psql` or the credentials missing, a timeout) the run fails (exit 1) and says so in the journal, and after 3 failed runs in a row it announces once that `health_monitor` is `unavailable` (a `service_down` message) and once when it can read again (`service_recovered`); a single failed run announces nothing, and the count is kept in the state file. While it is blind, nothing else is announced or cleared. Install and variables: the unit files and `service-health-alert.env.example` in `deploy/control-plane/`, step A6.3 of `environment-bringup.md`. It is not installed on any server yet.
 
@@ -254,7 +271,7 @@ check. Retain the old key in the operator's secret store for backups made before
    to backward-compatible schema changes. For a breaking migration, including payment token sealing, stop and drain the
    API and workers before migrating. Migrations are advisory-locked. The release command runs
    the same migration on a restored copy of the control backup before it stops anything (`release/README.md`, "Rehearsal
-   of the control migration"). The API, the workers and the admin CLI never migrate: started on a database older than their build they exit with `control database is at <v>, this build needs <n>: run control-migrate`.
+   of the control migration"). The API, the workers and the admin CLI never migrate: startup requires exactly the migration history shipped in their build. A clean older history exits with `control database is at <v>, this build needs <n>: run control-migrate`. Unknown/newer recorded versions or holes refuse startup without suggesting that migrator; use a matching build or restore its consistent matching snapshot.
 4. Stop the scheduler cleanly: `systemctl stop liwan-shared-worker`. It stops claiming work, finishes the mail in flight and exits (`TimeoutStopSec=300`). Do not kill it. If it does not exit, wait; a repeated stop is harmless.
 5. Update the code the unit runs (`/opt/liwan/current`), then recreate the API: `... up -d control-api` (30 seconds to drain), then `up -d vendor-console`.
 6. Start the scheduler again: `systemctl start liwan-shared-worker` (the unit starts only while the release permit exists). Only one scheduler runs at any time, and during steps 4 and 5 none does: renewals, notices and refunds wait and then run, nothing is lost.
@@ -276,7 +293,7 @@ Converting a host whose control database predates the roles (staging) is in plac
 
 ## Rollback
 
-- Images: set the previous `LIWAN_IMAGE_TAG`, recreate API and console, restart the unit on the previous code. Migrations are not reversed; the previous release must run against the newer schema, so a release with a breaking migration needs the database restore below instead.
+- Images: set the previous `LIWAN_IMAGE_TAG`, recreate API and console, restart the unit on the previous code. Migrations are not reversed. Image-only rollback is eligible only when the previous build ships the same complete migration history (for example a web-only handover). Otherwise restore and reconcile the matching pre-migration snapshot below before starting any previous API, worker or admin CLI; never direct an old writer to a newer schema.
 - The release that introduced the roles (the runtime grants migration) is one-way. The rollback restores the snapshot taken after the roles moved the ownership, and the previous build connects as the superuser: put the superuser URL back by hand in the control env file and `shared-worker.env` before it starts. Later releases roll back as above, with the runtime role.
 - Database: restore the pre-upgrade backup with `deploy/control-plane/restore_control_plane.py` and follow the reconciliation in `control-plane-backup-restore.md`.
 - Never run `docker compose down -v`: it deletes `control_db_data`.

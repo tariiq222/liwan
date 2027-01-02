@@ -12,7 +12,7 @@ export const INBOX_CAPABILITIES = [
   'inbox.channels.manage', 'inbox.settings.manage', 'inbox.templates.manage', 'inbox.automation.manage', 'inbox.flows.manage', 'inbox.reports.read',
   'inbox.catalog.manage', 'inbox.orders.manage', 'inbox.campaigns.manage',
 ]
-export const INBOX_FEATURES = ['inbox.enabled', 'inbox.whatsapp', 'inbox.templates', 'inbox.automation', 'inbox.flows', 'inbox.reports', 'inbox.catalog', 'inbox.campaigns']
+export const INBOX_FEATURES = ['inbox.enabled', 'inbox.whatsapp', 'inbox.tiktok', 'inbox.team', 'inbox.automation', 'inbox.flows', 'inbox.reports', 'inbox.catalog', 'inbox.campaigns']
 
 const ME = { id: 2, name: 'Admin' }
 const AGENTS = [{ id: 5, name: 'نورة الحربي' }, { id: 6, name: 'سارة محمد' }]
@@ -43,21 +43,21 @@ const twilioRef = channel => channel.connection.provider === 'twilio' ? { provid
 const metaLink = input => ({ meta_connection: state.accounts[input.meta_connection_id] ?? null, meta_phone_number_id: input.meta_phone_number_id ?? null })
 
 function seed() {
-  const departments = [
+  const teams = [
     { id: 1, name: 'الاستقبال', members: [AGENTS[0]], assignment_policy: null },
     { id: 2, name: 'المبيعات', members: [AGENTS[1]], assignment_policy: null },
   ]
   const tags = [{ id: 1, name: 'شكوى' }, { id: 2, name: 'حجز' }, { id: 3, name: 'استفسار' }]
   const accounts = ACCOUNTS()
   const channels = [{
-    id: 1, name: 'واتساب الاستقبال', kind: 'whatsapp', state: 'connected', department: { id: 1, name: 'الاستقبال' },
+    id: 1, company_id: 1, name: 'واتساب الاستقبال', kind: 'whatsapp', state: 'connected', team: { id: 1, name: 'الاستقبال' },
     phone_number_id: '109876543210987', connection: { ...accounts[1] },
     last_error: null, last_event_at: ago(0.2), health: seedHealth(ago),
     needs_reconnect: false, tiktok_welcome_audit: null, tiktok_questions_enabled: false, tiktok_prompts_enabled: false,
   }, {
     // A TikTok account whose connection is in `error` (the integrations mock holds it the same way): no phone number and
     // no number health, and its page links to the account to reconnect it.
-    id: 2, name: 'تيك توك العيادة', kind: 'tiktok', state: 'error', department: { id: 2, name: 'المبيعات' },
+    id: 2, company_id: 1, name: 'تيك توك العيادة', kind: 'tiktok', state: 'error', team: { id: 2, name: 'المبيعات' },
     phone_number_id: null, connection: { ...accounts[2] },
     last_error: null, last_event_at: ago(1.1), health: seedHealth(ago),
     needs_reconnect: true,
@@ -71,16 +71,16 @@ function seed() {
     { id: 5, name: 'ريم العنزي', phone: null, email: null, erased: false },
   ]
   const conversation = (id, contact, rest) => ({
-    id, contact, channel: { id: 1, name: channels[0].name, kind: 'whatsapp' }, department: null, assignee: null, state: 'open', priority: 'normal', tags: [], revision: 1,
+    id, contact, channel: { id: 1, name: channels[0].name, kind: 'whatsapp' }, team: null, assignee: null, state: 'open', priority: 'normal', tags: [], revision: 1,
     last_message_at: null, waiting_since: null, waiting_overdue: false, last_message_preview: null, last_message_kind: null, unread: false, reply_window_ends_at: null, csat: null, referral_source: null, referral_ref: null, ...rest,
   })
   const conversations = [
-    conversation(1, contacts[0], { assignee: ME, department: { id: 1, name: 'الاستقبال' }, tags: [tags[1]], unread: true, reply_window_ends_at: iso(Date.now() + 20 * HOUR) }),
-    conversation(2, contacts[1], { state: 'pending', priority: 'high', department: { id: 2, name: 'المبيعات' }, reply_window_ends_at: ago(30) }),
-    conversation(3, contacts[2], { csat: { score: 'good', at: ago(4.8) }, state: 'resolved', assignee: AGENTS[0], department: { id: 1, name: 'الاستقبال' }, tags: [tags[2]], reply_window_ends_at: iso(Date.now() + 2 * HOUR) }),
+    conversation(1, contacts[0], { assignee: ME, team: { id: 1, name: 'الاستقبال' }, tags: [tags[1]], unread: true, reply_window_ends_at: iso(Date.now() + 20 * HOUR) }),
+    conversation(2, contacts[1], { state: 'pending', priority: 'high', team: { id: 2, name: 'المبيعات' }, reply_window_ends_at: ago(30) }),
+    conversation(3, contacts[2], { csat: { score: 'good', at: ago(4.8) }, state: 'resolved', assignee: AGENTS[0], team: { id: 1, name: 'الاستقبال' }, tags: [tags[2]], reply_window_ends_at: iso(Date.now() + 2 * HOUR) }),
     conversation(4, contacts[3], { priority: 'urgent', tags: [tags[0]], reply_window_ends_at: iso(Date.now() + 6 * HOUR) }),
     // A TikTok conversation: its own brand icon in the list and the header, a 48-hour window and no phone number.
-    conversation(5, contacts[4], { channel: { id: 2, name: channels[1].name, kind: 'tiktok' }, department: { id: 2, name: 'المبيعات' }, assignee: AGENTS[1], tags: [tags[2]], reply_window_ends_at: iso(Date.now() + 40 * HOUR), referral_source: 'short_link', referral_ref: 'campaign_1' }),
+    conversation(5, contacts[4], { channel: { id: 2, name: channels[1].name, kind: 'tiktok' }, team: { id: 2, name: 'المبيعات' }, assignee: AGENTS[1], tags: [tags[2]], reply_window_ends_at: iso(Date.now() + 40 * HOUR), referral_source: 'short_link', referral_ref: 'campaign_1' }),
     // A TikTok conversation whose 48-hour window already closed: the composer explains it and offers no template.
     conversation(6, contacts[2], { channel: { id: 2, name: channels[1].name, kind: 'tiktok' }, state: 'pending', reply_window_ends_at: ago(12) }),
   ]
@@ -264,13 +264,13 @@ function seed() {
     { id: 2, shortcut: 'hours', body: 'ساعات العمل من 9 صباحًا حتى 5 مساءً، من الأحد إلى الخميس.' },
   ]
   return {
-    settings: { visibility_policy: 'department', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0, report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep' },
+    settings: { visibility_policy: 'team', auto_close_hours: 72, retention_months: 24, assignment_policy: 'manual', first_response_alert_minutes: 0, report_retention_months: 36, agent_shifts_enabled: false, unavailable_release: 'keep' },
     // User id -> manual availability and weekly shift ranges; an agent without an entry is available with no shift.
     agentStatus: new Map(),
     appliedPresets: new Set(),
     hours: { timezone: 'Asia/Riyadh', days: [0, 1, 2, 3, 6].map(weekday => ({ weekday, from: '09:00', to: '17:00' })), holidays: [{ name: 'اليوم الوطني', date_from: '2026-09-23', date_to: '2026-09-23' }] },
-    // Department id -> its own hours; a department without an entry follows the company's.
-    departmentHours: new Map(),
+    // Team id -> its own hours; a team without an entry follows the company's.
+    teamHours: new Map(),
     // Channel id -> its automatic messages (the seed channel has the welcome on, the others off).
     automation: new Map([[1, {
       welcome: { enabled: true, idle_days: 0, content: { body: 'أهلًا بك في عيادة الأمل! سيرد عليك أحد موظفينا قريبًا.' } },
@@ -278,18 +278,20 @@ function seed() {
       csat: { enabled: false, question: 'كيف كانت تجربتك معنا؟', good: 'ممتاز', neutral: 'مقبول', bad: 'سيئ' },
     }]]),
     rules: [
-      { id: 1, sequence: 10, channel: null, flow: null, name: 'حجز موعد', active: true, match_kind: 'contains', keywords: ['حجز', 'موعد'], option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true,
-        reply: { body: 'يسعدنا حجز موعدك، ما اليوم الأنسب لك؟' }, resolve: false, department: { id: 1, name: 'الاستقبال' }, assignee: null, tags: [{ id: 2, name: 'حجز' }], priority: null },
-      { id: 2, sequence: 20, channel: null, flow: null, name: 'شكوى عاجلة', active: true, match_kind: 'starts_with', keywords: ['شكوى'], option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: false,
-        reply: null, resolve: false, department: null, assignee: null, tags: [{ id: 1, name: 'شكوى' }], priority: 'urgent' },
+      { id: 1, company_id: 1, sequence: 10, channel: null, flow: null, name: 'حجز موعد', active: true, match_kind: 'contains', keywords: ['حجز', 'موعد'], option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true,
+        reply: { body: 'يسعدنا حجز موعدك، ما اليوم الأنسب لك؟' }, resolve: false, team: { id: 1, name: 'الاستقبال' }, assignee: null, tags: [{ id: 2, name: 'حجز' }], priority: null },
+      { id: 2, company_id: 1, sequence: 20, channel: null, flow: null, name: 'شكوى عاجلة', active: true, match_kind: 'starts_with', keywords: ['شكوى'], option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: false,
+        reply: null, resolve: false, team: null, assignee: null, tags: [{ id: 1, name: 'شكوى' }], priority: 'urgent' },
     ],
-    departments, tags, channels, contacts, conversations, messages, templates, canned, flows, submissions, catalog,
+    // Where the company placed the steps of the auto-reply board.
+    boardNodes: [],
+    teams, tags, channels, contacts, conversations, messages, templates, canned, flows, submissions, catalog,
     // One delivery the worker stopped after its attempts: the health page offers the operator a re-run.
     events: [{ id: 901, channel_id: 1, state: 'failed', attempts: 5, error: 'item 2: RuntimeError', created_at: ago(0.5) }],
     // Number-health timeline and business profile per channel (inbox-reports-preview-data.mjs).
     health: seedChannelExtras(channels.map(item => item.id), ago),
     accounts,
-    ids: { department: 3, tag: 4, canned: 3, channel: 3, template: 9, rule: 3, flow: 4, submission: 2, field: nextFieldId, upload: 100, shortcut: 6, message: () => nextMessageId++ },
+    ids: { team: 3, tag: 4, canned: 3, channel: 3, template: 9, rule: 3, flow: 4, submission: 2, field: nextFieldId, upload: 100, shortcut: 6, message: () => nextMessageId++ },
     // The TikTok channel's suggested questions and chat prompts, with the audit status TikTok reports.
     tiktokShortcuts: [
       { id: 1, kind: 'question', sequence: 0, question: 'ما مواعيد العمل؟', answer: 'من الأحد إلى الخميس، من 9 صباحًا حتى 5 مساءً.', title: null, content: null, provider_id: 'q_1', audit: 'approved', sync_error: null },
@@ -321,19 +323,19 @@ onCrmPreviewReset(() => { state.opportunities = {} })
 const MOCK_CAMPAIGNS = { stop_keywords: ['إيقاف العروض'], start_keywords: ['تفعيل العروض'], stop_reply: 'تم إيقاف رسائل العروض. لإعادة تفعيلها أرسل «تفعيل العروض».', start_reply: 'تم تفعيل رسائل العروض من جديد.' }
 const PRESETS = {
   clinic: {
-    departments: ['الاستقبال', 'المواعيد'], tags: ['حجز', 'إلغاء', 'استفسار'], canned: [['appointment', 'يسعدنا حجز موعدك، ما اليوم الأنسب لك؟'], ['hours', 'ساعات الدوام: من الأحد إلى الخميس، من 9:00 إلى 17:00.']], policy: 'department',
+    teams: ['الاستقبال', 'المواعيد'], tags: ['حجز', 'إلغاء', 'استفسار'], canned: [['appointment', 'يسعدنا حجز موعدك، ما اليوم الأنسب لك؟'], ['hours', 'ساعات الدوام: من الأحد إلى الخميس، من 9:00 إلى 17:00.']], policy: 'team',
     welcome: { body: 'أهلًا بك في عيادتنا، كيف نخدمك؟', buttons: ['حجز موعد', 'ساعات الدوام', 'التحدث مع موظف'] }, away: { body: 'نحن خارج ساعات الدوام الآن وسنرد عليك مع بداية الدوام.' },
-    rules: [{ name: 'قائمة: حجز موعد', button: 'حجز موعد', reply: 'يسعدنا حجز موعد لك، فضلًا أرسل لنا اسمك والوقت المناسب.', department: 'المواعيد', tags: ['حجز'] }, { name: 'قائمة: ساعات الدوام', button: 'ساعات الدوام', reply: 'ساعات الدوام: من الأحد إلى الخميس، من 9:00 إلى 17:00.', department: null, tags: [] }],
+    rules: [{ name: 'قائمة: حجز موعد', button: 'حجز موعد', reply: 'يسعدنا حجز موعد لك، فضلًا أرسل لنا اسمك والوقت المناسب.', team: 'المواعيد', tags: ['حجز'] }, { name: 'قائمة: ساعات الدوام', button: 'ساعات الدوام', reply: 'ساعات الدوام: من الأحد إلى الخميس، من 9:00 إلى 17:00.', team: null, tags: [] }],
   },
   store: {
-    departments: ['المبيعات', 'الدعم'], tags: ['طلب', 'شكوى', 'استرجاع'], canned: [['order', 'يرجى تزويدنا برقم الطلب لنتحقق منه.']], policy: 'department',
+    teams: ['المبيعات', 'الدعم'], tags: ['طلب', 'شكوى', 'استرجاع'], canned: [['order', 'يرجى تزويدنا برقم الطلب لنتحقق منه.']], policy: 'team',
     welcome: { body: 'أهلًا بك في متجرنا، كيف نساعدك؟', buttons: ['طلب جديد', 'تتبع الشحنة', 'التحدث مع موظف'] }, away: { body: 'نحن خارج ساعات الدوام الآن وسنرد عليك مع بداية الدوام.' },
-    rules: [{ name: 'قائمة: طلب جديد', button: 'طلب جديد', reply: 'يسعدنا خدمتك، فضلًا أخبرنا بالمنتج الذي تريده.', department: 'المبيعات', tags: ['طلب'] }],
+    rules: [{ name: 'قائمة: طلب جديد', button: 'طلب جديد', reply: 'يسعدنا خدمتك، فضلًا أخبرنا بالمنتج الذي تريده.', team: 'المبيعات', tags: ['طلب'] }],
   },
   public_service: {
-    departments: ['الخدمات'], tags: ['معاملة', 'شكوى'], canned: [['status', 'يمكنك متابعة حالة معاملتك برقمها.']], policy: 'assigned_only', retention: 60,
+    teams: ['الخدمات'], tags: ['معاملة', 'شكوى'], canned: [['status', 'يمكنك متابعة حالة معاملتك برقمها.']], policy: 'assigned_only', retention: 60,
     welcome: { body: 'مرحبًا بك، كيف يمكننا خدمتك؟', buttons: ['طلب خدمة', 'متابعة معاملة', 'تقديم شكوى'] }, away: { body: 'نحن خارج أوقات الدوام الرسمي الآن وسنوافيك بالرد في أقرب وقت.' },
-    rules: [{ name: 'قائمة: طلب خدمة', button: 'طلب خدمة', reply: 'استلمنا طلبك، فضلًا اذكر الخدمة المطلوبة.', department: 'الخدمات', tags: ['معاملة'] }],
+    rules: [{ name: 'قائمة: طلب خدمة', button: 'طلب خدمة', reply: 'استلمنا طلبك، فضلًا اذكر الخدمة المطلوبة.', team: 'الخدمات', tags: ['معاملة'] }],
   },
 }
 
@@ -358,7 +360,7 @@ function filterConversations(url, overrides = {}) {
     state: param('state'),
     priority: param('priority'),
     channelKind: param('channel_kind'),
-    department: Number(param('department_id')) || null,
+    team: Number(param('team_id')) || null,
     csat: param('csat'),
     channelId: Number(param('channel_id')) || null,
     unread: param('unread'),
@@ -369,7 +371,7 @@ function filterConversations(url, overrides = {}) {
     .filter(c => !wanted.state || c.state === wanted.state)
     .filter(c => !wanted.priority || c.priority === wanted.priority)
     .filter(c => !wanted.channelKind || c.channel.kind === wanted.channelKind)
-    .filter(c => !wanted.department || c.department?.id === wanted.department)
+    .filter(c => !wanted.team || c.team?.id === wanted.team)
     .filter(c => !wanted.csat || c.csat?.score === wanted.csat)
     .filter(c => !assignee || (assignee === 'me' ? c.assignee?.id === ME.id : assignee === 'unassigned' ? !c.assignee : c.assignee?.id === Number(assignee)))
     .filter(c => !q || [c.contact.name, c.contact.phone, c.last_message_preview].some(text => text?.includes(q)))
@@ -405,9 +407,9 @@ function patchConversation(conv, body) {
       conv.assignee = person
     }
   }
-  if ('department_id' in body) {
-    const department = state.departments.find(item => item.id === body.department_id)
-    conv.department = department ? { id: department.id, name: department.name } : null
+  if ('team_id' in body) {
+    const team = state.teams.find(item => item.id === body.team_id)
+    conv.team = team ? { id: team.id, name: team.name } : null
   }
   if (body.state) conv.state = body.state
   if (body.priority) conv.priority = body.priority
@@ -580,7 +582,7 @@ function presetPreview(key) {
   return {
     key,
     applied: state.appliedPresets.has(key),
-    departments: preset.departments.map(name => ({ name, exists: state.departments.some(item => item.name === name) })),
+    teams: preset.teams.map(name => ({ name, exists: state.teams.some(item => item.name === name) })),
     tags: preset.tags.map(name => ({ name, exists: state.tags.some(item => item.name === name) })),
     canned_replies: preset.canned.map(([shortcut, body]) => ({ shortcut, body, exists: state.canned.some(item => item.shortcut === shortcut) })),
     welcome: preset.welcome,
@@ -594,7 +596,7 @@ function presetPreview(key) {
 function applyPreset(key) {
   state.appliedPresets.add(key)
   const preset = PRESETS[key]
-  for (const name of preset.departments) if (!state.departments.some(item => item.name === name)) state.departments.push({ id: state.ids.department++, name, members: [], assignment_policy: null })
+  for (const name of preset.teams) if (!state.teams.some(item => item.name === name)) state.teams.push({ id: state.ids.team++, name, members: [], assignment_policy: null })
   for (const name of preset.tags) if (!state.tags.some(item => item.name === name)) state.tags.push({ id: state.ids.tag++, name })
   for (const [shortcut, body] of preset.canned) if (!state.canned.some(item => item.shortcut === shortcut)) state.canned.push({ id: state.ids.canned++, shortcut, body })
   state.settings.visibility_policy = preset.policy
@@ -649,18 +651,18 @@ function channelRoute(method, parts, body, url) {
     if (answer) return answer
   }
   if (method === 'POST' && action === 'sync') return ok(list(state.templates))
-  const department = value => value ? { id: value, name: state.departments.find(item => item.id === value)?.name ?? '' } : null
-  if (method === 'POST' && id === undefined) return createChannel(body, department)
+  const team = value => value ? { id: value, name: state.teams.find(item => item.id === value)?.name ?? '' } : null
+  if (method === 'POST' && id === undefined) return createChannel(body, team)
   return crud('channels', method, id, body, (input, current) => ({
     ...current,
     ...(current.connection.provider === 'twilio' && 'meta_connection_id' in input ? metaLink(input) : {}),
     name: input.name ?? current.name, state: input.state ?? current.state,
-    department: 'department_id' in input ? department(input.department_id) : current.department,
+    team: 'team_id' in input ? team(input.team_id) : current.team,
   }))
 }
 
 // A channel runs on a connected account of its kind's provider; it holds no credential. WhatsApp names its number.
-function createChannel(input, department) {
+function createChannel(input, team) {
   const kind = input.kind
   if (!PROVIDERS[kind]) return fail(422, 'invalid', 'kind must be whatsapp or tiktok', 'kind')
   if (typeof input.name !== 'string' || !input.name.trim()) return fail(422, 'invalid', 'اسم القناة مطلوب', 'name')
@@ -676,8 +678,8 @@ function createChannel(input, department) {
     app_id: null, state: 'connected', status_message: '',
   }
   const channel = {
-    id: state.ids.channel++, name: input.name.trim(), kind, state: twilio ? 'draft' : 'connected',
-    ...(twilio ? { ...metaLink(input), twilio_webhook_url: 'https://liwan.test/api/v1/inbox/hooks/whatsapp' } : {}), department: department(input.department_id ?? null),
+    id: state.ids.channel++, company_id: 1, name: input.name.trim(), kind, state: twilio ? 'draft' : 'connected',
+    ...(twilio ? { ...metaLink(input), twilio_webhook_url: 'https://liwan.test/api/v1/inbox/hooks/whatsapp' } : {}), team: team(input.team_id ?? null),
     phone_number_id: kind === 'whatsapp' ? input.phone_number_id : null,
     connection: { ...connection, state: 'connected', status_message: '' },
     last_error: null, last_event_at: null, health: emptyHealth(),
@@ -795,16 +797,16 @@ function insideHours(hours, at) {
   return hours.days.some(range => range.weekday === WEEKDAYS_BY_NAME[parts.weekday] && range.from <= clock && clock < range.to)
 }
 
-function departmentHoursRoute(method, id, body) {
-  if (!state.departments.some(item => item.id === id)) return fail(404, 'not_found', 'not found')
+function teamHoursRoute(method, id, body) {
+  if (!state.teams.some(item => item.id === id)) return fail(404, 'not_found', 'not found')
   if (method === 'PUT') {
-    if (body.working_hours === null) state.departmentHours.delete(id)
+    if (body.working_hours === null) state.teamHours.delete(id)
     else {
-      const refusal = saveHours(body.working_hours, value => state.departmentHours.set(id, value))
+      const refusal = saveHours(body.working_hours, value => state.teamHours.set(id, value))
       if (refusal) return refusal
     }
   }
-  return ok({ working_hours: state.departmentHours.get(id) ?? null })
+  return ok({ working_hours: state.teamHours.get(id) ?? null })
 }
 
 const AUTO_PURPOSES = ['welcome', 'away']
@@ -943,7 +945,7 @@ function ruleProblem(rule, input) {
     if (problem) return problem
   }
   if (input.channel_id && !state.channels.some(item => item.id === input.channel_id)) return ['channel_id', 'القناة غير موجودة']
-  const acts = rule.reply || rule.department || rule.assignee || rule.tags.length || rule.priority || rule.resolve
+  const acts = rule.reply || rule.team || rule.assignee || rule.tags.length || rule.priority || rule.resolve
   return acts ? null : ['reply', 'تحتاج القاعدة إجراءً واحدًا على الأقل']
 }
 
@@ -953,11 +955,12 @@ function ruleFromWrite(input, current) {
   const refId = (value, list) => value ? list.find(item => item.id === value) ?? null : null
   const pick = (key, fallback) => (key in input ? input[key] : fallback)
   const cleanOptionalText = value => (typeof value === 'string' ? value.trim() : value)
-  const department = 'department_id' in input ? refId(input.department_id, state.departments) : current?.department ?? null
+  const team = 'team_id' in input ? refId(input.team_id, state.teams) : current?.team ?? null
   const assignee = 'assignee_id' in input ? ([ME, ...AGENTS].find(item => item.id === input.assignee_id) ?? null) : current?.assignee ?? null
   const channel = 'channel_id' in input ? refId(input.channel_id, state.channels) : current?.channel ?? null
   return {
     id: current?.id ?? state.ids.rule++,
+    company_id: 1,
     sequence: current?.sequence ?? Math.max(0, ...state.rules.map(item => item.sequence)) + 10,
     channel: channel ? { id: channel.id, name: channel.name } : null,
     flow: 'flow_id' in input ? flowRef(input.flow_id) : current?.flow ?? null,
@@ -967,7 +970,7 @@ function ruleFromWrite(input, current) {
     flow_answer_value: 'flow_answer_value' in input ? cleanOptionalText(input.flow_answer_value) : (current?.flow_answer_value ?? null),
     hours: pick('hours', current?.hours ?? 'any'),
     stop: pick('stop', current?.stop ?? true), reply: pick('reply', current?.reply ?? null), resolve: pick('resolve', current?.resolve ?? false),
-    department: department ? { id: department.id, name: department.name } : null,
+    team: team ? { id: team.id, name: team.name } : null,
     assignee: assignee ? { id: assignee.id, name: assignee.name } : null,
     tags: 'tag_ids' in input ? state.tags.filter(tag => input.tag_ids.includes(tag.id)) : current?.tags ?? [],
     priority: pick('priority', current?.priority ?? null),
@@ -1000,6 +1003,7 @@ function ruleRoute(method, parts, body) {
   if (method === 'GET') return ok(current)
   if (method === 'DELETE') {
     state.rules.splice(state.rules.indexOf(current), 1)
+    state.boardNodes = state.boardNodes.filter(node => node.rule_id !== id)
     return { status: 204, body: undefined }
   }
   if (method === 'PATCH') {
@@ -1010,6 +1014,24 @@ function ruleRoute(method, parts, body) {
     return ok(next)
   }
   return undefined
+}
+
+function boardLayoutRoute(method, body) {
+  if (method === 'DELETE') {
+    state.boardNodes = []
+    return { status: 204, body: undefined }
+  }
+  if (method === 'PATCH') {
+    const nodes = body.nodes ?? []
+    if (!nodes.length || nodes.some(node => (node.key === null) === (node.rule_id === null))) return fail(422, 'invalid', 'خطوة غير صحيحة', 'nodes')
+    if (nodes.some(node => node.rule_id !== null && !state.rules.some(rule => rule.id === node.rule_id))) return fail(422, 'invalid', 'القاعدة غير موجودة', 'rule_id')
+    for (const node of nodes) {
+      const place = state.boardNodes.findIndex(item => item.key === node.key && item.rule_id === node.rule_id)
+      if (place < 0) state.boardNodes.push(node)
+      else state.boardNodes[place] = node
+    }
+  } else if (method !== 'GET') return undefined
+  return ok(list(state.boardNodes))
 }
 
 // A flow button is written with the form's id and read back with the form (a ref) and Meta's id.
@@ -1452,10 +1474,11 @@ export function inboxPreviewData(method, path, url, body = {}) {
     }
     return ok(state.hours)
   }
-  if (resource === 'automation' && parts[4] === 'channels' && method === 'GET') return ok(list(state.channels.map(({ id, name, kind, state: channelState, connection }) => ({ id, name, kind, state: channelState, ...(connection.provider === 'twilio' ? { provider: 'twilio', has_meta: false } : {}) }))))
+  if (resource === 'automation' && parts[4] === 'channels' && method === 'GET') return ok(list(state.channels.map(({ id, company_id, name, kind, state: channelState, connection }) => ({ id, company_id, name, kind, state: channelState, ...(connection.provider === 'twilio' ? { provider: 'twilio', has_meta: false } : {}) }))))
   if (resource === 'rules') return ruleRoute(method, parts, body)
-  if (resource === 'departments' && id !== undefined && parts[5] === 'working-hours' && (method === 'GET' || method === 'PUT')) return departmentHoursRoute(method, id, body)
-  if (resource === 'departments') {
+  if (resource === 'board' && parts[4] === 'layout') return boardLayoutRoute(method, body)
+  if (resource === 'teams' && id !== undefined && parts[5] === 'working-hours' && (method === 'GET' || method === 'PUT')) return teamHoursRoute(method, id, body)
+  if (resource === 'teams') {
     if (method === 'POST' && id === undefined && (!Object.prototype.hasOwnProperty.call(body, 'assignment_policy') || body.assignment_policy === undefined)) {
       return fail(422, 'invalid', 'سياسة التوزيع مطلوبة', 'assignment_policy')
     }
@@ -1464,8 +1487,8 @@ export function inboxPreviewData(method, path, url, body = {}) {
         return fail(422, 'invalid', 'سياسة التوزيع غير معروفة', 'assignment_policy')
       }
     }
-    return crud('departments', method, id, body, (input, current) => ({
-      id: current?.id ?? state.ids.department++, name: input.name ?? current.name,
+    return crud('teams', method, id, body, (input, current) => ({
+      id: current?.id ?? state.ids.team++, name: input.name ?? current.name,
       members: (input.member_ids ?? current?.members.map(member => member.id) ?? []).map(member => ({ id: member, name: nameOf(member) })),
       assignment_policy: 'assignment_policy' in input ? input.assignment_policy : (current?.assignment_policy ?? null),
     }))
@@ -1499,7 +1522,7 @@ export function inboxPreviewData(method, path, url, body = {}) {
   if (resource === 'reports') return reportsRoute(mockContext(), method, parts, url)
   // The minimal channel reference a templates, forms or automation manager may work on (no admin-only fields).
   if (resource === 'channels' && parts[4] === 'work' && method === 'GET') {
-    return ok(list(state.channels.map(c => ({ id: c.id, name: c.name, kind: c.kind, department: c.department, ...twilioRef(c) }))))
+    return ok(list(state.channels.map(c => ({ id: c.id, company_id: c.company_id, name: c.name, kind: c.kind, team: c.team, ...twilioRef(c) }))))
   }
   if (resource === 'channels') return channelRoute(method, parts, body, url)
   return undefined

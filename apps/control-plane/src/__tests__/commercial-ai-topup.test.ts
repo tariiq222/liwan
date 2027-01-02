@@ -823,11 +823,19 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
         const adapter = { subscriptionRunner: runner } as never
         await expect(dispatchSharedOnce(pool, adapter)).resolves.toMatchObject({ state: 'verified' })
         expect(delivered.at(-1)).toMatchObject({ ai_push: true, features: { 'ai.allowance.trial': 266_666 } })
+        const before = (await pool.query('SELECT state,attempt_id,lease_until FROM shared_jobs WHERE id=$1', [blocker])).rows[0]
         await pool.query("UPDATE shared_jobs SET state='running',attempt_id=gen_random_uuid(),lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1", [blocker])
-        await patchSettings({ trial_allowance_minor: 2000 })
-        const [push] = await aiPushes(id)
-        await expect(dispatchSharedOnce(pool, adapter)).resolves.toMatchObject({ state: 'idle' })
-        await expect(runSubscriptionReconfigure(pool, push!, runner)).rejects.toThrow('shared_reconciliation_required')
+        try {
+          await patchSettings({ trial_allowance_minor: 2000 })
+          const [push] = await aiPushes(id)
+          const pristine = (await pool.query('SELECT state,attempt_id,fence,journal FROM shared_jobs WHERE id=$1', [push])).rows[0]
+          await expect(dispatchSharedOnce(pool, adapter)).resolves.toMatchObject({ state: 'idle' })
+          await expect(runSubscriptionReconfigure(pool, push!, runner)).resolves.toEqual({ state: 'contended', reason: 'one_off_capacity' })
+          expect((await pool.query('SELECT state,attempt_id,fence,journal FROM shared_jobs WHERE id=$1', [push])).rows[0]).toEqual(pristine)
+        } finally {
+          // Return this synthetic blocker to its exact prior quarantine, without touching another tenant's work.
+          await pool.query('UPDATE shared_jobs SET state=$2,attempt_id=$3,lease_until=$4 WHERE id=$1', [blocker, before.state, before.attempt_id, before.lease_until])
+        }
       })
 
       it('an AI push behind a quarantined plan change is refused by a tenant already on the new revision, ends failed, and the resolved change delivers the lowered balance', async () => {

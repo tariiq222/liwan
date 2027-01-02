@@ -1,7 +1,6 @@
-import { InboxAudienceListSchema, InboxCampaignListSchema } from '@liwan/contracts'
 import { normalizedPath } from '../../utils/routePath'
-import { inboxConversationCountsKey, inboxConversationCountsQuery, loadInboxConversationCounts } from '../../utils/inboxKpis'
-import type { AppSearchApi, AppSidebarMenu, AppSidebarRoute } from '../types'
+import { inboxConversationCountsKey } from './countsKey'
+import type { AppSidebarMenu, AppSidebarRoute } from '../types'
 
 const onPath = (route: AppSidebarRoute, path: string) => normalizedPath(route.path) === path
 const insidePath = (route: AppSidebarRoute, path: string) => onPath(route, path) || normalizedPath(route.path).startsWith(`${path}/`)
@@ -19,7 +18,7 @@ const settingsSection = { id: 'inbox-settings', titleKey: 'inbox.sidebar.setting
 /**
  * The inbox sidebar: the conversations workspace with the agent's two
  * open queues (unassigned, mine), orders, outreach (campaigns, audiences, templates, forms), reply tools (canned
- * replies, catalog, automation rules), reports, and app settings. The numbers are the server's counts under the
+ * replies, catalog, the auto-reply board), reports, and app settings. The numbers are the server's counts under the
  * same filters the rows open, so a number always matches the list it leads to.
  */
 export const inboxSidebar: AppSidebarMenu = {
@@ -76,7 +75,7 @@ export const inboxSidebar: AppSidebarMenu = {
     },
     {
       id: 'inbox-rules', labelKey: 'inbox.automation.rules.title', icon: 'i-lucide-list-checks', to: { path: '/inbox/rules' },
-      capability: 'inbox.automation.manage', section: toolsSection,
+      capability: 'inbox.automation.manage', anyCapabilities: ['inbox.settings.manage', 'inbox.channels.manage'], section: toolsSection,
       active: route => insidePath(route, '/inbox/rules'),
     },
     {
@@ -96,20 +95,14 @@ export const inboxSidebar: AppSidebarMenu = {
   counts: [
     {
       capability: 'inbox.conversations.read',
-      queryKey: inboxConversationCountsKey(inboxConversationCountsQuery({})),
-      load: api => loadInboxConversationCounts(api, inboxConversationCountsQuery({})),
+      queryKey: inboxConversationCountsKey({}),
+      load: api => import('../../utils/inboxKpis').then(module => module.loadInboxConversationCounts(api)),
     },
     {
       capability: 'inbox.campaigns.manage',
       feature: 'inbox.campaigns',
       queryKey: ['inbox', 'campaigns', 'sidebar'],
-      async load(api: AppSearchApi) {
-        const [campaigns, audiences] = await Promise.all([
-          api('/api/v1/inbox/campaigns', { query: { limit: 1 }, schema: InboxCampaignListSchema }),
-          api('/api/v1/inbox/audiences', { query: { limit: 1 }, schema: InboxAudienceListSchema }),
-        ])
-        return { 'inbox-campaigns': campaigns.total, 'inbox-audiences': audiences.total }
-      },
+      load: api => import('./sidebarLoaders').then(module => module.loadOutreachCounts(api)),
     },
   ],
 }

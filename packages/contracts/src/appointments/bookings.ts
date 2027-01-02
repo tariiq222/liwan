@@ -18,6 +18,10 @@ export const AppointmentBookingRowSchema = z.object({
   type_id: positiveId,
   type_name: z.string(),
   combination_id: positiveId.nullable(),
+  /** The day of `start` in the type's calendar timezone: the day `from`/`to` select; null while the booking has no start. */
+  day: isoDate.nullable(),
+  /** The type's calendar timezone: `day` is read in it, `start`/`stop` are shown and typed in it. */
+  timezone: z.string().min(1),
   start: utcTimestamp.nullable(),
   stop: utcTimestamp.nullable(),
   duration_minutes: z.number().int().nonnegative(),
@@ -49,7 +53,7 @@ export const AppointmentBookingListSchema = z.object({
   total: z.number().int().nonnegative(),
 }).strict()
 
-/** Query of GET /appointments/bookings: `from`/`to` are inclusive UTC dates on the start; `mine` limits to the caller's bookings. */
+/** Query of GET /appointments/bookings: `from`/`to` are inclusive days of the type's calendar timezone; `mine` limits to the caller's bookings. */
 export const AppointmentBookingListQuerySchema = z.object({
   state: AppointmentBookingStateSchema,
   type_id: positiveId,

@@ -221,7 +221,7 @@ const session = { cookie: '', origin: `https://${demo.host}`, 'x-liwan-csrf': CS
 let visitors = 0
 /** A visitor whose session the web server has not seen yet; the next quote is theirs. */
 const newVisitor = () => { session.cookie = `session_id=demo-${++visitors}; __Host-liwan_csrf=${CSRF}` }
-const quote = (body = '{"message":"Call me"}', headers: Record<string, string> = session) => post('/api/commercial/demo/quote', body, headers)
+const quote = (body = JSON.stringify({ company: 'New Co', activity: 'Retail', contact: 'registered' }), headers: Record<string, string> = session) => post('/api/commercial/demo/quote', body, headers)
 
 describe('POST /api/commercial/demo/quote', () => {
   beforeEach(newVisitor)
@@ -233,10 +233,24 @@ describe('POST /api/commercial/demo/quote', () => {
     expect(odooCalls.map(call => [call.path, call.headers.cookie])).toEqual([['/api/v1/me', `session_id=demo-${visitors}`], ['/api/v1/me', session.cookie]])
     const [call] = controlCalls
     expect(call!.path).toBe('/v1/customer/demo/quote')
-    expect(call!.body).toBe('{"message":"Call me"}')
+    expect(JSON.parse(call!.body)).toEqual({ company: 'New Co', activity: 'Retail', contact: 'registered' })
     expect(call!.headers.cookie).toBeUndefined()
     expect(call!.headers['x-liwan-tenant']).toBe(demo.tenantId)
     expect(verifyServiceRequest({ method: 'POST', path: call!.path, body: demoSignedBody('quote', IP, demo.tenantId, call!.body), headers: call!.headers, key: KEY, anonymous: true })).toMatchObject({ issuer: 'liwan-web' })
+  })
+  it('forwards an accurate receipt for the first details already submitted', async () => {
+    controlReply = { status: 202, body: { status: 'already_received' } }
+    const res = await quote()
+    expect([res.status, res.body]).toEqual([202, { status: 'already_received' }])
+  })
+  it('normalizes alternate contact without accepting a forged registration identity or inactive contact fields', async () => {
+    const alternate = { company: ' New Co ', activity: ' Retail ', contact: 'alternate', contact_name: ' Ali ', contact_mobile: '+٩٦٦٥٠٠٠٠٠٠٩٩' }
+    expect((await quote(JSON.stringify(alternate))).status).toBe(202)
+    expect(JSON.parse(controlCalls.at(-1)!.body)).toEqual({ company: 'New Co', activity: 'Retail', contact: 'alternate', contact_name: 'Ali', contact_mobile: '+966500000099' })
+    controlCalls = []
+    for (const forged of [{ ...alternate, email: 'other@example.test' }, { ...alternate, name: 'Other' }, { ...alternate, phone: '+966500000001' }, { ...alternate, contact: 'registered' }])
+      expect((await quote(JSON.stringify(forged))).status).toBe(422)
+    expect(controlCalls).toEqual([])
   })
   it.each([
     ['no CSRF token', { 'x-liwan-csrf': '' }, 403, 'csrf_failed'],
@@ -277,6 +291,16 @@ describe('POST /api/commercial/demo/quote', () => {
     const res = await quote()
     expect([res.status, res.body.data?.code]).toEqual([status, code])
     expect(controlCalls).toHaveLength(0)
+  })
+  it.each([
+    {}, { message: '' }, { message: 'private callback note' }, { message: null },
+    { mobile: '+966500000099' }, { phone: '+966500000099' }, { email: 'private@example.test' },
+    { name: 'Private visitor' }, { metadata: { email: 'private@example.test' } }, { status: 'received' }, { extra: true },
+  ])('refuses a nonempty callback body %j before forwarding it', async (body) => {
+    const res = await quote(JSON.stringify(body))
+    expect([res.status, res.body.data?.code]).toEqual([422, 'validation_failed'])
+    expect(controlCalls).toHaveLength(0)
+    for (const value of ['private callback note', '+966500000099', 'private@example.test', 'Private visitor']) expect(res.text).not.toContain(value)
   })
   it('refuses identity fields and a body that is not an object', async () => {
     expect((await quote('{"tenant_id":"acme"}')).body.data?.code).toBe('forbidden_field')

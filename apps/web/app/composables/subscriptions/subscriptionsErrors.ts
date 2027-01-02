@@ -11,7 +11,7 @@ export type SubscriptionField = typeof SUBSCRIPTION_FIELDS[number]
 const CONFLICT_REASONS = [
   'founding_not_ended', 'not_activatable', 'not_active', 'nothing_due', 'period_mismatch', 'period_changed', 'external_ref_taken',
   'customer_has_live_subscription', 'charge_invoiced', 'not_founding', 'ended', 'not_billing', 'already_stopped',
-  'overdue', 'not_stopped', 'not_editable',
+  'revision_changed', 'overdue', 'not_stopped', 'not_editable', 'founding_execution_held',
 ] as const
 
 /** The 422 reasons that say more than the field alone. */

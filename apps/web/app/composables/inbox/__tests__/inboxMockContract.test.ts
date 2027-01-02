@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
-  InboxAudienceListSchema, InboxAudienceMemberListSchema, InboxAudienceSchema, InboxCampaignListSchema, InboxCampaignPreviewSchema, InboxCampaignRecipientListSchema,
+  InboxAudienceListSchema, InboxBoardLayoutSchema, InboxAudienceMemberListSchema, InboxAudienceSchema, InboxCampaignListSchema, InboxCampaignPreviewSchema, InboxCampaignRecipientListSchema,
   InboxCampaignSchema, InboxCampaignSettingsSchema, InboxCampaignTestResultSchema, InboxChannelSendingSchema, InboxContactImportResultSchema, InboxContactMarketingSchema,
   InboxAutomationChannelListSchema, InboxAttachmentSchema, InboxCannedReplyListSchema, InboxChannelAccountListSchema, InboxChannelListSchema, InboxChannelSchema, InboxChannelWorkListSchema, InboxConversationCountsSchema, InboxConversationDetailSchema, InboxConversationListSchema,
   InboxBusinessProfileSchema, InboxChannelAlertListSchema, InboxCostReportSchema, InboxReportBreakdownSchema, InboxReportOverviewSchema,
-  InboxTemplateAnalyticsDetailSchema, InboxTemplateAnalyticsListSchema, InboxChannelAutomationSchema, InboxDepartmentListSchema, InboxDepartmentSchema, InboxFlowListSchema,
-  InboxFlowPreviewSchema, InboxFlowSchema, InboxFlowSubmissionListSchema, InboxDepartmentWorkingHoursSchema, InboxMessageListSchema, InboxRefSchema, InboxRefListSchema,
+  InboxTemplateAnalyticsDetailSchema, InboxTemplateAnalyticsListSchema, InboxChannelAutomationSchema, InboxTeamListSchema, InboxTeamSchema, InboxFlowListSchema,
+  InboxFlowPreviewSchema, InboxFlowSchema, InboxFlowSubmissionListSchema, InboxTeamWorkingHoursSchema, InboxMessageListSchema, InboxRefSchema, InboxRefListSchema,
   InboxRuleListSchema, InboxRuleSchema, InboxRuleTestResultSchema, InboxWorkingHoursSchema, InboxMessageSchema, InboxSettingsSchema, InboxAgentListSchema, InboxAgentSchema, InboxAgentShiftsSchema,
   InboxTagListSchema, InboxTemplateListSchema, InboxTemplateSchema, InboxCatalogItemListSchema, InboxCatalogItemSchema, InboxCatalogListSchema,
   InboxCatalogPickItemListSchema, InboxCatalogSchema, InboxChannelCommerceSchema,
@@ -33,8 +33,8 @@ describe('inbox audit mock', () => {
     expect(InboxCannedReplyListSchema.parse(call('GET', '/api/v1/inbox/canned-replies').body).total).toBe(2)
     expect(InboxTemplateListSchema.parse(call('GET', '/api/v1/inbox/channels/1/templates').body).total).toBe(8)
     expect(InboxTagListSchema.parse(call('GET', '/api/v1/inbox/tags').body).total).toBe(3)
-    expect(InboxDepartmentListSchema.parse(call('GET', '/api/v1/inbox/departments').body).total).toBe(2)
-    expect(InboxSettingsSchema.parse(call('GET', '/api/v1/settings/inbox').body).visibility_policy).toBe('department')
+    expect(InboxTeamListSchema.parse(call('GET', '/api/v1/inbox/teams').body).total).toBe(2)
+    expect(InboxSettingsSchema.parse(call('GET', '/api/v1/settings/inbox').body).visibility_policy).toBe('team')
     expect(InboxChannelListSchema.parse(call('GET', '/api/v1/inbox/channels').body).total).toBe(2)
     expect(InboxChannelWorkListSchema.parse(call('GET', '/api/v1/inbox/channels/work').body).items.map(item => item.kind)).toEqual(['whatsapp', 'tiktok'])
     expect(InboxRefSchema.parse(call('GET', '/api/v1/inbox/channels/1/ref').body).id).toBe(1)
@@ -53,6 +53,26 @@ describe('inbox audit mock', () => {
     expect(InboxTikTokSyncAnswerSchema.parse(call('GET', '/api/v1/inbox/channels/2/tiktok/sync').body).job?.state).toBe('done')
   })
 
+  it('stores the places of the auto-reply board per node, like the server', () => {
+    const LAYOUT = '/api/v1/inbox/board/layout'
+    const layout = () => InboxBoardLayoutSchema.parse(call('GET', LAYOUT).body)
+    expect(layout()).toEqual({ items: [], total: 0 })
+    const hours = { key: 'hours', rule_id: null, x: 10, y: 20 }
+    const first = { key: null, rule_id: 1, x: -30, y: 200 }
+    expect(InboxBoardLayoutSchema.parse(call('PATCH', LAYOUT, { nodes: [hours, first] }).body).total).toBe(2)
+    call('PATCH', LAYOUT, { nodes: [{ ...hours, x: 11 }] })
+    expect(layout().items).toEqual([{ ...hours, x: 11 }, first])
+
+    expect(call('PATCH', LAYOUT, { nodes: [{ ...first, rule_id: 99 }] })).toMatchObject({ status: 422, body: { field: 'rule_id' } })
+    expect(call('PATCH', LAYOUT, { nodes: [{ ...hours, rule_id: 1 }] })).toMatchObject({ status: 422, body: { field: 'nodes' } })
+    expect(call('PATCH', LAYOUT, { nodes: [] }).status).toBe(422)
+    // A deleted rule takes its place with it.
+    call('DELETE', '/api/v1/inbox/rules/1')
+    expect(layout().items.map(node => node.key)).toEqual(['hours'])
+    expect(call('DELETE', LAYOUT).status).toBe(204)
+    expect(layout().total).toBe(0)
+  })
+
   it('filters the list like the server', () => {
     const csat = (query: string) => (call('GET', `/api/v1/inbox/conversations?${query}`).body as { items: { id: number }[] }).items.map(item => item.id)
     expect(csat('csat=good')).toEqual([3])
@@ -66,7 +86,7 @@ describe('inbox audit mock', () => {
 
   it('serves conversation counts matching the list totals under the same scope and rejects state/assignee', () => {
     const listTotal = (query: string) => InboxConversationListSchema.parse(call('GET', `/api/v1/inbox/conversations?${query}`).body).total
-    for (const scope of ['', 'channel_kind=whatsapp', 'department_id=2', 'unread=true']) {
+    for (const scope of ['', 'channel_kind=whatsapp', 'team_id=2', 'unread=true']) {
       const withScope = (extra: string) => (scope ? `${scope}&${extra}` : extra)
       const counts = InboxConversationCountsSchema.parse(call('GET', `/api/v1/inbox/conversations/counts${scope ? `?${scope}` : ''}`).body)
       expect(counts).toEqual({
@@ -170,9 +190,9 @@ describe('inbox audit mock', () => {
     expect(call('GET', '/api/v1/inbox/channels/accounts?kind=sms').status).toBe(422)
   })
 
-  it('patches only the name, the department and the disabled state', () => {
-    const patched = InboxChannelSchema.parse(call('PATCH', '/api/v1/inbox/channels/2', { name: 'تيك توك الجديد', department_id: null }).body)
-    expect(patched).toMatchObject({ kind: 'tiktok', name: 'تيك توك الجديد', department: null, connection: { id: 2 } })
+  it('patches only the name, the team and the disabled state', () => {
+    const patched = InboxChannelSchema.parse(call('PATCH', '/api/v1/inbox/channels/2', { name: 'تيك توك الجديد', team_id: null }).body)
+    expect(patched).toMatchObject({ kind: 'tiktok', name: 'تيك توك الجديد', team: null, connection: { id: 2 } })
   })
 
   it('applies a preset idempotently', () => {
@@ -187,11 +207,11 @@ describe('inbox audit mock', () => {
     const before = InboxPresetPreviewSchema.parse(call('GET', '/api/v1/settings/inbox/presets/public_service').body)
     expect(before.applied).toBe(false)
     expect(before.settings).toEqual({ visibility_policy: 'assigned_only', retention_months: 60 })
-    expect(before.departments.every(item => !item.exists)).toBe(true)
+    expect(before.teams.every(item => !item.exists)).toBe(true)
     call('POST', '/api/v1/settings/inbox/presets/public_service')
     const after = InboxPresetPreviewSchema.parse(call('GET', '/api/v1/settings/inbox/presets/public_service').body)
     expect(after.applied).toBe(true)
-    expect([...after.departments, ...after.tags, ...after.canned_replies].every(item => item.exists)).toBe(true)
+    expect([...after.teams, ...after.tags, ...after.canned_replies].every(item => item.exists)).toBe(true)
     expect(InboxPresetPreviewSchema.parse(call('GET', '/api/v1/settings/inbox/presets/clinic').body).settings).toBeNull()
     expect(call('GET', '/api/v1/settings/inbox/presets/unknown').status).toBe(404)
   })
@@ -280,22 +300,22 @@ describe('inbox audit mock', () => {
     const rule = (extra: object = {}) => ({
       channel_id: null, name: 'استفسار الأسعار', active: true, match_kind: 'contains', keywords: ['سعر'], option_id: null,
       flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true,
-      reply: { body: 'الأسعار في القائمة.' }, resolve: false, department_id: null, assignee_id: null, tag_ids: [], priority: null, ...extra,
+      reply: { body: 'الأسعار في القائمة.' }, resolve: false, team_id: null, assignee_id: null, tag_ids: [], priority: null, ...extra,
     })
     const test = (body: object) => InboxRuleTestResultSchema.parse(call('POST', '/api/v1/inbox/rules/test', { channel_id: 1, text: null, option_id: null, flow_id: null, at: null, ...body }).body)
 
-    it('creates and updates department assignment policies and rejects unknown values', () => {
-      const listed = InboxDepartmentListSchema.parse(call('GET', '/api/v1/inbox/departments').body)
-      expect(listed.items.every(dept => dept.assignment_policy === null)).toBe(true)
-      const created = InboxDepartmentSchema.parse(call('POST', '/api/v1/inbox/departments', { name: 'الدعم', member_ids: [5], assignment_policy: 'round_robin' }).body)
+    it('creates and updates team assignment policies and rejects unknown values', () => {
+      const listed = InboxTeamListSchema.parse(call('GET', '/api/v1/inbox/teams').body)
+      expect(listed.items.every(team => team.assignment_policy === null)).toBe(true)
+      const created = InboxTeamSchema.parse(call('POST', '/api/v1/inbox/teams', { name: 'الدعم', member_ids: [5], assignment_policy: 'round_robin' }).body)
       expect(created.assignment_policy).toBe('round_robin')
-      const patched = InboxDepartmentSchema.parse(call('PATCH', `/api/v1/inbox/departments/${created.id}`, { assignment_policy: 'least_open' }).body)
+      const patched = InboxTeamSchema.parse(call('PATCH', `/api/v1/inbox/teams/${created.id}`, { assignment_policy: 'least_open' }).body)
       expect(patched.assignment_policy).toBe('least_open')
-      const inherited = InboxDepartmentSchema.parse(call('PATCH', `/api/v1/inbox/departments/${created.id}`, { assignment_policy: null }).body)
+      const inherited = InboxTeamSchema.parse(call('PATCH', `/api/v1/inbox/teams/${created.id}`, { assignment_policy: null }).body)
       expect(inherited.assignment_policy).toBeNull()
-      expect(call('POST', '/api/v1/inbox/departments', { name: 'ناقص', member_ids: [] })).toMatchObject({ status: 422, body: { code: 'invalid', field: 'assignment_policy' } })
-      expect(call('POST', '/api/v1/inbox/departments', { name: 'خطأ', member_ids: [], assignment_policy: 'random' })).toMatchObject({ status: 422, body: { field: 'assignment_policy' } })
-      expect(call('PATCH', `/api/v1/inbox/departments/${created.id}`, { assignment_policy: 'random' })).toMatchObject({ status: 422, body: { field: 'assignment_policy' } })
+      expect(call('POST', '/api/v1/inbox/teams', { name: 'ناقص', member_ids: [] })).toMatchObject({ status: 422, body: { code: 'invalid', field: 'assignment_policy' } })
+      expect(call('POST', '/api/v1/inbox/teams', { name: 'خطأ', member_ids: [], assignment_policy: 'random' })).toMatchObject({ status: 422, body: { field: 'assignment_policy' } })
+      expect(call('PATCH', `/api/v1/inbox/teams/${created.id}`, { assignment_policy: 'random' })).toMatchObject({ status: 422, body: { field: 'assignment_policy' } })
     })
 
     it('serves agent availability and shifts in the contract shape', () => {
@@ -312,9 +332,9 @@ describe('inbox audit mock', () => {
     it('serves the settings, hours, automatic messages and rules in the contract shape', () => {
       expect(InboxSettingsSchema.parse(call('GET', '/api/v1/settings/inbox').body)).toMatchObject({ assignment_policy: 'manual', first_response_alert_minutes: 0 })
       expect(InboxWorkingHoursSchema.parse(call('GET', '/api/v1/inbox/working-hours').body).days.length).toBeGreaterThan(0)
-      expect(InboxDepartmentWorkingHoursSchema.parse(call('GET', '/api/v1/inbox/departments/1/working-hours').body).working_hours).toBeNull()
+      expect(InboxTeamWorkingHoursSchema.parse(call('GET', '/api/v1/inbox/teams/1/working-hours').body).working_hours).toBeNull()
       expect(InboxChannelAutomationSchema.parse(call('GET', '/api/v1/inbox/channels/1/automation').body).welcome.enabled).toBe(true)
-      expect(InboxAutomationChannelListSchema.parse(call('GET', '/api/v1/inbox/automation/channels').body)).toEqual({ items: [{ id: 1, name: 'واتساب الاستقبال', kind: 'whatsapp', state: 'connected' }, { id: 2, name: 'تيك توك العيادة', kind: 'tiktok', state: 'error' }], total: 2 })
+      expect(InboxAutomationChannelListSchema.parse(call('GET', '/api/v1/inbox/automation/channels').body)).toEqual({ items: [{ id: 1, company_id: 1, name: 'واتساب الاستقبال', kind: 'whatsapp', state: 'connected' }, { id: 2, company_id: 1, name: 'تيك توك العيادة', kind: 'tiktok', state: 'error' }], total: 2 })
       expect(call('POST', '/api/v1/inbox/rules/test', { channel_id: 1, text: 'x' }).status).toBe(422)
       expect(InboxRuleListSchema.parse(call('GET', '/api/v1/inbox/rules').body).total).toBe(2)
       const messages = InboxMessageListSchema.parse(call('GET', '/api/v1/inbox/conversations/1/messages?limit=100').body).items
@@ -323,13 +343,13 @@ describe('inbox audit mock', () => {
       expect(InboxConversationDetailSchema.parse(call('GET', '/api/v1/inbox/conversations/3').body).csat).toMatchObject({ score: 'good' })
     })
 
-    it('saves hours, refuses a backwards range, and gives a department its own hours or none', () => {
+    it('saves hours, refuses a backwards range, and gives a team its own hours or none', () => {
       const hours = { timezone: 'Asia/Dubai', days: [{ weekday: 1, from: '08:00', to: '12:00' }], holidays: [] }
       expect(InboxWorkingHoursSchema.parse(call('PUT', '/api/v1/inbox/working-hours', hours).body)).toEqual(hours)
       expect(call('PUT', '/api/v1/inbox/working-hours', { ...hours, days: [{ weekday: 1, from: '12:00', to: '08:00' }] })).toMatchObject({ status: 422, body: { code: 'invalid', field: 'days' } })
-      expect(InboxDepartmentWorkingHoursSchema.parse(call('PUT', '/api/v1/inbox/departments/2/working-hours', { working_hours: hours }).body).working_hours).toEqual(hours)
-      expect(InboxDepartmentWorkingHoursSchema.parse(call('PUT', '/api/v1/inbox/departments/2/working-hours', { working_hours: null }).body).working_hours).toBeNull()
-      expect(call('GET', '/api/v1/inbox/departments/99/working-hours').status).toBe(404)
+      expect(InboxTeamWorkingHoursSchema.parse(call('PUT', '/api/v1/inbox/teams/2/working-hours', { working_hours: hours }).body).working_hours).toEqual(hours)
+      expect(InboxTeamWorkingHoursSchema.parse(call('PUT', '/api/v1/inbox/teams/2/working-hours', { working_hours: null }).body).working_hours).toBeNull()
+      expect(call('GET', '/api/v1/inbox/teams/99/working-hours').status).toBe(404)
     })
 
     it('refuses an enabled automatic message without content and a policy it does not know', () => {
@@ -412,7 +432,7 @@ describe('inbox audit mock', () => {
     })
 
     it('copies a form into a draft and, when published with replace, takes over its rules and deprecates it', () => {
-      call('POST', '/api/v1/inbox/rules', { channel_id: 1, name: 'عند الطلب', active: true, match_kind: 'flow', keywords: [], option_id: null, flow_id: 1, hours: 'any', stop: true, reply: { body: 'شكرًا' }, resolve: false, department_id: null, assignee_id: null, tag_ids: [], priority: null })
+      call('POST', '/api/v1/inbox/rules', { channel_id: 1, name: 'عند الطلب', active: true, match_kind: 'flow', keywords: [], option_id: null, flow_id: 1, hours: 'any', stop: true, reply: { body: 'شكرًا' }, resolve: false, team_id: null, assignee_id: null, tag_ids: [], priority: null })
       const copy = InboxFlowSchema.parse(call('POST', '/api/v1/inbox/flows/1/copy', { name: 'طلب موعد 2', replace: true }).body)
       expect(copy).toMatchObject({ status: 'draft', replaces: { id: 1 }, screens: [{ key: 'SCREEN_A' }, { key: 'SCREEN_B' }] })
       expect(call('POST', '/api/v1/inbox/flows/1/copy', { name: 'طلب موعد 2', replace: false }).body).toMatchObject({ field: 'name' })
@@ -451,7 +471,7 @@ describe('inbox audit mock', () => {
       expect(created.buttons[0]).toMatchObject({ type: 'flow', flow: { id: 1 } })
       const baseFlowRule = {
         channel_id: 1, name: 'عند الطلب', active: true, match_kind: 'flow', keywords: [], option_id: null, flow_id: 1,
-        flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: false, department_id: null, assignee_id: null, tag_ids: [], priority: 'high',
+        flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: false, team_id: null, assignee_id: null, tag_ids: [], priority: 'high',
       }
       call('POST', '/api/v1/inbox/rules', baseFlowRule)
       const run = (flow_id: number | null, flow_answers?: Record<string, string | string[] | boolean> | null) =>
@@ -487,7 +507,7 @@ describe('inbox audit mock', () => {
     it('blocks draft edits and replacement publishes that break a flow answer rule without mutating state', () => {
       const baseFlowRule = {
         channel_id: 1, active: true, match_kind: 'flow', keywords: [], option_id: null,
-        hours: 'any', stop: true, reply: null, resolve: false, department_id: null, assignee_id: null, tag_ids: [], priority: 'high',
+        hours: 'any', stop: true, reply: null, resolve: false, team_id: null, assignee_id: null, tag_ids: [], priority: 'high',
       }
       // Draft flow 2 has checkbox `topics` with option `o1`; rule depends on it
       expect(call('POST', '/api/v1/inbox/rules', { ...baseFlowRule, name: 'موضوع الطلب', flow_id: 2, flow_field_key: 'topics', flow_answer_value: 'o1' }).status).toBe(201)
@@ -568,7 +588,7 @@ describe('inbox audit mock', () => {
       expect(channels.items.map(item => item.id)).toEqual([1, 2])
       const whatsapp = InboxRefListSchema.parse(call('GET', '/api/v1/inbox/reports/options?by=channel&kind=whatsapp').body)
       expect(whatsapp.items.map(item => item.id)).toEqual([1])
-      for (const by of ['department', 'agent']) {
+      for (const by of ['team', 'agent']) {
         expect(InboxRefListSchema.parse(call('GET', `/api/v1/inbox/reports/options?by=${by}&limit=1`).body).items).toHaveLength(1)
       }
     })
@@ -595,17 +615,17 @@ describe('inbox audit mock', () => {
       expect(call('GET', `/api/v1/inbox/reports/overview?${RANGE}&channel_id=99`).status).toBe(404)
     })
 
-    it('narrows the totals when an agent or a department is chosen', () => {
+    it('narrows the totals when an agent or a team is chosen', () => {
       const total = (extra: string) => InboxReportOverviewSchema.parse(call('GET', `/api/v1/inbox/reports/overview?${RANGE}${extra}`).body).totals.messages_in
       expect(total('&agent_id=5')).toBeLessThan(total(''))
-      expect(total('&department_id=1')).toBeLessThan(total(''))
+      expect(total('&team_id=1')).toBeLessThan(total(''))
     })
 
-    it('breaks down by agent, department and channel, with the unattributed row, and refuses the agent filter with by=agent', () => {
+    it('breaks down by agent, team and channel, with the unattributed row, and refuses the agent filter with by=agent', () => {
       const rows = (by: string) => InboxReportBreakdownSchema.parse(call('GET', `/api/v1/inbox/reports/breakdown?by=${by}&${RANGE}`).body).items
       expect(rows('agent').some(row => row.subject === null)).toBe(true)
       expect(rows('agent').map(row => row.metrics.conversations_resolved)).toEqual([...rows('agent').map(row => row.metrics.conversations_resolved)].sort((a, b) => b - a))
-      expect(rows('department').map(row => row.subject?.name)).toEqual(expect.arrayContaining(['الاستقبال', 'المبيعات']))
+      expect(rows('team').map(row => row.subject?.name)).toEqual(expect.arrayContaining(['الاستقبال', 'المبيعات']))
       expect(rows('channel').map(row => row.subject?.name)).toEqual(expect.arrayContaining(['واتساب الاستقبال', 'تيك توك العيادة']))
       expect(call('GET', `/api/v1/inbox/reports/breakdown?by=agent&agent_id=5&${RANGE}`).status).toBe(422)
       expect(call('GET', `/api/v1/inbox/reports/breakdown?by=color&${RANGE}`).status).toBe(422)

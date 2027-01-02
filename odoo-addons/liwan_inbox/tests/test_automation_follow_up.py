@@ -26,15 +26,15 @@ class TestAssignmentPolicy(AutomationCase):
     def test_manual_leaves_the_conversation_unassigned(self):
         self.assertFalse(self.new_conversation(1).assignee_id)
 
-    def test_round_robin_cycles_through_the_department_members(self):
+    def test_round_robin_cycles_through_the_team_members(self):
         self.settings.assignment_policy = 'round_robin'
-        self.department.member_ids = self.agent | self.agent2
-        self.channel.department_id = self.department
+        self.team.member_ids = self.agent | self.agent2
+        self.channel.team_id = self.team
         order = [self.new_conversation(number).assignee_id for number in range(1, 5)]
         self.assertEqual(order, [self.agent, self.agent2, self.agent, self.agent2])
-        self.assertEqual(self.department.round_robin_user_id, self.agent2)
+        self.assertEqual(self.team.round_robin_user_id, self.agent2)
 
-    def test_round_robin_without_a_department_keeps_its_pointer_on_the_settings(self):
+    def test_round_robin_without_a_team_keeps_its_pointer_on_the_settings(self):
         self.settings.assignment_policy = 'round_robin'
         probe = self.new_conversation(1)
         agents = probe._liwan_agents().sorted('id')
@@ -44,8 +44,8 @@ class TestAssignmentPolicy(AutomationCase):
 
     def test_least_open_picks_the_agent_with_the_fewest_open_conversations(self):
         self.settings.assignment_policy = 'least_open'
-        self.department.member_ids = self.agent | self.agent2
-        self.channel.department_id = self.department
+        self.team.member_ids = self.agent | self.agent2
+        self.channel.team_id = self.team
         for _index in range(2):
             self.make_conversation(assignee_id=self.agent.id)
         picked = [self.new_conversation(number).assignee_id for number in range(1, 5)]
@@ -61,8 +61,8 @@ class TestAssignmentPolicy(AutomationCase):
 
     def test_a_rule_assignee_who_lost_the_reply_capability_is_skipped_and_auto_assignment_proceeds(self):
         self.settings.assignment_policy = 'round_robin'
-        self.department.member_ids = self.agent
-        self.channel.department_id = self.department
+        self.team.member_ids = self.agent
+        self.channel.team_id = self.team
         self.make_rule(match_kind='any', reply=None, assignee_id=self.outsider.id)
         conversation = self.new_conversation(1)
         self.assertEqual(conversation.assignee_id, self.agent)
@@ -74,23 +74,23 @@ class TestAssignmentPolicy(AutomationCase):
         conversation = self.new_conversation(1)
         self.assertEqual((conversation.state, conversation.assignee_id.id), ('resolved', False))
 
-    def test_a_department_with_members_who_cannot_reply_leaves_it_unassigned(self):
+    def test_a_team_with_members_who_cannot_reply_leaves_it_unassigned(self):
         self.settings.assignment_policy = 'least_open'
-        self.department.member_ids = self.outsider
-        self.channel.department_id = self.department
+        self.team.member_ids = self.outsider
+        self.channel.team_id = self.team
         self.assertEqual(self.new_conversation(1).assignee_id.id, False)
 
     def _outside_shift(self):
         return [{'weekday': (datetime.now(ZoneInfo('Asia/Riyadh')).weekday() + 1) % 7, 'from': '00:00', 'to': '24:00'}]
 
-    def test_rule_department_transfer_unassigns_outside_agent_and_reassigns_with_bell(self):
+    def test_rule_team_transfer_unassigns_outside_agent_and_reassigns_with_bell(self):
         self.settings.assignment_policy = 'round_robin'
-        sales = self.other_department
+        sales = self.other_team
         sales.member_ids = self.agent2
-        self.make_rule(name='To sales', keywords=['sales'], reply=None, department_id=sales.id)
-        conversation = self.make_conversation(department_id=self.department.id, assignee_id=self.agent.id)
+        self.make_rule(name='To sales', keywords=['sales'], reply=None, team_id=sales.id)
+        conversation = self.make_conversation(team_id=self.team.id, assignee_id=self.agent.id)
         self.deliver('sales', wa_id=conversation.identity_id.address)
-        self.assertEqual((conversation.department_id, conversation.assignee_id), (sales, self.agent2))
+        self.assertEqual((conversation.team_id, conversation.assignee_id), (sales, self.agent2))
         notes = self.notes(conversation)
         self.assertIn(NOTE_UNASSIGNED_TRANSFER % (self.agent.name, sales.name), notes)
         self.assertIn(NOTE_ASSIGNED % self.agent2.name, notes)
@@ -101,79 +101,79 @@ class TestAssignmentPolicy(AutomationCase):
         ])
         self.assertEqual(len(bells), 1)
 
-    def test_rule_department_transfer_keeps_assignee_who_is_already_a_member(self):
+    def test_rule_team_transfer_keeps_assignee_who_is_already_a_member(self):
         self.settings.assignment_policy = 'round_robin'
-        sales = self.other_department
+        sales = self.other_team
         sales.member_ids = self.agent | self.agent2
-        self.make_rule(name='To sales', keywords=['sales'], reply=None, department_id=sales.id)
-        conversation = self.make_conversation(department_id=self.department.id, assignee_id=self.agent.id)
+        self.make_rule(name='To sales', keywords=['sales'], reply=None, team_id=sales.id)
+        conversation = self.make_conversation(team_id=self.team.id, assignee_id=self.agent.id)
         self.deliver('sales', wa_id=conversation.identity_id.address)
-        self.assertEqual((conversation.department_id, conversation.assignee_id), (sales, self.agent))
+        self.assertEqual((conversation.team_id, conversation.assignee_id), (sales, self.agent))
         self.assertNotIn(NOTE_UNASSIGNED_TRANSFER % (self.agent.name, sales.name), self.notes(conversation))
 
-    def test_rule_department_transfer_stays_unassigned_when_no_target_member_is_available(self):
+    def test_rule_team_transfer_stays_unassigned_when_no_target_member_is_available(self):
         self.settings.assignment_policy = 'round_robin'
         self.settings.agent_shifts_enabled = True
-        sales = self.other_department
+        sales = self.other_team
         sales.member_ids = self.agent2 | self.supervisor
         self.env['liwan.inbox.agent']._liwan_set_available(self.agent2, self.env.company, False)
         self.env['liwan.inbox.agent']._liwan_write_shifts(self.supervisor, self.env.company, self._outside_shift())
-        self.make_rule(name='To sales', keywords=['sales'], reply=None, department_id=sales.id)
-        conversation = self.make_conversation(department_id=self.department.id, assignee_id=self.agent.id)
+        self.make_rule(name='To sales', keywords=['sales'], reply=None, team_id=sales.id)
+        conversation = self.make_conversation(team_id=self.team.id, assignee_id=self.agent.id)
         self.deliver('sales', wa_id=conversation.identity_id.address)
-        self.assertEqual((conversation.department_id, conversation.assignee_id.id), (sales, False))
+        self.assertEqual((conversation.team_id, conversation.assignee_id.id), (sales, False))
         self.assertIn(NOTE_UNASSIGNED_TRANSFER % (self.agent.name, sales.name), self.notes(conversation))
 
-    def test_rule_with_both_department_and_assignee_keeps_explicit_assignee(self):
+    def test_rule_with_both_team_and_assignee_keeps_explicit_assignee(self):
         self.settings.assignment_policy = 'round_robin'
-        sales = self.other_department
+        sales = self.other_team
         sales.member_ids = self.agent2
-        self.make_rule(name='Direct sales', keywords=['sales'], reply=None, department_id=sales.id, assignee_id=self.agent2.id)
-        conversation = self.make_conversation(department_id=self.department.id, assignee_id=self.agent.id)
+        self.make_rule(name='Direct sales', keywords=['sales'], reply=None, team_id=sales.id, assignee_id=self.agent2.id)
+        conversation = self.make_conversation(team_id=self.team.id, assignee_id=self.agent.id)
         self.deliver('sales', wa_id=conversation.identity_id.address)
-        self.assertEqual((conversation.department_id, conversation.assignee_id), (sales, self.agent2))
+        self.assertEqual((conversation.team_id, conversation.assignee_id), (sales, self.agent2))
         notes = self.notes(conversation)
         self.assertIn(NOTE_ASSIGNEE % ('Direct sales', self.agent2.name), notes)
         self.assertNotIn(NOTE_UNASSIGNED_TRANSFER % (self.agent.name, sales.name), notes)
 
-    def test_rule_with_department_and_skipped_assignee_clears_outside_agent_and_reassigns(self):
+    def test_rule_with_team_and_skipped_assignee_clears_outside_agent_and_reassigns(self):
         self.settings.assignment_policy = 'round_robin'
         self.settings.agent_shifts_enabled = True
-        sales = self.other_department
+        sales = self.other_team
         sales.member_ids = self.supervisor | self.agent2
         self.env['liwan.inbox.agent']._liwan_write_shifts(self.supervisor, self.env.company, self._outside_shift())
-        self.make_rule(name='Skipped sales', keywords=['sales'], reply=None, department_id=sales.id, assignee_id=self.supervisor.id)
-        conversation = self.make_conversation(department_id=self.department.id, assignee_id=self.agent.id)
+        self.make_rule(name='Skipped sales', keywords=['sales'], reply=None, team_id=sales.id, assignee_id=self.supervisor.id)
+        conversation = self.make_conversation(team_id=self.team.id, assignee_id=self.agent.id)
         self.deliver('sales', wa_id=conversation.identity_id.address)
-        self.assertEqual((conversation.department_id, conversation.assignee_id), (sales, self.agent2))
+        self.assertEqual((conversation.team_id, conversation.assignee_id), (sales, self.agent2))
         notes = self.notes(conversation)
         self.assertIn(NOTE_ASSIGNEE_SKIPPED % ('Skipped sales', self.supervisor.name), notes)
         self.assertIn(NOTE_UNASSIGNED_TRANSFER % (self.agent.name, sales.name), notes)
         self.assertIn(NOTE_ASSIGNED % self.agent2.name, notes)
 
-    def test_rule_department_transfer_keeps_assignee_for_empty_or_same_department(self):
+    def test_rule_team_transfer_keeps_assignee_for_empty_or_same_team(self):
         self.settings.assignment_policy = 'round_robin'
-        empty_dept = self.env['liwan.inbox.department'].create({'name': 'General'})
-        self.make_rule(name='To general', keywords=['general'], reply=None, department_id=empty_dept.id)
-        conv_empty = self.make_conversation(department_id=self.department.id, assignee_id=self.agent.id)
+        empty_team = self.env['liwan.inbox.team'].create({'name': 'General'})
+        self.make_rule(name='To general', keywords=['general'], reply=None, team_id=empty_team.id)
+        conv_empty = self.make_conversation(team_id=self.team.id, assignee_id=self.agent.id)
         self.deliver('general', wa_id=conv_empty.identity_id.address)
-        self.assertEqual((conv_empty.department_id, conv_empty.assignee_id), (empty_dept, self.agent))
-        self.assertNotIn(NOTE_UNASSIGNED_TRANSFER % (self.agent.name, empty_dept.name), self.notes(conv_empty))
+        self.assertEqual((conv_empty.team_id, conv_empty.assignee_id), (empty_team, self.agent))
+        self.assertNotIn(NOTE_UNASSIGNED_TRANSFER % (self.agent.name, empty_team.name), self.notes(conv_empty))
 
-        sales = self.other_department
+        sales = self.other_team
         sales.member_ids = self.agent2
-        self.make_rule(name='Stay sales', keywords=['stay'], reply=None, department_id=sales.id)
-        conv_same = self.make_conversation(department_id=sales.id, assignee_id=self.agent.id)
+        self.make_rule(name='Stay sales', keywords=['stay'], reply=None, team_id=sales.id)
+        conv_same = self.make_conversation(team_id=sales.id, assignee_id=self.agent.id)
         self.deliver('stay', wa_id=conv_same.identity_id.address)
-        self.assertEqual((conv_same.department_id, conv_same.assignee_id), (sales, self.agent))
+        self.assertEqual((conv_same.team_id, conv_same.assignee_id), (sales, self.agent))
         self.assertNotIn(NOTE_UNASSIGNED_TRANSFER % (self.agent.name, sales.name), self.notes(conv_same))
 
-    def test_two_departments_keep_independent_round_robin_pointers(self):
+    def test_two_teams_keep_independent_round_robin_pointers(self):
         self.settings.assignment_policy = 'manual'
-        self.department.write({'member_ids': [(6, 0, (self.agent | self.agent2).ids)], 'assignment_policy': 'round_robin'})
-        self.other_department.write({'member_ids': [(6, 0, (self.agent | self.agent2).ids)], 'assignment_policy': 'round_robin'})
-        self.make_rule(name='Support route', keywords=['sup'], reply=None, department_id=self.department.id)
-        self.make_rule(name='Sales route', keywords=['sal'], reply=None, department_id=self.other_department.id)
+        self.team.write({'member_ids': [(6, 0, (self.agent | self.agent2).ids)], 'assignment_policy': 'round_robin'})
+        self.other_team.write({'member_ids': [(6, 0, (self.agent | self.agent2).ids)], 'assignment_policy': 'round_robin'})
+        self.make_rule(name='Support route', keywords=['sup'], reply=None, team_id=self.team.id)
+        self.make_rule(name='Sales route', keywords=['sal'], reply=None, team_id=self.other_team.id)
 
         def send(body, number):
             message, _event = self.deliver(body, wa_id=f'96650003{number:04d}')
@@ -184,42 +184,42 @@ class TestAssignmentPolicy(AutomationCase):
         self.assertEqual(send('sup', 3), self.agent2)
         self.assertEqual(send('sal', 4), self.agent2)
         self.assertEqual(send('sup', 5), self.agent)
-        self.assertEqual((self.department.round_robin_user_id, self.other_department.round_robin_user_id), (self.agent, self.agent2))
+        self.assertEqual((self.team.round_robin_user_id, self.other_team.round_robin_user_id), (self.agent, self.agent2))
 
-    def test_department_assignment_policy_overrides_and_inherits_company_policy(self):
-        self.department.member_ids = self.agent | self.agent2
-        self.channel.department_id = self.department
+    def test_team_assignment_policy_overrides_and_inherits_company_policy(self):
+        self.team.member_ids = self.agent | self.agent2
+        self.channel.team_id = self.team
 
         # Inherit (False) follows the company policy.
         self.settings.assignment_policy = 'round_robin'
-        self.department.assignment_policy = False
+        self.team.assignment_policy = False
         self.assertEqual([self.new_conversation(n).assignee_id for n in (1, 2)], [self.agent, self.agent2])
 
-        # Department manual skips auto-assign even when company is round_robin.
-        self.department.assignment_policy = 'manual'
+        # Team manual skips auto-assign even when company is round_robin.
+        self.team.assignment_policy = 'manual'
         self.assertFalse(self.new_conversation(3).assignee_id)
 
-        # Department least_open overrides both company manual and company round_robin.
+        # Team least_open overrides both company manual and company round_robin.
         for _ in range(2):
             self.make_conversation(assignee_id=self.agent.id)
         self.settings.assignment_policy = 'manual'
-        self.department.assignment_policy = 'least_open'
+        self.team.assignment_policy = 'least_open'
         self.assertEqual(self.new_conversation(4).assignee_id, self.agent2)
         self.settings.assignment_policy = 'round_robin'
         self.assertEqual(self.new_conversation(5).assignee_id, self.agent2)
 
-        # Department round_robin cycles its own pointer even when company is manual.
+        # Team round_robin cycles its own pointer even when company is manual.
         self.settings.assignment_policy = 'manual'
-        self.department.write({'assignment_policy': 'round_robin', 'round_robin_user_id': False})
+        self.team.write({'assignment_policy': 'round_robin', 'round_robin_user_id': False})
         order = [self.new_conversation(n).assignee_id for n in (6, 7, 8)]
         self.assertEqual(order, [self.agent, self.agent2, self.agent])
-        self.assertEqual(self.department.round_robin_user_id, self.agent)
+        self.assertEqual(self.team.round_robin_user_id, self.agent)
 
-    def test_department_assignment_policy_respects_availability_and_agent_shifts(self):
+    def test_team_assignment_policy_respects_availability_and_agent_shifts(self):
         self.settings.assignment_policy = 'manual'
         self.settings.agent_shifts_enabled = True
-        self.department.write({'member_ids': [(6, 0, (self.agent | self.agent2).ids)], 'assignment_policy': 'round_robin'})
-        self.channel.department_id = self.department
+        self.team.write({'member_ids': [(6, 0, (self.agent | self.agent2).ids)], 'assignment_policy': 'round_robin'})
+        self.channel.team_id = self.team
         # agent is outside shift -> only agent2 receives assignments.
         self.env['liwan.inbox.agent']._liwan_write_shifts(self.agent, self.env.company, self._outside_shift())
         self.assertEqual([self.new_conversation(n).assignee_id for n in (1, 2)], [self.agent2, self.agent2])
@@ -286,10 +286,10 @@ class TestFirstResponseAlert(AutomationCase):
         self.assertFalse(self.alerts(answered))
         self.assertTrue(self.alerts(waiting))
 
-    def test_an_unassigned_conversation_alerts_its_department_members(self):
+    def test_an_unassigned_conversation_alerts_its_team_members(self):
         self.settings.first_response_alert_minutes = 10
-        self.department.member_ids = self.agent | self.agent2
-        conversation = self.make_conversation(minutes_ago=15, department_id=self.department.id)
+        self.team.member_ids = self.agent | self.agent2
+        conversation = self.make_conversation(minutes_ago=15, team_id=self.team.id)
         self.run_cron()
         self.assertEqual(
             set(self.alerts(conversation).mapped('liwan_notification_key')),
@@ -302,8 +302,8 @@ class TestFirstResponseAlert(AutomationCase):
 
     def waiting_pair(self, **values):
         self.settings.first_response_alert_minutes = 10
-        self.department.member_ids = self.agent | self.agent2
-        return self.make_conversation(minutes_ago=15, department_id=self.department.id, **values)
+        self.team.member_ids = self.agent | self.agent2
+        return self.make_conversation(minutes_ago=15, team_id=self.team.id, **values)
 
     def set_available(self, user, available):
         self.env['liwan.inbox.agent']._liwan_set_available(user, self.env.company, available)
@@ -336,14 +336,14 @@ class TestFirstResponseAlert(AutomationCase):
     def test_assigned_only_hands_the_alert_to_an_available_peer_who_can_assign(self):
         self.settings.visibility_policy = 'assigned_only'
         conversation = self.waiting_pair(assignee_id=self.agent.id)
-        self.department.member_ids = self.agent | self.supervisor
+        self.team.member_ids = self.agent | self.supervisor
         self.set_available(self.agent, False)
         self.run_cron()
         keys = set(self.alerts(conversation).mapped('liwan_notification_key'))
         self.assertEqual(keys, {f'{FIRST_RESPONSE_KIND}:{conversation.id}:{self.supervisor.partner_id.id}'})
 
-    def test_department_policy_hands_the_alert_to_the_available_department_member(self):
-        self.settings.visibility_policy = 'department'
+    def test_team_policy_hands_the_alert_to_the_available_team_member(self):
+        self.settings.visibility_policy = 'team'
         conversation = self.waiting_pair(assignee_id=self.agent.id)
         self.set_available(self.agent, False)
         self.run_cron()

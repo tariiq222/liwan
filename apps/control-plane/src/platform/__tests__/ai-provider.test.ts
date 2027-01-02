@@ -1,3 +1,4 @@
+import { actorLabelFor, call, signed } from './helpers.js'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -10,7 +11,6 @@ import { testKeyring } from '../../__tests__/helpers/keyring.js'
 import { AI_PROVIDER_ROUTES, aiProviderSourcesFromEnv, type AiProviderSources } from '../ai-provider.js'
 import { expectRefusedWithout } from '../read/__tests__/refusal.js'
 import { auditRows, grantedActor } from '../read/__tests__/workspace-fixtures.js'
-import { call, signed } from './helpers.js'
 
 // The routes are mounted with sources the tests control; `failNextRename` makes the next rename of the provider file fail.
 const test = vi.hoisted(() => ({ sources: {} as AiProviderSources, failNextRename: false }))
@@ -81,6 +81,7 @@ if (url && new URL(url).pathname !== '/liwan_control_scratch_aiprovider') throw 
 describe.skipIf(!url)('platform AI provider routes (live PostgreSQL)', () => {
   const pool = new Pool({ connectionString: url, max: 4 })
   let manager: number
+  let managerLabel: string
   let dir: string
   /** Every answer and every log line of a test: none may hold a key, a sealed key or a provider's message. */
   let answers: string[] = []
@@ -108,6 +109,7 @@ describe.skipIf(!url)('platform AI provider routes (live PostgreSQL)', () => {
   beforeAll(async () => {
     await migrate(pool)
     manager = await grantedActor(pool, 'ai_provider.manage')
+    managerLabel = await actorLabelFor(pool, manager, 'ai_provider.manage')
   })
   afterAll(async () => {
     await clearConfiguration()
@@ -154,9 +156,9 @@ describe.skipIf(!url)('platform AI provider routes (live PostgreSQL)', () => {
   it('saves with the platform actor in the answer, the provider audit and the platform audit', async () => {
     const saved = await ask('/save', configuration())
     expect(saved.status).toBe(200)
-    expect(saved.data.setting).toMatchObject({ revision: 1, updated_by: `platform:${manager}`, delivery: 'incomplete', providers: { oai: { key: { configured: true, last4: '6789' } } } })
+    expect(saved.data.setting).toMatchObject({ revision: 1, updated_by: managerLabel, delivery: 'incomplete', providers: { oai: { key: { configured: true, last4: '6789' } } } })
     expect((await ask('')).data).toEqual(saved.data)
-    expect(await aiAudits()).toEqual([expect.objectContaining({ action: 'ai.platform_provider.saved', actor: `platform:${manager}`, subject: 'platform-ai-provider', reason: 'Set up the platform provider' })])
+    expect(await aiAudits()).toEqual([expect.objectContaining({ action: 'ai.platform_provider.saved', actor: managerLabel, subject: 'platform-ai-provider', reason: 'Set up the platform provider' })])
     const gate = (await auditRows(pool, manager)).filter(row => row.route === 'ai_provider.save')
     expect(gate.map(row => [row.capability, row.target, row.result, row.status])).toEqual(expect.arrayContaining([['ai_provider.manage', null, 'authorized', null], ['ai_provider.manage', null, 'succeeded', 200]]))
   })
@@ -169,7 +171,7 @@ describe.skipIf(!url)('platform AI provider routes (live PostgreSQL)', () => {
     expect((await ask('/redeliver', { reason: 'The file was lost' })).data).toMatchObject({ outcome: 'written', setting: { delivery: 'delivered' } })
     expect(JSON.parse(await readFile(providerFile(), 'utf8'))).toMatchObject({ revision: 2, providers: { oai: { api_key: KEY } } })
     expect((await aiAudits()).map(row => [row.action.split('.').pop(), row.actor])).toEqual(
-      ['saved', 'tested', 'saved', 'models_listed', 'redelivered'].map(action => [action, `platform:${manager}`]))
+      ['saved', 'tested', 'saved', 'models_listed', 'redelivered'].map(action => [action, managerLabel]))
   })
 
   it('answers a provider that fails with its stable code only, a 502 of the vendor API as 409', async () => {

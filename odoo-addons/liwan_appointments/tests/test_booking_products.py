@@ -38,7 +38,7 @@ class BookingProductsCase(LiwanPaidBookingCase, MembershipCase):
         cls.branch_manager = cls._member(
             cls.mail('bp_branch'), branch, [branch], {branch: cls.env.ref('liwan_appointments.role_appointments_manager')},
         )
-        cls.branch_type = cls.env['resource.booking.type'].create({'name': 'Branch consultation', 'company_id': branch.id})
+        cls.branch_type = cls.env['resource.booking.type'].with_company(branch).create({'name': 'Branch consultation'})
         cls.fresh_type = cls.env['resource.booking.type'].create({'name': 'Fresh consultation', 'duration': 0.5})
 
     @classmethod

@@ -10,18 +10,18 @@ import { uuidPath } from './read/common.js'
 import type { PlatformRoute, PlatformRouteContext } from './routes.js'
 
 /** The refusals of the job functions, which throw plain errors named by their code, with the status the caller gets. */
-const REFUSALS = new Map([['shared_job_not_recoverable', 409], ['shared_job_not_abandonable', 409], ['shared_job_forbidden', 403], ['tenant_operations_unavailable', 409]])
+const REFUSALS = new Map([['shared_job_not_recoverable', 409], ['shared_job_cleaned', 409], ['shared_job_not_abandonable', 409], ['shared_job_forbidden', 403], ['tenant_operations_unavailable', 409]])
 
 type JobRequest = typeof requestSharedJobRecovery | typeof requestSharedJobAbandon
 
 /** Records the request for the worker, which checks the acting user's grant again before it carries it out: 202 for a new one, 200 for one already waiting. */
-async function requestOn({ pool, actor_user_id, match }: PlatformRouteContext<unknown>, reason: string, request: JobRequest, unsupported: string) {
+async function requestOn({ pool, actor, match }: PlatformRouteContext<unknown>, reason: string, request: JobRequest, unsupported: string) {
   const id = match[1]!
   const target = await findOperation(pool, id)
   if (!target) throw new CommercialHttpError('not_found', 404)
   if (target.kind === 'legacy') throw new CommercialHttpError(unsupported, 409)
   try {
-    const { job_id, state, replay } = await request(pool, target.tenantId, id, platformJobActor(actor_user_id), reason)
+    const { job_id, state, replay } = await request(pool, target.tenantId, id, platformJobActor(actor), reason)
     return { status: replay ? 200 : 202, data: platformOperationActionSchema.parse({ operation_id: job_id, state, replay }) }
   } catch (error) {
     const status = error instanceof Error ? REFUSALS.get(error.message) : undefined

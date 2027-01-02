@@ -14,6 +14,8 @@
       "title": "Welcome to LiwanOS",
       "titleNamed": "Welcome to LiwanOS, {company}",
       "subtitle": "A few quick steps to configure your company profile, apps, workspace capacity, and team. You can complete them now or resume anytime from the top bar.",
+      "demoTitle": "24-hour demo workspace",
+      "demoDescription": "Do not enter real or sensitive data. This temporary workspace is for evaluation only. The workspace and its data will be deleted when the demo ends.",
       "resumeHint": "Your progress is saved automatically after each step.",
       "start": "Start setup",
       "later": "Later"
@@ -185,6 +187,18 @@
       "title": "Setup is not available in a branch",
       "description": "The setup checklist belongs to the main company only. Switch to the main company to continue setup."
     },
-    "failed": "The change could not be saved. Try again."
+    "failed": "The change could not be saved. Try again.",
+    "demoApps": {
+      "title": "Choose your apps",
+      "description": "Choose the apps to show in your sidebar and start exploring what matters to you.",
+      "editHint": "You can change your selection from Edit in the sidebar or All apps at any time.",
+      "allApps": "All apps",
+      "start": "Start demo",
+      "skip": "Skip for now",
+      "open": "Edit my apps",
+      "welcome": "Welcome to Liwan",
+      "timeRemaining": "Time left in your demo",
+      "quoteHint": "Found a fit for your business? Let’s take the next step."
+    }
   }
 }

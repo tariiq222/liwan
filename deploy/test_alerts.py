@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The seventeen owner alerts: which events exist, who receives them, and what a failure must show.
+"""The eighteen owner alerts: which events exist, who receives them, and what a failure must show.
 
 Every assertion here fails when the rule it defends is removed from
 ``deploy/alerts.py``: dropping an event from the enum, letting an unknown name
@@ -12,6 +12,8 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import re
 import ssl
 import subprocess
 import unittest
@@ -19,6 +21,7 @@ import urllib.error
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from pathlib import Path
 from unittest import mock
 
 from deploy import alerts
@@ -97,8 +100,9 @@ def fake_probes(*, days_left: float = 90, inodes: tuple[int, int] = (1000, 900),
                 disk: tuple[int, int] = (1000, 900),
                 answers: dict[str, str] | None = None, error: str | None = None) -> Probes:
     """Healthy by default; ``answers`` maps a fragment of the SQL to what psql prints."""
-    replies = {'pg_stat_activity': '10|100|1', 'to_regclass': '1', 'ai_knowledge_queue WHERE': '0',
-               'liwan_tenant_export': '0', 'ir_cron': '0', 'payment_provider': '0', **(answers or {})}
+    replies = {'pg_stat_activity': '10|100', 'to_regclass': '1', 'ai_knowledge_queue WHERE': '0',
+               'liwan_tenant_export': '0', 'ir_cron': '0', 'payment_provider': '0', 'liwan_login_code_alert': '',
+               **(answers or {})}
 
     def probe(value):
         if error is not None:
@@ -120,6 +124,7 @@ CHECK_COMMANDS = (
     ['queue_stuck', '--database', TENANT_DATABASE],
     ['cron_stuck', '--database', TENANT_DATABASE],
     ['checkout_unresolved', '--database', TENANT_DATABASE],
+    ['sms_budget_high', '--database', TENANT_DATABASE, '--purpose', 'signin'],
 )
 
 
@@ -152,7 +157,7 @@ def one_message(event: AlertEvent) -> AlertMessage:
     if event is AlertEvent.INODES_HIGH:
         return alerts.check_inodes(fake_probes(inodes=(100, 5)), host='app-1', path='/', timestamp=NOW)
     if event is AlertEvent.DB_CONNECTIONS_HIGH:
-        return alerts.check_db_connections(fake_probes(answers={'pg_stat_activity': '95|100|1'}),
+        return alerts.check_db_connections(fake_probes(answers={'pg_stat_activity': '95|100'}),
                                            host='db-1', psql='psql', database='postgres', timestamp=NOW)
     if event is AlertEvent.QUEUE_STUCK:
         return alerts.check_queues(fake_probes(answers={'liwan_tenant_export': '1'}), psql='psql',
@@ -163,6 +168,9 @@ def one_message(event: AlertEvent) -> AlertMessage:
     if event is AlertEvent.CHECKOUT_UNRESOLVED:
         return alerts.check_checkouts(fake_probes(answers={'payment_provider': '3'}), psql='psql',
                                       database=TENANT_DATABASE, timestamp=NOW)
+    if event is AlertEvent.SMS_BUDGET_HIGH:
+        return alerts.check_sms_budget(fake_probes(answers={'liwan_login_code_alert': '2026-11-08 near'}), psql='psql',
+                                       database=TENANT_DATABASE, purpose='signin', timestamp=NOW)
     if event is AlertEvent.DATABASE_UNBOUND:
         return alerts.database_unbound_message(host='app-1', databases=['cap_tpl', 'old_db'], timestamp=NOW)
     if event is AlertEvent.CHECK_FAILED:
@@ -176,15 +184,15 @@ def has_arabic(text: str) -> bool:
     return any(letter in text for letter in ARABIC_LETTERS)
 
 
-class TestTheSeventeenEvents(unittest.TestCase):
-    def test_exactly_the_seventeen_decided_events_exist_and_no_other(self):
+class TestTheEighteenEvents(unittest.TestCase):
+    def test_exactly_the_eighteen_decided_events_exist_and_no_other(self):
         self.assertEqual(
             sorted(event.value.name for event in AlertEvent),
             ['backup_failed', 'backup_stale', 'check_failed', 'checkout_unresolved',
              'container_unhealthy', 'cron_stuck',
              'database_unbound', 'db_connections_high', 'deploy_failed', 'deploy_rollback_failed', 'disk_high',
              'inodes_high', 'queue_stuck', 'restore_drill_failed', 'service_down',
-             'service_recovered', 'tls_expiring'],
+             'service_recovered', 'sms_budget_high', 'tls_expiring'],
         )
 
     def test_each_event_has_a_stable_name_an_arabic_title_and_a_severity(self):
@@ -626,14 +634,32 @@ class TestSelfMeasuringChecks(unittest.TestCase):
     def test_connections_alert_at_eighty_percent_of_the_available_ones(self):
         for used, expected in (('79', False), ('80', True), ('100', True)):
             with self.subTest(used=used):
-                probes = fake_probes(answers={'pg_stat_activity': f'{used}|100|1'})
+                probes = fake_probes(answers={'pg_stat_activity': f'{used}|100'})
                 self.assert_alerts(CHECK_COMMANDS[2], probes, expected)
 
-    def test_a_role_that_cannot_see_other_sessions_is_a_failed_check(self):
-        probes = fake_probes(answers={'pg_stat_activity': '1|100|0'})
-        code, stdout, _, _ = self.run_check(CHECK_COMMANDS[2], probes)
-        self.assertEqual(code, alerts.EXIT_CHECK_FAILED)
-        self.assertIn('pg_read_all_stats', json.loads(stdout)['body'])
+    def test_the_connection_count_needs_no_statistics_privilege(self):
+        for name in ('pg_read_all_stats', 'backend_type'):
+            with self.subTest(name=name):
+                self.assertNotIn(name, alerts.SQL_CONNECTIONS)
+
+    def test_tenant_queries_read_only_the_named_table_itself(self):
+        tables = {
+            'SQL_STUCK_KNOWLEDGE': ['liwan_ai.ai_knowledge_queue'],
+            'SQL_STUCK_EXPORTS': ['public.liwan_tenant_export'],
+            'SQL_STUCK_CRONS': ['public.ir_cron'],
+            'SQL_UNRESOLVED_CHECKOUTS': ['public.payment_transaction', 'public.payment_provider'],
+            'SQL_SMS_BUDGET': ['public.liwan_login_code_alert'],
+        }
+        for constant, expected in tables.items():
+            with self.subTest(constant=constant):
+                sources = re.findall(r'\b(?:FROM|JOIN)\s+(ONLY\s+)?([\w.]+)', getattr(alerts, constant))
+                self.assertEqual(sources, [('ONLY ', table) for table in expected])
+
+    def test_an_optional_table_is_looked_up_with_its_schema(self):
+        for constant, table in (('SQL_HAS_KNOWLEDGE_QUEUE', 'liwan_ai.ai_knowledge_queue'),
+                                ('SQL_HAS_PAYMENT_TRANSACTIONS', 'public.payment_transaction')):
+            with self.subTest(constant=constant):
+                self.assertEqual(re.findall(r"to_regclass\('([^']*)'\)", getattr(alerts, constant)), [table])
 
     def test_an_unreadable_knowledge_queue_still_reports_the_stuck_exports(self):
         probes = fake_probes(answers={'liwan_tenant_export': '2', 'ai_knowledge_queue WHERE': 'denied'})
@@ -676,6 +702,32 @@ class TestSelfMeasuringChecks(unittest.TestCase):
             with self.subTest(part=part):
                 self.assertIn(part, sql)
 
+    def test_a_daily_sms_budget_alert_names_the_budget_its_level_and_its_day(self):
+        for purpose, level in (('signin', 'near'), ('verify_mobile', 'reached')):
+            with self.subTest(purpose=purpose, level=level):
+                probes = fake_probes(answers={'liwan_login_code_alert': f'2026-11-08 {level}'})
+                argv = ['sms_budget_high', '--database', TENANT_DATABASE, '--purpose', purpose]
+                code, stdout, _, calls = self.run_check(argv, probes)
+                payload = json.loads(stdout)
+                self.assertEqual((code, payload['event'], len(calls)), (alerts.EXIT_OK, 'sms_budget_high', 1))
+                for part in (alerts.SMS_BUDGET_TEXT[purpose], alerts.SMS_LEVEL_TEXT[level], '2026-11-08'):
+                    self.assertIn(part, payload['body'])
+
+    def test_each_budget_is_asked_for_by_its_own_purpose(self):
+        asked: list[str] = []
+        probes = Probes(query=lambda psql, database, sql: asked.append(sql) or '')
+        for purpose in alerts.SMS_BUDGET_TEXT:
+            self.run_check(['sms_budget_high', '--database', TENANT_DATABASE, '--purpose', purpose], probes)
+        self.assertEqual([re.search(r"purpose = '(\w+)'", sql).group(1) for sql in asked], ['signin', 'verify_mobile'])
+
+    def test_the_budgets_and_levels_are_the_ones_the_core_addon_records(self):
+        models = Path(__file__).resolve().parents[1] / 'odoo-addons' / 'liwan_core' / 'models'
+        source = (models / 'login_code.py').read_text(encoding='utf-8')
+        purposes = re.findall(r"'(\w+)'", re.search(r'^PURPOSES = \((.*)\)$', source, re.M).group(1))
+        levels = re.findall(r"^(?:NEAR|REACHED) = '(\w+)'$",
+                            (models / 'login_code_alert.py').read_text(encoding='utf-8'), re.M)
+        self.assertEqual((list(alerts.SMS_BUDGET_TEXT), list(alerts.SMS_LEVEL_TEXT)), (purposes, levels))
+
     def test_a_check_that_cannot_run_alerts_and_does_not_exit_zero(self):
         for argv in CHECK_COMMANDS:
             with self.subTest(command=argv[0]):
@@ -683,16 +735,18 @@ class TestSelfMeasuringChecks(unittest.TestCase):
                 payload = json.loads(stdout)
                 self.assertEqual((code, payload['event'], len(calls)),
                                  (alerts.EXIT_CHECK_FAILED, 'check_failed', 1))
-                self.assertIn(f'{argv[0]}: probe broke', payload['body'])
+                check = f'{argv[0]}.signin' if argv[0] == 'sms_budget_high' else argv[0]
+                self.assertIn(f'{check}: probe broke', payload['body'])
                 self.assertIn('could not run', stderr)
 
     def test_an_unusable_measurement_is_a_failed_check_not_a_pass(self):
         for argv, probes in (
                 (CHECK_COMMANDS[1], fake_probes(inodes=(0, 0))),
-                (CHECK_COMMANDS[2], fake_probes(answers={'pg_stat_activity': '5|0|1'})),
+                (CHECK_COMMANDS[2], fake_probes(answers={'pg_stat_activity': '5|0'})),
                 (CHECK_COMMANDS[3], fake_probes(answers={'to_regclass': ''})),
                 (CHECK_COMMANDS[4], fake_probes(answers={'ir_cron': 'ERROR'})),
-                (CHECK_COMMANDS[5], fake_probes(answers={'payment_provider': 'ERROR'}))):
+                (CHECK_COMMANDS[5], fake_probes(answers={'payment_provider': 'ERROR'})),
+                (CHECK_COMMANDS[6], fake_probes(answers={'liwan_login_code_alert': '2026-11-08 full'}))):
             with self.subTest(command=argv[0]):
                 code, stdout, _, _ = self.run_check(argv, probes)
                 self.assertEqual((code, json.loads(stdout)['event']), (alerts.EXIT_CHECK_FAILED, 'check_failed'))
@@ -707,6 +761,19 @@ class TestSelfMeasuringChecks(unittest.TestCase):
 
 
 class TestRealProbesFailLoudly(unittest.TestCase):
+    def test_psql_gets_the_pinned_session_options_whatever_the_environment_says(self):
+        options = ('-c search_path=pg_catalog,pg_temp -c row_security=off'
+                   ' -c restrict_nonsystem_relation_kind=view,foreign-table -c default_transaction_read_only=on')
+        done = subprocess.CompletedProcess([], 0, '1\n', '')
+        for inherited in ({}, {'PGOPTIONS': '-c row_security=on'}):
+            with self.subTest(inherited=inherited), \
+                    mock.patch.dict(os.environ, {'PGHOST': 'db.example.test', **inherited}), \
+                    mock.patch.object(alerts.subprocess, 'run', return_value=done) as run:
+                if not inherited:
+                    os.environ.pop('PGOPTIONS', None)
+                self.assertEqual(Probes().query('psql', TENANT_DATABASE, 'SELECT 1'), '1')
+                self.assertEqual(run.call_args.kwargs['env'], {**os.environ, 'PGOPTIONS': options})
+
     def test_psql_failures_raise_without_repeating_its_output(self):
         failed = subprocess.CompletedProcess([], 2, '', 'password=hunter2')
         for effect in ({'return_value': failed}, {'side_effect': FileNotFoundError('psql')},

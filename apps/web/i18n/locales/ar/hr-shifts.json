@@ -123,6 +123,37 @@
     "weekSaved": "تم تحديث الأسبوع",
     "myWeek": "أسبوعي",
     "myAssignments": "تكليفات الورديات",
-    "weekEmpty": "لا يوجد موظفون للتخطيط بعد"
+    "weekEmpty": "لا يوجد موظفون للتخطيط بعد",
+    "requests": {
+      "title": "طلبات تغيير الدوام",
+      "empty": "لا توجد طلبات",
+      "emptyHint": "تصل الطلبات من التطبيقات التي تسند دوام موظفيها إلى الموارد البشرية",
+      "employee": "الموظف",
+      "requestedBy": "صاحب الطلب",
+      "period": "الفترة",
+      "note": "الدوام المطلوب",
+      "state": {
+        "pending": "بانتظار القرار",
+        "applied": "طُبّق",
+        "rejected": "مرفوض",
+        "withdrawn": "مسحوب"
+      },
+      "apply": "تطبيق",
+      "withdraw": "سحب الطلب",
+      "withdrawConfirm": "سحب هذا الطلب؟",
+      "notRequester": "يسحب الطلب صاحبه فقط",
+      "reject": "رفض",
+      "schedule": "جدول الدوام",
+      "reason": "سبب الرفض",
+      "ownRequest": "لا تقرر طلبًا رفعته أنت أو يخص دوامك",
+      "decided": "هذا الطلب لم يعد منتظرًا",
+      "overlap": "للموظف جدول آخر في هذه الفترة",
+      "decidedBy": "قرره",
+      "decidedAt": "وقت القرار",
+      "appliedSchedule": "جدول الدوام المطبق",
+      "openAssignment": "فتح الإسناد",
+      "employeeUnavailable": "الموظف مؤرشف، ارفض الطلب",
+      "scheduleUnavailable": "جدول الدوام لم يعد متاحًا، اختر غيره"
+    }
   }
 }

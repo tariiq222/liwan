@@ -48,13 +48,13 @@ class TestReportsApi(LiwanInboxCase):
         set_probe_feature(self, key='inbox.reports', enabled=False)
         self.assertError(self.get(f'{BASE}/options?by=channel'), 403, 'feature_not_included')
 
-    def test_report_options_name_no_department_or_agent_of_another_company(self):
+    def test_report_options_name_no_team_or_agent_of_another_company(self):
         """A supervisor of the parent and its branch reads the current company's names only, although the branch records are visible to them."""
         child = self.env['res.company'].create({'name': 'Report child branch', 'parent_id': self.env.company.id})
-        Department, service = self.env['liwan.inbox.department'], self.env['liwan.access.service']
-        foreign = {'department': Department, 'agent': self.env['res.users']}
+        Team, service = self.env['liwan.inbox.team'], self.env['liwan.access.service']
+        foreign = {'team': Team, 'agent': self.env['res.users']}
         for company in (child, self.branch):
-            foreign['department'] |= Department.create({'name': f'Desk of {company.name}', 'company_id': company.id})
+            foreign['team'] |= Team.create({'name': f'Desk of {company.name}', 'company_id': company.id})
             agent = new_test_user(
                 self.env, login=f'report_agent_{company.id}', password=PASSWORD, name=f'Agent of {company.name}',
                 groups='liwan_core.group_employee', company_id=company.id,
@@ -67,7 +67,7 @@ class TestReportsApi(LiwanInboxCase):
                 'user_id': self.supervisor.id, 'role_id': self.env.ref('liwan_inbox.role_inbox_supervisor').id, 'company_id': company.id,
             })
         self.login(self.supervisor)
-        for by, own in (('department', self.department), ('agent', self.agent)):
+        for by, own in (('team', self.team), ('agent', self.agent)):
             with self.subTest(by=by):
                 response = self.get(f'{BASE}/options?by={by}&limit=200')
                 self.assertEqual(response.status_code, 200, response.text)
@@ -76,10 +76,10 @@ class TestReportsApi(LiwanInboxCase):
                 self.assertFalse({row['id'] for row in body['items']} & set(foreign[by].ids))
                 self.assertEqual(body['total'], len(body['items']))
 
-    def row(self, days_ago, agent=None, department=None, channel=None, **counters):
+    def row(self, days_ago, agent=None, team=None, channel=None, **counters):
         return self.env['liwan.inbox.report.day'].create({
             'company_id': self.env.company.id, 'day': self.today - timedelta(days=days_ago), 'channel_id': (channel or self.channel).id,
-            'agent_id': agent.id if agent else False, 'department_id': department.id if department else False,
+            'agent_id': agent.id if agent else False, 'team_id': team.id if team else False,
             'computed_at': fields.Datetime.now(), **counters,
         })
 
@@ -129,16 +129,16 @@ class TestReportsApi(LiwanInboxCase):
         self.assertError(self.query('overview', bogus=1), 422, 'invalid')
 
     def test_filters_must_belong_to_the_company(self):
-        self.row(0, agent=self.agent, department=self.department, messages_out=3)
+        self.row(0, agent=self.agent, team=self.team, messages_out=3)
         self.row(0, agent=self.agent2, messages_out=5)
-        filtered = self.query('overview', agent_id=self.agent.id, department_id=self.department.id, channel_id=self.channel.id).json()
+        filtered = self.query('overview', agent_id=self.agent.id, team_id=self.team.id, channel_id=self.channel.id).json()
         self.assertEqual(filtered['totals']['messages_out'], 3)
-        department = self.env['liwan.inbox.department'].create({'name': 'Other co', 'company_id': self.branch.id})
-        for param, value in (('channel_id', self.branch_channel.id), ('department_id', department.id), ('agent_id', 99999999)):
+        team = self.env['liwan.inbox.team'].create({'name': 'Other co', 'company_id': self.branch.id})
+        for param, value in (('channel_id', self.branch_channel.id), ('team_id', team.id), ('agent_id', 99999999)):
             self.assertError(self.query('overview', **{param: value}), 404, 'not_found')
 
     def test_breakdowns_by_each_dimension_include_the_unattributed_row(self):
-        self.row(0, agent=self.agent, department=self.department, conversations_resolved=5, messages_out=2)
+        self.row(0, agent=self.agent, team=self.team, conversations_resolved=5, messages_out=2)
         self.row(0, agent=self.agent2, conversations_resolved=1)
         self.row(1, messages_in=9)
         by_agent = self.query('breakdown', by='agent').json()
@@ -147,8 +147,8 @@ class TestReportsApi(LiwanInboxCase):
             [(self.agent.id, 5), (self.agent2.id, 1), (None, 0)],
         )
         self.assertEqual(by_agent['total'], 3)
-        by_department = self.query('breakdown', by='department').json()['items']
-        self.assertEqual({(i['subject'] or {}).get('id'): i['metrics']['conversations_resolved'] for i in by_department}, {self.department.id: 5, None: 1})
+        by_team = self.query('breakdown', by='team').json()['items']
+        self.assertEqual({(i['subject'] or {}).get('id'): i['metrics']['conversations_resolved'] for i in by_team}, {self.team.id: 5, None: 1})
         by_channel = self.query('breakdown', by='channel').json()['items']
         self.assertEqual([i['subject']['id'] for i in by_channel], [self.channel.id])
         self.assertError(self.query('breakdown', by='agent', agent_id=self.agent.id), 422, 'invalid')

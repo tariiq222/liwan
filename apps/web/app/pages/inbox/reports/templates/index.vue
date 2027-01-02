@@ -22,7 +22,7 @@ const channelId = computed(() => parsed.value.channelId ?? channels.data.value?.
 const filters = computed<InboxReportRoute>(() => ({ ...parsed.value, channelId: channelId.value }))
 const range = computed(() => reportRange(filters.value))
 function setFilters(next: InboxReportRoute) {
-  if (hydrated.value) void router.replace({ path: route.path, query: serializeInboxReportRoute({ ...next, departmentId: null, agentId: null }) })
+  if (hydrated.value) void router.replace({ path: route.path, query: serializeInboxReportRoute({ ...next, teamId: null, agentId: null }) })
 }
 
 const analytics = useInboxTemplateAnalytics(() => channelId.value ? { channel_id: channelId.value, ...range.value } : null, hydrated)
@@ -31,7 +31,7 @@ const cost = useInboxCostReport(() => ({ ...range.value, ...(channelId.value ? {
 // Whether Meta's opt-in is on is a channel health fact, readable by whoever administers the channel.
 const channel = useInboxChannel(() => canView('inbox.channels.manage') && hydrated.value ? channelId.value : null)
 const insightsOff = computed(() => channel.data.value?.health.template_insights_enabled === false)
-const detailQuery = computed(() => serializeInboxReportRoute({ ...filters.value, departmentId: null, agentId: null }))
+const detailQuery = computed(() => serializeInboxReportRoute({ ...filters.value, teamId: null, agentId: null }))
 const tags = computed(() => [
   { label: t('inbox.reports.tags.range', { from: formatDate(range.value.from), to: formatDate(range.value.to) }), kind: 'schedule' as const, icon: 'i-lucide-calendar-range' },
 ])

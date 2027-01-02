@@ -30,5 +30,5 @@ class ReportCase(LiwanInboxCase):
         """A cycle opened `minutes_ago` minutes before now."""
         return self.env['liwan.inbox.conversation.cycle'].create({
             'company_id': conversation.company_id.id, 'conversation_id': conversation.id, 'channel_id': conversation.channel_id.id,
-            'department_id': conversation.department_id.id, 'opened_at': fields.Datetime.now() - timedelta(minutes=minutes_ago), **values,
+            'team_id': conversation.team_id.id, 'opened_at': fields.Datetime.now() - timedelta(minutes=minutes_ago), **values,
         })

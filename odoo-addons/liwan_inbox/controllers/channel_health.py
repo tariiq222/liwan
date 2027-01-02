@@ -24,7 +24,7 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
     require_kind,
 )
 from odoo.addons.liwan_inbox.models.access_service import MANAGE_CHANNELS
-from odoo.addons.liwan_inbox.models.constants import TEMPLATES_FEATURE, WHATSAPP_FEATURE
+from odoo.addons.liwan_inbox.models.constants import WHATSAPP_FEATURE
 from odoo.addons.liwan_inbox.models.health_constants import ACTION_COOLDOWN
 from odoo.addons.liwan_inbox.serializers.channel_health import dump_alert
 from odoo.addons.liwan_inbox.serializers.settings import dump_channel
@@ -113,7 +113,7 @@ class ChannelHealthController(http.Controller):
 
     @http.route('/api/v1/inbox/channels/<int:channel_id>/alerts', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
-    @requires_feature('inbox.enabled', operation='read')
+    @requires_feature('inbox.enabled', WHATSAPP_FEATURE, operation='read')
     @requires_capability(MANAGE_CHANNELS)
     def list_alerts(self, channel_id, **_):
         channel = get_channel(channel_id, MANAGE_CHANNELS)
@@ -214,7 +214,7 @@ class ChannelHealthController(http.Controller):
         '/api/v1/inbox/channels/<int:channel_id>/template-insights', type='json2', auth='user', methods=['POST'], readonly=False,
     )
     @api_handler
-    @requires_feature('inbox.enabled', WHATSAPP_FEATURE, TEMPLATES_FEATURE, operation='write')
+    @requires_feature('inbox.enabled', WHATSAPP_FEATURE, operation='write')
     @requires_capability(MANAGE_CHANNELS)
     def enable_template_insights(self, channel_id, **payload):
         channel = get_channel(channel_id, MANAGE_CHANNELS)

@@ -91,10 +91,11 @@ describe.skipIf(!url)('platform read: subscriptions (live PostgreSQL)', () => {
     await insertRelease(pool, delivered)
     await markApplied(pool, delivered.id)
     await recordUsage(pool, { tenant_id: tenant, observed_at: new Date(), metrics: { 'users.limit': 1 }, source: 'test' })
+    await pool.query("UPDATE billing_source_subscriptions SET hold='delivery_failed',held_since=now() WHERE subscription_id=$1", [id])
     const [route] = createSubscriptionRoutes(() => ({ billingSourceMappingPath: mapping.path }))
     const { answer, sql } = await runReadOnly(route!, pool, stateOf(id))
     expect(platformSubscriptionStateSchema.parse(answer.data)).toMatchObject({ workspace: { id: tenant }, applied: { release_id: delivered.id }, releases_total: 1 })
-    for (const table of ['billing_source_subscriptions', 'tenants t', 'shared_registry_bindings', 'entitlement_state', 'entitlement_releases', 'usage_snapshots', 'catalog_releases'])
+    for (const table of ['billing_source_subscriptions', 'tenants t', 'shared_registry_bindings', 'entitlement_state', 'entitlement_releases', 'shared_jobs', 'usage_snapshots', 'catalog_releases'])
       expect(sql.some(statement => statement.includes(`FROM ${table}`)), table).toBe(true)
   })
 
@@ -118,6 +119,23 @@ describe.skipIf(!url)('platform read: subscriptions (live PostgreSQL)', () => {
     const id = await subscription(tenant)
     await pool.query("UPDATE billing_source_subscriptions SET hold='other_source',held_since=now() WHERE subscription_id=$1", [id])
     expect(await stateAs(id)).toMatchObject({ source: 'manual', hold: { reason: 'other_source' }, applied: null, usage: null, releases: [], first_applied_at: null })
+  })
+
+  it('says what the workspace refused the last delivery for only when the team can settle it, and only while the delivery is what holds', async () => {
+    const tenant = await seedTenant(pool)
+    const id = await subscription(tenant)
+    const failed = (code: string) => pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state,journal)
+      VALUES($1::uuid,$2,$1::text,jsonb_build_object('operation','reconfigure','requestId',$1::text,'authority','{}'::jsonb),repeat('a',64),'test',1,'platform read test','failed',jsonb_build_object('error_code',$3::text))`, [randomUUID(), tenant, code])
+    const hold = async (reason: string) => {
+      await pool.query('UPDATE billing_source_subscriptions SET hold=$2,held_since=now() WHERE subscription_id=$1', [id, reason])
+      return (await stateAs(id)).hold
+    }
+    expect(await hold('delivery_failed')).toMatchObject({ reason: 'delivery_failed', refusal: null })
+    await failed('downgrade_below_usage')
+    expect(await hold('delivery_failed')).toMatchObject({ reason: 'delivery_failed', refusal: 'downgrade_below_usage' })
+    expect(await hold('delivery_in_flight')).toMatchObject({ reason: 'delivery_in_flight', refusal: null })
+    await failed('runtime_timeout')
+    expect(await hold('delivery_failed')).toMatchObject({ refusal: null })
   })
 
   it('has a null first_applied_at while no release was applied', async () => {

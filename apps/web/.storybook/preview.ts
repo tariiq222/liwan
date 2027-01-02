@@ -1,7 +1,7 @@
 import './storybook.css'
 import type { Preview } from '@storybook/vue3-vite'
 import { setup } from '@storybook/vue3-vite'
-import { computed, h } from 'vue'
+import { computed, h, watchEffect } from 'vue'
 import ui from '@nuxt/ui/vue-plugin'
 import UApp from '@nuxt/ui/components/App.vue'
 import { ar, en } from '@nuxt/ui/locale'
@@ -15,7 +15,7 @@ import { apiHandlers } from '../stories/handlers/api'
 import nuxtUiComponents from 'virtual:liwan-nuxt-ui-components'
 import { useAppearance } from '../app/composables/useAppearance'
 import { htmlAttrsFor, type AppearanceMode, type FontSize } from '../app/utils/appearance'
-import { __resetState, __setRouter } from './nuxt-shims'
+import { __resetState, __setLocaleSetter, __setRouter } from './nuxt-shims'
 import { init as initLucideIcons } from './nuxt-icon-client-bundle-shim.mjs'
 
 // @nuxt/icon's runtime only calls "#build/nuxt-icon-client-bundle"'s init()
@@ -27,8 +27,9 @@ initLucideIcons()
 // virtual:liwan-i18n's messages are generated per app locale from JSON files,
 // so vue-i18n's exact `{ ar, en }` message-map type cannot be declared statically.
 const i18n = createI18n({ legacy: false, locale: 'ar', fallbackLocale: 'ar', pluralRules, messages: messages as any })
+__setLocaleSetter(async code => { i18n.global.locale.value = code })
 // @nuxtjs/i18n adds `localeProperties` (the active locale's config, incl. `dir`) to the composer;
-// plain vue-i18n lacks it, so components such as SharedCreatePanel threw reading `.value`.
+// plain vue-i18n lacks it, so components such as SharedActionModal threw reading `.value`.
 Object.assign(i18n.global, {
   localeProperties: computed(() => locales.find(l => l.code === i18n.global.locale.value) ?? locales[0]!),
 })
@@ -87,8 +88,8 @@ const preview: Preview = {
           if (appearance.mode.value !== mode) appearance.setMode(mode)
           if (appearance.fontSize.value !== fontSize) appearance.setFontSize(fontSize)
           if (i18n.global.locale.value !== locale) i18n.global.locale.value = locale
-          applyDocument(locale, mode, fontSize)
-          return () => h(UApp, { locale: locale === 'en' ? en : ar }, () => h(story()))
+          watchEffect(() => applyDocument(i18n.global.locale.value, appearance.mode.value, appearance.fontSize.value))
+          return () => h(UApp, { locale: i18n.global.locale.value === 'en' ? en : ar }, () => h(story()))
         },
       }
     },

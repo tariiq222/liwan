@@ -52,6 +52,7 @@ EMPLOYEE_HISTORY_MODELS = (
     ('liwan.hr.payroll.eos.settlement', []),
     ('liwan.hr.compensation', []),
     ('liwan.hr.plan.run', []),
+    ('liwan.hr.shift.request', []),
     ('hr.employee.calendar', ['|', ('date_start', '!=', False), ('date_end', '!=', False)]),
 )
 
@@ -250,12 +251,12 @@ class LiwanHrEmployee(models.Model):
         return super()._has_field_access(field, operation)
 
     def _compute_leave_status(self):
-        """An absence and its return date stay empty for a tenant that may not read the leave module.
+        """An absence and its return date stay empty for a tenant that may not read HR.
 
         R9: the stock method reads ``hr.leave`` elevated. The public employee, the user, the partner and the presence
         state derive theirs from it, and stock sends the return date with the author of every chat message.
         """
-        if self.env['liwan.entitlement.service']._liwan_leave_readable():
+        if self.env['liwan.entitlement.service']._liwan_feature_read('hr.enabled'):
             super()._compute_leave_status()
             return
         self.update({'leave_date_from': False, 'leave_date_to': False, 'current_leave_state': False, 'is_absent': False})
@@ -362,15 +363,15 @@ class LiwanHrEmployee(models.Model):
             return super().write(vals)
 
     def _liwan_refuse_company_move_with_records(self, company_id):
-        """A warning or an insurance enrollment belongs to the employee's company: moving the employee would orphan it."""
+        """A warning, an insurance enrollment or a shift request belongs to the employee's company: moving the employee would orphan it."""
         moving = self.filtered(lambda employee: employee.company_id.id != company_id)
         if not moving:
             return
-        for table in ('liwan_hr_warning', 'liwan_hr_insurance_enrollment'):
+        for table in ('liwan_hr_warning', 'liwan_hr_insurance_enrollment', 'liwan_hr_shift_request'):
             self.env.cr.execute(SQL('SELECT 1 FROM %s WHERE employee_id IN %s LIMIT 1', SQL.identifier(table), tuple(moving.ids)))
             if self.env.cr.fetchone():
                 raise ValidationError(self.env._(
-                    'An employee with administrative warning or insurance records cannot move to another company.',
+                    'An employee with administrative warnings, insurance records or shift change requests cannot move to another company.',
                 ))
 
     @api.model_create_multi
@@ -419,14 +420,14 @@ class LiwanHrEmployee(models.Model):
         ``settlement_missing`` (no confirmed final settlement for the current departure). ``details`` names
         the employees (and equipment) concerned. The clearance checklist is deliberately not a blocker.
 
-        Each blocker applies only while the sub-feature that can resolve it is enabled for the tenant:
-        ``hr.offboarding`` records the departure, ``hr.assets`` returns the equipment and ``hr.payroll``
-        confirms the settlement. A tenant without a feature cannot satisfy its blocker, so it never blocks.
+        Departure recording belongs to base HR, so its missing date always blocks archiving.
+        Equipment and settlement blockers apply only while their resolving sub-features are enabled:
+        ``hr.assets`` returns the equipment and ``hr.payroll`` confirms the settlement.
         """
         blockers = []
         departed = self.filtered('departure_date')
         undeparted = self - departed
-        if undeparted and self._liwan_exit_feature('hr.offboarding'):
+        if undeparted:
             blockers.append(self._liwan_exit_blocker(
                 'departure_missing', self.env._('Record the departure date of the employee first.'), undeparted,
             ))

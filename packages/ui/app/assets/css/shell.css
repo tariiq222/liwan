@@ -30,8 +30,10 @@
 }
 .liwan-shell[data-sidebar="none"] { --shell-side-width: 0px; }
 
-/* Workspace: the column beside the sidebar, holding the top bar and the page. */
-.liwan-shell-workspace { min-height: 100svh; margin-inline-start: var(--shell-side-width); background: var(--liwan-canvas); transition: margin-inline-start var(--shell-duration) var(--shell-ease); }
+/* Workspace: the column beside the sidebar, holding the top bar above the page + optional docked panel split. */
+.liwan-shell-workspace { display: flex; flex-direction: column; min-height: 100svh; margin-inline-start: var(--shell-side-width); background: var(--liwan-canvas); transition: margin-inline-start var(--shell-duration) var(--shell-ease); }
+.liwan-shell-body { display: flex; min-width: 0; flex: 1; }
+.liwan-shell-stage { min-width: 0; flex: 1 1 0; }
 .liwan-shell-main {
   --liwan-pad-x: var(--shell-pad-x);
   --liwan-pad-top: 12px;
@@ -44,6 +46,28 @@
 }
 @media (max-width: 767px) {
   .liwan-shell-main { --liwan-pad-top: 18px; padding-block-end: calc(var(--shell-tabbar-height) + 80px + env(safe-area-inset-bottom)); }
+}
+/* Full-canvas mode (/ai): fills the exact viewport height below the top bar with zero page margins. */
+.liwan-shell[data-full-canvas="true"] .liwan-shell-main {
+  display: flex;
+  max-width: none;
+  height: calc(100svh - var(--shell-header-height));
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.liwan-shell[data-full-canvas="true"] .liwan-shell-main > .liwan-page-stack {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 0;
+}
+@media (max-width: 767px) {
+  .liwan-shell[data-full-canvas="true"] .liwan-shell-main {
+    padding: 0 0 calc(var(--shell-tabbar-height) + env(safe-area-inset-bottom));
+  }
 }
 
 /* Sidebar */
@@ -245,7 +269,7 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
 
 .liwan-rail-menu { display: none; }
 /* Between 768px and 1099px the sidebar is an 84px icon-only strip: brand mark, the core icons upright, icons, the footer icons upright.
-   Everything that has more behind it says so on its icon: a branch row has the flyout arrow, the application block the switcher arrow. */
+   Everything that has more behind it carries a cue: a branch row has the flyout arrow beside its icon, the application block the switcher arrow on its corner. */
 @media (min-width: 768px) and (max-width: 1099px) {
   .liwan-sidebar[data-surface="sidebar"] { --core-size: calc(34px * var(--liwan-ui-scale)); padding: 14px 10px; }
   .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-brand-copy, .liwan-side-org [data-slot="name"], .liwan-side-heading, .liwan-side-row [data-slot="label"], .liwan-side-row [data-slot="count"], .liwan-side-row [data-slot="chevron"], .liwan-side-appblock [data-slot="name"], .liwan-side-branch, .liwan-core-app [data-slot="caption"], [data-testid="settings-search"]) { display: none; }
@@ -267,9 +291,38 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-group { gap: var(--spacing); }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-group + .liwan-side-group { margin-block-start: 6px; padding-block-start: 6px; border-block-start: 1px solid var(--liwan-rail-border); }
   .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock { position: relative; border: 0; background: transparent; }
-  .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-marker, .liwan-side-appblock [data-slot="chevron"]) { position: absolute; inset-block-end: 1px; inset-inline-end: 1px; display: grid; place-items: center; color: var(--ui-text-toned); opacity: 1; }
-  .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock [data-slot="chevron"] { background: var(--ui-bg); border-radius: var(--radius-inner); }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock [data-slot="chevron"] { position: absolute; inset-block-end: 1px; inset-inline-end: 1px; display: grid; place-items: center; color: var(--ui-text-toned); opacity: 1; background: var(--ui-bg); border-radius: var(--radius-inner); }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-marker { position: absolute; inset-block-start: 50%; inset-inline-end: -11px; translate: 0 -50%; display: grid; place-items: center; color: var(--ui-text-toned); opacity: 1; }
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-row[data-active="true"] .liwan-side-marker { color: currentColor; }
   .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-marker, .liwan-side-appblock [data-slot="chevron"]) .iconify { inline-size: 10px; block-size: 10px; }
+}
+/* Auto-slim the main sidebar to its 84px icon rail on desktop while the docked AI side panel is open. */
+@media (min-width: 1100px) {
+  .liwan-shell[data-dock-open="true"] { --shell-side-width: calc(84px * var(--liwan-ui-scale)); }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] { --core-size: calc(34px * var(--liwan-ui-scale)); padding: 14px 10px; }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-brand-copy, .liwan-side-org [data-slot="name"], .liwan-side-heading, .liwan-side-row [data-slot="label"], .liwan-side-row [data-slot="count"], .liwan-side-row [data-slot="chevron"], .liwan-side-appblock [data-slot="name"], .liwan-side-branch, .liwan-core-app [data-slot="caption"], [data-testid="settings-search"]) { display: none; }
+  .liwan-shell[data-dock-open="true"] .liwan-rail-menu { display: grid; flex: none; place-items: center; align-self: center; margin-block-end: calc(2 * var(--spacing)); border: 1px solid var(--ui-border); background: var(--ui-bg); color: var(--liwan-ink); cursor: pointer; }
+  .liwan-shell[data-dock-open="true"] .liwan-rail-menu:hover { background: var(--ui-bg-muted); }
+  .liwan-shell[data-dock-open="true"] .liwan-rail-menu:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-side-org { align-self: center; flex: none; justify-content: center; border: 1px solid var(--liwan-rail-border); background: var(--ui-bg); }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-side-org [data-slot="chevron"] { display: none; }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-side-org :is([data-slot="initial"], img) { inline-size: 100%; block-size: 100%; }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-side-scroll { --side-fade-size: 22px; }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-side-brand { justify-content: center; padding: 2px 0 14px; }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-core, .liwan-side-foot-bar) { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-side-core { margin-block-end: 8px; padding-block-end: 8px; }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] :is(.liwan-core-app, .liwan-side-org, .liwan-rail-menu, .liwan-side-row, .liwan-side-appblock) { inline-size: var(--core-size); block-size: var(--core-size); min-height: 0; padding: 0; border-radius: var(--radius-tile); margin-inline: auto; justify-content: center; }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-core-app [data-slot="badge"] { inset-block-start: -10px; inset-inline-end: -8px; }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-core-app[data-active="true"] { background: var(--ui-bg-accented); color: var(--liwan-ink); border-color: var(--ui-border-accented); }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-core-app[data-active="true"]::before { content: ''; position: absolute; inset-block: 5px; inset-inline-start: 0; inline-size: 3px; border-radius: var(--radius-tile); background: currentColor; }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-core-app[data-active="true"] [data-slot="badge"] { background: var(--liwan-ink); color: var(--liwan-on-ink); box-shadow: 0 0 0 2px var(--ui-bg-accented); }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-side-group { gap: var(--spacing); }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-side-group + .liwan-side-group { margin-block-start: 6px; padding-block-start: 6px; border-block-start: 1px solid var(--liwan-rail-border); }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock { position: relative; border: 0; background: transparent; }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-side-appblock [data-slot="chevron"] { position: absolute; inset-block-end: 1px; inset-inline-end: 1px; display: grid; place-items: center; color: var(--ui-text-toned); opacity: 1; background: var(--ui-bg); border-radius: var(--radius-inner); }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-side-marker { position: absolute; inset-block-start: 50%; inset-inline-end: -11px; translate: 0 -50%; display: grid; place-items: center; color: var(--ui-text-toned); opacity: 1; }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] .liwan-side-row[data-active="true"] .liwan-side-marker { color: currentColor; }
+  .liwan-shell[data-dock-open="true"] .liwan-sidebar[data-surface="sidebar"] :is(.liwan-side-marker, .liwan-side-appblock [data-slot="chevron"]) .iconify { inline-size: 10px; block-size: 10px; }
 }
 /* One corner for the four top-bar controls: the radius token plus the plain round shape, stated on the rendered elements (the search
    trigger is a UButton that also carries the squircle `rounded-control` class, so the shape must be set on it directly). */
@@ -281,6 +334,7 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
   inset-block-start: 0;
   z-index: 30;
   display: flex;
+  flex: none;
   height: var(--shell-header-height);
   align-items: center;
   gap: 10px;
@@ -315,8 +369,10 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
   .liwan-shell-mark [data-slot="label"] { display: none; }
   /* The search field becomes an icon button; the command palette stays reachable on a phone. */
   .liwan-shell-header-search { min-width: 0; flex: none; }
-  .liwan-shell-header .liwan-search-trigger { width: var(--liwan-bar-tile); padding: 0; justify-content: center; background: var(--ui-bg); }
-  .liwan-shell-header .liwan-search-trigger :is(kbd, .liwan-search-trigger-label) { display: none; }
+  .liwan-shell-header .liwan-search-trigger { width: var(--liwan-bar-tile); position: relative; padding: 0; justify-content: center; background: var(--ui-bg); }
+  .liwan-shell-header .liwan-search-trigger kbd { display: none; }
+  /* The label is clipped, not removed: it is the icon button's accessible name. */
+  .liwan-shell-header .liwan-search-trigger-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
   .liwan-shell-header-end { gap: 8px; }
 }
 .liwan-shell-header .liwan-search-trigger .iconify { width: var(--liwan-bar-icon); height: var(--liwan-bar-icon); }
@@ -496,6 +552,87 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
 @media (max-width: 767px) {
   .liwan-slideover { inset-block-start: calc(var(--shell-header-height) + 6px); inset-inline: 10px; width: auto; max-height: calc(100svh - var(--shell-header-height) - var(--shell-tabbar-height) - 24px); }
 }
+
+/* Docked side panel (AI assistant): sticky beside the page on desktop (>= 1100px), fixed overlay below 1100px. */
+.liwan-dock-panel {
+  position: sticky;
+  inset-block-start: var(--shell-header-height);
+  height: calc(100svh - var(--shell-header-height));
+  width: calc(380px * var(--liwan-ui-scale));
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--ui-bg);
+  border-inline-start: 1px solid var(--ui-border);
+  color: var(--ui-text);
+}
+.liwan-dock-panel:focus { outline: none; }
+.liwan-dock-head {
+  display: flex;
+  flex: none;
+  height: calc(46px * var(--liwan-ui-scale));
+  align-items: center;
+  gap: 8px;
+  padding-inline: 14px;
+  border-block-end: 1px solid var(--ui-border-muted);
+}
+.liwan-dock-title {
+  margin: 0;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--ui-text-highlighted);
+}
+.liwan-dock-action {
+  display: grid;
+  inline-size: calc(30px * var(--liwan-ui-scale));
+  block-size: calc(30px * var(--liwan-ui-scale));
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-inner);
+  background: transparent;
+  color: var(--ui-text-muted);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--liwan-motion-feedback) var(--liwan-motion-color-ease), color var(--liwan-motion-feedback) var(--liwan-motion-color-ease);
+}
+.liwan-dock-action:hover { background: var(--ui-bg-muted); color: var(--ui-text-highlighted); }
+.liwan-dock-action:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.liwan-dock-body { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; overscroll-behavior-y: contain; }
+.liwan-dock-enter-active { transition: width var(--shell-duration) var(--shell-ease), opacity var(--shell-duration) var(--shell-ease); }
+.liwan-dock-leave-active { transition: width var(--liwan-motion-exit) var(--shell-ease), opacity var(--liwan-motion-exit) var(--shell-ease); }
+.liwan-dock-enter-from, .liwan-dock-leave-to { width: 0; opacity: 0; }
+@media (max-width: 1099px) {
+  .liwan-dock-panel {
+    position: fixed;
+    inset-block-start: var(--shell-header-height);
+    inset-block-end: 0;
+    inset-inline-end: 0;
+    z-index: 60;
+    width: min(calc(380px * var(--liwan-ui-scale)), 100vw);
+    height: auto;
+    box-shadow: 0 24px 48px -16px rgb(20 16 42 / 22%), 0 0 0 1px var(--ui-border);
+  }
+  .dark .liwan-dock-panel { box-shadow: 0 24px 50px -18px rgb(0 0 0 / 55%), 0 0 0 1px var(--ui-border); }
+  .liwan-dock-enter-active { transition: opacity var(--shell-duration) var(--shell-ease), translate var(--shell-duration) var(--shell-ease); }
+  .liwan-dock-leave-active { transition: opacity var(--liwan-motion-exit) var(--shell-ease), translate var(--liwan-motion-exit) var(--shell-ease); }
+  .liwan-dock-enter-from, .liwan-dock-leave-to { width: min(calc(380px * var(--liwan-ui-scale)), 100vw); opacity: 0; translate: calc(var(--liwan-motion-inline-distance) * var(--liwan-inline-sign)) 0; }
+}
+@media (max-width: 767px) {
+  .liwan-dock-panel {
+    inset-block-end: calc(var(--shell-tabbar-height) + env(safe-area-inset-bottom));
+    width: 100vw;
+    border-inline-start: 0;
+  }
+  .liwan-dock-enter-from, .liwan-dock-leave-to { width: 100vw; translate: 0 var(--liwan-motion-rise); }
+}
 .liwan-panel-row { display: flex; width: 100%; align-items: center; gap: 12px; padding: 10px; border: 0; background: transparent; border-radius: var(--radius-control); color: inherit; text-align: start; text-decoration: none; cursor: pointer; transition: background-color var(--liwan-motion-feedback) var(--liwan-motion-color-ease); }
 .liwan-panel-row:hover { background: var(--liwan-chip); }
 .liwan-panel-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
@@ -553,10 +690,13 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
 @media (pointer: coarse) {
   .liwan-switcher-item { min-block-size: 44px; }
   .liwan-shell { --liwan-bar-tile: max(44px, calc(40px * var(--liwan-ui-scale))); }
-  .liwan-shell :is(.liwan-tool, .liwan-user, .liwan-slideover-close, .liwan-search-trigger, .liwan-ai-button, .liwan-side-row, .liwan-tabbar-item) { min-height: 44px; min-width: 44px; }
+  .liwan-shell :is(.liwan-tool, .liwan-user, .liwan-slideover-close, .liwan-dock-action, .liwan-search-trigger, .liwan-ai-button, .liwan-side-row, .liwan-tabbar-item) { min-height: 44px; min-width: 44px; }
   .liwan-sidebar[data-surface] :is(.liwan-core-app, button.liwan-side-org, button.liwan-side-appblock, .liwan-rail-menu), .liwan-call-trigger { min-height: 44px; min-width: 44px; }
   /* The page's own buttons, links and selects too (a switch keeps its own track). */
   .liwan-shell-main :is(button[data-slot="base"]:not([role="switch"]), a[data-slot="base"], [data-slot="select-trigger"]) { min-height: 44px; min-width: 44px; }
+}
+@media (pointer: coarse) and (min-width: 768px) and (max-width: 1099px) {
+  .liwan-sidebar[data-surface="sidebar"] .liwan-side-marker { inset-inline-end: 2px; }
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
@@ -564,7 +704,7 @@ button.liwan-side-appblock:disabled { cursor: default; opacity: .6; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .liwan-shell, .liwan-shell *, .liwan-mobile-menu, .liwan-mobile-menu *, .liwan-mobile-menu-overlay {
+  .liwan-shell, .liwan-shell *, .liwan-dock-panel, .liwan-dock-panel *, .liwan-mobile-menu, .liwan-mobile-menu *, .liwan-mobile-menu-overlay {
     animation: none !important;
     transition: none !important;
     scroll-behavior: auto !important;

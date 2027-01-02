@@ -8,7 +8,7 @@ const props = defineProps<{
 // `stalled`: the read stopped before its result reached the assistant; the user may run it again.
 const emit = defineEmits<{ retry: [] }>()
 const { t } = useI18n()
-const icon = computed(() => ({ running: 'i-lucide-loader-circle', ok: 'i-lucide-check', denied: 'i-lucide-lock', failed: 'i-lucide-circle-alert', stalled: 'i-lucide-circle-alert' })[props.state])
+const icon = computed(() => ({ running: 'i-sadu-loader', ok: 'i-lucide-check', denied: 'i-lucide-lock', failed: 'i-lucide-circle-alert', stalled: 'i-lucide-circle-alert' })[props.state])
 const textKey = computed(() => ({ denied: 'ai.tool.denied', failed: 'ai.tool.failed', stalled: 'ai.tool.stalled' })[props.state as 'denied'] ?? 'ai.tool.reading')
 </script>
 

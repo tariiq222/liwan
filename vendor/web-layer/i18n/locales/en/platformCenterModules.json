@@ -1,0 +1,88 @@
+{
+  "platformCenterModules": {
+    "title": "Subscription and modules",
+    "hint": "Module access changes immediately. Prices change from the next invoice. Chosen modules and delivered access are shown separately.",
+    "edit": "Edit modules and prices",
+    "save": "Save modules and prices",
+    "basePrice": "Base price before tax ({currency})",
+    "optionPrice": "{name} price before tax ({currency})",
+    "confirmedTotal": "Confirmed cycle total before tax",
+    "draftTotal": "Draft cycle total before tax",
+    "invalidPrice": "Enter a non-negative amount with the currency's decimal precision. Zero is allowed.",
+    "pricingUnavailable": "Module price products are unavailable, incomplete or inconsistent. Existing agreed lines are preserved.",
+    "pricingLoading": "Loading module price products…",
+    "retryPricing": "Reload price products",
+    "reason": "Reason for the change",
+    "readOnly": "Module changes are unavailable",
+    "blocked": {
+      "permission": "You do not have permission to manage subscriptions.",
+      "unavailable": "Subscription mapping or its published module catalog is unavailable.",
+      "mismatch": "The delivered subscription does not match the current subscription revision. Refresh the profile before editing.",
+      "source": "This workspace is managed by another entitlement source or is not connected yet.",
+      "contract": "This version does not support saving module choices safely. Existing choices are retained.",
+      "status": "Module changes are not allowed in this subscription state.",
+      "modules": "There are no optional modules that can be safely edited in this catalog."
+    },
+    "hold": {
+      "title": "Changes have not reached the workspace yet",
+      "reasons": {
+        "unbound": "No workspace is linked to this subscription yet.",
+        "other_source": "The workspace takes its entitlements from another source, so changes to this subscription do not reach it.",
+        "unmapped_code": "The subscription has a product the system does not know as an application or add-on. Map the product code to resume delivery.",
+        "compile_refused": "The subscription lines do not match the published application catalog, or include a module or limit that is not accepted. Review the chosen modules and limits.",
+        "awaiting_pull": "The system is waiting to confirm the subscription status before it suspends or ends the workspace.",
+        "awaiting_status_push": "The workspace becomes read-only before it ends, and the system is waiting for that to be confirmed.",
+        "delivery_in_flight": "The latest change is being delivered to the workspace now.",
+        "delivery_failed": "The latest change is not confirmed as having reached the workspace. The system retries automatically; if this continues, tell the technical team.",
+        "tenant_unavailable": "The workspace is not available for delivery: it may be being deleted, or its link may be disabled.",
+        "founding": "The workspace is being created or is waiting its turn.",
+        "founding_held": "The workspace cannot be created with the current details. Check the company name, the administrator account and the workspace address, and that the customer has no other workspace.",
+        "founding_failed": "The workspace could not be created and needs the technical team."
+      },
+      "refusals": {
+        "downgrade_below_usage": "The workspace uses more users, storage or branches than the new limit allows, so the latest change was not applied. Raise the limit, or ask the customer to use less and the system will retry automatically."
+      }
+    },
+    "choice": {
+      "whole": "Modules not chosen · whole application",
+      "base": "Base only",
+      "selected": "Selected modules",
+      "unsupported": "Unrecognized selection"
+    },
+    "wholeHint": "No selection means the whole application, including its modules. Choosing base only explicitly disables all optional modules.",
+    "unmapped": "This line cannot be matched safely to an application in the published catalog.",
+    "unsupportedChoice": "The existing selection includes unavailable modules or dependencies. It is preserved and cannot be edited here.",
+    "baseOnly": "Choose base only",
+    "selectAll": "Choose all current modules",
+    "requires": "Requires:",
+    "delivered": {
+      "unknown": "Delivered: unavailable",
+      "on": "Delivered: enabled",
+      "off": "Delivered: disabled"
+    },
+    "noModules": "This application has no optional modules in the published catalog.",
+    "noLines": "No subscription lines",
+    "unknownModule": "Module {key}",
+    "stale": "The subscription or catalog changed while you were editing. Cancel and open the editor again before saving.",
+    "registryUnavailable": "Module names and presets are unavailable with the current access or connection. Catalog keys remain visible.",
+    "removalBlocked": "A module removal cannot be saved until the module names and switch-off warnings are loaded.",
+    "retryRegistry": "Reload module details",
+    "confirmTitle": "Confirm module removal",
+    "confirmHint": "The following modules and affected dependencies will lose access immediately. Their existing data stays readable. A reason is required.",
+    "status": {
+      "founding": "Founding",
+      "active": "Active",
+      "suspended": "Suspended",
+      "ended": "Ended"
+    },
+    "limits": {
+      "title": "Limits",
+      "default": "Default",
+      "current": "Running now: {value}",
+      "unlimited": "Unlimited",
+      "invalid": "Enter a whole number from 0 to {max}, or leave it empty for the default.",
+      "ambiguous": "More than one line buys this application, so its limits are not edited here.",
+      "unknown": "Limit {key}"
+    }
+  }
+}

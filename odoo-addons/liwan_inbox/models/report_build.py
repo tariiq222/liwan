@@ -64,26 +64,26 @@ class LiwanInboxReportBuild(models.AbstractModel):
         Row = self.env['liwan.inbox.report.day']
         Row.search([('company_id', '=', company.id), ('day', '>=', date_from), ('day', '<=', date_to)]).unlink()
         Row.create([
-            {'company_id': company.id, 'day': day, 'channel_id': channel, 'department_id': department,
+            {'company_id': company.id, 'day': day, 'channel_id': channel, 'team_id': team,
              'agent_id': agent, 'computed_at': now, **counters}
-            for (day, channel, department, agent), counters in rows.items()
+            for (day, channel, team, agent), counters in rows.items()
         ])
 
     @api.model
     def _liwan_count_messages(self, rows, company, zone_name, start, end):
         groups = self.env['liwan.inbox.message'].with_context(tz=zone_name)._read_group(
             [('company_id', '=', company.id), ('direction', 'in', ('in', 'out')), ('date', '>=', start), ('date', '<', end)],
-            ['date:day', 'conversation_id.channel_id', 'conversation_id.department_id', 'author_id', 'automated',
+            ['date:day', 'conversation_id.channel_id', 'conversation_id.team_id', 'author_id', 'automated',
              'direction', 'kind', 'delivery_state'],
             ['__count'],
         )
-        for day, channel, department, author, automated, direction, kind, state, count in groups:
+        for day, channel, team, author, automated, direction, kind, state, count in groups:
             day = day.date() if isinstance(day, datetime) else day
             if direction == 'in':
-                key, counters = (day, channel.id, department.id, False), {'messages_in': count}
+                key, counters = (day, channel.id, team.id, False), {'messages_in': count}
             else:
                 agent = False if automated else author.id
-                key = (day, channel.id, department.id, agent)
+                key = (day, channel.id, team.id, agent)
                 counters = {'messages_automated' if automated else 'messages_out': count}
                 if state == 'failed':
                     counters['messages_failed'] = count
@@ -94,11 +94,11 @@ class LiwanInboxReportBuild(models.AbstractModel):
     @api.model
     def _liwan_count_cycles(self, rows, company, zone, start, end):
         Cycle = self.env['liwan.inbox.conversation.cycle']
-        fields_read = ['channel_id', 'department_id', 'opened_at', 'first_response_at', 'first_response_seconds',
+        fields_read = ['channel_id', 'team_id', 'opened_at', 'first_response_at', 'first_response_seconds',
                        'responder_id', 'ended_at', 'end_reason', 'resolution_seconds', 'resolver_id', 'csat_score', 'csat_at']
 
         def key(cycle, moment, agent):
-            return (local_day(cycle[moment], zone), cycle['channel_id'][0], cycle['department_id'][0] if cycle['department_id'] else False,
+            return (local_day(cycle[moment], zone), cycle['channel_id'][0], cycle['team_id'][0] if cycle['team_id'] else False,
                     cycle[agent][0] if agent and cycle[agent] else False)
 
         def within(column):

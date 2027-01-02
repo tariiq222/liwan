@@ -46,8 +46,10 @@ RECORD_ROUTES = {
 
 # The shifts and warning-standing routes read only the current company (never its branches or parent), so they have their own matrix.
 CURRENT_COMPANY_ROUTES = {
+    'base_departure': '/api/v1/hr/employees/{}/departure',
     'schedule': '/api/v1/hr/shifts/schedules/{}',
     'assignment': '/api/v1/hr/shifts/assignments/{}',
+    'shift_request': '/api/v1/hr/shifts/requests/{}',
     # Keyed by the employee id: the figure counts that employee's warnings in the current company only.
     'standing': '/api/v1/hr/warnings/standing/{}',
     # Insurance is private to the current company: a branch or a parent never reads it.
@@ -58,9 +60,9 @@ CURRENT_COMPANY_ROUTES = {
     'custody': '/api/v1/hr/expenses/custody/{}',
 }
 
-# Every GET /api/v1 record, export or file route of liwan_hr, counted by the discovery test: the pillar's own 27,
+# Every GET /api/v1 record, export or file route of liwan_hr, counted by the discovery test: the pillar's own 29,
 # the own-employee document routes (3), the leave approval route (1) and the expense claim, receipt and custody routes (4).
-EXPECTED_GET_RECORD_ROUTES = 35
+EXPECTED_GET_RECORD_ROUTES = 37
 
 # The lists the pillar serves, with the fixture key whose id must be the only one.
 LISTS = (
@@ -141,6 +143,7 @@ class TestHrCompanyIsolation(CompanyIsolationCase):
             expense_claim.with_context(**{WRITE_CONTEXT: WRITE_TOKEN}).write({'state': 'submitted'})
             cls.recs[tag] = {
                 'employee': employee,
+                'base_departure': employee,
                 'expense_claim': expense_claim,
                 'custody': cls.env['liwan.hr.custody'].create({
                     'employee_id': employee.id, 'amount': 100, 'purpose': 'Isolation',
@@ -163,6 +166,10 @@ class TestHrCompanyIsolation(CompanyIsolationCase):
                 'schedule': schedule,
                 'assignment': cls.env['hr.employee.calendar'].create({
                     'employee_id': employee.id, 'calendar_id': schedule.id, 'date_start': '2026-11-01',
+                }),
+                'shift_request': cls.env['liwan.hr.shift.request'].create({
+                    'employee_id': employee.id, 'company_id': company.id, 'requested_by_id': cls.env.uid,
+                    'date_start': '2026-11-01', 'note': 'Isolation',
                 }),
                 # The departure register is keyed by the employee id itself.
                 'departure': employee,
@@ -555,7 +562,7 @@ class TestHrCompanyIsolation(CompanyIsolationCase):
         self.assert_matrix('compensated')
 
     def test_current_company_only_records_hide_branches_and_parents(self):
-        """Shift schedules, planning rows, the warning figure and insurance records belong to one company: a branch or parent is hidden too."""
+        """Shift schedules, planning rows, shift requests, the warning figure and insurance records belong to one company: a branch or parent is hidden too."""
         for current in self.by_tag:
             self.env_in(self.by_tag[current])
             for kind, template in CURRENT_COMPANY_ROUTES.items():
@@ -564,6 +571,18 @@ class TestHrCompanyIsolation(CompanyIsolationCase):
                     if tag != current:
                         record = self.recs[tag][kind]
                         self.assert_hidden_every_way(template.format(record.id), self.by_tag[tag].id)
+
+    def test_work_schedule_is_current_company_only(self):
+        for current, company in self.by_tag.items():
+            with self.subTest(company=current):
+                self.env_in(company)
+                body = self.assertVisible('/api/v1/hr/work-schedule').json()
+                self.assertEqual(body['default_schedule']['id'], company.resource_calendar_id.id)
+                choices = {schedule['id'] for schedule in body['choices']}
+                self.assertIn(self.recs[current]['schedule'].id, choices)
+                for tag in self.by_tag:
+                    if tag != current:
+                        self.assertNotIn(self.recs[tag]['schedule'].id, choices)
 
     def test_discovery_covers_every_get_record_route(self):
         assert_isolation_discovery(self, 'liwan_hr', EXPECTED_GET_RECORD_ROUTES)
@@ -593,6 +612,7 @@ exempt_isolation_route(
 )
 cover_isolation_routes((
     '/api/v1/hr/employees/<int:employee_id>',
+    '/api/v1/hr/employees/<int:employee_id>/departure',
     '/api/v1/hr/departments/<int:department_id>',
     '/api/v1/hr/leave/requests/<int:leave_id>',
     '/api/v1/hr/recruitment/jobs/<int:job_id>',
@@ -609,6 +629,7 @@ cover_isolation_routes((
     '/api/v1/hr/payroll/compensation/<int:employee_id>',
     '/api/v1/hr/shifts/schedules/<int:schedule_id>',
     '/api/v1/hr/shifts/assignments/<int:assignment_id>',
+    '/api/v1/hr/shifts/requests/<int:request_id>',
     '/api/v1/hr/warnings/<int:warning_id>',
     '/api/v1/hr/warnings/standing/<int:employee_id>',
     '/api/v1/hr/insurance/plans/<int:plan_id>',

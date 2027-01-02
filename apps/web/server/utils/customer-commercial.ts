@@ -3,7 +3,7 @@ import { isIP } from 'node:net'
 import type { H3Event } from 'h3'
 import type { ZodType } from 'zod'
 import {
-  DEMO_REFUSALS, demoChallengeAnswerSchema, demoQuoteAnswerSchema, demoRedeemAnswerSchema, demoSignedBody, demoStatusAnswerSchema,
+  DEMO_REFUSALS, demoChallengeAnswerSchema, demoQuoteAnswerSchema, demoQuoteSchema, demoRedeemAnswerSchema, demoSignedBody, demoStatusAnswerSchema,
   demoVerifyAnswerSchema, publicHumanCheckSchema, type DemoAction, type DemoRefusal, type PublicHumanCheck,
 } from '@liwan/commercial-contracts'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
@@ -579,11 +579,11 @@ const DEMO_SITE_PATH = /^\/api\/commercial\/demo\/(start|resend|verify|status)$/
 const DEMO_QUOTE_PATH = '/api/commercial/demo/quote'
 const DEMO_TENANT_TIMEOUT_MS = 10_000
 type DemoSiteAction = Exclude<DemoAction, 'redeem' | 'quote'>
-/** Each site call's answer contract and deadline: `start` waits on the human check, the CRM and the mail, `resend` on the mail. */
+/** Start waits on the human check, CRM and mail; verify and resend allow the bounded primary/balance/backup SMS path. */
 const DEMO_SITE_CALLS: Record<DemoSiteAction, { answer: ZodType; timeoutMs: number }> = {
   start: { answer: demoChallengeAnswerSchema, timeoutMs: 28_000 },
-  resend: { answer: demoChallengeAnswerSchema, timeoutMs: 15_000 },
-  verify: { answer: demoVerifyAnswerSchema, timeoutMs: 10_000 },
+  resend: { answer: demoChallengeAnswerSchema, timeoutMs: 28_000 },
+  verify: { answer: demoVerifyAnswerSchema, timeoutMs: 28_000 },
   status: { answer: demoStatusAnswerSchema, timeoutMs: 10_000 },
 }
 
@@ -668,7 +668,7 @@ export function demoTenant(event: H3Event) {
   return tenant
 }
 
-/** `POST /api/commercial/demo/quote`: the signed-in demo visitor asks for a quote. `/api/v1/me` proves the session is a demo's. */
+/** `POST /api/commercial/demo/quote`: the signed-in demo visitor asks for a sales callback. `/api/v1/me` proves the session is a demo's. */
 async function forwardDemoQuote(event: H3Event, config: CustomerConfig): Promise<unknown> {
   const tenant = demoTenant(event)
   setResponseHeader(event, 'cache-control', 'no-store')
@@ -687,7 +687,9 @@ async function forwardDemoQuote(event: H3Event, config: CustomerConfig): Promise
   const body = await readDemoObject(event, 'session')
   if (!body) fail(422, 'validation_failed', 'Request rejected')
   assertNoForgedFields(body.value)
-  const outcome = await callDemo(config, { action: 'quote', ip, tenantId: tenant.tenantId, body: body.raw, answer: demoQuoteAnswerSchema, timeoutMs: DEMO_TENANT_TIMEOUT_MS })
+  const input = demoQuoteSchema.safeParse(body.value)
+  if (!input.success) fail(422, 'validation_failed', 'Request rejected')
+  const outcome = await callDemo(config, { action: 'quote', ip, tenantId: tenant.tenantId, body: JSON.stringify(input.data), answer: demoQuoteAnswerSchema, timeoutMs: DEMO_TENANT_TIMEOUT_MS })
   if (outcome.code) fail(outcome.status, outcome.code, 'Request rejected')
   setResponseStatus(event, outcome.status)
   return outcome.data

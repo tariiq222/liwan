@@ -5,6 +5,7 @@ import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import type { InboxOrder } from '@liwan/contracts'
 import * as commerce from '../../../composables/inbox/inboxCommerce'
+import { canReachPath } from '../../../utils/accessPolicy'
 
 // The scripts of the commerce components, compiled and run against stubbed composables (as the other component tests do).
 function run(file: string, bindings: Record<string, unknown>, props: Record<string, unknown>, emitted: Array<[string, unknown]> = []) {
@@ -14,7 +15,7 @@ function run(file: string, bindings: Record<string, unknown>, props: Record<stri
   const base = {
     _defineComponent: Vue.defineComponent, _mergeModels: (Vue as unknown as Record<string, unknown>).mergeModels, _useModel: Vue.useModel, _unref: Vue.unref,
     InboxOrderActions: {}, InboxOrderCustomerStep: {}, InboxOrderLines: {}, InboxOrderEditor: {}, InboxProductPicker: {}, InboxTemplatePicker: {}, ref: Vue.ref, reactive: Vue.reactive, computed: Vue.computed, watch: Vue.watch,
-    useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }), useHydrated: () => Vue.ref(true), useToast: () => ({ add: vi.fn() }), ...commerce, ...bindings,
+    useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }), useHydrated: () => Vue.ref(true), useToast: () => ({ add: vi.fn() }), useMe: () => ({ me: Vue.ref(null) }), canReachPath, ...commerce, ...bindings,
   }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
   const component = new Function(...Object.keys(base), code)(...Object.values(base))
@@ -61,6 +62,25 @@ describe('InboxOrderCard', () => {
     expect(late.countdown).toEqual({ expired: true, minutes: 0 })
   })
 
+  const paymentsReader = (capabilities = ['payments.orders.read'], features = ['payments.enabled'], is_demo = false) => ({
+    useMe: () => ({ me: Vue.ref({ capabilities, platform: { readable_features: features, writable_features: features, is_demo } }) }),
+  })
+
+  it('links the refund and attention alerts to the payment orders filtered for each', () => {
+    const state = run('InboxOrderCard.vue', paymentsReader(), { order: order() })
+    expect(state.paymentOrdersActions('refund_due')).toMatchObject([{ label: 'inbox.orders.openPaymentOrders', to: '/settings/apps/payments/orders?refund_due=true' }])
+    expect(state.paymentOrdersActions('needs_attention')).toMatchObject([{ to: '/settings/apps/payments/orders?needs_attention=true' }])
+  })
+
+  it.each([
+    ['without the capability', paymentsReader([])],
+    ['without the payments feature', paymentsReader(undefined, [])],
+    ['in a demo, which opens no settings page', paymentsReader(undefined, undefined, true)],
+  ])('offers no payment orders link %s', (_case, bindings) => {
+    const state = run('InboxOrderCard.vue', bindings, { order: order() })
+    expect(state.paymentOrdersActions('refund_due')).toEqual([])
+  })
+
   it('flags the unknown product of a line', () => {
     const state = run('InboxOrderCard.vue', {}, { order: order({ lines: [{ id: 2, product_retailer_id: 'x', catalog_item_id: null, name: null, quantity: 1, cart_price: 5, unit_price: null, currency: 'SAR', availability: null }] }) })
     expect(state.rows[0]).toMatchObject({ unknown: true, name: 'x' })
@@ -97,6 +117,7 @@ describe('InboxOrderActions', () => {
     const toasts: Array<{ title: string; color: string }> = []
     const state = run('InboxOrderActions.vue', {
       useToast: () => ({ add: (toast: { title: string; color: string }) => toasts.push(toast) }),
+      useInboxWhatsAppWritable: () => Vue.ref(true),
       useAccess: () => ({ can: () => can }), useMe: () => ({ me: Vue.ref({ id: 1 }) }),
       hasFeature: (_me: unknown, feature: string, write: boolean) => feature === 'payments.enabled' && write && payments,
       useInboxOrder: () => ({ data: Vue.ref(undefined), isPending: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),

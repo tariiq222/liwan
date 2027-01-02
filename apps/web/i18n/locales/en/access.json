@@ -34,6 +34,14 @@
         "finance": {
           "title": "Branch access to finance",
           "hint": "When on, finance roles are not inherited into branches; each branch needs an explicit delegation."
+        },
+        "healthcare": {
+          "title": "Branch access to healthcare",
+          "hint": "Off by default. When on, healthcare roles are not inherited into branches; each branch needs an explicit delegation. It does not cover clinical record and prescription permissions, which have their own switch."
+        },
+        "healthcare_records": {
+          "title": "Branch access to clinical records",
+          "hint": "On by default. Keeps only the clinical record and prescription permissions from being inherited into branches; each branch needs an explicit delegation."
         }
       },
       "create": {
@@ -272,7 +280,8 @@
         "tenant": "Tenant data",
         "purchase": "Purchasing",
         "subscriptions": "Subscriptions",
-        "healthcare": "Healthcare"
+        "healthcare": "Healthcare",
+        "queue": "Queue"
       },
       "descriptions": {
         "employee": "Basic access for signing in and using the platform.",
@@ -314,7 +323,9 @@
         "healthcare_prescriber": "Does everything a healthcare practitioner does, and also signs prescriptions.",
         "healthcare_nursing": "Manages visits, reads and writes clinical records without confidential records, and can open the file of a patient outside the care team in an emergency with a written reason.",
         "healthcare_records_officer": "Reads and exports clinical records without confidential records, reads the patient-file access log, and can open the file of a patient outside the care team in an emergency with a written reason.",
-        "healthcare_manager": "Manages the Healthcare settings and reads the patient-file access log and administrative patient data, without clinical content."
+        "healthcare_manager": "Manages the Healthcare settings and reads the patient-file access log and administrative patient data, without clinical content.",
+        "queue_agent": "Issues, calls and serves tickets and follows the queue board.",
+        "queue_manager": "Manages queues, their settings, tickets and reports."
       },
       "clone": "Clone",
       "rowActions": "Actions for role {name}",
@@ -338,6 +349,9 @@
       "affectedUsers": "This change affects {count} user. | This change affects {count} users.",
       "conflict": "The role changed while you were editing. Reload the latest version.",
       "disabledExistingAssignments": "Disabling a role stops new assignments only; current holders keep it until it is removed.",
+      "closedApplication": "The application of this role is not enabled. You can remove the role; after saving it cannot be assigned again.",
+      "closedPermission": "Permission of an application that is not enabled: {key}",
+      "unlistedRole": "Role not in the list",
       "columns": {
         "name": "Role name",
         "description": "Description",
@@ -497,6 +511,8 @@
     "supportAccess": {
       "title": "Support access",
       "description": "What the vendor support account is allowed to do in your workspace.",
+      "enabled": "Allow the Liwan team to access this workspace",
+      "enabledHint": "Enabled by default for the entire workspace and all branches. Allows the Liwan team to access company data, including payroll and compensation, for permitted support work. Turning it off blocks sign-in, existing sessions, reads, changes, exports and attachments. Only an authorized access administrator of the root company may change it; support still cannot make the customer’s sensitive decisions.",
       "approvalSettings": "Allow changes to approval and permission settings",
       "approvalSettingsHint": "Covers who approves requests, approval limits and what widens other people's permissions. Every change the support account makes appears in the access log.",
       "locked": "Only the customer's system administrator changes this. They can allow the support account in Team settings."

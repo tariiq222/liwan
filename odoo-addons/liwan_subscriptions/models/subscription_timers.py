@@ -73,13 +73,13 @@ class LiwanSubscriptionTimers(models.Model):
         has nothing to bill), ``start_grace``, ``await_invoice`` (the clock waits for the invoice), ``suspend`` or
         ``period_mismatch`` (the paid-until day ends no period: nothing can be billed, the seller is told)."""
         self.ensure_one()
-        if self.status == 'ended':
+        if self.status == 'ended' or self._liwan_founding_service_held():
             return None
         if self.status == 'suspended':
             over = self.suspension_ends_on and today > self.suspension_ends_on
-            return END_SUSPENSION if over and not self._liwan_clock_held(today) else None
+            return END_SUSPENSION if over and not self._liwan_clock_held(today) and self._liwan_founding_financial_permission()['allowed'] else None
         if self.renewal_stopped:
-            return END_UNRENEWED if today > self._liwan_coverage_end() else None
+            return END_UNRENEWED if today > self._liwan_coverage_end() and self._liwan_founding_financial_permission()['allowed'] else None
         if not self._liwan_is_overdue(today):
             return None
         if self._liwan_expected_period(strict=False) is None:
@@ -347,6 +347,7 @@ class LiwanSubscriptionTimers(models.Model):
         """Lock this subscription and do what is due on it; False when another transaction holds it."""
         if not self._liwan_try_lock():
             return False
+        self._liwan_reconcile_founding_coverage()
         self._liwan_refresh_clock()
         self._liwan_settle_timers()
         if self.status != 'ended':
@@ -365,10 +366,9 @@ class LiwanSubscriptionTimers(models.Model):
     def _liwan_run_timers(self):
         """The hourly run: every live subscription settles its due step and sends its due notices. On an ended one the held-back
         mail goes out, a lost refund mark comes back, a running delivery clock is judged and money that arrived after the end is
-        announced if nobody was told yet. ``_liwan_visit_in_turn`` gives each its turn. While the feature is closed it only
-        holds the delivery clocks."""
+        announced if nobody was told yet. ``_liwan_visit_in_turn`` gives each its turn. While the feature is closed it writes
+        nothing; the original delivery deadline continues to run and is settled when the feature opens."""
         if not self.env['liwan.entitlement.service']._liwan_feature_write(FEATURE):
-            self._liwan_hold_delivery_clocks()
             return
         ended = Domain('status', '=', 'ended') & (
             Domain('delivery_failed_at', '!=', False) | Domain('refund_due_at', '!=', False)

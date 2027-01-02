@@ -11,8 +11,9 @@ from odoo.addons.liwan_api.controllers.common import (
 
 
 class HealthcareBranchStrictnessController(http.Controller):
-    """«Stricter than the general policy» for the application and for its clinical content: their roles are never inherited
-    into branches."""
+    """«Stricter than the general policy», one switch per scope. Each keeps only its own capabilities out of the branches:
+    the application switch the ``healthcare.`` ones that reach no clinical content, the records switch those under
+    ``healthcare.records.`` and ``healthcare.prescriptions.``. A role inherited into a branch keeps the rest there."""
 
     @http.route('/api/v1/healthcare/branch-strictness', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler

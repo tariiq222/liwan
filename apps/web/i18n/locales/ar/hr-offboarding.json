@@ -50,7 +50,6 @@
       "emptyFiltered": "لا حالات إنهاء خدمة مطابقة للفلاتر",
       "searchValue": "بحث: {value}",
       "clearedChip": "الإخلاء: {state}",
-      "new": "تسجيل إنهاء خدمة",
       "employee": "الموظف",
       "date": "تاريخ آخر يوم",
       "reason": "السبب",
@@ -69,7 +68,8 @@
       "heldAssets": "لا عهد | بحوزة الموظف عهدة واحدة لم تُسلَّم | بحوزة الموظف عهدتان لم تُسلَّما | بحوزة الموظف {count} عهد لم تُسلَّم | بحوزة الموظف {count} عهدة لم تُسلَّم | بحوزة الموظف {count} عهدة لم تُسلَّم",
       "registered": "تم تسجيل إنهاء الخدمة",
       "noReason": "بلا سبب مسجل",
-      "startClearance": "بدء التصفية"
+      "startClearance": "بدء التصفية",
+      "employeeRecord": "سجل الموظف والمغادرة والتسوية"
     },
     "form": {
       "name": "اسم الخطة",
@@ -104,13 +104,8 @@
       "employee": "الموظف",
       "employeePlaceholder": "اختر الموظف",
       "employeeRequired": "اختر موظفًا",
-      "departureDate": "تاريخ آخر يوم",
-      "departureReason": "سبب الإخلاء",
-      "departureReasonRequired": "اختر سببًا",
       "description": "ملاحظات",
-      "setContractEnd": "تحديث نهاية العقد",
-      "clearancePlan": "خطة الإخلاء",
-      "noClearancePlan": "بلا خطة"
+      "clearancePlan": "خطة الإخلاء"
     },
     "actions": {
       "complete": "إنجاز",

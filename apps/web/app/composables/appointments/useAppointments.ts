@@ -15,7 +15,7 @@ export const appointmentKeys = {
   booking: (companyId: number | undefined, id: number) => ['appointments', 'booking', { companyId, id }] as const,
 }
 
-/** The booking list. `from`/`to` are inclusive UTC dates on the start, which is what the calendar asks for. */
+/** The booking list. `from`/`to` are inclusive days of the type's calendar timezone; each row names its own in `day`. */
 export function useAppointmentBookings(query: MaybeRefOrGetter<Partial<AppointmentBookingListQuery>>, enabled: MaybeRefOrGetter<boolean> = true) {
   const { $api } = useApi()
   const { me } = useMe()

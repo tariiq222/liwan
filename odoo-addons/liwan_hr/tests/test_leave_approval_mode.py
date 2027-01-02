@@ -687,7 +687,7 @@ class TestLeaveApprovalModePerCompany(WorkingCompanyCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        set_hr_feature(cls, 'hr.leave')
+        set_hr_feature(cls, 'hr.enabled')
         cls.manager = cls._member('lam_two', cls.branch_a, [cls.branch_a, cls.branch_b],
                                   {cls.branch_a: cls.employee_role, cls.branch_b: cls.employee_role})
         cls.kind = cls.env['hr.leave.type'].create({
@@ -747,7 +747,7 @@ class TestLeaveApprovalInheritedBranch(CompanyIsolationCase):
     def setUpClass(cls):
         super().setUpClass()
         use_hr_decision_path(cls)
-        set_hr_feature(cls, 'hr.leave')
+        set_hr_feature(cls, 'hr.enabled')
         cls.hr_role = cls.env.ref('liwan_hr.role_hr_manager')
         cls.env['liwan.access.assignment'].create({
             'user_id': cls.iso_user.id, 'company_id': cls.company_p.id, 'role_id': cls.hr_role.id,

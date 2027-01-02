@@ -142,10 +142,11 @@ class TestDemoReadOnly(LiwanCatalogCase):
             (f'{INBOX}/audiences/<int:audience_id>', (f'{INBOX}/audiences/{audience.id}', audience.id)),
             (f'{INBOX}/audiences/<int:audience_id>/members', (f'{INBOX}/audiences/{audience.id}/members', contact.id)),
             same(f'{INBOX}/working-hours'),
-            (f'{INBOX}/departments/<int:department_id>/working-hours',
-             (f'{INBOX}/departments/{self.department.id}/working-hours', None)),
+            (f'{INBOX}/teams/<int:team_id>/working-hours',
+             (f'{INBOX}/teams/{self.team.id}/working-hours', None)),
             same(f'{INBOX}/automation/channels', channel.id),
             (f'{of_channel}/automation', (f'{channels}/automation', None)),
+            same(f'{INBOX}/board/layout'),
             same(f'{INBOX}/rules', rule.id),
             (f'{INBOX}/rules/<int:rule_id>', (f'{INBOX}/rules/{rule.id}', rule.id)),
             same(f'{INBOX}/campaigns', campaign.id),
@@ -189,7 +190,7 @@ class TestDemoReadOnly(LiwanCatalogCase):
             same(f'{SETTINGS}/campaigns'),
             same(SETTINGS),
             (f'{SETTINGS}/presets/<string:key>', (f'{SETTINGS}/presets/clinic', None)),
-            same(f'{INBOX}/departments', self.department.id),
+            same(f'{INBOX}/teams', self.team.id),
             same(f'{INBOX}/tags', tag.id),
             same(f'{INBOX}/channels', channel.id),
             same(f'{INBOX}/channels/accounts', channel.connection_id.id, 'kind=whatsapp'),
@@ -277,7 +278,7 @@ class TestDemoReadOnly(LiwanCatalogCase):
         self.make_demo()
         before = (channel.state, channel.last_event_at, len(channel.conversation_ids))
         response, events = self.deliver(channel)
-        self.assertError(response, 403, 'forbidden')
+        self.assertError(response, 403, 'feature_not_included')
         self.assertFalse(events)
         channel.invalidate_recordset()
         self.assertEqual((channel.state, channel.last_event_at, len(channel.conversation_ids)), before)

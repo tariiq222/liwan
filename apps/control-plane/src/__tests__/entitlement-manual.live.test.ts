@@ -74,7 +74,7 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
     expect(await jobs(tenant)).toHaveLength(1)
     expect(job.state).toBe('queued')
     expect(job.payload.authority).toMatchObject({ order_id: release.id, target_revision_id: release.revision_id, previous_revision_id: null, trial_ends_at: null, commercial_valid_until: null })
-    for (const key of ['post_trial_features', 'post_trial_modules', 'post_trial_digest', 'excess_settle', 'ai_push']) expect(job.payload.authority).not.toHaveProperty(key)
+    for (const key of ['post_trial_features', 'post_trial_modules', 'post_trial_digest', 'excess_settle', 'accept_application_excess', 'ai_push']) expect(job.payload.authority).not.toHaveProperty(key)
     expect(await audits(tenant)).toEqual([{ actor: 'cli:alice', reason: 'internal workspace', metadata: { apps: ALL_SELLABLE, digest: result.digest, replaced: null, release_id: release.id } }])
     expect(Number((await source(tenant)).coverage_revision)).toBe(1)
   })
@@ -267,7 +267,7 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
   it('refuses a changed grant while the previous delivery is in flight', async () => {
     const tenant = await seedTenant(pool, 'manual')
     await grant(tenant, { apps: ['crm'] })
-    await expect(grant(tenant, { apps: ['people'] })).rejects.toThrow('a delivery to this tenant is queued; finish or cancel it first (operation-retry, operation-cancel)')
+    await expect(grant(tenant, { apps: ['people'] })).rejects.toThrow('a delivery to this tenant is queued; wait for its worker; a quarantined ordinary manual grant can be retried with entitlement-reconfigure-retry')
     expect(await releases(tenant)).toHaveLength(1)
   })
 
@@ -276,7 +276,7 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
     await grant(tenant, { apps: ['crm'] })
     await deliver(tenant)
     await grant(tenant, { apps: ['crm', 'people'] })
-    await expect(grant(tenant, { apps: ['crm'] })).rejects.toThrow('a delivery to this tenant is queued; finish or cancel it first')
+    await expect(grant(tenant, { apps: ['crm'] })).rejects.toThrow('a delivery to this tenant is queued; wait for its worker')
     expect(await releases(tenant)).toHaveLength(2)
     expect(await jobs(tenant)).toHaveLength(2)
   })

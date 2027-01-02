@@ -3,6 +3,7 @@ import { PersonRefSchema } from '../common/person'
 import { SalesCrmSettingsShape, SalesOrderOpportunitySchema } from './crm'
 import { SalesFinanceSettingsShape, SalesOrderInvoicingSchema } from './finance'
 import { SalesInventorySettingsShape, SalesOrderDeliverySchema } from './inventory'
+import { SalesPublicSubscriptionTermsSchema } from './subscription'
 import { SalesOrderPaymentSchema, SalesPaymentChoiceShape, SalesPaymentSettingsShape, SalesPublicPaymentSchema } from './payments'
 
 export * from './crm'
@@ -295,6 +296,7 @@ export const SalesPublicQuotationSchema = z.object({
   expired: z.boolean(),
   company_name: z.string(),
   company_contact: SalesPublicCompanyContactSchema,
+  subscription_terms: SalesPublicSubscriptionTermsSchema.nullable(),
   company_vat: z.string().nullable(),
   company_registry: z.string().nullable(),
   customer_name: z.string(),

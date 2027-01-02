@@ -28,6 +28,9 @@ class LiwanPlatformResUsers(models.Model):
     )
 
     def _liwan_concerns_other_account(self, changes):
+        if (set(changes) & {'password', 'new_password', 'login', 'email', 'liwan_mobile', 'liwan_mobile_verified_at'}
+                and not self.env['liwan.entitlement.service']._liwan_external_comms_allowed()):
+            return True
         # The settle turns seats read-only or full for the tenant, whoever's request frees or takes one.
         return not settle_write(self.env, self._name, set(changes)) and super()._liwan_concerns_other_account(changes)
 
@@ -106,3 +109,8 @@ class LiwanPlatformResUsers(models.Model):
         user = self.browse(auth_info['uid'])
         self.env['liwan.entitlement.service']._liwan_assert_login_allowed(user)
         return auth_info
+
+
+class LiwanPlatformResUsersApikeys(models.Model):
+    _inherit = 'res.users.apikeys'
+    _liwan_demo_credentials = True

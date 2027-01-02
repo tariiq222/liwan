@@ -1,0 +1,26 @@
+{
+  "platformCenterSupport": {
+    "title": "Enter workspace for support",
+    "details": "Visit details",
+    "description": "Open this customer's workspace in this window for a support visit lasting at most 30 minutes. Your employee identity and mandatory reason are recorded. Access remains subject to current permissions and the customer's support access setting.",
+    "ticketNotice": "The entry ticket expires after 60 seconds and can be used once. If entry fails, return here and request a new visit.",
+    "workspace": "Workspace ID",
+    "reason": "Reason for the support visit",
+    "reasonHelp": "Describe the issue you are investigating (up to 500 characters). Do not include passwords or secrets.",
+    "action": "Start support visit",
+    "transferring": "Opening the customer's workspace…",
+    "denied": "This workspace link is invalid or you do not have permission to read and enter it for support.",
+    "failed": "The support visit could not be started. Check your access and the workspace support setting, then try again.",
+    "openVisit": "Visit workspace for support",
+    "back": {
+      "customer": "Back to the customer file",
+      "customers": "Back to customers",
+      "workspace": "Back to the workspace file",
+      "workspaces": "Back to workspaces"
+    },
+    "navigation": {
+      "permission": "Reading workspaces and entering them for support both require an explicit grant.",
+      "unavailable": "Support visits are unavailable until the active workspace binding and readiness are verified."
+    }
+  }
+}

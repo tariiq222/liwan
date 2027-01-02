@@ -2,7 +2,7 @@
 from unittest.mock import patch
 
 from odoo import Command
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import new_test_user, tagged
 
 from .common import (
@@ -82,6 +82,95 @@ class TestFinanceInvoicePdf(LiwanFinanceCase):
     def test_the_manager_who_reads_payments_gets_the_report_with_its_payments(self):
         _result, render = self._pdf(self.invoice)
         self.assertEqual(render.call_args[0][1], 'account.account_invoices')
+
+    def test_explicit_a4_preserves_the_stock_report_and_inline_is_opt_in(self):
+        for query, disposition in (
+            ('?paper=a4', 'attachment;'), ('?paper=a4&inline=1', 'inline;'),
+            ('?paper=a4&inline=true', 'attachment;'),
+        ):
+            with self.subTest(query=query):
+                result, render = self._pdf(self.invoice, query)
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertTrue(result.headers['Content-Disposition'].startswith(disposition))
+                self.assertEqual(render.call_args[0][1], 'account.account_invoices')
+
+    def test_roll_width_selects_a_dedicated_report_with_the_same_payment_policy(self):
+        for width in (58, 80):
+            with self.subTest(width=width):
+                result, render = self._pdf(self.invoice, f'?paper={width}&inline=1')
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertTrue(result.headers['Content-Disposition'].startswith('inline;'))
+                self.assertEqual(render.call_args[0][1], f'liwan_finance.action_invoice_roll_{width}')
+                self.assertEqual(render.call_args.kwargs['data'], {'roll_width': width, 'print_with_payments': True})
+                self.assertTrue(render.call_args[0][0].env.context['liwan_sa_invoice_money'])
+        self.authenticate(INVOICES_ONLY_LOGIN, INVOICES_ONLY_PASSWORD)
+        result, render = self._pdf(self.invoice, '?paper=80&inline=1')
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertFalse(render.call_args.kwargs['data']['print_with_payments'])
+
+    def test_unknown_paper_is_invalid_and_never_rendered(self):
+        for paper in ('', '81', 'A4', 'https://example.invalid/report'):
+            with self.subTest(paper=paper):
+                result, render = self._pdf(self.invoice, f'?paper={paper}')
+                self.assertEqual((result.status_code, result.json()['code']), (422, 'invalid'))
+                self.assertEqual(result.json()['field'], 'paper')
+                render.assert_not_called()
+
+    def test_roll_refuses_foreign_company_and_non_sale_documents(self):
+        result, render = self._pdf(self.other_invoice, '?paper=80')
+        self.assertEqual(result.status_code, 404)
+        render.assert_not_called()
+        bill = self.env['account.move'].with_company(self.company).create({
+            'move_type': 'in_invoice', 'partner_id': self.partner.id, 'invoice_date': '2026-10-18',
+            'invoice_line_ids': [Command.create({'name': 'Paper', 'quantity': 1, 'price_unit': 10})],
+        })
+        bill.action_post()
+        result, render = self._pdf(bill, '?paper=58')
+        self.assertEqual((result.status_code, result.json()['code']), (422, 'invalid'))
+        render.assert_not_called()
+
+    def test_roll_report_rechecks_payment_permission_outside_the_controller(self):
+        user = self.env['res.users'].search([('login', '=', INVOICES_ONLY_LOGIN)])
+        values = self.env['report.liwan_finance.report_invoice_roll'].with_user(user)._get_report_values(
+            self.invoice.ids, {'roll_width': 58, 'print_with_payments': True},
+        )
+        self.assertEqual(values['roll_width'], 58)
+        self.assertFalse(values['print_with_payments'])
+        self.assertTrue(values['docs'].env.context['liwan_sa_invoice_money'])
+
+    def test_native_roll_report_refuses_unreadable_documents_and_missing_permissions(self):
+        model = self.env['report.liwan_finance.report_invoice_roll'].with_user(self.manager)
+        with self.assertRaises(AccessError):
+            model._get_report_values(self.other_invoice.ids)
+        outsider = self.env['res.users'].search([('login', '=', OUTSIDER_LOGIN)])
+        with self.assertRaises(AccessError):
+            model.with_user(outsider)._get_report_values(self.invoice.ids)
+        draft = self._draft_sale_invoice(self.company, self.partner)
+        with self.assertRaises(ValidationError):
+            model._get_report_values(draft.ids)
+        set_probe_feature(self, key='finance.enabled', enabled=False)
+        with self.assertRaises(AccessError):
+            model._get_report_values(self.invoice.ids)
+
+    def test_native_roll_report_rejects_debit_notes_and_other_countries(self):
+        model = self.env['report.liwan_finance.report_invoice_roll'].with_user(self.manager)
+        # Only eligibility changes; no posting or ZATCA calculations are performed by printing.
+        self.invoice.debit_origin_id = self._sale_invoice(self.company, self.partner)
+        with self.assertRaises(ValidationError):
+            model._get_report_values(self.invoice.ids)
+        self.invoice.debit_origin_id = False
+        self.company.country_id = self.env.ref('base.ae')
+        with self.assertRaises(ValidationError):
+            model._get_report_values(self.invoice.ids)
+
+    def test_roll_paperformats_are_physical_and_never_mutated_for_rendering(self):
+        for width in (58, 80):
+            report = self.env.ref(f'liwan_finance.action_invoice_roll_{width}')
+            self.assertFalse(report.binding_model_id)
+            paper = report.get_paperformat()
+            self.assertEqual((paper.format, paper.page_width), ('custom', width))
+            self.assertEqual(paper.page_height, 600)
+            self.assertEqual(report.with_context(liwan_invoice_roll_height=321).get_paperformat(), paper)
 
     def test_a_caller_without_payments_read_gets_the_report_without_payments(self):
         self.authenticate(INVOICES_ONLY_LOGIN, INVOICES_ONLY_PASSWORD)

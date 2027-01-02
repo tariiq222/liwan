@@ -6,6 +6,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
 
 from odoo.addons.liwan_core.models import secret_box
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_payments.const import REPLACEMENT_KEY
 from odoo.addons.liwan_payments.models.access_service import PROVIDERS_MANAGE
 
@@ -19,6 +20,10 @@ PAYMOB_INQUIRY = '/api/ecommerce/orders/transaction_inquiry'
 _PAYMOB_LOG_CONTEXT = 'liwan_paymob_log'
 _PAYMOB_INQUIRY_ERROR_CONTEXT = 'liwan_paymob_inquiry_error'
 _PAYMOB_LOG_TOKEN = object()
+_MOYASAR_WEBHOOK_CONTEXT = 'liwan_moyasar_verified_webhook'
+_MOYASAR_WEBHOOK_TOKEN = object()
+_MOYASAR_CHARGE_CONTEXT = 'liwan_moyasar_charge_outcome'
+_MOYASAR_CHARGE_TOKEN = object()
 
 # The most saved cards one request removes at the gateway; the tenant repeats the request for the rest.
 CARD_REMOVAL_BATCH = 50
@@ -184,10 +189,39 @@ class PaymentProvider(models.Model):
 
         A payment in test mode still posts and reconciles a real payment entry, so a test card must never settle a real
         invoice: only the operator of a test installation allows it (``TEST_CHECKOUT_VARIABLE``). The one rule for the
-        payer's options, saved cards and off-session charges.
+        payer's options, saved cards and off-session charges. The tenant's outward policy must allow them too.
         """
         self.ensure_one()
-        return self.state == 'enabled' or (self.state == 'test' and test_checkout_allowed())
+        return self.env['liwan.entitlement.service']._liwan_may_act_outward() and (
+            self.state == 'enabled' or (self.state == 'test' and test_checkout_allowed())
+        )
+
+    @api.model
+    def _liwan_payments_require_outward(self):
+        """Refuse gateway initiation, even when called without an API feature gate."""
+        entitlement = self.env['liwan.entitlement.service']
+        if not entitlement._liwan_may_act_outward():
+            entitlement._liwan_require_external_comms()
+            code = 'tenant_read_only'
+            raise LiwanAccessRule(code, 'this tenant is read-only', status=403)
+
+    @api.model
+    def _liwan_payments_may_initiate(self):
+        """The saved-card initiation gate; existing outcomes need no open application feature."""
+        entitlement = self.env['liwan.entitlement.service']
+        return entitlement._liwan_may_act_outward() and entitlement._liwan_feature_included('payments.enabled')
+
+    @api.model
+    def _liwan_payments_may_inquire_outcome(self):
+        """An existing charge may be read after non-payment or expiry; Demo and full holds never send.
+
+        This is an explicit lifecycle allowlist, so a future restore freeze remains closed. It grants no charge,
+        resend, void or general gateway access: the transport also requires the private exact-payment read scope.
+        """
+        entitlement = self.env['liwan.entitlement.service']
+        return entitlement._liwan_external_comms_allowed() and entitlement._liwan_effective_state() in (
+            'active', 'payment_suspended', 'expired',
+        )
 
     def _liwan_supports_saved_cards(self):
         """Whether this gateway can keep a payer's card and charge it later without the payer (the registry says)."""
@@ -392,19 +426,50 @@ class PaymentProvider(models.Model):
             the provider needs (stock then leaves the account unprepared).
         """
         self.ensure_one()
+        self._liwan_payments_require_outward()
         elevated = self.sudo()
         notification = getattr(elevated, elevated._liwan_payments_definition()['sync_method'])()
         return 'methods_missing' if notification['params'].get('type') == 'warning' else 'synced'
 
-    def _send_api_request(self, method, endpoint, **kwargs):
-        """Keep every Paymob request, and the token exchange nested in it, out of the gateway log.
+    def _liwan_payments_check_request(self, method, endpoint):
+        """Authorize this exact request in this environment; it never performs transport."""
+        entitlement = self.env['liwan.entitlement.service']
+        scope = self.env.context.get(_MOYASAR_WEBHOOK_CONTEXT)
+        webhook_inquiry = (
+            self.code == 'moyasar' and method == 'GET'
+            and isinstance(scope, tuple) and scope == (_MOYASAR_WEBHOOK_TOKEN, self.id, endpoint)
+            and self._liwan_payments_may_inquire_outcome()
+        )
+        charge_scope = self.env.context.get(_MOYASAR_CHARGE_CONTEXT)
+        charge_inquiry = (
+            self.code == 'moyasar' and method == 'GET'
+            and isinstance(charge_scope, tuple) and charge_scope == (_MOYASAR_CHARGE_TOKEN, self.id, endpoint)
+            and self._liwan_payments_may_inquire_outcome()
+        )
+        if webhook_inquiry or charge_inquiry:
+            # Only verified callbacks or the resolver of a registered offline attempt mint these exact read scopes.
+            entitlement._liwan_require_external_comms()
+        else:
+            self._liwan_payments_require_outward()
+            if self.code == 'moyasar' and not entitlement._liwan_feature_included('payments.enabled'):
+                code = 'feature_disabled'
+                raise LiwanAccessRule(code, 'payments are disabled', status=403)
 
-        The marker travels on the context, so the nested token request inherits it and stock's own
-        logging hooks do the rest: nothing here copies them, no logger is silenced globally, and a
-        provider other than Paymob logs exactly as stock does. The reconciliation inquiry carries a
-        second marker, because its error text is reduced to the status too; the body a payer sees
-        for any other Paymob call stays what stock gives today.
+    def _send_api_request(self, method, endpoint, **kwargs):
+        """Authorize Moyasar against both local restrictions and the policy committed at the send decision.
+
+        The fresh cursor's read is the ordering point: a closure committed before that read wins. No lock spans
+        the network; a later closure cannot revoke a request already authorized/in flight. Unknown outcomes retain
+        their existing receipt and are never blindly retried. Caller-local denial always wins, including uncommitted
+        restrictions. A separate cursor also avoids waiting on a profile row the caller's own transaction changed.
+
+        Paymob retains its existing policy and redacted logging, including the nested token exchange.
         """
+        self._liwan_payments_check_request(method, endpoint)
+        if self.code == 'moyasar':
+            with self.env.registry.cursor() as cursor:
+                committed = self.with_env(self.env(cr=cursor))
+                committed._liwan_payments_check_request(method, endpoint)
         if self.code != 'paymob':
             return super()._send_api_request(method, endpoint, **kwargs)
         markers = {_PAYMOB_LOG_CONTEXT: _PAYMOB_LOG_TOKEN}

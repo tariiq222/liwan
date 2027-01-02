@@ -26,12 +26,13 @@ const button = defineComponent({
 
 let router: ReturnType<typeof createRouter>
 
-function loadUnsavedChanges(): Component {
+/** With `focus` the component runs as in a browser whose focused element is what `focus` answers. */
+function loadUnsavedChanges(focus?: () => unknown): Component {
   const sourcePath = resolve(dirname(fileURLToPath(import.meta.url)), '../UnsavedChanges.vue')
   const descriptor = parse(readFileSync(sourcePath, 'utf8'), { filename: sourcePath }).descriptor
   const compiled = compileScript(descriptor, { id: 'unsaved-changes-test', inlineTemplate: true }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '')
-    .replace(/import\.meta\.client/g, 'false')
+    .replace(/import\.meta\.client/g, String(focus !== undefined))
     .replace('export default', 'return')
   const runnable = ts.transpileModule(compiled, {
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None },
@@ -41,6 +42,7 @@ function loadUnsavedChanges(): Component {
     onBeforeRouteLeave: VueRouter.onBeforeRouteLeave, onBeforeRouteUpdate: VueRouter.onBeforeRouteUpdate,
     onMounted: () => undefined, onBeforeUnmount: () => undefined, ref: Vue.ref, watch: Vue.watch, computed: Vue.computed, inject: Vue.inject,
     navigateTo: (...args: Parameters<typeof router.push>) => router.push(...args),
+    takeNavigationFocus: () => null, HTMLElement: Object, document: { get activeElement() { return focus?.() } },
   }
   return new Function(...Object.keys(bindings), runnable)(...Object.values(bindings)) as Component
 }
@@ -241,6 +243,119 @@ describe('SharedUnsavedChanges route update guard', () => {
 
     expect(router.currentRoute.value.fullPath).toBe('/projects/3/tasks?q=%D8%B9%D9%82%D8%AF')
     expect(findNode(host, node => node.props['data-testid'] === 'screen')?.text).toBe('list')
+  })
+})
+
+describe('SharedUnsavedChanges for one draft over several places', () => {
+  type Exposed = { confirmDiscard: () => Promise<boolean> }
+
+  async function mountDraft(props: Record<string, unknown>, focus?: () => unknown) {
+    const UnsavedChanges = loadUnsavedChanges(focus)
+    const state = Vue.reactive({ dirty: true, ...props })
+    const guard = ref<Exposed | null>(null)
+    const BoardRoute = defineComponent({
+      setup: () => () => h('div', [h(UnsavedChanges, { ref: guard, guardRouteUpdates: true, ...state })]),
+    })
+    router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/board', component: BoardRoute }, { path: '/other', component: BoardRoute }] })
+    await router.push({ path: '/board', query: { node: 'rule-1.when' } })
+    await router.isReady()
+    const host = mountGuarded(router)
+    const dialog = () => findNode(host, node => node.props['data-testid'] === 'unsaved-changes-dialog')
+    const [stay, discard] = [0, 1].map(index => async () => {
+      await (findNodes(host, node => node.type === 'button')[index]!.props.onClick as () => unknown)()
+      await Vue.nextTick()
+    })
+    return { state, guard: guard.value!, dialog, stay: stay!, discard: discard! }
+  }
+
+  it('a same-path update the caller names the same draft is not a departure', async () => {
+    const unitOf = (query: Record<string, unknown>) => String(query.node).split('.')[0]
+    const draft = await mountDraft({ sameDraft: (to: { query: Record<string, unknown> }, from: { query: Record<string, unknown> }) => unitOf(to.query) === unitOf(from.query) })
+
+    await router.push({ path: '/board', query: { node: 'rule-1.then' } })
+    expect(router.currentRoute.value.query.node).toBe('rule-1.then')
+    expect(draft.dialog()).toBeFalsy()
+
+    await router.push({ path: '/board', query: { node: 'rule-2.when' } })
+    expect(router.currentRoute.value.query.node).toBe('rule-1.then')
+    expect(draft.dialog()).toBeTruthy()
+    await draft.stay()
+
+    // Another path is a departure whatever the caller says about the query.
+    await router.push({ path: '/other', query: { node: 'rule-1.when' } })
+    expect(router.currentRoute.value.path).toBe('/board')
+    expect(draft.dialog()).toBeTruthy()
+  })
+
+  it("confirmDiscard resolves true when clean and with the reader's choice when dirty", async () => {
+    const draft = await mountDraft({ dirty: false })
+    await expect(draft.guard.confirmDiscard()).resolves.toBe(true)
+    expect(draft.dialog()).toBeFalsy()
+
+    draft.state.dirty = true
+    await Vue.nextTick()
+    const kept = draft.guard.confirmDiscard()
+    await Vue.nextTick()
+    expect(draft.dialog()).toBeTruthy()
+    await draft.stay()
+    await expect(kept).resolves.toBe(false)
+    expect(draft.dialog()).toBeFalsy()
+
+    const dropped = draft.guard.confirmDiscard()
+    await Vue.nextTick()
+    await draft.discard()
+    await expect(dropped).resolves.toBe(true)
+    expect(draft.dialog()).toBeFalsy()
+    // It answers the caller and goes nowhere by itself.
+    expect(router.currentRoute.value.fullPath).toBe('/board?node=rule-1.when')
+  })
+
+  it('asks about continuing for confirmDiscard and about leaving for a departure', async () => {
+    const draft = await mountDraft({})
+    const texts = () => [draft.dialog()!.props.title, draft.dialog()!.props.description, ...findNodes(draft.dialog()!, node => node.type === 'button').map(node => node.children[0]?.text)]
+    const kept = draft.guard.confirmDiscard()
+    await Vue.nextTick()
+    expect(texts()).toEqual(['app.unsavedChangesTitle', 'app.unsavedChangesContinue', 'app.keepEditing', 'app.discardChanges'])
+    await draft.stay()
+    await kept
+
+    await router.push({ path: '/other' })
+    expect(texts()).toEqual(['app.unsavedChangesTitle', 'app.unsavedChanges', 'app.stay', 'app.discardAndLeave'])
+  })
+
+  it('answers an open question when another departure replaces it or the draft becomes clean', async () => {
+    const draft = await mountDraft({})
+    const replaced = draft.guard.confirmDiscard()
+    await router.push({ path: '/other' })
+    await expect(replaced).resolves.toBe(false)
+    expect(draft.dialog()).toBeTruthy()
+    await draft.stay()
+
+    const saved = draft.guard.confirmDiscard()
+    draft.state.dirty = false
+    await expect(saved).resolves.toBe(true)
+  })
+
+  it('returns focus to where it was before the first question when a second one replaces it', async () => {
+    const refocused: string[] = []
+    const element = (name: string) => ({ isConnected: true, focus: () => refocused.push(name) })
+    let active = element('field')
+    const draft = await mountDraft({}, () => active)
+    const close = () => (draft.dialog()!.props.onCloseAutoFocus as (event: { preventDefault: () => void }) => void)({ preventDefault: () => {} })
+
+    void draft.guard.confirmDiscard()
+    await Vue.nextTick()
+    // The dialog holds focus while browser Back asks again.
+    active = element('dialog button')
+    await router.push({ path: '/other' })
+    close()
+    expect(refocused).toEqual(['field'])
+
+    await draft.stay()
+    active = element('another field')
+    await router.push({ path: '/other' })
+    close()
+    expect(refocused).toEqual(['field', 'another field'])
   })
 })
 

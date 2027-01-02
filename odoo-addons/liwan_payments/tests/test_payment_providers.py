@@ -4,12 +4,13 @@ from unittest.mock import patch
 
 import requests
 
-from odoo import Command, fields
+from odoo import SUPERUSER_ID, Command, api, fields
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import new_test_user, tagged
 from odoo.tools import mute_logger
 
 from .common import PAYMOB_CREDENTIALS, LiwanPaymentsCase, company_values
+from .test_saved_cards import CommittedChargeCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_payments.controllers.providers import PaymentProviderController
 
@@ -405,3 +406,58 @@ class TestPaymentProviders(LiwanPaymentsCase):
         self.assertEqual(self.api('GET', LIST).status_code, 403)
         self.assertEqual(self.patch_provider({'state': 'disabled'}).status_code, 403)
         self.assertEqual(self.api('POST', self.provider_url(suffix='/sync')).status_code, 403)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestCommittedPaymentFixtureCleanup(CommittedChargeCase):
+    """A committed concurrency fixture must leave the next payment test's runtime unchanged."""
+
+    def test_discard_restores_shared_payment_runtime(self):
+        context = {'allowed_company_ids': [self.env.ref('base.main_company').id]}
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, context)
+            cron = env.ref('payment.cron_post_process_payment_tx')
+            sar = env.ref('base.SAR')
+            methods = env['payment.method'].with_context(active_test=False).search([])
+            original = (cron.active, sar.active, {method.id: method.active for method in methods})
+
+        def restore_original():
+            with self.registry.cursor() as cursor:
+                env = api.Environment(cursor, SUPERUSER_ID, context)
+                for method_id, active in original[2].items():
+                    method = env['payment.method'].browse(method_id)
+                    if method.active != active:
+                        method.active = active
+                env.ref('base.SAR').active = original[1]
+                env.ref('payment.cron_post_process_payment_tx').active = original[0]
+                cursor.commit()
+
+        self.addCleanup(restore_original)
+        for initially_active in (False, True):
+            with self.subTest(initially_active=initially_active):
+                active_world = self.committed_world() if initially_active else None
+                try:
+                    with self.registry.cursor() as cursor:
+                        env = api.Environment(cursor, SUPERUSER_ID, context)
+                        env.ref('payment.cron_post_process_payment_tx').active = initially_active
+                        methods = env['payment.method'].with_context(active_test=False).search([])
+                        method_ids = methods.ids
+                        method_states = methods.mapped('active')
+                        method_line_fields = ['name', 'payment_provider_id', 'journal_id', 'payment_method_id', 'payment_account_id']
+                        method_lines = env['account.payment.method.line'].search([]).read(method_line_fields)
+                        cursor.commit()
+                    world = self.committed_world()
+                    self.discard(world)
+                    with self.registry.cursor() as cursor:
+                        env = api.Environment(cursor, SUPERUSER_ID, context)
+                        with self.subTest(surface='cron'):
+                            self.assertEqual(env.ref('payment.cron_post_process_payment_tx').active, initially_active)
+                        with self.subTest(surface='currency'):
+                            self.assertEqual(env.ref('base.SAR').active, original[1])
+                        with self.subTest(surface='methods'):
+                            self.assertEqual(env['payment.method'].browse(method_ids).mapped('active'), method_states)
+                        with self.subTest(surface='method_lines'):
+                            self.assertEqual(env['account.payment.method.line'].search([]).read(method_line_fields), method_lines)
+                finally:
+                    if active_world:
+                        self.discard(active_world)

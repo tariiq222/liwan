@@ -2,12 +2,22 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from psycopg2.errors import (
+    DeadlockDetected,
+    LockNotAvailable,
+    SerializationFailure,
+    UniqueViolation,
+)
+
 from odoo import fields
 from odoo.tests import tagged
 
 from . import whatsapp_payloads as wa
 from .common import PHONE_ID, LiwanInboxCase
+from .test_event_retry import run_when_due
+from .test_media_fetch import fetch_when_due
 from odoo.addons.liwan_inbox.adapters import errors, whatsapp
+from odoo.addons.liwan_inbox.models import batch
 from odoo.addons.liwan_inbox.models.constants import MAX_ATTEMPTS, REPLY_WINDOWS
 from odoo.addons.liwan_inbox.models.health_constants import HEALTH_KIND
 from odoo.addons.liwan_inbox.models.inbound_service import LiwanInboxInbound
@@ -25,13 +35,13 @@ class TestEventProcessing(LiwanInboxCase):
         return self.env['liwan.inbox.message'].search([('provider_message_id', '=', provider_id)])
 
     def test_an_inbound_text_creates_contact_identity_conversation_and_message(self):
-        self.channel.department_id = self.department
+        self.channel.team_id = self.team
         event = self.deliver(wa.inbound_text())
         self.assertEqual((event.state, event.attempts), ('done', 0))
         message = self.message('wamid.IN1')
         conversation = message.conversation_id
         self.assertEqual((message.direction, message.body, message.delivery_state), ('in', 'Hello', 'received'))
-        self.assertEqual((conversation.state, conversation.unread, conversation.department_id), ('open', True, self.department))
+        self.assertEqual((conversation.state, conversation.unread, conversation.team_id), ('open', True, self.team))
         self.assertEqual((conversation.contact_id.name, conversation.contact_id.phone), ('Sara', '+966501112222'))
         self.assertEqual(conversation.identity_id.address, '966501112222')
         self.assertEqual(conversation.last_message_preview, 'Hello')
@@ -76,26 +86,28 @@ class TestEventProcessing(LiwanInboxCase):
 
     def test_media_is_downloaded_into_an_attachment(self):
         media = whatsapp.Media(content=b'jpeg-bytes', mimetype='image/jpeg')
-        with patch.object(whatsapp, 'fetch_media', return_value=media) as fetch:
-            self.deliver(wa.inbound_media(caption='My receipt'))
-        self.assertEqual(fetch.call_args.args[1], 'media-1')
+        self.deliver(wa.inbound_media(caption='My receipt'))
         message = self.message('wamid.IMG1')
+        with patch.object(whatsapp, 'fetch_media', return_value=media) as fetch:
+            fetch_when_due(self.env, message)
+        self.assertEqual(fetch.call_args.args[1], 'media-1')
         self.assertEqual(message.body, 'My receipt')
         attachment = self.env['ir.attachment'].search([('res_model', '=', message._name), ('res_id', '=', message.id)])
         self.assertEqual((attachment.raw, attachment.mimetype), (b'jpeg-bytes', 'image/jpeg'))
 
     def test_a_media_failure_keeps_the_message_and_records_the_error(self):
-        with patch.object(whatsapp, 'fetch_media', side_effect=errors.ProviderError('gone', retryable=False)):
-            event = self.deliver(wa.inbound_media(kind='audio'))
+        event = self.deliver(wa.inbound_media(kind='audio'))
         message = self.message('wamid.IMG1')
+        with patch.object(whatsapp, 'fetch_media', side_effect=errors.ProviderError('gone', retryable=False)):
+            fetch_when_due(self.env, message)
         self.assertEqual((event.state, message.body, message.error), ('done', '[audio]', 'gone'))
 
     def test_a_broken_event_fails_and_is_retried_up_to_five_times(self):
         event = self.store_event(self.channel, '{"entry": "x"')
         for expected in range(1, 6):
-            self.env['liwan.inbox.event']._liwan_run_events()
+            run_when_due(self.env, event)
             self.assertEqual((event.state, event.attempts), ('failed', expected))
-        self.env['liwan.inbox.event']._liwan_run_events()
+        run_when_due(self.env, event)
         self.assertEqual(event.attempts, 5)
         self.assertTrue(event.error)
 
@@ -116,6 +128,68 @@ class TestEventProcessing(LiwanInboxCase):
 
         return patch.object(LiwanInboxInbound, '_liwan_ingest_message', ingest)
 
+    def conflict_on(self, provider_id, times):
+        """Storing the message `provider_id` loses a conflict `times` times, then works. Returns the calls and the patch."""
+        real = LiwanInboxInbound._liwan_ingest_message
+        calls = []
+
+        def ingest(model, channel, item):
+            conversation = real(model, channel, item)
+            if item.provider_id == provider_id:
+                calls.append(item.provider_id)
+                if len(calls) <= times:
+                    raise SerializationFailure
+            return conversation
+
+        patcher = patch.object(batch, 'CONFLICT_WAIT_SECONDS', 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls, patch.object(LiwanInboxInbound, '_liwan_ingest_message', ingest)
+
+    def test_a_conflict_is_a_lost_race_and_no_other_database_error(self):
+        for error in (SerializationFailure(), DeadlockDetected(), LockNotAvailable()):
+            self.assertTrue(batch.is_conflict(error), type(error).__name__)
+        for error in (None, UniqueViolation(), RuntimeError()):
+            self.assertFalse(batch.is_conflict(error), type(error).__name__)
+
+    def test_an_event_that_loses_one_conflict_is_replayed_in_the_same_run(self):
+        calls, conflict = self.conflict_on('wamid.IN1', times=1)
+        with conflict:
+            event = self.deliver(wa.inbound_text())
+        self.assertEqual((event.state, event.attempts, event.error), ('done', 0, False))
+        self.assertEqual((len(calls), len(self.message('wamid.IN1'))), (2, 1))
+
+    def test_an_event_that_keeps_losing_waits_for_the_next_run_with_no_attempt_counted(self):
+        calls, conflict = self.conflict_on('wamid.IN1', times=100)
+        with conflict:
+            event = self.deliver(wa.inbound_text())
+            self.assertEqual(len(calls), 1 + batch.CONFLICT_REPLAYS)
+            for _ in range(MAX_ATTEMPTS):
+                self.env['liwan.inbox.event']._liwan_run_events()
+        self.assertEqual((event.state, event.attempts, event.error), ('pending', 0, False))
+        self.assertFalse(self.message('wamid.IN1'))
+        self.assertFalse(self.bells())
+        self.env['liwan.inbox.event']._liwan_run_events()
+        self.assertEqual((event.state, event.attempts), ('done', 0))
+        self.assertEqual(len(self.message('wamid.IN1')), 1)
+
+    def test_a_conflict_on_one_item_replays_the_whole_delivery_and_stores_each_message_once(self):
+        event = self.store_event(self.channel, self.two_messages())
+        calls, conflict = self.conflict_on('wamid.BAD', times=1)
+        with conflict:
+            self.env['liwan.inbox.event']._liwan_run_events()
+        self.assertEqual((event.state, event.attempts, event.error), ('done', 0, False))
+        self.assertEqual((len(calls), len(self.message('wamid.GOOD')), len(self.message('wamid.BAD'))), (2, 1, 1))
+        self.assertEqual(self.env['liwan.inbox.contact'].search_count([('phone', '=', '+966501112222')]), 1)
+
+    def test_a_conflict_is_not_replayed_past_the_cron_time_budget(self):
+        calls, conflict = self.conflict_on('wamid.IN1', times=1)
+        # The batch starts with time left; the commit after the conflict finds less than the reservation.
+        self.commits.side_effect = [60.0, 2.0, 2.0]
+        with conflict:
+            event = self.deliver(wa.inbound_text())
+        self.assertEqual((len(calls), event.state, event.attempts), (1, 'pending', 0))
+
     def bells(self):
         return self.env['mail.message'].sudo().search([
             ('liwan_notification_kind', '=', HEALTH_KIND), ('model', '=', 'liwan.inbox.channel'), ('res_id', '=', self.channel.id),
@@ -130,17 +204,16 @@ class TestEventProcessing(LiwanInboxCase):
         self.assertEqual((event.state, event.attempts, event.error), ('failed', 1, 'item 2: RuntimeError'))
 
     def test_the_final_failure_rings_the_channel_managers_once(self):
-        self.store_event(self.channel, self.two_messages())
-        events = self.env['liwan.inbox.event']
+        event = self.store_event(self.channel, self.two_messages())
         channel_model = type(self.env['liwan.inbox.channel'])
         with self.fail_bad_message(), patch.object(
             channel_model, '_liwan_notify_event_failed', autospec=True, side_effect=channel_model._liwan_notify_event_failed,
         ) as ring:
             for _ in range(MAX_ATTEMPTS - 1):
-                events._liwan_run_events()
+                run_when_due(self.env, event)
             self.assertFalse(self.bells())
-            events._liwan_run_events()
-            events._liwan_run_events()
+            run_when_due(self.env, event)
+            run_when_due(self.env, event)
         self.assertEqual(ring.call_count, 1)
         self.assertTrue(self.bells())
         self.assertEqual(set(self.bells().mapped('liwan_inbox_channel_id')), {self.channel.id})
@@ -166,7 +239,7 @@ class TestEventProcessing(LiwanInboxCase):
         event = self.store_event(self.channel, self.two_messages())
         with self.fail_bad_message():
             for _ in range(MAX_ATTEMPTS):
-                self.env['liwan.inbox.event']._liwan_run_events()
+                run_when_due(self.env, event)
         self.assertEqual((event.state, event.attempts), ('failed', MAX_ATTEMPTS))
         event._liwan_reprocess()
         self.assertEqual((event.state, event.attempts, event.error), ('pending', 0, False))

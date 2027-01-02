@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { InboxTag } from '@liwan/contracts'
+import InboxTagCreate from '@/components/inbox/InboxTagCreate.vue'
 import { committedName } from '@liwan/ui/app/utils/settingsListName'
 import { useInboxTags } from '@/composables/inbox/useInbox'
 import { useDeleteInboxTag, useSaveInboxTag } from '@/composables/inbox/useInboxSettings'
@@ -14,27 +15,11 @@ const { data, isLoading, error, refetch } = useInboxTags()
 const { mutateAsync: save } = useSaveInboxTag()
 const { mutateAsync: remove, isPending: removing } = useDeleteInboxTag()
 const items = computed(() => data.value?.items ?? [])
-const newName = ref('')
 const adding = ref(false)
 const busyId = ref<number | null>(null)
 const deleting = ref<InboxTag | null>(null)
 const errorMessage = ref('')
 const locked = computed(() => !hydrated.value || adding.value || removing.value || busyId.value !== null)
-
-async function addTag() {
-  const name = newName.value.trim()
-  if (locked.value || !canManage.value || !name) return
-  errorMessage.value = ''
-  adding.value = true
-  try {
-    await save({ body: { name } })
-    newName.value = ''
-  } catch (e) {
-    errorMessage.value = saveErrorMessage(e, t('errors.generic'), t('errors.saveUncertain'))
-  } finally {
-    adding.value = false
-  }
-}
 
 async function commitRename(tag: InboxTag, event: Event) {
   const input = event.target as HTMLInputElement
@@ -78,10 +63,7 @@ async function confirmDelete() {
     :loading="isLoading"
     :error="data ? null : error"
     :empty="!items.length"
-    :adding="adding"
-    :add-disabled="locked || !newName.trim()"
     @retry="refetch()"
-    @add="addTag"
   >
     <li v-for="tag in items" :key="tag.id" class="flex flex-wrap items-center gap-2" data-slot="settings-list-row" :data-testid="`inbox-tag-${tag.id}`">
       <UInput :model-value="tag.name" class="min-w-40 flex-1" :aria-label="t('app.list.name')" :maxlength="64" :disabled="locked || !canManage" @change="commitRename(tag, $event)" />
@@ -108,8 +90,8 @@ async function confirmDelete() {
         @cancel="deleting = null"
       />
     </li>
-    <template v-if="canManage" #add>
-      <UInput v-model="newName" class="min-w-40 flex-1" :placeholder="t('app.list.newName')" :aria-label="t('inbox.settings.name')" :maxlength="64" :disabled="locked || !canManage" data-testid="inbox-tag-name" />
+    <template v-if="canManage" #after>
+      <InboxTagCreate v-model:pending="adding" class="border-t border-default pt-4" :placeholder="t('app.list.newName')" :disabled="removing || busyId !== null" />
     </template>
   </SharedSettingsList>
 </template>

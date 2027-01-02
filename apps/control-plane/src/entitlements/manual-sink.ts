@@ -8,11 +8,11 @@ import { markApplied } from './store.js'
 /** A manual release has no record of its own beside the seam's: there is nothing to lock before the engine's rows. */
 async function lock(): Promise<void> {}
 
-/** The tenant must still be fed by the team, and the job must deliver its newest authorized release (`assertNewestAuthorized`). */
+/** The tenant must still be fed by the team. A restore targets the applied release (checked by assertReleaseAuthority); other jobs deliver the newest authorized release. */
 async function verifyTarget(client: PoolClient, job: SharedReconfigureJob): Promise<void> {
   const fed = await client.query("SELECT 1 FROM entitlement_state WHERE control_tenant_id=$1 AND source='manual'", [job.controlTenantId])
   if (!fed.rowCount) throw Error('order_not_released')
-  await assertNewestAuthorized(client, job, 'manual')
+  if (!job.restore) await assertNewestAuthorized(client, job, 'manual')
 }
 
 /** The tenant confirmed the release: it becomes the applied release (the engine's completing transaction repeats this harmlessly). */
@@ -22,7 +22,8 @@ async function applied(pool: Pool, input: { releaseId: string }): Promise<void> 
 
 /**
  * The team's own grants keep no bookkeeping of a delivery: the job row and its journal are the record, and the operator
- * retries or cancels a stuck job (`operation-retry`, `operation-cancel`). This source issues no recoverable predecessors.
+ * can requeue an ordinary quarantined manual grant with `entitlement-reconfigure-retry`, preserving its receipt identity.
+ * `operation-retry` and `operation-cancel` do not accept this receipt protocol. This source issues no recoverable predecessors.
  */
 export const manualReleaseSink: ReleaseSink = {
   async started() {},

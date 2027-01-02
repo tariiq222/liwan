@@ -1,5 +1,33 @@
 # Release command
 
+## Approved host roles and current command boundary
+
+The [2026-12-29 topology](../../docs/operations/environment-bringup.md#liwan-topology) assigns the Jeddah ARM host to company
+Odoo/web, unified staff UI and primary CP with separate DB/services/credentials; production x86 to customer workloads and
+a scoped local executor; staging x86 to on-demand isolated test CP/acceptance only. The complete public 24-hour demo is
+planned beside the public website at OVH in isolated services, with movable hosting under concrete provider/cost,
+privacy/transfer, resource, purge and logging gates. Existing Riyadh storage holds encrypted off-host DB/files/config and
+CP recovery backups of the three Saudi roles only after configuration and recovery have actually been verified.
+Company/commercial/customer/primary-CP data and permanent backups stay Saudi-only; disposable demo DB/files are excluded.
+Customer/vendor image separation, database-per-tenant and the release-proof gates remain required.
+
+This command still implements a **co-located** stack, CP and host-local worker/effect gate. Host-role names or environment
+files do not implement a secure cross-host control/executor split. Do not deploy CP to customer production, expose its
+local ports/Docker socket across hosts or copy broad CP credentials to make the command fit the target. A reviewed
+implementation, staging acceptance and separately authorized operational window are prerequisites. Existing halt, fence,
+rollback and ownership-checked stop instructions below remain the safe path for their matching runtime.
+
+Staging is on-demand for tests/acceptance and may simulate demos with isolated synthetic data. Existing protected staging
+trials must remain in place until actual expiry/cleanup and pending work are confirmed; no drain, release interruption or
+idle stop before clearance. Ordinary staging refuses active or uncertain trials and leaves their files/databases in place;
+other maintenance/recovery modes retain their explicit cleanup boundary. The command does not implement standalone OVH hosting or admission
+routing. A destination's active sessions drain there before deletion; exactly one destination admits new visitors. Keep a
+stable entry. See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Never clone/migrate trial DBs or fall back into customers. A
+paid conversion creates a clean new Saudi workspace with no demo content. No resource, transfer or production action is
+authorized here. The old console remains protected until role
+acceptance and seven actual operating days of the unified interface, followed by a separately authorized retirement.
+
 `release.py` applies one commit to one LiwanOS server. An Openship job runs it, and nothing else starts a release (no timer, no
 polling); the one timer of the command runs `prune-snapshots` ("The hourly prune"). The same file runs on staging and production.
 
@@ -34,6 +62,350 @@ inspection depends on how systemd prints `RequiresMountsFor` and the `busctl` co
 `worker_unit_unfenced`), and the instant in `opening` between the `proxy` start and its `503` probe is narrowed by the
 pre-start Caddyfile check, not proven, until the staging rehearsal (row A9.10 of the bring-up guide).
 
+## Isolated web rehearsal and online delivery boundary
+
+On an already served staging pool, a fresh maintenance upgrade requires
+`LIWAN_RELEASE_STAGING_MAINTENANCE_COMMIT=<exact full candidate SHA>` in the existing private, root-owned
+`/etc/liwan-release/staging.env`. An operator may put it there only for separately owner-authorized maintenance.
+Nothing provisions approval automatically. Missing, empty, broad, abbreviated or wrong-SHA approval refuses with
+`staging_maintenance_not_authorized` before a new journal, product-image pulls, captures, snapshot changes, worker
+fencing, maintenance or service stops. Inherited process variables, shared compose env and CLI arguments grant no
+approval. Source, proof, platform, downgrade and trial checks still apply; approval never permits interruption of trials.
+
+An unfinished pre-stop maintenance run (`verified`, `quiescing`, `captured`, `stopping`) must satisfy the same gate.
+Before `stopping`, rejection safely cancels the pending run and returns the existing served worker's permit where it
+had been fenced, without poisoning the candidate. A `stopping` journal might already have acted, so rejection leaves
+it unchanged for explicit `rollback` recovery. A first deployment, a genuine no-op, explicit rollback/emergency recovery,
+post-stop recovery from `snapshotted` onwards and post-open completion keep their existing paths. No approval is
+needed to recover an outage that already occurred. These exceptions supply no live online delivery path.
+
+During managed staging rollback, after database snapshot swaps and before the previous control API/console or worker
+can start, the driver compares all recorded `public.schema_migrations` versions against the migration filenames of
+that exact previous checkout. It repeats the check before restarting private services on interrupted rollback endings.
+The query uses a read-only transaction, statement/lock timeouts and a bounded host command. Unknown/malformed/missing
+inventories halt as `control_restart_schema_unknown`; missing, unexpected or future database versions halt as
+`control_restart_schema_incompatible`, with old writers fenced. The check happens after the swap so a candidate DB at
+113 can restore a matching old snapshot at 109; an old 109 checkout cannot start against a database still at 113.
+Historical SQL is unchanged. This is a host-side recovery guard, not permission for code-only rollback after user writes.
+Fake-host regression evidence lives in `test_staging_maintenance.py`; live Linux/psql acceptance remains separate.
+
+`run` remains the service-stopping maintenance driver. It has no online activation path and never substitutes
+maintenance for an online claim. A fresh valid `online` manifest is already refused as `document_invalid` by the source
+reader: online manifests have no module upgrades, while this driver requires them. This happens before a new `run.json`,
+product-image pulls or tags, maintenance, worker fencing or service stops. Reading the release document still uses the
+ordinary source/proof and registry flow; this is not an offline preflight.
+
+An unfinished online journal from another driver is refused as `online_release_unavailable` (exit 2) when its phase is
+`verified`, `quiescing`, `captured`, `stopping`, `snapshotted` or `opening`. The journal, existing marker, worker permit and
+services stay as found; the refusal calls neither cancellation nor automatic rollback. A recorded `stopping` phase may
+already have stopped services, so refusal does not claim that the environment is healthy. Inspect `status` and the journal
+before using the existing authorized `rollback` recovery. The guard preserves explicit rollback, automatic recovery at
+`upgrading`/`starting`/`rolling_back`/`rolled_back`, emergency-restore recovery, post-open completion
+(`opened`/`committed`/`cleanup`), and cleanup of an already recorded ending. Maintenance releases retain their current path.
+
+The separate `rehearse-web` command exercises only a private, explicitly marked loopback lab. It reads no environment
+config or credentials, creates no operational release journal, and invokes no registry, host runner or service manager.
+Provisioning two isolated web pools, the actual guard, synthetic tenant/registry/route fixtures and retained immutable assets
+is a prerequisite supplied by the lab harness. Neither this command nor a successful rehearsal bootstraps a host, enables
+live online delivery, authorizes a release, or changes a running environment.
+
+```sh
+python3 -B deploy/release/release.py rehearse-web --environment lab < request.json
+python3 -B deploy/release/release.py rehearse-web --environment lab --action switch < request.json
+python3 -B deploy/release/release.py rehearse-web --environment lab --action reverse < reverse-request.json
+python3 -B deploy/release/release.py rehearse-web --environment lab --action retire < retire-request.json
+```
+
+`preflight` is the default action. It performs the same measurements and probes as a switch, under the handover lock,
+and returns the proposed route without publishing it. The lab may create its lock and temporary synthetic challenge
+fixture. `switch` publishes the checked route through the same compare-and-swap path. `reverse` is a web route reversal,
+with no database restore or data rollback. `retire` keeps the existing lease-aware generation retirement behavior; it
+returns `false` while leases still require that generation and never force-closes them or stops a pool.
+
+Input is exactly one UTF-8 JSON object, at most 65,536 bytes, with EOF within two seconds. Duplicate keys at any depth,
+non-JSON constants, trailing objects, unknown fields and release/host options are refused. `--environment lab` is mandatory;
+For `rehearse-web`, repeated environment/action options are refused. Input cannot override the
+internal `reverse` or `dry_run` flags.
+
+| Actions | Exact top-level input keys |
+| --- | --- |
+| `preflight`, `switch`, `reverse` | `root` (absolute private lab path), `tenant`, `source`, `target`, `expected`, `target_pool` (pool identifier string), `readiness` |
+| `retire` | `root`, `tenant`, `expected`, `generation` |
+
+All fields except `root` and `target_pool` are objects. `web_handover.py` owns their strict identity, manifest, registry,
+generation and lab-path validation; both manifests must be explicitly reviewed for reversible online web-only operation.
+`readiness` contains exact keys `tenantId`, `identityRevision`, `releaseId`, `poolId`, `routeRevision`, `fence`,
+`sampledAtMs`, `memoryTotalBytes`, `memoryAvailableBytes`, `diskAvailableBytes`, `rollbackBytes`, `cpuPercent`,
+`cpuWindowSeconds`, `activeTrials`, `queuedTrials`, `sessionIdentity`. Numerical values are exact integers, never
+booleans. Samples must be fresh (at most 15 seconds old, never future), match the current generation, tenant identity and
+target pool/release, and show no active/queued trials, at least 25% memory headroom, rollback disk space and at most 80%
+CPU measured over at least 120 seconds. These capacity/activity samples are lab-harness observations, not host attestation.
+
+The checked loopback endpoints implement `POST /.well-known/liwan-web-readiness` with a synthetic one-time challenge
+in a bounded JSON request body (128 bytes maximum, `application/json`, exact `Content-Length`) and a cookie session
+fixture. The probe uses standard HTTP headers only. Probes use no proxies or redirects and are bounded to two seconds
+and 16 KiB per response.
+The forward probe proves source-to-candidate-to-source session continuity. Both releases' immutable assets must exist
+under the fixed private `root/assets` store with publication receipts and matching byte hashes. Missing/stale evidence or
+identity/route/registry changes refuse before route publication. Complete source receipts still cover every physical
+public file. Allowed static originals (images, favicon, robots and font licenses) must remain byte-identical between
+builds; optional `.gz` and `.br` companions may be absent or use different compression streams only when each decodes
+exactly to its own build's plain original. Verification rejects missing originals, compression chains, corrupt/truncated
+or trailing/multiple streams and output exceeding the original size. Gzip uses bounded Python stdlib decoding; static
+Brotli uses one batched Node builtin-zlib process per build verification, a clean process environment and the remaining
+five-second static-validation budget. Node must be available on `PATH` when static Brotli companions exist (verified
+with Node 22.24.0 and 24.22.1); unavailable or failed codecs refuse. Immutable asset sidecars and Nuxt `latest.json`
+keep their existing rules. No physical files or receipt entries are removed by comparison. Use only synthetic session
+identities, never real tokens.
+
+An actual forward switch records private per-tenant readiness proof before publishing its route; preflight creates no
+such proof. Reversal requires this exact forward proof, bound to the old/new generation pins, tenant identity, canonical
+hashes of both reviewed manifests and pool document, and the original synthetic session identity. The sole draining
+target must remain pinned and non-retired, both releases' assets must remain complete, and capacity/activity samples
+must be fresh. The reverse probe checks the healthy retained target twice for session issue and cookie continuity;
+it can reverse an unresponsive candidate without calling that failed pool. The forward proof and route/registry identity
+are checked again after probing. This evidence authorizes only the lab web route reversal, never a database/data restore.
+
+A verified web switch or reversal publishes `drainMode: "web-only"` only with a nonempty `draining` set. This explicit
+marker lets already admitted sockets and file downloads retain their recorded pin and durable tenant lease while Odoo
+and websocket destinations remain unchanged; it grants no new admission or access. Partial retirement preserves the
+marker, and final retirement removes it. Unknown/inconsistent markers, stale shared destinations and an unmarked
+reversal are refused. Ordinary cutovers without the marker retain their existing interruption behavior. Maintenance,
+revoked sessions, changed registry identity or a missing admitted generation still terminate access.
+
+On success stdout is only `{"action":"preflight|switch|reverse","route":{...}}` or
+`{"action":"retire","retired":true|false}`. Invalid input and expected lab refusals return exit 2 and a fixed safe stderr
+code, `RESULT: refused web_rehearsal_refused`, with no request or exception text. Unexpected internal failures return
+exit 4 with `RESULT: failed web_rehearsal_failed`. The focused fake-host CLI tests are `deploy/release/test_web_command.py`; the measured
+handover and actual-guard tests are `deploy/release/test_web_handover.py` and `deploy/shared/web-handover.test.mjs`.
+They prove isolated code behavior only; operational bootstrap and per-environment acceptance remain separate prerequisites.
+
+### Signed private web qualification
+
+`qualify-web` admits one independently reviewed, signed presentation-only candidate into the same isolated lab CAS.
+It uses `web_admission.verify_qualification`, a distinct Ed25519 lab domain and the `web_candidate` exact source receipt. It
+does not read operational configuration, create release tags, contact GitHub/registries, start services or use a
+maintenance fallback. A successful lab command supplies no serving-environment or deployment approval.
+
+```sh
+python3 -B deploy/release/release.py qualify-web --environment lab --action preflight < wakeup.json
+python3 -B deploy/release/release.py qualify-web --environment lab --action switch < wakeup.json
+python3 -B deploy/release/release.py qualify-web --environment lab --action reverse < wakeup.json
+```
+
+Both options are required exactly once. Only these three actions and `lab` are accepted. The bounded stdin/EOF
+rules above apply. Stdin is exactly `{"root":"/absolute/canonical/private/temp/lab","id":"11111111111111111111111111111111"}`:
+the root is an operator-chosen marked temporary directory and the id is the signed 32-character lowercase hex nonce.
+It carries no token, manifest, clock, observation, key, alternate path or host argument. Repeated keys, unknown fields,
+floats and noncanonical path aliases refuse. JSON whitespace is permitted in this wake-up; the signed envelope must
+use the verifier's exact canonical bytes without a trailing newline.
+
+The independent harness owns the root (0700, current uid, canonical and strictly under the resolved temporary
+directory). It must provision both `.web-handover-lab` containing `isolated-loopback-only\n` and
+`.web-qualification-lab` containing `isolated-qualification-only\n`. The marker or any reserved `qualification-*` role
+prevents legacy rehearsal and retirement writers from touching this root, including partially marked roots; ownership
+is checked again under the route lock and before publication. The host has no private signing key; even the presence of
+`qualification-private.pem` refuses. Issuance occurs in a separate marked disposable root through
+`python3 -B -m deploy.ci.lib.web_qualification --root <issuer-root>`; independently provision the verifier's public
+key and observations, rather than treating incoming wake-up content as authority.
+
+| Fixed role in host root | Harness responsibility |
+| --- | --- |
+| `qualification-public.pem` | Pinned disposable Ed25519 verifier key; 0600. Never a product/host key. |
+| `qualification-envelope.json` | Canonical signed bytes issued separately; 0600, bounded to 128 KiB. |
+| `qualification-observed.json` | Independent exact source/build/check/approval/identity observation; 0600. |
+| `qualification-readiness.json` | Fresh existing `web_readiness.samples` object, with actual harness counts/resources; 0600. |
+| `qualification-probes.json` | Exact `blue`/`green` map of private ephemeral probe strings, each 32–128 ASCII letters, digits, `_` or `-`; 0600. |
+| `qualification-state.json` | Engine-owned durable single-operation journal; never provision/reset it to reuse a permit. |
+| `registry.json`, `pools.json`, tenant route and retained assets | Existing handover layout, provisioned independently with the exact signed pool digest and tenant identity. |
+
+Both pool web URLs must be distinct numeric loopback HTTP listeners; Odoo, websocket and optional AI destinations
+stay identical. Only `release-check.liwan.test` and the signed existing scratch tenant may be targeted. Other validated
+registry entries can serve as isolation sentinels and are never selected or written. The complete registry snapshot
+is checked across probes and retained in the journal for reversal/recovery. The independently measured full public
+receipts' `sourceDigest` values, complete original trees and every retained managed byte must match the signed pins.
+
+In addition to the existing synthetic session challenge, the command makes native direct
+`GET /_liwan/release-readiness` requests with `x-liwan-release-probe`, never a tenant cookie. No proxy, redirect or
+arbitrary path is followed. The response has exactly `releaseId`, `poolId`, `assetsId`, `aiStateVersion`, `assets` and
+must match the selected manifest/pool. Samples contain 1–3 top-level Nuxt `.js` paths and exactly one hashed i18n
+`ar/messages.json` and `en/messages.json` path. Each sample is fetched without the private header and compared byte
+for byte against the complete retained public tree and immutable receipt. Script names may start with a digit or
+hyphen; locale bodies may exceed 1 MiB. Each pool's native HTTP sequence has a two-second deadline covering trickled
+headers/body; local sample verification also rejects once that budget has elapsed. JSON is at most 16 KiB, each asset at most 64 MiB, within the existing
+256 MiB public-tree cap. Native checks and the synthetic challenge use only loopback. Reverse needs only the retained
+baseline listener, while both complete asset generations remain required.
+
+`preflight` performs qualification and probes without consuming the permit or publishing proof/route/journal. The
+operation lock serializes wake-ups. Under the existing handover writer lock, a real action checks the session challenge,
+native endpoint, signed authority, samples and retained bytes; writes durable `switching`/`reversing` intent; uses the
+existing forward proof; then rechecks authority/expiry, samples, assets, registry, pools, exact generation and idle markers
+immediately before route CAS. Existing run/halt/maintenance markers, pending registry publication, and any
+`active-jobs.json`, `uncertain-jobs.json`, `active-trials.json` or `uncertain-trials.json` marker refuse. Missing or stale
+samples never become zero activity. Journal transitions are monotone: `switching → switched → reversing → reversed`.
+The private probe map stays identical for the whole action/recovery; rotating settings after the native check refuses.
+After expensive scans/signature verification, a final lightweight guard re-reads the exact durable journal and forward
+proof, fixed roles and current/proposed/draining generation markers. A fresh clock is sampled after verification and
+last before publication, completion and recovery; expiry or a backwards clock observation refuses. Completion stays
+under the same handover writer lock. Losing proof or expiry during CAS leaves the durable intent uncertain, without
+recording false completion or replaying the route. This guard starts no additional full asset scan or signature check.
+
+This deliberately conservative lab root supports one signed operation and its reversal. Changed/reused ids, sequences,
+approval or envelopes, a second forward, and repeated completed actions refuse. There is no root reset, automatic
+retirement, lease release, pool stop or deletion. Prior generation pins, forward proof and leases remain retained.
+An interrupted intent is never replayed. Recovery succeeds only when exact current **and draining** route readback equals
+the journal's expected target and the original forward proof matches the signed pins. The harness must supply fresh
+readiness for that actual current routeRevision/fence and the original session identity. Recovery repeats native/session
+and local authority checks and records completion without republishing any route. Old-route, mixed, expired, missing-proof
+or otherwise ambiguous states remain refused with their evidence untouched; the command performs no automatic cleanup.
+
+Success emits only `{action,id,sequence,generation,recovered}`; preflight's generation is the proposed target. Refusals
+return exit 2, empty stdout and `RESULT: refused web_qualification_refused`; unexpected defects return exit 4 and
+`RESULT: failed web_qualification_failed`. Neither includes arbitrary content, exception details, tokens or key material.
+`test_web_qualification.py` covers disposable Git composition through issuance and signed loopback switch/reverse,
+concurrency, deadlines, cross-tenant/identity/asset refusals, changed activity/expiry and recovery on both sides of CAS.
+This is synthetic lab evidence; independent full-build/Odoo, operational bootstrap and per-environment acceptance remain
+separate gates.
+
+## Independent staging web source
+
+The controller on protected main owns `deploy/ci/staging-web-source.json`. Change the reviewed
+base and merge pins only through review. The [manual check](../../docs/testing.md#what-each-event-runs)
+reconstructs the exact tree in each disposable runner before the selected source executes. Its local
+commit is a deterministic checkout vehicle with the accepted base as parent. GitHub retains the
+controller SHA for the workflow and no remote branch is created for the composed tree.
+
+The [designated test jobs](../../docs/testing.md#what-each-event-runs) each materialize one
+disposable test commit directly on the canonical checkout. Each job selects a fixed set of
+reviewed changes through a single option.
+
+- Four jobs use the complete date-test correction from merged PR #1653 for the meetings
+  calendar, finance closing and payroll settlement tests. Copying the entire HR test from
+  main would introduce unrelated tests for later features.
+- Among those four, only `e2e-mock` also applies the complete correction from merged PR #1624
+  to `finance-cheques-mocked.spec.ts`. It sets the Playwright page clock before the sample
+  cheque matures and waits for the form state in the partial payment test. The browser
+  checkout must match the pinned four-file tree. The host clock and application remain unchanged.
+- Only `static (tests)` uses the complete correction from merged PR #1538 for
+  `useAppCards.test.ts`. It waits for all 14 figures and the original badges before mounting
+  the phone badges. The expected values, request counts and filters remain enforced.
+
+For each correction the helper pins the reviewed blobs and modes, the complete patch digest
+and the resulting Git tree. It checks every file on disk. The jobs report their correction,
+extra commit and tree under `testCopy`. Their `checkoutCommit` always identifies the canonical
+parent. For the browser job, verify both merge and parent pairs in `testCopy.corrections`
+in application order (#1653, then #1624). The other test checkouts each report their single
+pair directly in `testCopy`. There is no input for an operator-supplied patch. A change to the
+source, the reviewed tests or any pin requires fresh review and verification.
+
+The image job, fixture comparison and publisher always consume the canonical checkout.
+The signer binds the controller commit that selects this fixed test policy, the original
+source identity and both complete CI results. Never build from a test job's workspace.
+
+Check the [two separate verdicts](../../docs/agents/integration-rules.md#independent-staging-web-checks-owner-decision-2027-01-01)
+before building for delivery. The check cannot push images, sign a release or wake OpenShip.
+The lab commands remain private, and `run` retains its maintenance boundary.
+
+### Signed web image and host verification
+
+`staging-web-publish.yml` is separate from the whole-release publisher. For each accepted
+manual run, the two native runners repeat the controller and candidate checks, retain an
+alias of the selected shared customer web image during the smoke and security checks, and
+verify immutable image identities in the existing private `liwan-web` package. The image
+check builds ancillary images locally. Only the web images and the document carrier are
+eligible for upload. An architecture mismatch, failed scan or missing proof blocks delivery.
+
+The signing step binds both digest references, both CI receipts, source and lockfile,
+controller SHA, publisher run and opaque audience to a dedicated Ed25519 signature.
+The envelope has a 900-second lifetime measured from issuance. The private
+`liwan-release:staging-web-<run-id>` carrier holds `/staging-web.json`. The receiver
+reads the file from a container that it never starts, then removes the container. It checks
+the latest first-attempt publisher on the current GitHub main branch, private registry
+identity, the pinned public key and the host's independently established permit. A replay,
+tag change, missing condition or ambiguous response refuses. Public GitHub API reads can be
+rate limited. A receiver refusal must be investigated before issuing a new approval.
+
+The dedicated staging controller exposes two operator checks under the existing release locks.
+Run them only on the [prepared host](../../docs/operations/environment-bringup.md#internal-staging-web-job)
+using the reviewed controller installed at its exact SHA. The fixed `preflight` argument checks
+local authority, live status, trials and capacity. The fixed `verify` argument additionally
+requires current signed delivery evidence. Neither command switches the serving route,
+claims a deployment or consumes the operator permit. A hook acknowledgement records a job
+request only. Verify the serving route, returned web generation and independent rollback
+readiness before reporting deployment. Never attach a hook to a lab command.
+
+Admission preserves the complete registry row and its raw snapshot digest. The optional
+`retired` field must be absent or exactly false. An ordinary restore registry must contain
+no targets. For the [disabled staging restore site](../security/edge-rate-limit.md), a
+never-published registry can be absent only when both the configured and running proxy
+allowlists are explicitly empty, the default read-only restore mounts point to the verified
+empty release directory, the worker directory is trusted and empty, and both restore tables
+have zero entries. Recheck these observations under the release locks. Never manufacture a
+registry file to satisfy this check.
+
+Docker can omit the health field for a service without a healthcheck. Only the named egress
+services may be running without health data. A classic Docker image ID identifies the image
+configuration. On the staging containerd store, the image ID and its single-image descriptor
+must both match the pinned manifest digest. An inconsistent descriptor blocks the switch
+even if the configuration digest matches.
+
+### First internal web activation
+
+The separate [staging-only entry](staging-web/) is for the operator-approved internal name on
+baseline 30. It never changes the wildcard or the OpenShip project deployment. The public
+edge continues to own TLS. The proposed internal name gets its own managed route, with the
+existing A2.3a limits and a fixed target of `http://127.0.0.1:18180`. Never put the token,
+an operator approval file, a command or a host name in a webhook body.
+
+The stock systemd front relay resolves the protected `selected.sock` link for every new
+connection. Its three fixed UNIX listeners lead to the original proxy on loopback port 18080,
+the qualified candidate on 18181, or the recovery proxy on 18182. Existing connections keep
+their original peer. The recovery proxy reaches the original guard and serves its generation,
+with the same read-only retained asset set as the candidate. A browser that already saw
+the new page must still be able to load its chunks through a fresh connection after a reversal.
+Keep the required endpoints and assets until drain is independently proven.
+Do not unlink the registered name or force certificate issuance as a rollback procedure.
+
+After the first signed verification, [the preparer](web_prepare.py) reserves the run ID,
+checks the operator's pinned origin and prepares only the isolated `liwan-staging-web` slot.
+[The plan renderer](web_slot.py) consumes the trusted normalized Compose model with the baseline
+images resolved to approved digests. The in-memory model contains secrets. Only its allowlisted
+projection may appear in evidence. Verify isolated Docker names, network memberships, the exact
+gateway, forwarded client address and scoped Caddy policy. The only asset fallback is for a
+canonical immutable URL on an eligible 404 response from the guard. The upstream response is
+preserved when it sets a cookie. The activation refuses ambiguous static assets or changed authority.
+
+The same job verifies the delivery again and rechecks capacity, host identities, trials and
+the candidate before switching. It cannot renew an expired signature. A failure before any
+possible selection can remove only this attempt's proven objects. If even one request could
+have reached the candidate, keep its assets, network and containers for drain and reconcile
+with the journal. No global cleanup is appropriate. Candidate preparation and activation
+each have a monotonic run record. Do not reset either one to manufacture a retry.
+
+Install the reviewed controller under its full commit ID. Render the one placeholder in the
+activation unit with that ID. Run systemd verification before enabling any socket. Require
+the original destination to be selected and healthy before the first managed route is added.
+Validate the generated vhost, both incumbent vhosts, the unchanged wildcard and TLS through
+the exact host. Record the operator evidence in the [bring-up procedure](../../docs/operations/environment-bringup.md#internal-staging-web-job).
+
+The sole incoming job starts `liwan-staging-web-activate.service`. It has no retry or schedule.
+The one-shot receives the encrypted staging reader, which exists as Docker JSON only under the
+unit's private runtime directory during the run. The service checks the signed delivery, holds
+the release locks, verifies both destinations and records the intent and consumed run before
+the selector changes. Check the real response path and the final journal as well as the job's
+exit code. A reversal counts as a failed activation.
+
+For operator recovery on that same verified host and controller, the fixed command is
+`/usr/bin/python3 -I -B /opt/liwan/release-engine/<commit>/deploy/release/web_activate.py restore`.
+It acquires the locks separately and only returns to the original generation. After possible
+exposure, probe recovery directly before selecting it. Require both generations' assets over
+the active name. Emergency return to the direct origin during a recovery fault is still
+an incomplete result. Preserve the journal and reconcile it. Authorization
+expiry cannot grant a forward switch. Recovery must still verify the original signed release,
+its live services and its served generation. A changed socket identity or an uncertain journal
+requires independent reconciliation. Do not delete the journal or reset the last accepted run ID.
+Keep other releases blocked for this host while the internal override is active.
+
 ## Who builds and how each environment starts
 
 GitHub is the only system for source, CI, image build and release. The GitHub Actions workflow
@@ -53,7 +425,7 @@ amd64-only release (`document_invalid`). Use one release tag per commit: the ima
 architecture. The carriers published before the build moved to amd64 are arm64-only and cannot be read this way. The command never reuses a local copy: it pulls the document fresh for the
 candidate commit on every run and removes the image afterwards.
 
-- staging: waits for the build that the release tag starts; the workflow's hook starts the job after it. The x86 staging host is stopped when unused (row A6.7 of the bring-up guide), so start it through OCI and wait until it answers before the release tag is pushed, because the hook calls it. The hook calls the deployment panel, which runs on the production host, so the production host must be up as well; if it is not, the publish job `notify-staging` fails within about two minutes with a message, and the staging job is started by hand.
+- staging: waits for the build that the release tag starts; the workflow's hook starts the job after it. Preserve any existing protected staging trials before either action: close their admissions, wait for actual expiry and verify cleanup/pending work. After clearance, staging remains on-demand and is not required to stay on for public visitors. If the staging host is already stopped, an authorized operator starts it and verifies it answers before pushing the release tag. Verify the actual hook/panel owner is reachable too: coordinator verification on 2026-12-30 places the OpenShip panel on Jeddah ARM management, with both x86 hosts managed as separate remote SSH targets and each retaining its own edge. The older production-host panel placement is historical. A failed hook requires inspection and an authorized manual job start, not a second release tag.
 - production: only the owner starts the job from Openship, with the tag named in the command. There is no hook.
 
 ## Candidate and release document
@@ -63,8 +435,7 @@ candidate commit on every run and removes the image afterwards.
 | `LIWAN_RELEASE_TAG_POLICY=highest` (staging) | the commit of the highest `release/19.0.X.Y.Z` tag (compared by version, not by text) |
 | `LIWAN_RELEASE_TAG_POLICY=explicit` (production) | the commit of the one tag given with `--tag release/19.0.X.Y.Z`; it never picks the highest tag itself |
 
-Every environment shares every rule below; its name and its tag policy come from its config file and shared env file, not from code. Staging and every customer pool run on x86_64 (owner decision 2026-12-17); the Liwan host may run on arm64 (owner decision
-2026-12-22).
+The tag policy comes from the shared environment. Only a protected staging-root configuration for the exact staging environment may sign first while using ordinary images. Staging and every customer pool run on x86_64 (owner decision 2026-12-17); the dedicated company and primary-CP host is ARM in the approved target (owner decision 2026-12-29).
 
 The production job command is `release.py run --environment production --tag <tag>`. Without `--tag` an `explicit` environment refuses
 with `RESULT: refused tag_required`; a tag that does not match `release/19.0.X.Y.Z` is refused as
@@ -99,20 +470,25 @@ host today. The compose stack runs `liwan-odoo:<commit>` and `liwan-web:<commit>
 registry image `prepare` pulls and retags to those names. The `customer` set pulls every build whose reference does not end in `-vendor`; the
 `vendor` set pulls the same list with `liwan-odoo` and `liwan-web` replaced by their vendor builds, and its record
 `releases/<commit>.json` names those registry images. A document with no vendor build at all gives a vendor pool the customer
-images under the same names (it still signs and still skips the upstream gate), so the Liwan host can root the chain before the
-first vendor build exists. With any vendor build the set is exactly the two it maps, never a partial one: otherwise the pool
+images under the same names. Managed `staging` and `production` refuse actual vendor builds with
+`managed_vendor_images_forbidden`, before product image pulls or tags and before service or fence changes. The historical
+ordinary-images-only fallback remains valid. Forward resumes and rebuild restore waits recheck older journals; a journal
+without a recorded image set cannot infer a customer selection from changed config when vendor builds exist. Rollback
+remains available, while a post-open private or unverified run stays incomplete for operator inspection and cannot sign. This requires
+the protected host's installed driver to contain this gate: updating the incoming checkout alone does not update it.
+With any vendor build the set is exactly the two it maps, never a partial one: otherwise the pool
 refuses the document (`document_images_mismatch`), a vendor build with no twin to replace included. A customer pool never pulls, tags or
 records a vendor image. The document must still list exactly every published build, vendor ones included
 (`document_images_mismatch` otherwise), and the digest the proof signs covers all of them, so a changed vendor digest voids
 the signed proof. The vendor images sit in the document's top-level `images` and `platforms` like the proxy and the egress image;
 the release manifest inside it keeps its four image keys.
 
-The Liwan host is the host whose pool runs the `vendor` set. It takes every release before any customer pool and signs it
-like any signing environment (`LIWAN_RELEASE_PROOF_KEY_FILE`, `LIWAN_RELEASE_PROOF_DIR`). A pool on the `customer` set must
+The Liwan host is the host whose pool runs the `vendor` set. After staging acceptance, it takes the release before customer production and signs it
+like any signing environment (`LIWAN_RELEASE_PROOF_KEY_FILE`, `LIWAN_RELEASE_PROOF_DIR`). A production pool on the `customer` set must
 hold the pair `LIWAN_RELEASE_UPSTREAM_PROOF_URL` and `LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY` for that host and fetches its
 proof of the candidate beside the staging proof, before the document image is pulled; both proofs apply when both pairs are
 configured, and each must sign exactly the candidate's tag, commit and document digest. Without the pair the pool is refused
-`RESULT: refused upstream_proof_not_configured`, so no customer pool takes a commit the Liwan host has not served. The
+`RESULT: refused upstream_proof_not_configured`, so customer production cannot take a commit the Liwan host has not served. The
 vendor pool never waits for itself: it skips the gate, is refused `liwan_host_not_signing` unless it can sign, and is refused
 `invalid_config` when it also names the upstream pair. The run record names the image set it was verified for
 (`imageSet`); every phase before the upgrade (`verified` to `snapshotted`, and the wait of a `rebuild`) refuses `image_set_changed`
@@ -194,7 +570,7 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    deactivating, reloading or in maintenance, no `*-effect-*` container of the project and no
    `<LIWAN_CONTROL_STATE_DIR>/runtime-gate`, all within 310 seconds (the unit
    allows 300 for its stop). `worker_drain_timed_out` or `worker_drain_uncertain` refuses the release before anything else is
-   stopped ("Refusals of the fence"). Then drop the 24-hour demos of the served release ("24-hour demos"; one query and nothing
+   stopped ("Refusals of the fence"). Then prove legacy founding admission (below). Then drop the 24-hour demos of the served release ("24-hour demos"; one query and nothing
    else on a host that has none). Then read the tenant list with `deploy/shared/backup-binding.mjs --list` and every bound database, retired tenants included, with `--databases`. With two or
    more tenants the canary is resolved from it ("The canary tenant"); a missing or unknown one is refused here.
 4. Capture: first the database role check (below), then an encrypted `python3 -B -m deploy.backup capture` of every tenant and the control plane. The
@@ -214,7 +590,9 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    run's marker until step 8 starts the candidate `proxy`, and visitors get the missing listener for that window instead.
    From the next release on the running proxy carries the gate and answers the 503 from the moment the marker is persisted.
 6. Snapshot every database (`CREATE DATABASE ... TEMPLATE`) and hard-link every filestore.
-7. Upgrade every tenant database with `-u base -i <upgradeModules>`: `-u base` is Odoo's own "every installed module", so
+7. Recheck legacy founding admission before activation; a failed check leaves the journal at `snapshotted`, so the next
+   invocation repeats admission instead of automatically swapping databases. Then upgrade every tenant database with
+   `-u base -i <upgradeModules>`: `-u base` is Odoo's own "every installed module", so
    stock and OCA modules are raised with the LiwanOS ones (a module left behind would make the cron schema gate
    skip the tenant), and `-i` installs the release modules the tenant lacks. Every installed module is reloaded per
    tenant, so this step, and with it the maintenance window, is longer than an upgrade of the release modules alone
@@ -241,8 +619,9 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    carry no options are granted the whole application and need nothing sent. A release whose catalog removes a feature
    from an application that a subscription that has not ended has a line of, or from `core` while any subscription
    has not ended, is refused here too (`catalog_feature_removed`, with the keys in the message), with or without
-   options. There is no override for either refusal: publish a new version that keeps the key in its application,
-   or wait until the subscriptions the message counts have ended. Both rules are in item 6 of the
+   options. So is one that removes a limit such a subscription's line sets (`catalog_limit_removed`), until the line
+   no longer sets it. There is no override for these refusals: publish a new version that keeps the key in its application,
+   or wait until the subscriptions the message counts have ended. The rules are in item 6 of the
    [billing-source contradictions](../../apps/control-plane/src/billing-source/README.md#contradictions).
 8. Bring `db` up alone and run the database role check again (a first deploy included), so no application connects with a bad role. Then start `control-api` and `vendor-console` first (their project creates the networks the shared stack joins as external:
    the control ingress, the edge's own control network and the console's `admin_edge`, so a fresh host needs this
@@ -862,10 +1241,52 @@ not know it: its template is built by the first provision instead.
 
 ## 24-hour demos
 
+The approved target is a complete standalone public service beside the Liwan website at OVH in isolated services:
+signup, verification, per-trial temporary DB/files, 24-hour expiry and cleanup. Hosting remains movable; a separately limited
+domestic destination, including production, requires future explicit approval and fail-closed limits. No implicit fallback
+enters customer workloads. Provider/service and cost approval, privacy/transfer assessment, resource limits, purge and log
+safeguards precede deployment. See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Conversion creates a brand-new clean paid Saudi workspace and transfers no demo content.
+
+Ordinary `run --environment staging` now refuses `staging_trials_present` before fencing the worker or stopping anything
+when read-only inventory finds an active/undropped session, pending `demo_requests.intake_state`, pending `demo.intake` or
+`demo.quote` outbox delivery, a live demo database or a published registry target. The inventory reads aggregate counts and
+database names only, never visitor/receipt content. A missing or unreadable schema, missing/malformed registry, pending
+registry publication or failed/malformed query refuses `staging_trials_unknown`; an absent registry is not empty evidence.
+It reads the served checkout's control database, using a bounded read-only transaction, after configuration, rendering and
+runtime-role validation but before product image pulls, before the first worker fence, after worker/effects drain and immediately
+before maintenance. A verified resume repeats validation first; a maintenance resume takes its required backup hold before
+inventory statements, and a same-release no-op does not check trial inventory. Healthy post-open commit/cleanup resumes do not repeat admission checks or interrupt an already permitted
+worker's new trials. An interrupted ingress or older admission journal is checked before any recovery fence/restart. A refusal during
+pre-snapshot quiescence returns the previous worker's permit. An interrupted later phase stays recorded for recovery and
+does not turn a trial refusal into destructive rollback. Only pre-opening bootstrap on a first deployment skips inventory:
+trial admission has not occurred and the control schema may not exist yet. That exemption ends at `opened`; an unfinished first-ever `committed`/`cleanup`
+run can already have admitted trials through its permitted worker, so interrupting recovery enforces the same inventory guard.
+
+Forward `upgrading` and `starting` remain protected, including a canary start. Only actual `rolling_back`/`rolled_back`
+execution and explicit emergency/rebuild recovery use the destructive recovery exception. Automatic failure/resume checks
+trials before entering rollback; ordinary repeated `run` cannot silently delete a trial left by a refused forward step.
+A failed post-open ingress probe checks trial inventory before proxy recovery or entering maintenance/fencing/stopping the
+worker. A trial refusal leaves the existing permit, marker and journal intact, including on repeated invocations.
+
+Staging forward delivery never calls demo drain, registry reset, database drop or demo-file removal, even when a late trial
+appears. Empty inventory still permits separately authorized simulated maintenance. **This is not admission closure or an
+online release implementation:** polling cannot exclude a public registration arriving after a check. The release controller
+must close/coordinate admissions for the complete maintenance window before operational use; these local checks alone
+prove no uninterrupted release. Do not deploy through this guard while that exclusion is unproven.
+
+The destructive behavior below remains the **co-located non-staging maintenance and explicit emergency/rollback recovery
+implementation**, not standalone packaging or a hosting selector. Recovery keeps its existing destructive guarantees;
+this guard grants no new authorization for it.
+Staging is on-demand isolated acceptance only, and can simulate the service with synthetic data. Existing protected staging
+trials and sessions on any old destination finish in place until actual expiry and cleanup are confirmed. Close admissions
+there before a destination switch, keep one destination for new admissions and verify the old drain before deletion. Do not
+use these release paths or idle-stop snapshots to interrupt active trials or clone/auto-migrate their databases.
+
 A demo is a disposable database `liwan_demo_<12 hex>`, cloned from a golden template by the control plane's worker
 ([design](../../docs/superpowers/specs/2026-12-21-disposable-24h-demo-design.md)). It is no tenant: the tenant registry does not
 bind it, and it is never captured, snapshotted or upgraded. While one is alive the runtime role holds `CONNECT` on it, which the
-database role check refuses (`unbound_database_granted`), so the release drops every demo once the worker is drained and before
+database role check refuses (`unbound_database_granted`), so those destructive paths drop every demo once the worker is drained and before
 that check: in step 3, when it starts a database, in a rollback and in `emergency-restore`.
 
 | Subject | Rule |
@@ -937,6 +1358,7 @@ The last log line of every run starts with `RESULT:`.
 | `RESULT: refused upstream_proof_missing` | 2 | the Liwan host's proof of the candidate could not be fetched (not served yet, 404, DNS, TLS, redirect, timeout, 5xx); nothing changed |
 | `RESULT: refused upstream_proof_invalid` | 2 | the Liwan host's proof arrived but does not sign this tag, commit and document digest (a changed vendor digest is one); nothing changed |
 | `RESULT: refused liwan_host_not_signing` | 2 | a pool of the `vendor` image set lacks `LIWAN_RELEASE_PROOF_KEY_FILE` or `LIWAN_RELEASE_PROOF_DIR`; nothing changed |
+| `staging_root_changed` | phase dependent | The protected role no longer matches the verified run. Restore the exact verified config before retrying. Before the stop the run refuses. With snapshots the normal rollback applies. After opening, forward work remains incomplete. A rebuild waiting on restores refuses a changed role before touching them. Never edit the journal to force a match. |
 | `RESULT: refused image_set_changed` | 2 | the pool's image set changed (or the run record names none) since the candidate was verified, in `verified`, `quiescing` or `captured`; nothing was stopped. In `verified` the run ends and the next one verifies the candidate for the new set. In `quiescing` and `captured` it also leaves a failed record, so the next run says `nothing to do: <commit> failed before (image_set_changed)` until `rollback` clears it. In the wait of a `rebuild` nothing is recorded and the run stays: set the pool back and repeat the call, or `rollback` |
 | `RESULT: rolled back image_set_changed` | 4 | the same change found at `stopping` or `snapshotted` of a run that has a served release: the previous release is served again and a failed record is left (clear it with `rollback`) |
 | `RESULT: halted image_set_changed` | 4 | the same change found at `stopping` or `snapshotted` of a first deploy (no previous release): the halt record is written; run `rollback` to clear it |
@@ -964,9 +1386,11 @@ is started again.
 | --- | --- | --- | --- |
 | `worker_unit_unfenced` | `refused`, 2 | Before anything is read, pulled or stopped, in `run` and in `rollback` with an unfinished run. The permit and the worker are left as they are. | The unit systemd has loaded lacks `ConditionPathExists=/var/lib/liwan-release/worker-permit` or `RequiresMountsFor=/var/lib/liwan-release`, needs `systemctl daemon-reload`, or is not loaded; the log line says which. Review the installed unit and its drop-ins, install the repository's unit and reload ("First rollout of the fence"). The bring-up item `shared-worker-unit` reports the same problem. |
 | `release_state_untrusted` | `refused`, 2 | Before anything. | `/var/lib/liwan-release` must be a directory owned by the account that runs the job and not writable by group or other. Fix its owner and mode and start again. |
+| `online_release_unavailable` | `refused`, 2 | An unfinished online journal would advance through the maintenance-only driver. Its journal, marker, worker permit and services are left as found. | Inspect the recorded phase and runtime; use the existing authorized rollback recovery when needed. Post-open, rollback and emergency-restore recovery remain available. Fresh valid online manifests are already `document_invalid`; use only the isolated lab command to rehearse online web switching. |
 | `run_journal_unsupported` | `halted`, 3 | Before anything is pulled or stopped, in `run` and in `rollback`: the unfinished `run.json` was written by the previous driver and holds snapshot entries without the identities this driver swaps back by. A halt record is written and a `deploy_failed` alert sent (once per commit); the journal is left as it is. | Operator recovery. The supported path is the driver that wrote the journal, the served checkout's own: as root, `python3 -B /opt/liwan/releases/<commit>/deploy/release/release.py rollback --environment <env>`, where `<commit>` is the `commit` of the pool's `served.json` (its release folder under `/opt/liwan/releases/`, "Bootstrap"); a run of the previous driver that already reached `opened` is refused by its `rollback` and resumed by its `run` instead. This command can neither resume nor swap that journal, and its `rollback` answers the same refusal before it clears any record, so the halt stays until the old driver has finished the run. The `status` check of "First rollout of the fence" step 1 is the guard that finds such a run before the new driver does. |
 | `worker_drain_timed_out` | `refused`, 2 | In `quiesce`, or on a resume in `captured`, before the backup, the stop and the snapshots. The candidate is recorded in `failed.json`. | The worker did not exit within 310 seconds, usually because a backup, restore or provision was still running. Read `journalctl -u liwan-shared-worker` and wait for it to end, then run `rollback` (nothing is unfinished, so it only clears the record) and start the job again. |
 | `worker_drain_uncertain` | `refused`, 2 | The same place. The candidate is recorded in `failed.json`. | The unit is not `inactive` with `Result=success`, an effect is still running, or `<LIWAN_CONTROL_STATE_DIR>/runtime-gate` exists. Only the gate's owner clears it: find out why (`journalctl -u 'liwan-effect@*' -u 'liwan-effect-network@*' -u 'liwan-tenant-backup-now@*'`, and the interrupted-backup paragraph of the bring-up guide), let the effect finish or clear the gate, then run `rollback` and start the job again. |
+| `founding_upgrade_unproven`, `founding_upgrade_unresolved` | `refused`, 2, before the stop; `incomplete`, 4, after it | Quiesce, immediately before activation, resumed pre-open phases, or an older post-open journal without founding admission. No candidate activation starts on a failed final check; that journal stays `snapshotted`. | Physical work is unknown, or a legacy founding attempt lacks matching delivery/tracking or untouched proof. Follow "Legacy founding admission"; resolve the original evidence and retry. No override exists. |
 | `incomplete <commit> worker_drain_timed_out` or `... worker_drain_uncertain` | `incomplete`, 4 | A resumed run in `stopping`, `snapshotted` or `opening`. The marker stays, no permit is written and `run.json` stays at that phase. The same drain failure at a resumed rollback ending is `halted <reason>`, 5, with the marker on and the `proxy` stopped | Same cause as the two rows above. `status` names the phase; the next run repeats the drain and resumes from there, and `rollback` does so for a halted ending. |
 | `backup_in_progress` | `refused`, 2 | The start of `captured`, before its own captures and before the stop. The candidate is recorded in `failed.json`; the worker is started again. | A capture of a tenant or of `liwan_control`, or a `deploy.restore` `prepare`, `upgrade` or `discard` of any tenant, was still running after 600 seconds. Find it (`systemctl status liwan-tenant-backup 'liwan-tenant-backup-now@*'`, or the control-plane backup's scheduler; for a restore command, `python3 -B -m deploy.restore status --runtime-config <config dir>/shared-runtime.json` shows a copy that is `preparing`, `upgrading` or `removing`, also when its run was killed and holds nothing), let it end, then run `rollback` (it only clears the record) and start the job again. On a resumed run in `snapshotted` or a rollback the result is `halted backup_in_progress`, 5, with the marker on and nothing run against a database; the same recovery, then `rollback`. |
 | `backup_hold_lost` | `rolled back`, 4 (`halted`, 5, in a rollback) | Just before a statement that terminates the sessions of a database, in the snapshot or the rollback swap. | The `<db>.hold` file in the lock directory was deleted or replaced while the release held it, so a capture could be running; no session was terminated. Find who removed it (an operator clearing the directory), then run `rollback` if the run halted. |
@@ -1116,6 +1540,43 @@ whose bootstrap user is still `odoo`, so A4.4a is part of it. `<c>` is the serve
 
 Manual rollback (the first deploy failed or you stop before step 11 has committed): `systemctl stop liwan-shared-worker.service`. When `<state>/release.env` does not exist (`ls <state>/release.env`), the run stopped before `activate` wrote it, so nothing of the new stack started and the control database was not migrated: skip the next sentence and go to the state restore. Otherwise stop what the new stack started (`docker compose --project-directory /opt/liwan/current/deploy -p <project> -f <state>/stack/<n>/compose.yml --env-file <state>/stack/<n>/sizing.env --env-file <shared.env> --env-file <state>/release.env down`, without `-v`), then pause the control project, whose database the run migrated and whose services it may have reopened on the candidate's images: `docker compose -p liwan-control -f /opt/liwan/current/deploy/control-plane/compose.production.yml -f /opt/liwan/current/deploy/control-plane/compose.host-link.yml --env-file <shared.env> --env-file <state>/release.env stop control-api vendor-console`, and restore the control dump of step 3, because the old control API does not run on a schema migrated past it: `PGPASSFILE=/etc/liwan-release/pgpass psql -h 127.0.0.1 -p 15432 -U liwan_control -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE liwan_control' -c 'CREATE DATABASE liwan_control'`, then `PGPASSFILE=/etc/liwan-release/pgpass psql -h 127.0.0.1 -p 15432 -U liwan_control -d liwan_control -v ON_ERROR_STOP=1 -f /root/liwan_control.pre-stack.dump`. Restore the state: `rm -f <state>/run.json <state>/halted.json <state>/failed.json <state>/maintenance/active`, `mv <state>/pre-cutover/served.json <state>/`, `cp -p <state>/release.env.pre-stack <state>/release.env`; restore the files: `cp -p <LIWAN_SHARED_ODOO_CONFIG>.pre-stack <LIWAN_SHARED_ODOO_CONFIG>` and `cp -p <LIWAN_SHARED_COMPOSE_FILE>.pre-stack <LIWAN_SHARED_COMPOSE_FILE>` (the old `composeFile` of `shared-runtime.json`); put the folder back, `mv /opt/liwan/pre-stack-<c> /opt/liwan/releases/<c>` and `ln -sfn /opt/liwan/releases/<c> /opt/liwan/current`; start the old stack with its five files and `up -d --wait` (same files and env files as step 5); the old stack starts on empty volumes (step 5 deleted them), so when the upgrade phase ran or you need the data, restore the dumps of step 3 into it before the worker starts; start the control project again with the old release's own control files, `docker compose -p liwan-control -f /opt/liwan/releases/<c>/deploy/control-plane/compose.production.yml -f /opt/liwan/releases/<c>/deploy/control-plane/compose.host-link.yml --env-file <shared.env> --env-file <state>/release.env up -d --wait --no-build --pull never control-api vendor-console` (the restored `release.env` puts the old `LIWAN_IMAGE_TAG` back, so this starts the old images and pulls nothing); then `systemctl start liwan-shared-worker.service`, which on a unit that carries the fence does nothing while `/var/lib/liwan-release/worker-permit` does not exist and still exits 0: check `systemctl is-active liwan-shared-worker` and `ls -l /var/lib/liwan-release/worker-permit` instead of the exit code. Only the release command writes a permit, and its own rollback ending does so only after it has verified the previous ingress (`200` at `/favicon.ico`), so after this manual rollback the worker comes back with the next release run. After the first deploy has committed, the normal rollback applies instead.
 
+## Legacy founding admission
+
+The founding execution/refund boundary cannot adopt an old physical attempt merely because systemd stopped or the new
+runtime gate is absent. The release therefore makes a read-only admission check after the worker drains, and again immediately
+before activation. Its commands share a 30-second deadline; a failed command, missing field or unknown response is a refusal.
+It does not kill an exec, terminate a database session, clear a gate or modify an attempt.
+
+The check reads only durable attempt identities from the control database, without customer founding values or credentials.
+An original active onboarding passes when its verified receipt and binding agree, including a tenant subsequently suspended
+or retired through ordinary lifecycle. An exact execution record identifies a generation protected by the new closure
+boundary. Otherwise only a reserved onboarding with no job, or a queued original job with fence zero, no attempt, no journal
+and no receipt, can pass: its target database **and** filestore must be absent. A started, interrupted, inconsistent or
+unresolved old generation remains a hold even when every process has disappeared. A pre-founding control schema and a
+pristine first deploy require no attempt reconciliation; a rebuild must inspect the restored control database.
+
+The shared database read refuses administrative client sessions on those founding targets or statements naming those exact
+targets on `postgres`. It allows ordinary Odoo runtime connections and does not inspect unrelated database names. Docker
+lists every container, including stopped or paused ones, only in `LIWAN_RELEASE_PROJECT` and `liwan-control`, then validates
+each returned identity and project label. Every container must explicitly report `ExecIDs` as null or empty. A nonempty,
+missing or malformed value is unknown physical work and blocks admission, regardless of the container's name. Other Docker
+projects are neither inspected nor stopped.
+
+A resumed `captured`, `stopping`, `snapshotted` or `opening` run repeats admission. Passing writes
+`foundingAdmissionVersion` in the journal; this records that the release crossed this boundary, and never replaces a fresh
+pre-upgrade check. An older journal already at `opened`, `committed` or `cleanup` without that version first enters
+maintenance, fences and drains the worker, and proves admission before reopening or writing a permit. Current admitted
+post-open runs keep their ordinary recovery behavior. Rollback does not require founding admission.
+
+`founding_upgrade_unproven` means physical quiescence or its readback is unknown; inspect the two projects' container execs,
+the worker/effect unit journals and the relevant database sessions. `founding_upgrade_unresolved` means a durable legacy
+attempt or a supposedly untouched target needs reconciliation. Use that original attempt's job, journal, receipt and exact
+registry identity to establish delivery or resolve the uncertain physical work through the owning recovery procedure before
+retrying. Do not erase its row, lower a fence, remove a runtime gate or insert a fabricated execution/receipt to pass admission.
+If the original history cannot be resolved, leave the upgrade held. Before the stop, the existing cancellation path restores
+the previous release's worker permit; after the stop, the journal and maintenance fence stay in place. Operator rollback
+remains available under its normal contract; there is no admission bypass or override.
+
 ## First rollout of the fence (one time)
 
 For a host that already serves a release and has run a pool-aware release (its state is under
@@ -1161,40 +1622,75 @@ driver resumes the run at `committed`, writes the permit and starts the worker. 
 
 ## First rollout of the image sets (one time)
 
-A host applies a candidate with the release command of the release it already serves, so a candidate whose document the
-served command cannot read must not exist. This change therefore ships every mechanism (the image sets, the upstream proof,
-the `target` of a build, the vendor stages of the two Dockerfiles, the twin rules of `deploy/image_pins.py`) and none of the
-vendor artifacts: `deploy/production-images.json` has no vendor entry or vendor build, the release document lists no vendor
-image, and the publish workflow builds no vendor image. Every pool pulls what it pulled before.
+A host applies a candidate using its **served** release command. A new flag in a candidate does not change the
+driver that installs it. The approved order for the managed service is staging first. The existing proof gates
+still apply to every production operation. There is no production authorization in the staging path.
 
-1. Land this change. Its release is applied by the command each host already serves; the document is the one the old command
-   reads. After that release every host runs the new command.
-2. Before that release is applied, configure every host for the new command, whose config the old command ignores:
-   - the Liwan host is a vendor-set pool at once: `LIWAN_RELEASE_POOL_IMAGE_SETS=<its pool id>:vendor`, its signing pair
-     (`LIWAN_RELEASE_PROOF_KEY_FILE`, `LIWAN_RELEASE_PROOF_DIR`) and no upstream pair. A document with no vendor build runs the
-     customer images on it, so it roots the proof chain from the first release that carries this command, before the vendor
-     images exist;
-   - an existing Liwan host that holds `LIWAN_RELEASE_TAG_POLICY=explicit` changes the policy to `highest` in the same edit that removes its staging pair, or the old command refuses it as `invalid_config`;
-   - every other host (staging and every customer pool) gets the upstream pair `LIWAN_RELEASE_UPSTREAM_PROOF_URL` and
-     `LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY`, because the new command refuses a customer pool without it.
-3. A separate follow-up change (V4b) activates the artifacts, after one release has carried the new command and after the
-   vendor layer exists: two entries in `deploy/production-images.json` (`odoo-vendor` and `web-vendor`) and two builds
-   (`liwan-odoo-vendor` and `liwan-web-vendor`, each the twin of its customer build with `"target": "vendor"`). Create the private GHCR
-   packages `liwan-odoo-vendor` and `liwan-web-vendor` by hand first: `deploy/ci/publish.sh packages` fails until they exist.
-   The release that carries V4b is applied by the already-upgraded command. The vendor builds join the same uniform document:
-   the publish job builds them on both legs, so their arm64 digests exist for an Arm Liwan host (see
-   [arm64 vendor host](#arm64-vendor-host-owner-decision-2026-12-22)).
+1. **Staging.** Only the isolated x86 test host named `staging` may opt into `LIWAN_RELEASE_STAGING_ROOT=1` in
+   its protected release configuration. Use `customer` images, the `highest` tag policy and the staging signing
+   key and proof directory. Configure neither incoming proof pair. Never use this role for real customers,
+   the company or a demo host. Omission leaves the previous gate policy in force.
+2. **Company.** With separate owner authorization, use the dedicated ARM host and `vendor` images. Under the
+   approved sequence configure the `explicit` policy with the staging proof pair, the company's own signing pair
+   and no self-referencing upstream pair. Verify the exact release before customers can take it.
+3. **Saudi customer production and German OVH production.** Follow the
+   [coordinated production release](../../docs/agents/integration-rules.md#coordinated-production-release-owner-decision-2026-12-31)
+   after explicit approval and staging acceptance. The Saudi host uses `explicit` and `customer` images.
+   Require both staging and company proofs for the same tag, commit and release document. Do not remove
+   either gate or reuse a signing key as its own verification key. The separate OVH operator receives
+   only public-site and customer runtime artifacts for its isolated demo. Switch new admissions in the
+   same production window as the Saudi customer switch. Preserve active trials until expiry and cleanup.
+   The existing single-host command does not coordinate the two destinations by itself.
 
-Ordering across hosts is an owner decision to confirm. A customer-set pool waits for the Liwan host's proof, and staging is a
-customer-set pool, so staging waits for the Liwan host and the chain is Liwan host, then staging, then every customer pool.
-The Liwan host therefore must not require a staging proof itself: it is on the `vendor` set, sits first in the chain and takes
-no staging key pair, or the two gates would wait for each other. That also means it cannot hold
-`LIWAN_RELEASE_TAG_POLICY=explicit`, which needs a staging pair to name its tag: it must be `highest`. This is an owner decision
-to confirm.
+### Local coordination of the two production targets
+
+[`production_batch.py`](production_batch.py) is an operator-side library for the
+[production window](../../docs/agents/integration-rules.md#coordinated-production-release-owner-decision-2026-12-31).
+It has no live command, OpenShip integration or authority to release. Do not use the demo slot journal
+as its journal. Use a separate private directory for one operation, shared by every operator of that
+operation. Keep the deployment lock for the whole window. The library cannot fence another coordinator
+using a different directory. Host executors must also enforce durable deduplication and fencing across restarts.
+
+1. Bind the explicit release identity and the digests of the approved customer runtime images for each
+   destination, website commit and build digest, and demo contract to one operation ID. Verify the exact
+   document bytes, independent staging and company signatures, private staging acceptance and a separate
+   protected production approval. No private signing material or raw evidence belongs in either command.
+2. `prepare` is a bounded preflight. Both adapters must attest to their current inventory, health and
+   last safe point without changing public routing or live data. Germany must verify the website, demo
+   template and slot capacity. The Saudi executor must independently check its release gates.
+3. `activate` is an explicit second step. It requires fresh readiness on both sides and rechecks the
+   approval. It records intent before dispatch. The two hosts switch concurrently, without a guarantee
+   of a simultaneous response. A timeout does not cancel a host operation.
+4. `reconcile` reads both served identities before deciding the outcome. A mixed or unknown result
+   requires a hold on **new German trials only**. Check the closure receipt. Preserve existing trials
+   and Saudi customer traffic. Never automatically replay a migration, reopen admissions or restore
+   backups. A closed demo still needs an authorized reopen and new verification before completion.
+
+The injected adapters in [the tests](test_production_batch.py) exercise this contract with synthetic
+destinations. Before any live use, prove host identity, protected evidence production, cross-operation
+locking, recovery and independent external health checks on the actual deployment path.
+
+### Transition from an earlier driver
+
+- Inventory the **served** code, the actual image set, receipt and signing configurations, release journal and active
+  sessions before creating a tag. A historical staging host may say `vendor` because releases with no vendor builds
+  fell back to ordinary images. Once a release includes vendor twins, that setting would install private code on
+  every workspace on the host. Refuse that combination before the hook can run.
+- If the installed driver does not support the staging role, deliver the role-aware driver first in a release with
+  **no vendor twins**, using the existing verified gates. Do not change a live pool's config mid-run. If its existing
+  gates cannot accept a customer-only intermediate release, stop for a reviewed bootstrap and rollback plan.
+- After the intermediate release commits, with no open run or recovery, verify both the driver and the signature.
+  Prepare the protected staging configuration as one operation with the customer image set and the staging role
+  together. Confirm effective configuration, permissions and signing capability before considering the image builds.
+  Keep a protected copy of the preceding configuration, never credentials in source. A rollback to an older driver
+  must also restore the configuration that driver understands, before any new operation.
+- Register private `liwan-odoo-vendor` and `liwan-web-vendor` builds only after the staging transition is proved.
+  Check both architectures, private package permissions and exact platform digests. An image built for the company
+  does not authorize enabling the center on a shared host. Preserve the old console through its role and operating-day gates.
 
 ## arm64 vendor host (owner decision 2026-12-22)
 
-The Liwan host may run `linux/arm64` (an Oracle Arm host). Every customer pool stays `linux/amd64`.
+The implementation allows the Liwan vendor pool to run `linux/arm64` or `linux/amd64`; the approved 2026-12-29 placement selects the dedicated Jeddah ARM host for company and primary CP services, with separate DB/services/credentials. Every customer pool stays `linux/amd64`. This image-platform support does not implement the cross-host executor split.
 
 - A pool on a host platform its image set does not allow is refused before anything is fetched, as `pool_platform_refused`:
   the `customer` set allows `linux/amd64` only, the `vendor` set (the Liwan host) allows `linux/amd64` and `linux/arm64`.
@@ -1216,15 +1712,15 @@ The Liwan host may run `linux/arm64` (an Oracle Arm host). Every customer pool s
   leg took 21 to 28 minutes. QEMU emulation was rejected: it is 4 to 10 times slower and would build the arm64 binaries
   under emulation.
 
-What "Liwan first" proves on the Liwan host, whatever its architecture: the commit, the exact document bytes (the proof signs
+What the company proof establishes for customer production: the commit, the exact document bytes (the proof signs
 their `sha256`), the module upgrade and the data migration on real Liwan data, and the arm64 builds, because the host runs
 them. It does not prove the amd64 binaries that customers pull. Those are first run by the publish job's checks (`image.sh`
 smoke tests and scan on the amd64 runner) and by staging, which is an amd64 customer-set pool. On an Arm Liwan host the proof
 chain therefore tests the code and the data path, not the amd64 images themselves.
 
-What the owner does on the Arm host later: install Docker and configure its pool as a vendor pool, as in step 2 of
+After separate approval, configure the company ARM host as a vendor pool as in step 3 of
 [First rollout of the image sets](#first-rollout-of-the-image-sets-one-time): `LIWAN_RELEASE_POOL_IMAGE_SETS=<its pool id>:vendor`,
-the signing pair `LIWAN_RELEASE_PROOF_KEY_FILE` and `LIWAN_RELEASE_PROOF_DIR`, and no upstream pair. The images arrive by
+the staging proof pair, `explicit` tag policy, its own signing pair `LIWAN_RELEASE_PROOF_KEY_FILE` and `LIWAN_RELEASE_PROOF_DIR`, and no upstream pair. The images arrive by
 digest from the document, and the host takes the `linux/arm64` one.
 
 ## Config
@@ -1238,6 +1734,10 @@ digest from the document, and the host takes the `linux/arm64` one.
 (`<LIWAN_TENANT_REGISTRY_DIR>/registry.json`, where `LIWAN_TENANT_REGISTRY_DIR` is the shared env file's key of that name) is
 required too: the tenant capture reads the database and filestore binding from it. Other keys in the file reach the backup
 pipeline through its environment.
+
+The bring-up item `backup-destination` checks the canonical Riyadh OCI endpoint, region and bucket name for hosted
+backup configuration. Local drill stores do not provide hosted storage evidence. Verify bucket placement, access and a
+successful isolated restore independently as described in [A4.4d](../../docs/operations/environment-bringup.md#a44d-backup-bucket-policy).
 
 `LIWAN_RELEASE_CANARY_TENANT` is the one optional key that becomes required: with two or more tenants it names the
 `tenantId` that is upgraded and probed first ("The canary tenant"); below that it may stay unset.
@@ -1273,20 +1773,20 @@ for at that deadline, so a server that drips its headers cannot hold the run and
 (`staging_proof_invalid`). The tests of the signer, the transport and every accepted outcome are in
 `deploy/release/test_proof.py`.
 
-The image sets and the upstream proof add three keys to the same file. `LIWAN_RELEASE_POOL_IMAGE_SETS` is a comma list of
+The image set and upstream proof belong in the protected release file. `LIWAN_RELEASE_POOL_IMAGE_SETS` is a comma list of
 `<pool>:<customer|vendor>`: a pool it does not name runs `customer`, and an unknown set, a pool the environment does not
 declare, a duplicate or a malformed entry is `RESULT: refused invalid_pools` before anything stops. `LIWAN_RELEASE_UPSTREAM_PROOF_URL`
 and `LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY` are a pair with the same format and checks as the staging pair (an HTTPS base URL
 ending in `/_liwan/release-proof/`, pinned public key files, never this environment's own signing key), naming where the Liwan host
-publishes its proof and the key that signs it. A pool on the `customer` set needs the pair; a pool on the `vendor` set must not
+publishes its proof and the key that signs it. Except for the explicit staging root, a pool on the `customer` set needs the pair; a pool on the `vendor` set must not
 have it and needs the signing pair `LIWAN_RELEASE_PROOF_KEY_FILE` and `LIWAN_RELEASE_PROOF_DIR` instead.
 
-**Operator step before the first release that carries this change:** every existing host config of a customer pool needs the
-two upstream keys, because the new command refuses a customer pool without them as `upstream_proof_not_configured`. Add them
-to `/etc/liwan-release/<env>.env` (mode 0600) before that release is applied; the command a host runs at that moment is the one
-of the release it already serves, which does not need the keys, and the next run is made by the new command, which does. The
-Liwan host's own config sets `LIWAN_RELEASE_POOL_IMAGE_SETS=default:vendor` (its pool id) at once, keeps its signing pair and has no
-upstream keys ("First rollout of the image sets").
+Set `LIWAN_RELEASE_STAGING_ROOT=1` only in the protected `staging.env` of a role-aware driver. Leave it absent
+everywhere else. Follow the [verified order and transition](#first-rollout-of-the-image-sets-one-time).
+The verified run stores `stagingRoot` as a boolean. Runs without the field predate this role and are treated as non-root.
+Never switch roles during an unfinished journal. The role must be absent outside this one staging configuration.
+Wrong environment, policy, image set or architecture, incomplete signing credentials and incoming proof settings are
+configuration errors. Rollback remains a separate recovery action under its existing rules.
 
 The first deploy of a host skips the backup, so a host can pass its first release and fail its second on any of the items
 below. Each one ends the run with `RESULT: rolled back backup_failed`; the job log carries the symptom line.

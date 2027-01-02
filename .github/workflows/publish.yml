@@ -8,9 +8,11 @@ name: publish
 # the nine images once per platform, in two parallel jobs, each natively on a runner of that architecture (amd64 on
 # ubuntu-24.04, arm64 on ubuntu-24.04-arm; nothing is emulated), scans them with deploy/ci/image.sh (a fixable
 # CRITICAL or HIGH finding stops the run) and pushes them under <commit> (amd64) and <commit>-arm64. Only when both jobs
-# succeeded does the release job write liwan-release:<commit>, recording both platforms for every image, and tell staging;
+# succeeded does the release job write liwan-release:<commit>, recording both platforms for every image;
 # a failed leg leaves no release document and no staging call. A tag whose commit already has a valid release document
-# rebuilds nothing, leaves the document as it is and only tells staging again (deploy/ci/publish.sh, `check`). Nothing here
+# rebuilds nothing and leaves the document as it is (deploy/ci/publish.sh, `check`). Both paths read back the actual
+# published document before hook secrets become available: only an explicitly reviewed, compatible online web-only
+# release at the current highest tag may notify staging. Generated maintenance documents are held. Nothing here
 # targets a live customer environment.
 #
 # Runners are GitHub-hosted only (the repository is public). The registry is written with the
@@ -198,9 +200,26 @@ jobs:
       ${{ !cancelled() && needs.plan.result == 'success'
       && (needs.plan.outputs.state == 'published' || needs.release.result == 'success') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Sign in to the registry
+        run: deploy/ci/publish.sh login
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check published release admission
+        id: admission
+        run: deploy/ci/publish.sh check-staging
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Tell staging a release is ready
+        if: ${{ success() && steps.admission.outcome == 'success' }}
         run: |
           set -euo pipefail
           if [ -z "$HOOK_URL" ] || [ -z "$HOOK_TOKEN" ]; then
@@ -237,8 +256,11 @@ jobs:
           else
             failure="the request was sent but no answer came back (curl exit $status)"
           fi
-          echo "::error::The release images and the release document ARE published, but staging was NOT told: $failure. Check the runs of the Openship job liwan-staging-release first; if none started for this release, start it by hand (docs/operations/environment-bringup.md, A7. Openship job and hook)."
+          echo "::error::The release images and the release document ARE published, but staging was NOT told: $failure. Check the runs of the Openship job liwan-staging-release (docs/operations/environment-bringup.md, A7. Openship job and hook); do not start the job manually or rerun an old tag workflow to bypass admission."
           exit 1
         env:
           HOOK_URL: ${{ secrets.LIWAN_STAGING_HOOK_URL }}
           HOOK_TOKEN: ${{ secrets.LIWAN_STAGING_HOOK_TOKEN }}
+      - name: Sign out of the registry
+        if: always()
+        run: docker logout ghcr.io > /dev/null 2>&1 || true

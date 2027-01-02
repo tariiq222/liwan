@@ -22,6 +22,7 @@ from . import (
     res_company,
     res_users,
     sms_gateway,
+    storage_ledger,
     storage_orphan_check,
     tenant_branch,
     tenant_profile,
@@ -29,4 +30,4 @@ from . import (
 
 # support_account extends the tenant profile that tenant_profile defines, so it loads after it.
 # isort: split
-from . import support_account
+from . import restore_handover, support_account, support_visit, support_visit_audit

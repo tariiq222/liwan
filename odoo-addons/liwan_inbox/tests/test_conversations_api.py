@@ -13,7 +13,7 @@ from odoo.addons.liwan_inbox.models.constants import AUTOMATION_FEATURE
 from odoo.addons.liwan_inbox.models.privacy_hooks import ERASED_CONTACT
 
 CONVERSATION_KEYS = {
-    'id', 'contact', 'channel', 'department', 'assignee', 'state', 'priority', 'tags', 'revision', 'last_message_at',
+    'id', 'contact', 'channel', 'team', 'assignee', 'state', 'priority', 'tags', 'revision', 'last_message_at',
     'waiting_since', 'waiting_overdue', 'last_message_preview', 'last_message_kind', 'unread', 'reply_window_ends_at', 'csat',
     'referral_source', 'referral_ref',
 }
@@ -112,14 +112,14 @@ class TestConversationsApi(LiwanInboxCase):
             self.assertEqual(self.counts(query), self.expected_counts(query), query)
 
     def test_counts_follows_visibility_and_counts_only_the_callers_own_assignments(self):
-        self.settings.visibility_policy = 'department'
+        self.settings.visibility_policy = 'team'
         self.make_conversation(assignee_id=self.agent.id)
-        self.make_conversation(department_id=self.department.id)
-        self.make_conversation(state='pending', department_id=self.department.id)
-        self.make_conversation(assignee_id=self.agent2.id, department_id=self.other_department.id)
-        self.make_conversation(assignee_id=self.agent2.id, department_id=self.department.id)
-        self.make_conversation(department_id=self.other_department.id)
-        self.make_conversation(state='pending', assignee_id=self.agent2.id, department_id=self.other_department.id)
+        self.make_conversation(team_id=self.team.id)
+        self.make_conversation(state='pending', team_id=self.team.id)
+        self.make_conversation(assignee_id=self.agent2.id, team_id=self.other_team.id)
+        self.make_conversation(assignee_id=self.agent2.id, team_id=self.team.id)
+        self.make_conversation(team_id=self.other_team.id)
+        self.make_conversation(state='pending', assignee_id=self.agent2.id, team_id=self.other_team.id)
         for user, expected in (
             (self.agent, {'open': 4, 'pending': 1, 'unassigned': 2, 'mine': 1}),
             (self.agent2, {'open': 3, 'pending': 1, 'unassigned': 1, 'mine': 2}),
@@ -451,10 +451,10 @@ class TestConversationsApi(LiwanInboxCase):
     def test_assignment_needs_an_agent_and_sends_one_bell_row(self):
         self.login(self.supervisor)
         self.assertError(self.patch_conversation(self.conversation, {'assignee_id': self.outsider.id}), 422, 'invalid')
-        result = self.patch_conversation(self.conversation, {'assignee_id': self.agent.id, 'department_id': self.department.id})
+        result = self.patch_conversation(self.conversation, {'assignee_id': self.agent.id, 'team_id': self.team.id})
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(result.json()['assignee']['id'], self.agent.id)
-        self.assertEqual(result.json()['department']['id'], self.department.id)
+        self.assertEqual(result.json()['team']['id'], self.team.id)
         bell = self.env['mail.message'].search([
             ('liwan_notification_kind', '=', 'inbox.assigned'), ('liwan_inbox_conversation_id', '=', self.conversation.id),
         ])
@@ -465,9 +465,9 @@ class TestConversationsApi(LiwanInboxCase):
         self.login(self.supervisor)
         self.patch_conversation(self.conversation, {'assignee_id': self.supervisor.id})
         self.assertEqual(self.env['mail.message'].search_count([('liwan_notification_kind', '=', 'inbox.assigned')]), 1)
-        self.assertError(self.patch_conversation(self.conversation, {'department_id': 999999}), 422, 'invalid')
+        self.assertError(self.patch_conversation(self.conversation, {'team_id': 999999}), 422, 'invalid')
 
-    def test_a_department_or_tag_of_another_company_is_refused(self):
+    def test_a_team_or_tag_of_another_company_is_refused(self):
         branch = self.env['res.company'].create({'name': 'Lists branch company', 'parent_id': self.env.company.id})
         user = new_test_user(
             self.env, login='inbox_two_companies', password=PASSWORD, name='Two companies', groups='liwan_core.group_employee',
@@ -476,20 +476,20 @@ class TestConversationsApi(LiwanInboxCase):
         role = self.env.ref('liwan_inbox.role_inbox_supervisor')
         for company in self.env.company | branch:
             self.env['liwan.access.assignment'].create({'user_id': user.id, 'company_id': company.id, 'role_id': role.id})
-        foreign_department = self.env['liwan.inbox.department'].create({'name': 'Branch desk', 'company_id': branch.id})
+        foreign_team = self.env['liwan.inbox.team'].create({'name': 'Branch desk', 'company_id': branch.id})
         foreign_tag = self.env['liwan.inbox.tag'].create({'name': 'Branch tag', 'company_id': branch.id})
         own_tag = self.env['liwan.inbox.tag'].create({'name': 'Own tag'})
         self.login(user)
-        self.assertError(self.patch_conversation(self.conversation, {'department_id': foreign_department.id}), 422, 'invalid')
+        self.assertError(self.patch_conversation(self.conversation, {'team_id': foreign_team.id}), 422, 'invalid')
         self.assertError(self.patch_conversation(self.conversation, {'tag_ids': [foreign_tag.id]}), 422, 'invalid')
-        own = self.patch_conversation(self.conversation, {'department_id': self.department.id, 'tag_ids': [own_tag.id]})
+        own = self.patch_conversation(self.conversation, {'team_id': self.team.id, 'tag_ids': [own_tag.id]})
         self.assertEqual(own.status_code, 200, own.text)
         with self.assertRaises(ValidationError):
-            self.conversation.write({'department_id': foreign_department.id})
+            self.conversation.write({'team_id': foreign_team.id})
         with self.assertRaises(ValidationError):
             self.conversation.write({'tag_ids': [(4, foreign_tag.id)]})
 
-    def test_a_branch_conversation_takes_the_department_and_tags_of_its_own_company(self):
+    def test_a_branch_conversation_takes_the_team_and_tags_of_its_own_company(self):
         branch = self.env['res.company'].create({'name': 'Parent session branch', 'parent_id': self.env.company.id})
         user = new_test_user(
             self.env, login='inbox_parent_session', password=PASSWORD, name='Parent session', groups='liwan_core.group_employee',
@@ -500,13 +500,13 @@ class TestConversationsApi(LiwanInboxCase):
             self.env['liwan.access.assignment'].create({'user_id': user.id, 'company_id': company.id, 'role_id': role.id})
         branch_channel = self.make_channel(phone_id='100000000098', owner_company_id=branch.id)
         conversation = self.make_conversation(channel=branch_channel)
-        branch_department = self.env['liwan.inbox.department'].create({'name': 'Branch desk', 'company_id': branch.id})
+        branch_team = self.env['liwan.inbox.team'].create({'name': 'Branch desk', 'company_id': branch.id})
         branch_tag = self.env['liwan.inbox.tag'].create({'name': 'Branch tag', 'company_id': branch.id})
         self.login(user)  # the session's current company is the parent
-        own = self.patch_conversation(conversation, {'department_id': branch_department.id, 'tag_ids': [branch_tag.id]})
+        own = self.patch_conversation(conversation, {'team_id': branch_team.id, 'tag_ids': [branch_tag.id]})
         self.assertEqual(own.status_code, 200, own.text)
-        self.assertEqual((conversation.department_id, conversation.tag_ids), (branch_department, branch_tag))
-        self.assertError(self.patch_conversation(conversation, {'department_id': self.department.id}), 422, 'invalid')
+        self.assertEqual((conversation.team_id, conversation.tag_ids), (branch_team, branch_tag))
+        self.assertError(self.patch_conversation(conversation, {'team_id': self.team.id}), 422, 'invalid')
 
     def branch_conversation_user(self, login, parent_role, branch_role, phone_id):
         """A parent-session user with `parent_role` in the parent and `branch_role` in a branch, and a branch conversation with a pending receipt."""

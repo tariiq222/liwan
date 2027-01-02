@@ -2,7 +2,9 @@ import { z } from 'zod'
 
 import { CustomerLinkRefSchema } from '../customers'
 import { CustomFieldValuesSchema, CustomFieldWithValueSchema } from '../common/customFields'
+import { TrackingHistoryPageSchema } from '../common/trackingHistory'
 import { CrmLeadReferenceSchema } from './reference'
+import { CrmSalesRequestSchema } from './salesRequest'
 
 const NAME_MAX = 200
 const EMAIL_MAX = 254
@@ -20,6 +22,9 @@ export const CrmOpportunityStatusSchema = z.enum(['pending', 'won', 'lost'])
 export const CrmOpportunitySchema = z.strictObject({
   id: z.number().int(),
   contact_name: z.string(),
+  // The opportunity's organization; empty when absent or copied from a customer the caller cannot see.
+  company_name: z.string(),
+  tags: z.array(RefSchema),
   phone: z.string(),
   email: z.string(),
   // The plain text of the opportunity's description (the import's Notes column); '' when empty.
@@ -47,8 +52,12 @@ export const CrmOpportunitySchema = z.strictObject({
   cycle: z.number().int().min(0),
   recycle_at: IsoDateTimeSchema.nullable(),
   needs_manager: z.boolean(),
+  sales_hot: z.boolean(),
+  sales_requests: z.array(CrmSalesRequestSchema),
   active: z.boolean(),
   created_at: IsoDateTimeSchema,
+  // When the opportunity was won; null unless it is won.
+  won_at: IsoDateTimeSchema.nullable(),
   // The company's custom fields, in its order, each with this opportunity's value.
   properties: z.array(CustomFieldWithValueSchema),
   // The external records integration keys attached to the opportunity, ordered by `kind`.
@@ -59,6 +68,9 @@ export const CrmOpportunityListSchema = z.strictObject({
   items: z.array(CrmOpportunitySchema),
   total: z.number().int().min(0),
 })
+
+// The stage and agent (`stage_id`, `user_id`) changes of one opportunity, newest first.
+export const CrmOpportunityHistorySchema = TrackingHistoryPageSchema
 
 // `user_id` absent: the creator takes it; an id or null (the pool) needs crm.leads.assign.
 export const CrmOpportunityCreateSchema = z.strictObject({
@@ -90,6 +102,8 @@ export const CrmOpportunityFiltersSchema = z.strictObject({
   stage_id: z.number().int().positive().optional(),
   user_id: z.number().int().positive().optional(),
   source_id: z.number().int().positive().optional(),
+  // The opportunities linked to this customer; none when the caller cannot see it or may not pick a customer.
+  customer_id: z.number().int().positive().optional(),
   due: z.boolean().optional(),
   unassigned: z.boolean().optional(),
   needs_manager: z.boolean().optional(),

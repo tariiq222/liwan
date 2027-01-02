@@ -1,5 +1,25 @@
 # Environments: staging, production and local
 
+## Host roles versus current templates
+
+The [approved topology of 2026-12-29](../../docs/operations/environment-bringup.md#liwan-topology) is ARM Jeddah for company
+Odoo/web, unified staff UI and primary CP in separately protected services; production x86 Jeddah for customers and their
+local executor only; staging x86 Jeddah for on-demand isolated test CP/acceptance; existing Riyadh storage for encrypted
+DB/files/config and CP recovery backups of those Saudi roles. The complete public 24-hour visitor flow is planned beside
+the website at OVH in isolated services, subject to concrete cost/provider, privacy/transfer, limits, purge and logging
+gates. Every customer and trial keeps separate DB/files. No vendor payload enters a
+customer image, and no new resource or production operation is approved here.
+
+The tables below describe the current **co-located templates** and their local networks/paths. “The env file is the only
+per-environment input” applies to that implementation, not to a completed CP/executor split. Do not apply these templates
+unchanged to the separated target, expose local CP database ports across hosts or copy CP secrets to a customer runtime.
+A role-specific implementation and verified recovery are prerequisites to an authorized transition. Existing protected staging trials block destructive drain/idle stop until actual expiry and cleanup. Staging can then
+return to authorized on-demand use. A standalone destination needs separate packaging/configuration and acceptance; no
+hosting selector/transport is established here. Keep one new-admission destination and stable entry.
+See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Old sessions drain in place. Never clone/migrate trial DBs or fall back into customers. Paid
+conversion creates a new clean Saudi workspace. Company/commercial/customer/primary-CP data stays Saudi-only.
+
 Every environment runs the one stack definition in `deploy/stack/`. The env file is the only per-environment input.
 
 | Project | Files, in order |
@@ -49,8 +69,8 @@ Two other env files stay separate, because the services read them directly: the 
   not the environment name: with `LIWAN_RELEASE_TAG_POLICY=explicit` — production — the pair
   `LIWAN_RELEASE_REQUIRE_PROOF_URL` and `LIWAN_RELEASE_PROOF_PUBLIC_KEY` is required and the run refuses
   `invalid_config` without it, then refuses a candidate staging did not sign as `staging_proof_missing` or
-  `staging_proof_invalid`, before anything stops; with `highest` — staging — the pair stays optional and a run that
-  applies a candidate logs one line saying it verifies no proof
+  `staging_proof_invalid`, before anything stops; the explicit staging root uses `highest`, signs without waiting on another host and refuses either incoming proof pair.
+  Configure the role in the protected release file only
   ([release/README.md](../release/README.md); setup row A4.7a of
   [environment-bringup.md](../../docs/operations/environment-bringup.md)). The proof establishes that the signing
   environment served that tag, commit and release document; it does not establish that staging passed its checks, and

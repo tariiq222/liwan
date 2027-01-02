@@ -56,6 +56,14 @@ class TestEmployeeDeleteGuard(TransactionCase):
         self.env['liwan.hr.compensation'].create({'employee_id': employee.id, 'basic_wage': 1000})
         self._assert_refused(employee)
 
+    def test_employee_with_shift_request_is_refused(self):
+        employee = self._employee()
+        request = self.env['liwan.hr.shift.request'].create({
+            'employee_id': employee.id, 'requested_by_id': self.env.uid, 'date_start': date(2030, 1, 1), 'note': 'Guard',
+        })
+        self._assert_refused(employee)
+        self.assertTrue(request.exists())
+
     def test_employee_with_extra_version_is_refused(self):
         employee = self._employee()
         employee.create_version({'date_version': date(2031, 1, 1)})

@@ -21,6 +21,9 @@
     "restoreHint": "The customer returns to the list.",
     "rowActions": "Actions for customer {name}",
     "sharedByAllBranches": "Shared by every branch",
+    "owner": "Responsible employee",
+    "noOwner": "No responsible employee",
+    "anyOwner": "Any responsible employee",
     "kpi": {
       "label": "Customer metrics",
       "total": "Total",
@@ -42,7 +45,15 @@
       "person": "Individual",
       "company": "Company"
     },
+    "history": {
+      "title": "Responsibility history",
+      "empty": "No changes yet.",
+      "change": "From {from} to {to}",
+      "unknownAuthor": "Unknown",
+      "footer": "Showing {shown} of {total} change | Showing {shown} of {total} changes"
+    },
     "record": {
+      "since": "Customer since",
       "details": "Customer details",
       "parent": "Parent company",
       "scope": "Owning branch",
@@ -52,6 +63,9 @@
       "noLogo": "No logo"
     },
     "form": {
+      "removeOwner": "Remove the responsible employee",
+      "ownerRefused": "Choose an active employee of this company",
+      "ownerFromParent": "The customer takes the company's responsible employee unless you choose one or clear the field.",
       "identity": "Identity",
       "identityHint": "The name and contact details your team relies on.",
       "name": "Name",
@@ -318,6 +332,10 @@
         "payment_tokens": "Saved payment cards",
         "telephony_calls": "Phone calls",
         "telephony_shared_calls": "Calls with a number several customers share",
+        "payment_buy_links": "Product purchase links",
+        "payment_buy_verifications": "Buyer verification",
+        "payment_buy_quote_drafts": "Unconfirmed purchase quotes",
+        "payment_buy_quotes": "Purchase quotes linked to orders",
         "payment_statements": "Statement links",
         "integration_events": "Stored integration events"
       },

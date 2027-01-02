@@ -12,7 +12,12 @@ from odoo.tools import SQL
 
 from .batch import process_each
 from .channel import INVALID
-from .constants import INBOX_FEATURE, TIKTOK_SHORTCUT_BATCH, TIKTOK_SHORTCUT_CRON
+from .constants import (
+    INBOX_FEATURE,
+    TIKTOK_FEATURE,
+    TIKTOK_SHORTCUT_BATCH,
+    TIKTOK_SHORTCUT_CRON,
+)
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.adapters import errors, tiktok
 
@@ -119,7 +124,8 @@ class LiwanInboxTikTokShortcut(models.Model):
     @api.model
     def _liwan_run_pushes(self):
         """Cron: push every queued item to TikTok, committing after each."""
-        if not self.env['liwan.entitlement.service']._liwan_feature_write(INBOX_FEATURE):
+        entitlement = self.env['liwan.entitlement.service']
+        if not (entitlement._liwan_feature_write(INBOX_FEATURE) and entitlement._liwan_feature_write(TIKTOK_FEATURE)):
             return
         process_each(
             self.search([('audit', '=', 'draft'), ('sync_error', '=', False)], order='id', limit=TIKTOK_SHORTCUT_BATCH),
@@ -134,6 +140,9 @@ class LiwanInboxTikTokShortcut(models.Model):
     def _liwan_push(self):
         """Create or update the item at TikTok; a refusal is kept on the row so the administrator can retry."""
         self.ensure_one()
+        # A module switched off during the run leaves the item queued.
+        if self.channel_id.kind not in self.channel_id._liwan_open_kinds():
+            return
         auto_type = AUTO_TYPES[self.kind]
         try:
             credentials = self.channel_id._liwan_credentials()

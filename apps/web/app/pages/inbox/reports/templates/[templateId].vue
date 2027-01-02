@@ -25,10 +25,10 @@ const templateId = computed(() => {
 })
 const filters = computed(() => parseInboxReportRoute(route.query, INBOX_TEMPLATE_ANALYTICS_MAX_DAYS))
 const range = computed(() => reportRange(filters.value))
-const backQuery = computed(() => serializeInboxReportRoute({ ...filters.value, departmentId: null, agentId: null }))
+const backQuery = computed(() => serializeInboxReportRoute({ ...filters.value, teamId: null, agentId: null }))
 const backTo = computed(() => ({ path: `${REPORTS_PATH}/templates`, query: backQuery.value }))
 function setFilters(next: InboxReportRoute) {
-  if (hydrated.value) void router.replace({ path: route.path, query: serializeInboxReportRoute({ ...next, departmentId: null, agentId: null }) })
+  if (hydrated.value) void router.replace({ path: route.path, query: serializeInboxReportRoute({ ...next, teamId: null, agentId: null }) })
 }
 
 const query = useInboxTemplateAnalyticsDetail(templateId, range, hydrated)

@@ -25,7 +25,7 @@ _logger = logging.getLogger(__name__)
 
 BUS_CHANNEL = 'liwan/inbox'
 # What an agent edits on a conversation; a change to any of them is a new revision (INB-114).
-REVISION_FIELDS = frozenset({'state', 'priority', 'tag_ids', 'assignee_id', 'department_id'})
+REVISION_FIELDS = frozenset({'state', 'priority', 'tag_ids', 'assignee_id', 'team_id'})
 
 
 class LiwanInboxConversation(models.Model):
@@ -46,7 +46,7 @@ class LiwanInboxConversation(models.Model):
     # The ad or short link the customer arrived from (D9); a referral says nothing else.
     referral_source = fields.Selection([('ad', 'Ad'), ('short_link', 'Short link')], copy=False)
     referral_ref = fields.Char(copy=False)
-    department_id = fields.Many2one('liwan.inbox.department', index=True, ondelete='set null')
+    team_id = fields.Many2one('liwan.inbox.team', index=True, ondelete='set null')
     assignee_id = fields.Many2one('res.users', index=True, ondelete='set null')
     state = fields.Selection(
         [('open', 'Open'), ('pending', 'Pending'), ('resolved', 'Resolved'), ('closed', 'Closed')],
@@ -173,19 +173,19 @@ class LiwanInboxConversation(models.Model):
         if not self._liwan_latest_inbound() or not window_open or throttled:
             return
         channel = self.channel_id
-        if self.state == 'closed' or channel.state == 'disabled' or (
+        if self.state == 'closed' or channel.state == 'disabled' or channel.kind not in channel._liwan_open_kinds() or (
             channel.kind == 'whatsapp' and not channel._liwan_route().send
         ):
             return
         self.write({'typing_requested_at': now, 'typing_pending': True})
         self.env['liwan.inbox.message']._liwan_wake_outbox()
 
-    @api.constrains('company_id', 'department_id', 'tag_ids')
+    @api.constrains('company_id', 'team_id', 'tag_ids')
     def _check_lists_of_own_company(self):
-        """The department and the tags of a conversation belong to its company, never to another company of the same user."""
+        """The team and the tags of a conversation belong to its company, never to another company of the same user."""
         for conversation in self:
-            if (conversation.department_id.company_id | conversation.tag_ids.company_id) - conversation.company_id:
-                raise ValidationError(self.env._('The department and tags of a conversation belong to its own company.'))
+            if (conversation.team_id.company_id | conversation.tag_ids.company_id) - conversation.company_id:
+                raise ValidationError(self.env._('The team and tags of a conversation belong to its own company.'))
 
     @api.constrains('state')
     def _check_single_open(self):
@@ -215,7 +215,8 @@ class LiwanInboxConversation(models.Model):
     def _liwan_company_visible_domain(self, user, company):
         """`user`'s own rows of `company`: readable there, and visible by that company's own policy.
 
-        The read capability, the assign capability and the policy are all resolved in `company` itself.
+        The read capability, the assign capability and the policy are all resolved in `company` itself. In one shared box
+        (`_liwan_inbox_teams_act`) the `team` policy hides nothing; `assigned_only`, which names no team, keeps working.
         """
         service = self.env['liwan.access.service']
         if not service._liwan_has_capability(user, READ, company=company):
@@ -223,6 +224,8 @@ class LiwanInboxConversation(models.Model):
         policy = 'all' if service._liwan_has_capability(user, ASSIGN, company=company) else (
             self.env['liwan.inbox.settings']._liwan_read_for_company(company).visibility_policy
         )
+        if policy == 'team' and not self.env['liwan.entitlement.service']._liwan_inbox_teams_act():
+            policy = 'all'
         mine = Domain('assignee_id', '=', user.id)
         if policy == 'all':
             predicate = Domain.TRUE
@@ -231,8 +234,8 @@ class LiwanInboxConversation(models.Model):
         else:
             predicate = (
                 mine
-                | Domain('department_id.member_ids', 'in', [user.id])
-                | (Domain('assignee_id', '=', False) & Domain('department_id', '=', False))
+                | Domain('team_id.member_ids', 'in', [user.id])
+                | (Domain('assignee_id', '=', False) & Domain('team_id', '=', False))
             )
         return Domain('company_id', '=', company.id) & predicate
 

@@ -2,7 +2,9 @@ import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { CustomerListSchema, SETUP_STEP_KEYS, SetupProgressSchema, type SetupOutcome, type SetupProgressChange, type SetupStepKey } from '@liwan/contracts'
-import { DEFAULT_STUBS, loadShared, pageStateStub, renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { DEFAULT_STUBS, loadShared, pageStateStub, renderShared, type SharedRenderOptions } from '@liwan/ui/test/helpers/renderShared'
+import * as actionSteps from '@liwan/ui/app/composables/useActionSteps'
+import * as formActions from '@liwan/ui/app/utils/formActions'
 import * as setupSteps from '../../../composables/setup/setupSteps'
 import * as subscriptionUtils from '../../../utils/subscription'
 import * as partyKindUtils from '../../../composables/customers/customerPartyKind'
@@ -71,19 +73,44 @@ function mountInteractive(comp: Vue.Component, props: Record<string, unknown>, s
 
 const UModal = Vue.defineComponent({
   inheritAttrs: false,
-  props: { open: { type: Boolean, default: false }, title: { type: String, default: '' } },
-  setup: (props, { slots }) => () => (props.open ? Vue.h('div', { role: 'dialog', 'aria-label': props.title }, slots.content?.()) : null),
+  props: {
+    open: { type: Boolean, default: false },
+    title: { type: String, default: '' },
+    description: { type: String, default: '' },
+    dismissible: { type: Boolean, default: true },
+    content: { type: Object, default: () => ({}) },
+    ui: { type: Object, default: () => ({}) },
+  },
+  emits: ['update:open'],
+  setup: (props, { slots, emit }) => () => (props.open
+    ? Vue.h('div', {
+        role: 'dialog',
+        'aria-label': props.title,
+        ...(props.content as Record<string, unknown>),
+        'data-dismissible': String(props.dismissible),
+        'data-ui-header': (props.ui as Record<string, string>)?.header,
+        onDismiss: () => emit('update:open', false),
+      }, [
+        slots.header?.({ close: () => emit('update:open', false) }),
+        slots.body?.(),
+        slots.footer?.(),
+      ])
+    : null),
 })
 const UButton = Vue.defineComponent({
   inheritAttrs: false,
   props: { to: { type: [String, Object], default: '' }, label: { type: String, default: '' }, disabled: { type: Boolean, default: false }, type: { type: String, default: 'button' } },
-  setup: (props, { attrs }) => () => {
+  setup: (props, { attrs, slots }) => () => {
     const href = typeof props.to === 'string'
       ? props.to
       : props.to && typeof props.to === 'object'
         ? `${(props.to as { path?: string }).path ?? ''}${(props.to as { query?: Record<string, string> }).query ? `?${new URLSearchParams((props.to as { query?: Record<string, string> }).query).toString()}` : ''}`
         : ''
-    return Vue.h(href ? 'a' : 'button', { ...attrs, type: href ? undefined : props.type, href: href || undefined, disabled: href ? undefined : props.disabled || undefined }, props.label)
+    return Vue.h(
+      href ? 'a' : 'button',
+      { ...attrs, type: href ? undefined : props.type, href: href || undefined, disabled: href ? undefined : props.disabled || undefined },
+      slots.default ? slots.default() : props.label,
+    )
   },
 })
 const UInput = Vue.defineComponent({
@@ -94,6 +121,7 @@ const UInput = Vue.defineComponent({
 })
 const UFormField = Vue.defineComponent({ inheritAttrs: false, setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })
 const UAvatar = Vue.defineComponent({ setup: () => () => Vue.h('span') })
+const UStepper = Vue.defineComponent({ inheritAttrs: false, setup: () => () => Vue.h('div') })
 const SharedFileField = Vue.defineComponent({ setup: () => () => Vue.h('input', { type: 'file' }) })
 const SharedProgress = Vue.defineComponent({ props: { value: { type: Number, default: 0 } }, setup: props => () => Vue.h('i', { 'data-progress': props.value }) })
 const SharedStatusBadge = Vue.defineComponent({ props: { label: { type: String, default: '' }, tone: { type: String, default: '' } }, setup: props => () => Vue.h('span', { 'data-badge': props.tone }, props.label) })
@@ -114,6 +142,7 @@ const makeProgress = (outcomes: Array<SetupOutcome | null>, closed_at: string | 
 
 const modalMessages: Record<string, string> = {
   'app.close': 'إغلاق',
+  'app.stepsNav': 'خطوات المعالج',
   'setup.title': 'إعداد ليوان',
   'setup.description': 'سبع خطوات قصيرة',
   'setup.progress': '{done} من {total} خطوات',
@@ -131,6 +160,20 @@ const modalMessages: Record<string, string> = {
   'setup.steps.contacts.title': 'جهات الاتصال',
 }
 
+function loadRealActionModal(messages: Record<string, string> = modalMessages) {
+  return loadShared('ActionModal', {
+    messages,
+    modules: {
+      '../data/Progress.vue': { __esModule: true, default: SharedProgress },
+      '../../../composables/useActionSteps': actionSteps,
+      '../../../utils/formActions': formActions,
+    },
+    globals: {
+      usePageHeader: () => undefined,
+    },
+  })
+}
+
 async function renderModal(opts: {
   allowed?: boolean
   open?: boolean
@@ -139,6 +182,9 @@ async function renderModal(opts: {
   progress?: ReturnType<typeof makeProgress> | null
   isPending?: boolean
   onStepLoad?: (step: SetupStepKey) => void
+  platform?: { is_demo?: unknown }
+  savedPins?: string[] | null
+  interactive?: boolean
 } = {}) {
   const wizard = {
     open: Vue.ref(opts.open ?? true),
@@ -150,12 +196,18 @@ async function renderModal(opts: {
     goNext: vi.fn(),
     goPrev: vi.fn(),
     maybeAutoOpen: vi.fn(),
+    openWizard: vi.fn(),
   }
-  const html = await renderShared(modalFile, {}, {}, {
+  const SharedActionModal = loadRealActionModal()
+  const replace = vi.fn()
+  const mutate = vi.fn()
+  const useSetupProgress = vi.fn((_enabled: () => boolean) => ({ data: Vue.ref(opts.progress === undefined ? makeProgress(['done', null, null, null, null, null, null]) : (opts.progress ?? undefined)) }))
+  const renderOptions: SharedRenderOptions = {
     messages: modalMessages,
-    stubs: { ...DEFAULT_STUBS, UModal, UButton, SharedProgress },
+    stubs: { ...DEFAULT_STUBS, UModal, UButton, UStepper, SharedProgress, SharedActionModal },
     globals: {
-      useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1, name: 'شركة المدار' }, capabilities: ['settings.company.manage'], is_root_company: true, commercial: { mode: 'saas' } }) }),
+      useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1, name: 'شركة المدار' }, capabilities: ['settings.company.manage'], is_root_company: true, commercial: { mode: 'saas' }, platform: opts.platform }) }),
+      useShellModel: () => ({ rail: Vue.ref({ applications: [] }), railPins: { pins: Vue.ref([]), hasSaved: Vue.ref(opts.savedPins !== null), replace } }),
       useBranding: () => ({ branding: Vue.ref({ name: 'شركة المدار' }) }),
       useRoute: () => ({ path: '/', fullPath: '/' }),
       useHydrated: () => Vue.ref(true),
@@ -165,11 +217,19 @@ async function renderModal(opts: {
       '@liwan/contracts': { SETUP_STEP_KEYS },
       '@/composables/setup/setupSteps': { ...setupSteps, canUseSetup: () => opts.allowed ?? true },
       '@/composables/setup/useSetupProgress': {
-        useSetupProgress: () => ({ data: Vue.ref(opts.progress === undefined ? makeProgress(['done', null, null, null, null, null, null]) : (opts.progress ?? undefined)) }),
-        useChangeSetupProgress: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: Vue.ref(opts.isPending ?? false), isError: Vue.ref(false) }),
+        useSetupProgress,
+        useChangeSetupProgress: () => ({ mutate, reset: vi.fn(), isPending: Vue.ref(opts.isPending ?? false), isError: Vue.ref(false) }),
       },
       '@/composables/setup/useSetupWizard': { useSetupWizard: () => wizard, isSetupSaas: () => true },
       '@/components/setup/SetupWelcomeView.vue': { __esModule: true, default: Marker('welcome-stub') },
+      '@/components/setup/SetupDemoAppsView.vue': { __esModule: true, default: Vue.defineComponent({
+        emits: ['save', 'skip', 'close'],
+        setup: (_, { emit }) => () => Vue.h('div', { 'data-testid': 'demo-apps-stub' }, [
+          Vue.h('button', { 'data-testid': 'demo-save-stub', onClick: () => emit('save', ['hr']) }),
+          Vue.h('button', { 'data-testid': 'demo-skip-stub', onClick: () => emit('skip') }),
+          Vue.h('button', { 'data-testid': 'demo-close-stub', onClick: () => emit('close') }),
+        ]),
+      }) },
       '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: Marker('complete-stub') },
       get ['@/components/setup/SetupCompanyStep.vue']() { opts.onStepLoad?.('company'); return { __esModule: true, default: Marker('step-company-stub') } },
       get ['@/components/setup/SetupAppsStep.vue']() { opts.onStepLoad?.('apps'); return { __esModule: true, default: Marker('step-apps-stub') } },
@@ -179,11 +239,79 @@ async function renderModal(opts: {
       get ['@/components/setup/SetupChannelsStep.vue']() { opts.onStepLoad?.('channels'); return { __esModule: true, default: Marker('step-channels-stub') } },
       get ['@/components/setup/SetupContactsStep.vue']() { opts.onStepLoad?.('contacts'); return { __esModule: true, default: Marker('step-contacts-stub') } },
     },
-  })
-  return { html, wizard }
+  }
+  const mounted = opts.interactive ? mountInteractive(loadShared(modalFile, renderOptions), {}, renderOptions.stubs!) : null
+  const html = opts.interactive ? '' : await renderShared(modalFile, {}, {}, renderOptions)
+  return { html, mounted, wizard, useSetupProgress, replace, mutate }
 }
 
 describe('SetupWizardModal', () => {
+  it('opens the first demo choice for unset pins but respects saved empty and saved subsets', async () => {
+    const fresh = await renderModal({ platform: { is_demo: true }, savedPins: null, progress: null })
+    expect(fresh.wizard.openWizard).toHaveBeenCalledWith({ view: 'welcome' })
+    for (const savedPins of [[], ['hr']]) {
+      const saved = await renderModal({ platform: { is_demo: true }, savedPins, progress: null })
+      expect(saved.wizard.openWizard).not.toHaveBeenCalled()
+    }
+  })
+
+  it('saves or skips demo pins and closes without changing tenant setup progress', async () => {
+    for (const [action, ids] of [['demo-save-stub', ['hr']], ['demo-skip-stub', []]] as const) {
+      const run = await renderModal({ platform: { is_demo: true }, savedPins: null, progress: null, interactive: true })
+      try {
+        ;(run.mounted!.byTestId(action)!.props.onClick as () => void)()
+        expect(run.replace).toHaveBeenCalledWith(ids)
+        expect(run.wizard.closeWizard).toHaveBeenCalledOnce()
+        expect(run.mutate).not.toHaveBeenCalled()
+        expect(run.wizard.startWizard).not.toHaveBeenCalled()
+      } finally { run.mounted!.unmount() }
+    }
+  })
+
+  it('persists first dismissal but preserves saved application choices when closing the reopened summary', async () => {
+    for (const savedPins of [null, [], ['hr']]) {
+      const run = await renderModal({ platform: { is_demo: true }, savedPins, progress: null, interactive: true })
+      try {
+        ;(run.mounted!.byTestId('demo-close-stub')!.props.onClick as () => void)()
+        if (savedPins === null) expect(run.replace).toHaveBeenCalledWith([])
+        else expect(run.replace).not.toHaveBeenCalled()
+        expect(run.wizard.closeWizard).toHaveBeenCalledOnce()
+        expect(run.mutate).not.toHaveBeenCalled()
+      } finally { run.mounted!.unmount() }
+    }
+  })
+
+  it('skips a reopened summary without resetting saved applications', async () => {
+    const run = await renderModal({ platform: { is_demo: true }, savedPins: ['hr'], progress: null, interactive: true })
+    try {
+      ;(run.mounted!.byTestId('demo-skip-stub')!.props.onClick as () => void)()
+      expect(run.replace).not.toHaveBeenCalled()
+      expect(run.wizard.closeWizard).toHaveBeenCalledOnce()
+    } finally { run.mounted!.unmount() }
+  })
+
+  it('replaces every demo wizard view with application selection even without setup permission', async () => {
+    for (const view of ['welcome', 'step', 'complete'] as const) {
+      const onStepLoad = vi.fn()
+      const { html, useSetupProgress, replace } = await renderModal({ view, platform: { is_demo: true }, allowed: false, progress: null, onStepLoad })
+      expect(html).toContain('demo-apps-stub')
+      expect(html).not.toContain('welcome-stub')
+      expect(html).not.toContain('setup-wizard-rail')
+      expect(html).not.toContain('setup-modal-prev')
+      expect(onStepLoad).not.toHaveBeenCalled()
+      expect(useSetupProgress.mock.calls[0]![0]()).toBe(false)
+      expect(replace).not.toHaveBeenCalled()
+    }
+  })
+
+  it('does not treat a string or a missing flag as a demo', async () => {
+    for (const platform of [undefined, { is_demo: false }, { is_demo: 'true' }]) {
+      const { html } = await renderModal({ view: 'welcome', platform })
+      expect(html).toContain('welcome-stub')
+      expect(html).not.toContain('demo-apps-stub')
+    }
+  })
+
   it('does not load step bodies while closed, unauthorized, or setup is finished', async () => {
     const onStepLoad = vi.fn()
     for (const opts of [
@@ -226,21 +354,40 @@ describe('SetupWizardModal', () => {
     expect((await renderModal({ progress: makeProgress(['done'], '2026-12-18T10:00:00Z') })).html).not.toContain('setup-wizard-modal')
   })
 
-  it('renders the welcome view on first entry', async () => {
-    const { html } = await renderModal({ view: 'welcome' })
-    expect(html).toContain('data-testid="setup-wizard-modal"')
-    expect(html).toContain('data-testid="welcome-stub"')
-    expect(html).not.toContain('setup-wizard-rail')
+  it('renders the welcome and complete views with sr-only header and without duplicate header controls or the step rail', async () => {
+    const welcome = (await renderModal({ view: 'welcome' })).html
+    expect(welcome).toContain('data-testid="setup-wizard-modal"')
+    expect(welcome).toContain('data-ui-header="sr-only p-0 border-0 min-h-0"')
+    expect(welcome).toContain('data-testid="welcome-stub"')
+    expect(welcome).not.toContain('setup-wizard-rail')
+    expect(welcome).not.toContain('setup-modal-prev')
+    expect(welcome).not.toContain('setup-modal-close')
+
+    const complete = (await renderModal({ view: 'complete', progress: makeProgress(SETUP_STEP_KEYS.map(() => 'done')) })).html
+    expect(complete).toContain('data-testid="setup-wizard-modal"')
+    expect(complete).toContain('data-ui-header="sr-only p-0 border-0 min-h-0"')
+    expect(complete).toContain('data-testid="complete-stub"')
+    expect(complete).not.toContain('setup-wizard-rail')
+    expect(complete).not.toContain('setup-modal-prev')
+    expect(complete).not.toContain('setup-modal-close')
   })
 
-  it('renders all 7 steps in order (with capacity right after apps) and disables rail buttons while pending', async () => {
-    const { html } = await renderModal({ view: 'step', activeStep: 'capacity', isPending: true })
+  it('renders all 7 steps in order (with capacity right after apps), shows progress & statuses, and disables controls while pending', async () => {
+    const progress = makeProgress(['done', 'skipped', null, null, null, null, null])
+    const { html } = await renderModal({ view: 'step', activeStep: 'capacity', progress, isPending: true })
     expect(html).toContain('data-testid="setup-wizard-rail"')
+    expect(html).toMatch(/data-testid="setup-modal-progress"[^>]*>2 من 7 خطوات<\/span>/)
+    expect(html).toContain('data-testid="setup-modal-prev"')
+    expect(html).toContain('data-testid="setup-modal-close"')
     const positions = SETUP_STEP_KEYS.map(key => html.indexOf(`data-testid="setup-rail-${key}"`))
     expect(positions.every(pos => pos >= 0)).toBe(true)
     expect(positions).toEqual([...positions].sort((a, b) => a - b))
     expect(html).toContain('data-testid="step-capacity-stub"')
+    expect(html).toMatch(/data-testid="setup-rail-company"[^>]*data-step-status="complete"/)
+    expect(html).toMatch(/data-testid="setup-rail-apps"[^>]*data-step-status="skipped"/)
     expect(html).toMatch(/<button[^>]*disabled[^>]*data-testid="setup-rail-company"|<button[^>]*data-testid="setup-rail-company"[^>]*disabled/)
+    expect(html).toMatch(/<button[^>]*disabled[^>]*data-testid="setup-modal-prev"|<button[^>]*data-testid="setup-modal-prev"[^>]*disabled/)
+    expect(html).toMatch(/<button[^>]*disabled[^>]*data-testid="setup-modal-close"|<button[^>]*data-testid="setup-modal-close"[^>]*disabled/)
   })
 
   it('renders shared failure feedback when an active step import rejects during SSR', async () => {
@@ -268,13 +415,15 @@ describe('SetupWizardModal', () => {
         ...attrs, role: 'alert', onClick: () => emit('retry'),
       }, 'إعادة المحاولة'),
     })
-    const stubs = { ...DEFAULT_STUBS, UModal, UButton, SharedProgress, SharedErrorState: ErrorState }
+    const SharedActionModal = loadRealActionModal()
+    const stubs = { ...DEFAULT_STUBS, UModal, UButton, UStepper, SharedProgress, SharedActionModal, SharedErrorState: ErrorState }
     const comp = loadShared(modalFile, {
       messages: modalMessages,
       stubs,
       globals: {
         useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1 }, commercial: { mode: 'saas' } }) }),
-        useBranding: () => ({ branding: Vue.ref(null) }),
+        useShellModel: () => ({ rail: Vue.ref({ applications: [] }), railPins: { pins: Vue.ref([]), hasSaved: Vue.ref(true), replace: vi.fn() } }),
+      useBranding: () => ({ branding: Vue.ref(null) }),
         useRoute: () => ({ path: '/', fullPath: '/' }),
         useHydrated: () => Vue.ref(true),
       },
@@ -296,7 +445,8 @@ describe('SetupWizardModal', () => {
           isSetupSaas: () => true,
         },
         '@/components/setup/SetupWelcomeView.vue': { __esModule: true, default: Marker('welcome-stub') },
-        '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: Marker('complete-stub') },
+        '@/components/setup/SetupDemoAppsView.vue': { __esModule: true, default: Marker('demo-apps-stub') },
+      '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: Marker('complete-stub') },
         get ['@/components/setup/SetupCompanyStep.vue']() { return companyLoad() },
         '@/components/setup/SetupAppsStep.vue': { __esModule: true, default: Marker('step-apps-stub') },
       },
@@ -348,12 +498,17 @@ describe('SetupWizardModal', () => {
     const open = Vue.ref(true)
     const view = Vue.ref<'welcome' | 'step' | 'complete'>('step')
     const activeStep = Vue.ref<SetupStepKey>('company')
-    const goToStep = vi.fn((step: SetupStepKey) => { activeStep.value = step })
+    const goToStep = vi.fn((step: SetupStepKey) => {
+      view.value = 'step'
+      activeStep.value = step
+    })
     const goNext = vi.fn()
+    const goPrev = vi.fn()
     const closeWizard = vi.fn(() => { open.value = false })
 
     let emitCompanyDone: (() => void) | undefined
     let emitCompleteFinish: (() => void) | undefined
+    let emitCompleteReview: ((step: SetupStepKey) => void) | undefined
     const CompanyStub = Vue.defineComponent({
       emits: ['done', 'skip', 'navigate'],
       setup(_, { emit }) {
@@ -365,16 +520,20 @@ describe('SetupWizardModal', () => {
       emits: ['finish', 'review', 'close'],
       setup(_, { emit }) {
         emitCompleteFinish = () => emit('finish')
+        emitCompleteReview = (step: SetupStepKey) => emit('review', step)
         return () => Vue.h('div', { 'data-testid': 'complete-stub' })
       },
     })
 
+    const SharedActionModal = loadRealActionModal()
+    const modalStubs = { ...DEFAULT_STUBS, UModal, UButton, UStepper, SharedProgress, SharedActionModal }
     const comp = loadShared(modalFile, {
       messages: modalMessages,
-      stubs: { ...DEFAULT_STUBS, UModal, UButton, SharedProgress },
+      stubs: modalStubs,
       globals: {
         useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1, name: 'شركة المدار' }, capabilities: ['settings.company.manage'], is_root_company: true, commercial: { mode: 'saas' } }) }),
-        useBranding: () => ({ branding: Vue.ref({ name: 'شركة المدار' }) }),
+        useShellModel: () => ({ rail: Vue.ref({ applications: [] }), railPins: { pins: Vue.ref([]), hasSaved: Vue.ref(true), replace: vi.fn() } }),
+      useBranding: () => ({ branding: Vue.ref({ name: 'شركة المدار' }) }),
         useRoute: () => ({ path: '/', fullPath: '/' }),
         useHydrated: () => Vue.ref(true),
       },
@@ -387,11 +546,12 @@ describe('SetupWizardModal', () => {
           useChangeSetupProgress: () => ({ mutate, reset, isPending, isError: Vue.ref(true) }),
         },
         '@/composables/setup/useSetupWizard': {
-          useSetupWizard: () => ({ open, view, activeStep, closeWizard, startWizard: vi.fn(), goToStep, goNext, goPrev: vi.fn(), maybeAutoOpen: vi.fn() }),
+          useSetupWizard: () => ({ open, view, activeStep, closeWizard, startWizard: vi.fn(), goToStep, goNext, goPrev, maybeAutoOpen: vi.fn() }),
           isSetupSaas: () => true,
         },
         '@/components/setup/SetupWelcomeView.vue': { __esModule: true, default: Marker('welcome-stub') },
-        '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: CompleteStub },
+        '@/components/setup/SetupDemoAppsView.vue': { __esModule: true, default: Marker('demo-apps-stub') },
+      '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: CompleteStub },
         '@/components/setup/SetupCompanyStep.vue': { __esModule: true, default: CompanyStub },
         '@/components/setup/SetupAppsStep.vue': { __esModule: true, default: Marker('step-apps-stub') },
         '@/components/setup/SetupCapacityStep.vue': { __esModule: true, default: Marker('step-capacity-stub') },
@@ -402,19 +562,27 @@ describe('SetupWizardModal', () => {
       },
     })
 
-    const mounted = mountInteractive(comp, {}, { ...DEFAULT_STUBS, UModal, UButton, SharedProgress })
+    const mounted = mountInteractive(comp, {}, modalStubs)
     await Vue.nextTick()
     try {
       // Clicking another rail button clears stale errors via change.reset() and switches step.
       const appsRail = mounted.byTestId('setup-rail-apps')!
       ;(appsRail.props.onClick as () => void)()
+      await Vue.nextTick()
       expect(reset).toHaveBeenCalledTimes(1)
       expect(goToStep).toHaveBeenCalledWith('apps')
+
+      // Previous header action clears stale errors and calls goPrev().
+      const prevBtn = mounted.byTestId('setup-modal-prev')!
+      ;(prevBtn.props.onClick as () => void)()
+      expect(goPrev).toHaveBeenCalledTimes(1)
 
       // While pending, rail click is ignored.
       isPending.value = true
       await Vue.nextTick()
-      ;(appsRail.props.onClick as () => void)()
+      const companyRail = mounted.byTestId('setup-rail-company')!
+      ;(companyRail.props.onClick as () => void)()
+      await Vue.nextTick()
       expect(goToStep).toHaveBeenCalledTimes(1)
 
       // Mark step done -> server returns complete=true -> transitions to complete view.
@@ -426,11 +594,67 @@ describe('SetupWizardModal', () => {
       expect(mutate).toHaveBeenCalledWith({ step: 'company', outcome: 'done' }, expect.any(Object))
       expect(view.value).toBe('complete')
 
-      // Clicking finish sends { closed: true } and closes modal.
+      // Reviewing a non-first step from the complete view preserves that target step.
+      emitCompleteReview!('apps')
+      await Vue.nextTick()
+      await Vue.nextTick()
+      expect(view.value).toBe('step')
+      expect(activeStep.value).toBe('apps')
+
+      // Return to complete view, then clicking finish sends { closed: true } and closes modal.
+      view.value = 'complete'
+      await Vue.nextTick()
       emitCompleteFinish!()
       await Vue.nextTick()
       expect(mutate).toHaveBeenCalledWith({ closed: true }, expect.any(Object))
       expect(closeWizard).toHaveBeenCalled()
+    } finally {
+      mounted.unmount()
+    }
+  })
+
+  it('closes via SharedActionModal close button and clears pending error state', async () => {
+    const reset = vi.fn()
+    const open = Vue.ref(true)
+    const closeWizard = vi.fn(() => { open.value = false })
+    const SharedActionModal = loadRealActionModal()
+    const modalStubs = { ...DEFAULT_STUBS, UModal, UButton, UStepper, SharedProgress, SharedActionModal }
+    const comp = loadShared(modalFile, {
+      messages: modalMessages,
+      stubs: modalStubs,
+      globals: {
+        useMe: () => ({ me: Vue.ref({ id: 1, company: { id: 1, name: 'شركة المدار' }, capabilities: ['settings.company.manage'], is_root_company: true, commercial: { mode: 'saas' } }) }),
+        useShellModel: () => ({ rail: Vue.ref({ applications: [] }), railPins: { pins: Vue.ref([]), hasSaved: Vue.ref(true), replace: vi.fn() } }),
+      useBranding: () => ({ branding: Vue.ref({ name: 'شركة المدار' }) }),
+        useRoute: () => ({ path: '/', fullPath: '/' }),
+        useHydrated: () => Vue.ref(true),
+      },
+      modules: {
+        '@liwan/ui/app/components/shared/feedback/ErrorState.vue': { __esModule: true, default: SharedErrorState },
+        '@liwan/contracts': { SETUP_STEP_KEYS },
+        '@/composables/setup/setupSteps': { ...setupSteps, canUseSetup: () => true },
+        '@/composables/setup/useSetupProgress': {
+          useSetupProgress: () => ({ data: Vue.ref(makeProgress(['done'])) }),
+          useChangeSetupProgress: () => ({ mutate: vi.fn(), reset, isPending: Vue.ref(false), isError: Vue.ref(false) }),
+        },
+        '@/composables/setup/useSetupWizard': {
+          useSetupWizard: () => ({ open, view: Vue.ref('step'), activeStep: Vue.ref<SetupStepKey>('company'), closeWizard, startWizard: vi.fn(), goToStep: vi.fn(), goNext: vi.fn(), goPrev: vi.fn(), maybeAutoOpen: vi.fn() }),
+          isSetupSaas: () => true,
+        },
+        '@/components/setup/SetupWelcomeView.vue': { __esModule: true, default: Marker('welcome-stub') },
+        '@/components/setup/SetupDemoAppsView.vue': { __esModule: true, default: Marker('demo-apps-stub') },
+      '@/components/setup/SetupCompleteView.vue': { __esModule: true, default: Marker('complete-stub') },
+        '@/components/setup/SetupCompanyStep.vue': { __esModule: true, default: Marker('step-company-stub') },
+      },
+    })
+    const mounted = mountInteractive(comp, {}, modalStubs)
+    await Vue.nextTick()
+    try {
+      const closeBtn = mounted.byTestId('setup-modal-close')!
+      ;(closeBtn.props.onClick as () => void)()
+      await Vue.nextTick()
+      expect(closeWizard).toHaveBeenCalledTimes(1)
+      expect(reset).toHaveBeenCalled()
     } finally {
       mounted.unmount()
     }

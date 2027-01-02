@@ -1,6 +1,6 @@
 # HR and payroll
 
-Pages: `/hr` (employee directory), `/hr/employees`, `/hr/departments`, `/hr/leave`, `/hr/payroll`,
+Pages: `/hr` (employee directory), `/hr/employees`, `/hr/employees/[employeeId]/departure`, `/hr/departments`, `/hr/leave`, `/hr/payroll`,
 `/hr/shifts`, `/hr/onboarding`, `/hr/offboarding`, `/hr/assets`, `/hr/recruitment`, `/hr/reports`,
 self-service pages (files `hr/self/*`, served at `/account/profile`, `/account/leave`, `/account/pay`,
 `/account/assets`, `/account/schedule`), settings `/settings/apps/hr`. Owners: `liwan_hr`,
@@ -13,7 +13,7 @@ employee's line manager. Whether the line manager should also decide is open (`H
 How to read the refusals below (all from `liwan_api` handlers):
 
 - Missing capability: 403 `forbidden`, message `<key> capability is required`.
-- Feature or sub-feature switched off (`hr.enabled`, `hr.leave`, `hr.payroll`, `hr.recruitment`, `hr.shifts`,
+- Feature or sub-feature switched off (`hr.enabled`, `hr.expenses`, `hr.payroll`, `hr.recruitment`, `hr.shifts`,
   `hr.onboarding`, `hr.offboarding`, `hr.assets`, plus `finance.enabled` for the finance bridge): a write answers
   403 `feature_not_included` with `details.feature`; a read of a retained feature still works.
 - Expired tenant, or suspended tenant with support signed in: every write answers 403 `tenant_read_only`;
@@ -119,7 +119,7 @@ cannot be reset from the page). Open owner questions are `decision` rows.
 
 | ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| HR-305 | Departure date change after confirmation | hr_manager, payroll | `departure_mismatch` is true; the payroll run for the month treats the settlement as unconfirmed (blocker `settlement_missing`) | `page /hr/offboarding/[id]` | manual 2026-12-24 | own user hr_manager+payroll_manager: confirmed settlement, departure moved 09-20>09-25: GET departure_mismatch true, UI warns date changed; run 2027-09 approve 422 settlement_missing [37]; run deleted; #208; r2 confirmed settlement, then departure date moved (2027-04-10 -> 04-20): GET settlement answers 404 «the employee has no final settlement» (departure_mismatch can never be true; the UI shows an empty draft form instead of a mismatch notice); payroll run 2027-04 approve 422 settlement_missing details.employee_ids [39] (ok). findings2/hr.md |
+| HR-305 | Departure date change after confirmation | hr_manager, payroll | `departure_mismatch` is true; the payroll run for the month treats the settlement as unconfirmed (blocker `settlement_missing`) | `page /hr/employees/[employeeId]` | planned | Previous offboarding page, manual 2026-12-24. Recheck from the employee record.  own user hr_manager+payroll_manager: confirmed settlement, departure moved 09-20>09-25: GET departure_mismatch true, UI warns date changed; run 2027-09 approve 422 settlement_missing [37]; run deleted; #208; r2 confirmed settlement, then departure date moved (2027-04-10 -> 04-20): GET settlement answers 404 «the employee has no final settlement» (departure_mismatch can never be true; the UI shows an empty draft form instead of a mismatch notice); payroll run 2027-04 approve 422 settlement_missing details.employee_ids [39] (ok). findings2/hr.md |
 
 ## Payroll audit trail
 
@@ -147,6 +147,15 @@ ones. Run states after approval: `approved` then `posted` then `paid`. Persona f
 
 | ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
 | --- | --- | --- | --- | --- | --- | --- |
+| HR-341 | Work week with shifts off | hr_manager | Edit the company week from HR settings. A leave follows the new hours. The previous default id is refused with 409 after a switch. | `GET /api/v1/hr/work-schedule` `PATCH /api/v1/hr/work-schedule` `PUT /api/v1/hr/work-schedule/default` | planned | Existing assignments stay on their calendar after a switch. |
+| HR-342 | Default schedule in shifts | hr_manager | The company default is marked and links to HR settings. Shifts cannot edit or archive it. | `page /hr/shifts/schedules` | planned | Check both the direct URL and the list actions. |
+| HR-488 | Shift change requests waiting | hr_manager | The list shows the current company's requests, newest first, with the employee, who asked, the period and the note; `state` keeps one state. Opening one shows the same data. A request of another company answers 404 `not_found` and is not in the list. | `GET /api/v1/hr/shifts/requests` `GET /api/v1/hr/shifts/requests/<id>` | planned | Odoo tests `TestHrShiftRequests`; without `hr.shifts.read` both answer 403 `forbidden`. |
+| HR-489 | Apply a shift change request | hr_manager | Picking a schedule plans it for the requested period and the request turns `applied` with the decider and the assignment, and the requester gets a bell row. A period that meets a planned one answers 422 `assignment_overlap` and the request stays pending. A decided request answers 409 `shift_request_decided`. | `POST /api/v1/hr/shifts/requests/<id>/apply` | planned | The requester, the employee it concerns and vendor support are refused (403). |
+| HR-490 | Reject a shift change request | hr_manager | A reason is required (422 `invalid`, field `reason`); the request turns `rejected` with the reason and no assignment changes, and the requester gets a bell row with the reason. A decided request answers 409 `shift_request_decided`. | `POST /api/v1/hr/shifts/requests/<id>/reject` | planned | The requester, the employee it concerns and vendor support are refused (403). |
+| HR-491 | Shift change requests page | hr_manager | The shifts page links to the requests. The list shows each request with its state label and a row opens its page; a company with none shows the empty text. | `page /hr/shifts/requests` | planned | |
+| HR-492 | Decide on the request page | hr_manager | A waiting request offers a schedule to apply and a reason to reject; each button stays off until its field is filled. The requester or the employee it concerns sees the own-request text, an overlap keeps the form, and a request decided meanwhile says so and reloads. Without `hr.shifts.manage`, or once decided, there is no form. | `page /hr/shifts/requests/[requestId]` | planned | |
+| HR-493 | Withdraw a shift change request | the requester | While the request waits, the requester turns it `withdrawn`; no decider, decision time or assignment is recorded and nobody is notified. Anyone else gets 403 `shift_request_not_requester`. A decided or withdrawn request answers 409 `shift_request_decided`, and a withdrawn one can no longer be applied or rejected. `can_withdraw` is true for the requester of a waiting request only. | `POST /api/v1/hr/shifts/requests/<id>/withdraw` | planned | Read rights (`hr.shifts.read`) are enough; vendor support is refused (403). |
+| HR-494 | Outcome of a shift change request | the requester | Applying or rejecting a request adds one bell row for who asked, with the employee's name, the outcome and the reason of a rejection. A withdrawal adds none. | `POST /api/v1/hr/shifts/requests/<id>/apply` `POST /api/v1/hr/shifts/requests/<id>/reject` | planned | Vendor support gets no row. |
 
 ## Onboarding
 
@@ -157,6 +166,8 @@ ones. Run states after approval: `approved` then `posted` then `paid`. Persona f
 
 | ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
 | --- | --- | --- | --- | --- | --- | --- |
+| HR-401 | Record a departure without offboarding | hr_manager | The employee record offers departure date and reason without an exit plan. Recording a departure for oneself is refused. | `page /hr/employees/[employeeId]/departure` `POST /api/v1/hr/employees/<id>/departure` | planned | Verify a second company cannot see the employee. |
+| HR-402 | Settle a departure with offboarding off | payroll | A payroll reader sees date and reason without the private description. The authorized officer can prepare and confirm settlement on the employee record. | `page /hr/employees/[employeeId]` `GET /api/v1/hr/employees/<id>/departure` | planned | Payroll permissions still apply. |
 
 ## Assets and custody
 

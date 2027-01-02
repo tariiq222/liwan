@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { catalogApplicationsFromSolution, catalogDigest } from '../commercial/catalog.js'
-import { CommercialError } from '../commercial/entitlements.js'
+import { CommercialError, LimitChoiceError } from '../commercial/entitlements.js'
 import { compilePlanEntitlements } from '../commercial/plan-entitlements.js'
 import { admitsRequiredAdmin, bundleCreateSchema, customerTermsRevisionSchema, INT4_MAX, MAX_ENTITLEMENT_LIMIT, planCreateSchema, planEditSchema, planRevisionSchema } from '../commercial/schemas.js'
 import type { BundleRevision, CatalogRelease, PlanRevision } from '../commercial/types.js'
@@ -16,10 +16,10 @@ const RELEASE_FEATURES = {
   'tasks.enabled': true, 'chat.enabled': true, 'meetings.enabled': true, 'ai.enabled': true, 'ai.knowledge': true,
   'ai.messages.monthly': 500, 'ai.tool_calls.per_run': 8, 'ai.tokens.monthly': 2500000, 'ai.assist.monthly': 100,
   'ai.output_tokens.per_run': 2000, 'ai.balance.granted': 0, 'ai.allowance.trial': 0, 'ai.allowance.monthly': 0,
-  'payments.enabled': true, 'integrations.enabled': true,
+  'payments.enabled': true, 'payments.buy_links': true, 'integrations.enabled': true,
   'pmo.enabled': true, 'pmo.change_control': true, 'pmo.baselines': true, 'pmo.evm': true, 'projects.max_projects': 1,
-  'hr.enabled': true, 'hr.leave': true, 'hr.recruitment': true, 'hr.shifts': true, 'hr.onboarding': true, 'hr.offboarding': true,
-  'hr.assets': true, 'hr.warnings': true, 'hr.insurance': true, 'hr.payroll': true, 'hr.expenses': true, 'hr.custody': true,
+  'hr.enabled': true, 'hr.recruitment': true, 'hr.shifts': true, 'hr.onboarding': true, 'hr.offboarding': true,
+  'hr.assets': true, 'hr.warnings': true, 'hr.insurance': true, 'hr.payroll': true, 'hr.expenses': true,
 }
 // The compiler fixture is the release catalog itself, narrowed to the core, projects and people applications so a
 // bundle may select either sold one. These tests are about the compiler; what release 1 sells is covered by the
@@ -194,9 +194,9 @@ describe('application is the grant unit', () => {
   const release: CatalogRelease = { id: id(1), version: 'v1', source_digest: 'a'.repeat(64), artifact_digest: 'b'.repeat(64), applications: catalogApplicationsFromSolution(solution, 'v1') }
   const bundle = (n: number, app: string): BundleRevision => ({ id: id(n), bundle_id: id(n + 20), version: 1, edit_revision: 1, name: app, description: app, audience: { kind: 'public' }, status: 'published', available: true, catalog_release_id: release.id, selections: [{ app_id: app, feature_keys: [] }], domain_limits: {}, prices: [] })
   const plan: PlanRevision = { id: id(4), plan_id: id(5), version: 1, edit_revision: 1, name: 'Plan', status: 'published', available: true, audience: { kind: 'public' }, term_months: 12, prices: [], platform_limits: AI_PLAN_LIMITS, included_bundle_revision_ids: [], optional_bundle_revision_ids: [id(2), id(3)], included_extra_branches: 1, extra_branch_prices: [], extra_branches_limit: 8, included_users: 20, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [], storage_prices: [], policy_revision_id: id(6), currency: 'SAR', trial_days: 0, grace_days: 0, auto_suspend: false, auto_renew_allowed: false }
-  it('grants all twelve HR features when the people application is selected', () => {
+  it('grants the HR base and all nine modules when the people application is selected', () => {
     const snap = compilePlanEntitlements({ release, plan, bundles: [bundle(3, 'people')], terms: null, quantities: { users: 20, storage_mb: 0 } })
-    for (const k of ['hr.enabled', 'hr.leave', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll', 'hr.expenses', 'hr.custody'])
+    for (const k of ['hr.enabled', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll', 'hr.expenses'])
       expect(snap.features[k]).toBe(true)
   })
   it('does not grant a feature of an application that was not selected', () => {
@@ -218,5 +218,13 @@ describe('entitlement metered limits', () => {
     input.plan.platform_limits = { 'users.limit': 10 }
     expect(() => compilePlanEntitlements({ ...input, quantities: { users: 10, storage_mb: 20480 } }))
       .toThrowError(expect.objectContaining({ code: 'platform_limit_derived', field: 'platform_limits' }))
+  })
+})
+
+describe('limit refusals', () => {
+  it('names the code, the field and what is at fault', () => {
+    const refusal = new LimitChoiceError('limit_derived', { app: 'inbox', feature: 'users.limit' })
+    expect(refusal).toBeInstanceOf(CommercialError)
+    expect(refusal).toMatchObject({ name: 'LimitChoiceError', code: 'limit_derived', field: 'limits', fault: { app: 'inbox', feature: 'users.limit' } })
   })
 })

@@ -8,7 +8,7 @@ from odoo import api, fields, models
 
 from .access_service import MANAGE_CHANNELS
 from .batch import process_each
-from .constants import MAX_ATTEMPTS, PURGE_BATCH
+from .constants import HOOK_PATHS, MAX_ATTEMPTS, PURGE_BATCH, WHATSAPP_FEATURE
 from .health_constants import (
     ACCOUNT_STATES,
     ALERT_REASON_LENGTH,
@@ -126,30 +126,40 @@ class LiwanInboxChannelHealth(models.Model):
 
     # refresh from the delivery provider
 
-    def _liwan_fetch_health(self):
+    def _liwan_fetch_health(self, *, register_webhook=False, verify_webhook=False):
         """Read and apply the health from the delivery provider."""
         self.ensure_one()
         if self._liwan_is_twilio():
-            sender = self._liwan_twilio_sender(self._liwan_twilio_access(), details=True)
-            if sender.get('status') not in twilio_sender.ONLINE_STATES:
+            access = self._liwan_twilio_access()
+            sender = self._liwan_twilio_sender(access, details=True)
+            if not isinstance(sender.get('status'), str) or sender['status'] not in twilio_sender.ONLINE_STATES:
                 raise errors.ProviderError(self.env._('The Twilio WhatsApp sender is offline.'), False)
+            if register_webhook or verify_webhook:
+                callback_url = twilio_sender.inbound_callback_url(self.get_base_url(), HOOK_PATHS['whatsapp'])
+                if register_webhook:
+                    # The caller's savepoint rolls this provisional state back if registration is not confirmed.
+                    # Flush local activation constraints before changing the provider's inbound destination.
+                    self.write({'state': 'connected'})
+                    self.flush_recordset(['state'])
+                sender = twilio_sender.ensure_inbound_webhook(access, sender, callback_url, register=register_webhook)
             self._liwan_apply_health(twilio_sender.sender_health(sender, self.phone_number_id))
         else:
             self._liwan_apply_health(whatsapp.fetch_phone_health(self._liwan_credentials()))
 
-    def _liwan_refresh_health(self):
+    def _liwan_refresh_health(self, *, register_webhook=False):
         """Connection test and health refresh: the channel becomes connected, or error (with an alert the first time).
 
-        A disabled channel that fails stays disabled, so a failed activation never resumes its traffic.
+        Failed activation preserves disabled channels and Twilio drafts, so it never resumes their traffic.
         """
         self.ensure_one()
         try:
             with self.env.cr.savepoint():
-                self._liwan_fetch_health()
+                self._liwan_fetch_health(register_webhook=register_webhook, verify_webhook=self.state != 'connected')
                 self.write({'state': 'connected', 'last_error': False})
         except errors.ProviderError as error:
-            was_failing = self.state in ('error', 'disabled')
-            self.write({'state': 'disabled' if self.state == 'disabled' else 'error', 'last_error': str(error)})
+            was_failing = self.state in ('error', 'disabled') or (self._liwan_is_twilio() and bool(self.last_error))
+            inactive = self.state == 'disabled' or (self._liwan_is_twilio() and self.state == 'draft')
+            self.write({'state': self.state if inactive else 'error', 'last_error': str(error)})
             if not was_failing:
                 self._liwan_alert('connection_failed', 'danger', reason=str(error))
 
@@ -297,13 +307,19 @@ class LiwanInboxChannelHealth(models.Model):
     # cron
 
     @api.model
+    def _liwan_may_pull_whatsapp(self):
+        """Whether a cron may read from the provider for WhatsApp channels: the tenant acts outward and has the module."""
+        entitlement = self.env['liwan.entitlement.service']
+        return entitlement._liwan_may_act_outward() and entitlement._liwan_feature_write(WHATSAPP_FEATURE)
+
+    @api.model
     def _liwan_run_health(self):
         """Refresh the health of every connected channel (6-hourly), least recently checked first.
 
         A run cut short by the cron budget refreshes the never-checked channels first, then the oldest readings; the
         refreshed rows move to the end, so the same tail cannot starve on every run.
         """
-        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+        if not self._liwan_may_pull_whatsapp():
             return
         base = [('kind', '=', 'whatsapp'), ('state', 'in', CHECKED_STATES), ('connection_id.state', '!=', 'disabled')]
         never = self.search(base + [('health_checked_at', '=', False)], order='id')
@@ -315,13 +331,13 @@ class LiwanInboxChannelHealth(models.Model):
     @api.model
     def _liwan_run_analytics(self):
         """Pull Meta's cost and template analytics of every connected channel (daily)."""
-        if self.env['liwan.entitlement.service']._liwan_may_act_outward():
+        if self._liwan_may_pull_whatsapp():
             self.env['liwan.inbox.meta.analytics']._liwan_run()
 
     @api.model
     def _liwan_run_analytics_requested(self):
         """Pull the analytics of the channels whose manager asked for a sync now."""
-        if self.env['liwan.entitlement.service']._liwan_may_act_outward():
+        if self._liwan_may_pull_whatsapp():
             self.env['liwan.inbox.meta.analytics']._liwan_run_requested()
 
     @api.model

@@ -1,7 +1,20 @@
 # liwan_crm
 
 The CRM application: opportunities, calls, follow-up, import and export under `/api/v1/crm`, and its settings.
-This file documents the lead intake; the rest is described by the routes' own serializers and tests.
+This file documents the lead intake and the journey reads; the rest is described by the routes' own serializers and tests.
+
+## The journey of an opportunity
+
+- `GET /api/v1/crm/opportunities?customer_id=<id>` lists the opportunities linked to that customer, under the usual visibility
+  rules and filters (the export takes the same filter). The list is empty for a customer the caller cannot see, or when the
+  caller may not pick a customer.
+- `GET /api/v1/crm/opportunities/<id>/history` (`limit`, `offset`) is the `{items, total}` page of the stage and agent changes,
+  newest first. It is gated like the opportunity itself.
+- `won_at` on the opportunity is when it was won, and null unless it is won.
+- A new customer made from an opportunity (the link or the sale) takes its agent as owner only when the caller could have
+  picked that agent; otherwise it has no owner, and the link or the sale goes through. That leaves out an agent who was
+  archived or is vendor support, and, when a holder of `access.users.read` (a system administrator) links or wins, an agent
+  homed in another branch. An existing customer keeps its own owner.
 
 ## Lead intake
 
@@ -37,12 +50,10 @@ for example `website`), `team_name`, `user_name`, `tags`, `human_check_available
 
 ### Keys and the Turnstile connection
 
-The key scope `crm.leads.create` (browser-safe, bound to an intake) and the provider `turnstile` are registered through
-`liwan.integration.registry` (`models/integration_registry.py`). Keys are made with the routes of `liwan_integrations_sa`
-(`/api/v1/integrations/keys`). The Turnstile site key is the account id of the connection, the secret key its one secret
-(encrypted, write-only); the connection test asks Cloudflare whether the secret is accepted (`providers/turnstile.py`,
-`models/integration_connection.py`). Nothing of Turnstile is in the repository or the environment. One connected Turnstile
-connection per company is expected: when there are several, the lowest id is used.
+The key scope `crm.leads.create` (browser-safe, bound to an intake) is registered through `liwan.integration.registry`
+(`models/integration_registry.py`). Keys are made with the routes of `liwan_integrations_sa` (`/api/v1/integrations/keys`).
+The Turnstile provider, its connection test and its use `turnstile.human_check` belong to `liwan_integrations_sa`. One
+connected Turnstile connection per company is expected: when there are several, the intake uses the lowest id.
 
 ### The lead route
 
@@ -85,17 +96,17 @@ The order is the abuse defence:
 5. Visitor text is data: it is stored as text, escaped when it goes into an html field or message, and the export neutralises a leading
    `= + - @ | tab CR` in every exported text cell (`liwan_api/serializers/csv_export.py`).
 
-The route runs as the machine identity (`group_integration_key`) and uses no `sudo()`. Its rows and rules, all in this addon:
+The route runs as the machine identity (`group_integration_key`) and uses no `sudo()`. Its rows and rules in this addon:
 `crm.lead` read, write and create (no unlink) with the global visibility rules narrowed for this identity to the OPEN leads of
 the request's company, plus reading only the closed ones an intake created or matched, and no lead of an erased customer
 (`security/crm_rules.xml`), so dedup matches and merges without elevation and never reaches another company's lead; read, create and write on
 `liwan.crm.lead.reference` of the request's company; read on `crm.lead.intake`, `crm.tag`, `liwan.crm.settings`, `crm.stage` (the start stage); read on
-`liwan.integration.connection` and `liwan.integration.secret` limited by a group rule to the connected Turnstile connection of the
-company and its secrets (`security/crm_settings_rules.xml`); read on `res.partner` limited by a group rule to its own partner (the
-author of a merge note), `res.company`, `crm.team`, `utm.source` and `mail.message.subtype`; read and create on `mail.message`. The
+`res.partner` limited by a group rule to its own partner (the author of a merge note, `security/crm_settings_rules.xml`),
+`res.company`, `crm.team`, `utm.source` and `mail.message.subtype`; read and create on `mail.message`. The
 note of a merged submission is posted as a `notification` message, because Odoo refuses an internal comment to a share user. Nothing
-else of CRM: no `res.users`, no rotation, no notification rows. A CRM settings reader also holds a read row on the connections (the
-settings page needs the Turnstile site key), as the inbox groups do; secrets stay with integrations managers.
+else of CRM: no `res.users`, no rotation, no notification rows. Its read of the connected
+Turnstile connection and of that connection's secrets comes from `liwan_integrations_sa`. A CRM settings reader also holds a
+read row on the connections (the settings page needs the Turnstile site key), as the inbox groups do; secrets stay with integrations managers.
 
 ### The lead reference route
 
@@ -148,3 +159,13 @@ price outside the company's policy is the tenant's own decision (403 `support_ca
 The upgrade also takes it out of the leads (open ones go back to the distribution), the distribution
 pools, the intake owners, the stock Sales team and the followers; where nobody may assign an open one, it tells the tenant's
 administrators.
+
+### Explicit sales requests from a trusted server
+
+A settings manager may enable **Receive sales requests** (`allow_sales_requests`, default `false`) on a `server` intake in the company's CRM intake settings. The setting does not change any existing opportunity. A `web_form` intake or publishable key cannot use it. Enable it on **both** the demo registration intake and its separate quote intake, use secret keys bound to their own intake, and configure the source and distribution owner there. Keys and deployment configuration stay server-side.
+
+Registration still sends only `{name, company, email, phone}` and creates or matches a normal opportunity. An explicit quote sends those original values plus `sales_request: {id, company, activity, contact}`. `id` is the stable quote UUID; `contact` is `registered` or `alternate`. Only `alternate` also sends `contact_name` and E.164 `contact_mobile`. Quote text fields are 1–120 characters; there is no free message or page URL in this form. The alternate is unverified request contact data, never a login or replacement identity.
+
+An accepted, linked request returns HTTP 202 `{status: "received", lead_id}`. A saved identity conflict returns HTTP 202 `{status: "review"}` without a lead ID. This is a terminal manual-review receipt, not an ordinary delivery to a lead. The conflict appears only to company CRM assigners in the existing opportunities page; **Conflict handled** acknowledges review without linking records. Registration conflicts are handled there as well. Normal intakes keep their original matching policies.
+
+A new quote raises native priority, schedules a call now while preserving an earlier due time and triggers the existing distribution cron after commit. That cron sends one internal sales alert to the eligible owner, or to eligible assignment managers. No external communication is sent. A completed sales call or closure clears hot priority; history remains. A retry of the same UUID returns its existing result and never reheats the opportunity or duplicates its alert. Changed data under a previously accepted UUID is refused. Only the detail response includes history; opportunity list responses keep `sales_requests` empty. Customer privacy operations scope alternate contacts separately from the original registration. Erasing a contact from an unlinked registration conflict also replaces its `request_id`, which was derived from the submitted details, with a random value, so the same submission sent again is a new request. Quote UUIDs are kept.

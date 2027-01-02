@@ -31,6 +31,8 @@ const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const nonEmptyTrimmedName = z.string().trim().min(1)
 const optionalEmail = z.string().email().or(z.literal('')).optional()
 const relationId = z.number().int().positive().nullable().optional()
+// The stock badge ID rule: letters and digits, at most 18; null clears it.
+const employeeNumber = z.string().trim().regex(/^[A-Za-z0-9]{1,18}$/).nullable().optional()
 
 const requirePatchField = (value: object) => Object.keys(value).length > 0
 
@@ -63,6 +65,9 @@ export const HrEmployeeSchema = z.object({
   manager: HrRefSchema.nullable(),
   active: z.boolean(),
   access: HrEmployeeAccessSchema.nullable(),
+  // Both null for callers who do not manage the employee; the joining date is the earliest contract start.
+  joined_on: isoDate.nullable(),
+  employee_number: z.string().nullable(),
   // The stock nationality payroll reads for the GOSI class; present with the contract block, null otherwise.
   nationality: HrRefSchema.nullable(),
   // Present on the detail shape for callers who manage employees; null on lists.
@@ -77,6 +82,7 @@ export const HrEmployeeCreateSchema = z.object({
   department_id: relationId,
   parent_id: relationId,
   nationality_id: relationId,
+  employee_number: employeeNumber,
 }).strict()
 
 // Dates and the type may be cleared with null; no salary or bank fields exist here.
@@ -97,6 +103,7 @@ export const HrEmployeePatchSchema = z.object({
   department_id: relationId,
   parent_id: relationId,
   nationality_id: relationId,
+  employee_number: employeeNumber,
   contract: HrEmployeeContractPatchSchema.optional(),
 }).strict().refine(requirePatchField, { message: 'At least one field is required' })
 
@@ -328,3 +335,6 @@ export type HrLeaveApprovalProcess = z.infer<typeof HrLeaveApprovalProcessSchema
 export type HrLeaveTypeList = z.infer<typeof HrLeaveTypeListSchema>
 export type HrLeaveList = z.infer<typeof HrLeaveListSchema>
 export type HrLeaveBalanceList = z.infer<typeof HrLeaveBalanceListSchema>
+
+export * from './departure'
+export * from './workSchedule'

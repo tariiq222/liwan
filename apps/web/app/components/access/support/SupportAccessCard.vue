@@ -12,10 +12,10 @@ const hydrated = useHydrated()
 const update = useUpdateSupportAccess()
 const { draft, state, save, revert, reload } = useSettingsForm({
   source: () => props.access,
-  read: ({ approval_settings }) => ({ approval_settings }),
+  read: ({ support_access_enabled, approval_settings }) => ({ support_access_enabled, approval_settings }),
   save: async (values, latest) => {
     try {
-      return await update.mutateAsync({ approval_settings: values.approval_settings, expected_version: latest.version })
+      return await update.mutateAsync({ ...values, expected_version: latest.version })
     } catch (error) {
       throw accessSaveError(error, t)
     }
@@ -27,6 +27,9 @@ const locked = computed(() => !hydrated.value || !props.canEdit || state.value.s
 
 <template>
   <SharedSettingsCard id="support-access" v-bind="state" :title="t('access.supportAccess.title')" :description="t('access.supportAccess.description')" :can-edit="canEdit" @save="save" @revert="revert" @reload="reload">
+    <SharedSettingRow :label="t('access.supportAccess.enabled')" :description="t('access.supportAccess.enabledHint')">
+      <USwitch v-model="draft.support_access_enabled" :aria-label="t('access.supportAccess.enabled')" :disabled="locked" data-testid="support-access-enabled" />
+    </SharedSettingRow>
     <SharedSettingRow :label="t('access.supportAccess.approvalSettings')" :description="t('access.supportAccess.approvalSettingsHint')">
       <USwitch v-model="draft.approval_settings" :aria-label="t('access.supportAccess.approvalSettings')" :disabled="locked" data-testid="support-approval-settings" />
     </SharedSettingRow>

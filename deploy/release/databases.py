@@ -197,7 +197,14 @@ def renamed_by_deletion(folder: int, name: str) -> list[str]:
     """The names workspace deletions gave the copy ``name`` of the open ``folder``. The Odoo user can write beside it, so any other name
     is not one of them: a caller removes these as root and prints them in a command."""
     prefix = name + FILESTORE_DELETING
-    return sorted(entry for entry in os.listdir(folder) if entry.startswith(prefix) and DELETION_REQUEST_ID.fullmatch(entry.removeprefix(prefix)))
+    # OverlayFS can cache a listing on the open description during a concurrent rename. Opening "." relative to the held
+    # descriptor gives a fresh description of the same directory; dup would share the cache, and reopening its path could follow a replacement.
+    scan = os.open('.', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+    try:
+        entries = os.listdir(scan)
+    finally:
+        os.close(scan)
+    return sorted(entry for entry in entries if entry.startswith(prefix) and DELETION_REQUEST_ID.fullmatch(entry.removeprefix(prefix)))
 
 
 def restore_filestore(live: Path, inode: int) -> None:

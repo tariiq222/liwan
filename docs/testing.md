@@ -149,7 +149,7 @@ preparation. A draft runs no stage; its aggregate is named `ci-draft`, ends gree
 concurrency group so a delayed draft event cannot cancel a ready run or replace its required `ci-result`. Marking it
 ready starts the run on the actual candidate and requests review. A newer push to the same PR cancels its older
 run, and a newer push to `main` cancels the older `main` run: only the newest commit gets the full run. What that
-covers is in [GitHub protection policy](agents/integration-rules.md#github-protection-policy-and-live-settings). A manual `workflow_dispatch` run is never cancelled by a push; of several manual runs on
+covers is in [GitHub protection policy](agents/integration-rules.md#github-protection-policy-and-live-settings). A manual `workflow_dispatch` run is never cancelled by a push; within each manual concurrency group on
 `main` one runs and one waits, and a third replaces the waiting one. The required
 status-check policy is current-head `ci-result` only. It fails if a selected stage
 was skipped or missing, or any stage failed/cancelled. Only unselected stages may
@@ -164,11 +164,10 @@ The thirteen stages are `static`, `ai-service`, `control-plane`, `vendor-admin`,
 `rtl-stories`. They are the list `STAGES` in `tools/ci_scope.py`, what the `scope` job selects from. The workflow
 has two more jobs, `contract-fixtures-record` (a matrix of four shards, `deploy/ci/contract-fixtures.sh --shard k/4`)
 and `contract-fixtures` (downloads the four recordings, merges and compares them). They run on every push to
-`main` and on manual dispatch with `full: true`, independently of scope selection. On both events `ci-result`
-requires successful recording and comparison, including when the comparison was skipped after a failed shard.
+`main` and on manual dispatch with `full: true`, independently of scope selection. The aggregate verdict requires successful recording and comparison. A failed shard or a skipped comparison blocks it.
 
 The `static` stage is one job with six matrix parts: `policies` (the policy scripts, the Node tests, the remaining Python unit
-tests and the web type check), `deploy` (`deploy/test_*.py`, `deploy/environments`, `deploy/release` and `deploy/stack`),
+tests and the web type check, for which the workflow first adds a 12 GB swapfile), `deploy` (`deploy/test_*.py`, `deploy/environments`, `deploy/release` and `deploy/stack`),
 `deploy-restore`, `deploy-restore-upgrade` and `deploy-slow` (the `deploy/test_*.py` files that take minutes) and `tests` (`npm -w packages/contracts run build` and `npm test`).
 `deploy/ci/static.sh` lists the groups in `DEPLOY_RESTORE_TESTS` (a glob, so a new `deploy/test_workspace_restore_*.py` joins it unless its
 next letter is `u`), `DEPLOY_RESTORE_UPGRADE_TESTS` (the copy upgrade file alone) and `DEPLOY_SLOW_TESTS`; `deploy` runs every other file of
@@ -191,6 +190,11 @@ file of the scanned roots). `npm run check:audit` runs there too. `tools/secret_
 `packages/`, `odoo-addons/`, `tools/`, `e2e/` and the repository root. It judges credential fallbacks, provider token shapes,
 private key blocks and config-file literals; the exact files exempted are listed with reasons in `LITERAL_EXCEPTIONS`. Plain
 `NAME = 'literal'` assignments in application code, `docs/`, Markdown and git history are not scanned.
+
+`daily-qa` (`.github/workflows/daily-qa.yml`) runs on `main` at 05:00 Riyadh and by hand: the suites covering onboarding,
+the free applications, customer messages and CRM, plus bounded exploration proposed by Claude on the owner's
+subscription. Its scope, evidence, issue rules and limits are in [e2e/daily-qa/README.md](../e2e/daily-qa/README.md). It is
+not release evidence.
 
 ### Test inventory
 
@@ -225,9 +229,13 @@ remain separate from a review report.
 
 ### Change-scoped stages
 
-A pull request runs only the stages its changed files can affect. The path-to-stage map is `RULES` in `tools/ci_scope.py`: the first matching rule wins, `static`
-always runs, and **a path with no rule runs all thirteen stages** (that includes any `tools/` file not
-listed in `STATIC_ONLY_TOOLS`). Preview a selection, with the rule behind each changed path:
+A pull request runs only the stages its changed files can affect. The path-to-stage map is `RULES` in `tools/ci_scope.py`: the first matching rule wins and `static`
+always runs. **An added or edited path with no rule fails the `scope` job**, whose log names the path and asks for a rule
+in `RULES`, so a new tool, `deploy/` file or top-level folder gets its rule in the change that adds it. A deleted path with
+no rule selects every stage. `tools/test_ci_scope.py` checks that every tracked file has a rule, that each file named
+by a stage's scripts selects that stage, and that each outside file an addon test opens is mapped to that addon.
+`--full` reads no diff and is not affected. A pull request is compared with the first parent of its merge commit.
+Preview a selection, with the rule behind each changed path:
 
 ```sh
 python3 -B tools/ci_scope.py --base main [--commit codex/<area>-<slug>] [--pull-request]
@@ -244,6 +252,24 @@ and `merge_group` events; a merge-queue entry is selected from the queue base to
   (`feeds_image_build` in `tools/ci_scope.py`; the dev and audit locks are read by no Dockerfile). Otherwise the three
   run on the push to `main` and a full dispatch. The `ci-result` job names the deferred stages a run
   left out in its log and job summary, so a green result is not read as proof that they ran.
+- `packages/contracts/` selects `control-plane`, `e2e-mock`, `e2e-odoo` and `rtl-stories`. Its files that addon tests open
+  also select the Odoo stages for those addons alone (`ODOO_TEST_INPUTS`): `fixtures/events/` for `liwan_finance`,
+  `liwan_integrations_sa` and `liwan_subscriptions`, and the golden files of `liwan_hr`, `liwan_pmo` and `liwan_tasks`.
+- Two documents select more than `static`: `docs/migrations.md` the Odoo stages for `liwan_finance`, and
+  `docs/operations/saas-commercial-runbook.md` the `control-plane` stage. Tests read both.
+- `deploy/` is mapped by the stage that reads each file. `deploy/control-plane/`, `release/`, `backup/`, `restore/`,
+  `environments/`, `stack/`, `shared/` and `catalog/` select `control-plane`. `deploy/ci/<stage>.sh` selects its own stage,
+  except that each of `deploy/ci/odoo.sh`, `deploy/ci/odoo-app-standalone.sh` and `deploy/ci/odoo-bridge.sh` selects all
+  three Odoo stages.
+  The Odoo pins, `deploy/classification.py`, `deploy/oca-addons.json` and `deploy/catalog/solutions/` (the newest solution
+  is the release list) select the Odoo stages with every module and `e2e-odoo`. Documents, examples and
+  operator commands select only `static` (`STATIC_ONLY_DEPLOY`).
+- `tools/` has a rule per tool: `tools/shared_saas_lifecycle/` and `tools/liwan_cli/` select `control-plane`,
+  `tools/shared_isolation_acceptance/` selects `e2e-mock`, and the tools of `STATIC_ONLY_TOOLS` select only `static`.
+  `vendor/odoo-addons/` selects the Odoo stages.
+- `control-plane` runs for the web files its tests load: `apps/web/server/`, `apps/web/nuxt.config.ts`,
+  `apps/web/package.json` and `apps/web/tsconfig.json`. Other web files do not select it. It also runs for
+  `apps/vendor-admin/app/` and `apps/vendor-admin/server/`, which one of its tests scans.
 - `e2e-odoo` runs before merge for addon changes, for `apps/web/server/`, `apps/web/e2e/` and the web code outside the
   presentation files (composables, utils, middleware, plugins, `nuxt.config.ts`, `package.json`, and TypeScript modules
   inside the UI trees, because composables import them), and when a shared input selects it through
@@ -260,9 +286,9 @@ and `merge_group` events; a merge-queue entry is selected from the queue base to
   server file.
 - The `odoo` stages reach only the affected release modules: the addons changed under `odoo-addons/<addon>/`
   plus every release addon that depends on them, directly or transitively (`depends` in each manifest). A
-  changed path outside `odoo-addons/` that feeds an Odoo stage (`.github/`, `deploy/`, `tools/catalog_check.py`,
-  `packages/contracts/`, `package.json`, an unmapped file) affects all modules. `ci_scope.py --pull-request
-  --modules` prints the list (empty means all).
+  changed path outside `odoo-addons/` that feeds an Odoo stage (`.github/`, `deploy/classification.py`,
+  `tools/catalog_check.py`, `package.json`) affects all modules, except the files of `ODOO_TEST_INPUTS` above.
+  `ci_scope.py --pull-request --modules` prints the list (empty means all).
 - `odoo` still installs the whole release but runs only the affected modules' tests, split by test weight over
   as few shards as the weight and planning units need: one shard per twelfth of the release's total test weight, up to 12,
   dividing any module heavier than the mean shard by test file
@@ -285,13 +311,32 @@ counted on their own.
 
 | Event | Stages that run | Modules, shards, groups | `contract-fixtures-record` and `contract-fixtures` | `main-alert` |
 | --- | --- | --- | --- | --- |
-| Pull request (not a draft; a draft runs no stage) | `static` plus what the changed paths select with `--pull-request`: `upgrade` and `image` only when the change feeds them, `restore-drill` never, the Odoo stages only when they have work | the affected release modules; a job that already passed on the same inputs is omitted | skipped | skipped |
+| Pull request (not a draft; a draft runs no stage) | `static` plus what the changed paths select with `--pull-request`: `upgrade` and `image` only when the change feeds them, `restore-drill` never, the Odoo stages only when they have work; an added or edited path without a rule fails `scope` | the affected release modules; a job that already passed on the same inputs is omitted | skipped | skipped |
 | Merge-queue entry (`merge_group`) | the same selection, from the queue base | the affected release modules; passed jobs omitted | skipped | skipped |
 | Push to `main` | all thirteen (`ci_scope.py --full`) | every module, every shard and group; nothing omitted | runs | runs |
 | `workflow_dispatch`, `full: false` (the default) | what the diff from `origin/main` to the dispatched commit selects, without the pull-request narrowing; a commit equal to `origin/main` selects `static` alone | every module; nothing omitted | skipped | skipped |
-| `workflow_dispatch`, `full: true` | all thirteen (`ci_scope.py --full`); on `main` the static policies compare with the commit's first parent, as on a push | every module, every shard and group; nothing omitted | runs | skipped |
+| `workflow_dispatch`, `full: true`, ordinary | all thirteen (`ci_scope.py --full`); on `main` the static policies compare with the commit's first parent, as on a push | every module, every shard and group; nothing omitted | runs | skipped |
+| `workflow_dispatch`, `full: true`, `staging_web: true` on `main` | all thirteen using the [verified web tree and its isolated test checkouts](../deploy/release/README.md#independent-staging-web-source) | all modules and matrices for that tree, including its original lockfile | runs | skipped |
 
-A documentation-only pull request runs only the `policies` part of `static`. In every row `ci-result` runs last of
+For the pinned web dispatch in the last row, match each logged `testCopy` to the exact
+corrections and Git tree assigned to that job.
+
+| Jobs | Checkout | Reviewed changes to tests |
+| --- | --- | --- |
+| `odoo`, `odoo-app-standalone`, `contract-fixtures-record` | `--test-copy` | Calendar tests from #1653 |
+| `e2e-mock` only | `--test-browser` | Calendar tests from #1653 and cheque browser clock from #1624 |
+| `static (tests)` only | `--test-cards` | Card readiness from #1538 |
+
+Every other source job must omit `testCopy`, including the other static parts, fixture comparison
+and image build. The canonical `source` and `checkoutCommit` must match across every source job.
+
+Run `gh workflow run ci.yml --ref main -f full=true -f staging_web=true` for the pinned candidate.
+The option defaults to false. A candidate request outside a full manual main dispatch fails before
+source preparation. Its own concurrency group keeps ordinary runs separate. Verify the exact SHA
+and `staging-web-result`, then follow the [two-verdict release rule](agents/integration-rules.md#independent-staging-web-checks-owner-decision-2027-01-01).
+
+A documentation-only pull request runs only the `policies` part of `static`, plus the stages of the two documents named
+above when it changes them. In every row the aggregate verdict runs last of
 the stage jobs and fails when a selected stage is missing, skipped or red. Skipping the two contract jobs is
 allowed only in the rows marked skipped. `main-alert` runs after `ci-result` and never feeds it.
 

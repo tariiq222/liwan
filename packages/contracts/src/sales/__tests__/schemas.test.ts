@@ -155,11 +155,26 @@ const PUBLIC = {
   id: 7, number: 'S00007', state: 'sent', expired: false, company_name: 'Liwan',
   company_contact: { phone: '+966112223333', email: 'sales@liwan.test' }, company_vat: '300000000000003', company_registry: '1010123456',
   customer_name: 'Acme', date: '2026-11-14T08:00:00Z', validity_date: '2026-12-14',
-  terms: '', currency: { id: 2, name: 'SAR', symbol: 'ر.س' }, amount_untaxed: 180, amount_tax: 27, amount_total: 207, tax_applies: true, lines: [PUBLIC_LINE],
+  terms: '', subscription_terms: null, currency: { id: 2, name: 'SAR', symbol: 'ر.س' }, amount_untaxed: 180, amount_tax: 27, amount_total: 207, tax_applies: true, lines: [PUBLIC_LINE],
   answer_mode: 'accept', signature_methods: 'draw_or_type', answer: null, answered_at: null, signed_by: null, can_accept: true, can_decline: true,
 }
 
 describe('SalesPublicQuotationSchema', () => {
+  it('shows only the agreed public billing terms and rejects provisioning data', () => {
+    for (const cycle of ['monthly', 'quarterly', 'yearly']) {
+      const subscription_terms = { cycle, founding_ends_on: '2027-01-24' }
+      expect(SalesPublicQuotationSchema.parse({ ...PUBLIC, subscription_terms }).subscription_terms).toEqual(subscription_terms)
+    }
+    for (const privateField of ['admin_name', 'admin_login', 'workspace_slug', 'lines', 'currency']) {
+      expect(() => SalesPublicQuotationSchema.parse({
+        ...PUBLIC, subscription_terms: { cycle: 'monthly', founding_ends_on: '2027-01-24', [privateField]: 'private' },
+      })).toThrow()
+    }
+    for (const subscription_terms of [undefined, {}, { cycle: 'weekly', founding_ends_on: '2027-01-24' }, { cycle: 'monthly', founding_ends_on: null }]) {
+      expect(() => SalesPublicQuotationSchema.parse({ ...PUBLIC, subscription_terms })).toThrow()
+    }
+  })
+
   it('reads what the link holder sees and nothing else', () => {
     expect(SalesPublicQuotationSchema.parse(PUBLIC)).toEqual(PUBLIC)
     expect(SalesPublicQuotationSchema.parse({

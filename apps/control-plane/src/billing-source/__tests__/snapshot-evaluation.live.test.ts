@@ -43,6 +43,7 @@ suite('billing source: snapshots, lifecycle and releases', () => {
   const releases = async (tenantId: string) => (await pool.query('SELECT id,source,authorized,entitlement FROM entitlement_releases WHERE control_tenant_id=$1 ORDER BY created_at,id', [tenantId])).rows
   const jobs = async (tenantId: string) => (await pool.query('SELECT state FROM shared_jobs WHERE control_tenant_id=$1 ORDER BY created_at', [tenantId])).rows
   const openIssues = async (kind: string) => (await pool.query('SELECT subject,detail FROM billing_source_issues WHERE kind=$1 AND resolved_at IS NULL', [kind])).rows
+  const issueOf = async (id: number) => (await openIssues('subscription_held')).find(issue => issue.subject === `subscription:${id}`)
   /** A pass that returned every stored row at its revision, and started after all of them were stored. */
   const confirmRows = () => pool.query('UPDATE billing_source_subscriptions SET pull_seen_revision=revision')
   const watermarkAfterStored = async () => {
@@ -59,6 +60,16 @@ suite('billing source: snapshots, lifecycle and releases', () => {
     await bind(id, tenantId)
     await evaluate(id)
     return { id, tenantId }
+  }
+
+  /** The tenant confirmed its newest release: the job is done and the release applied, as the engine records it. */
+  async function deliver(id: number, tenantId: string) {
+    const newest = (await releases(tenantId)).at(-1)!
+    await pool.query("UPDATE shared_jobs SET state='verified' WHERE control_tenant_id=$1 AND state='queued'", [tenantId])
+    await transaction(pool, client => markApplied(client, newest.id))
+    await evaluate(id)
+    expect(await row(id)).toMatchObject({ hold: null })
+    return newest
   }
 
   it('holds an unbound subscription and tells Liwan the workspace is awaited', async () => {
@@ -277,6 +288,23 @@ suite('billing source: snapshots, lifecycle and releases', () => {
     } finally { mapping = MAPPING }
   })
 
+  it("holds a subscription whose line carries another application's limit and frees it at the next revision", async () => {
+    mapping = { ...MAPPING, products: { ...MAPPING.products, 'APP-INBOX': { kind: 'app', app: 'inbox' } } }
+    try {
+      const inbox = (limits?: Record<string, number>) => [{ product_code: 'APP-INBOX', quantity: 1, free_until: null, ...(limits ? { limits } : {}) }]
+      const { id, tenantId } = await active({ lines: inbox({ 'inbox.channels': 2 }) })
+      expect((await deliver(id, tenantId)).entitlement.features).toMatchObject({ 'inbox.enabled': true, 'inbox.channels': 2, 'inbox.messages_out': null })
+      await apply(snapshotOf({ id, revision: 2, status: 'active', lines: inbox({ 'inbox.channels': 2, 'projects.max_projects': 5 }) }))
+      expect(await row(id)).toMatchObject({ revision: 2, hold: 'compile_refused' })
+      expect((await issueOf(id))!.detail).toEqual({ hold: 'compile_refused', code: 'limit_of_other_app', app: 'inbox', feature: 'projects.max_projects' })
+      expect(await releases(tenantId)).toHaveLength(1)
+      await apply(snapshotOf({ id, revision: 3, status: 'active', lines: inbox({ 'inbox.channels': 2 }) }))
+      expect(await row(id)).toMatchObject({ revision: 3, hold: null })
+      expect(await issueOf(id)).toBeUndefined()
+      expect(await releases(tenantId)).toHaveLength(1)
+    } finally { mapping = MAPPING }
+  })
+
   it('stores snapshots of a tenant another source feeds and writes nothing for it', async () => {
     const id = nextId()
     const tenantId = await seedTenant(pool, 'manual')
@@ -373,7 +401,8 @@ suite('billing source: snapshots, lifecycle and releases', () => {
 
   describe('delivery retry cap', () => {
     /** The tenant refused the release before any write: its job is closed, as recovery does, and the next evaluation may author again. */
-    const refuse = (tenantId: string) => pool.query("UPDATE shared_jobs SET state='failed' WHERE control_tenant_id=$1 AND state IN ('queued','running','needs_intervention')", [tenantId])
+    const refuse = (tenantId: string) => pool.query(`UPDATE shared_jobs SET state='failed',journal='{"stage":"needs_intervention","error_code":"downgrade_below_usage","may_have_written":false}'
+      WHERE control_tenant_id=$1 AND state IN ('queued','running','needs_intervention')`, [tenantId])
     const attempts = async (id: number) => (await pool.query('SELECT delivery_attempts AS n FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].n
     /** Past the 5, 15 and 60 minute waits, and before the day after which a capped retry is due. */
     const afterWaits = () => { clock = new Date(Date.now() + 2 * 3_600_000) }
@@ -402,7 +431,7 @@ suite('billing source: snapshots, lifecycle and releases', () => {
       await evaluate(id)
       expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS)
       expect(await row(id)).toMatchObject({ hold: 'delivery_failed' })
-      expect(await openIssues('delivery_failed')).toContainEqual({ subject: `subscription:${id}`, detail: { attempts: MAX_DELIVERY_ATTEMPTS } })
+      expect(await openIssues('delivery_failed')).toContainEqual({ subject: `subscription:${id}`, detail: { attempts: MAX_DELIVERY_ATTEMPTS, code: 'downgrade_below_usage' } })
       // A new snapshot revision restarts the count.
       await apply(snapshotOf({ id, revision: 2, status: 'active' }))
       expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS + 1)
@@ -421,6 +450,37 @@ suite('billing source: snapshots, lifecycle and releases', () => {
         expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS + MAX_DELIVERY_ATTEMPTS + 1)
         expect(await attempts(id)).toBe(1)
       } finally { mapping = MAPPING }
+    })
+
+    /** Four releases the tenant refused, which is where the failure opens, and the detail of that issue. */
+    async function refusedFourTimes() {
+      const { id, tenantId } = await active()
+      const issue = async () => (await openIssues('delivery_failed')).find(open => open.subject === `subscription:${id}`)?.detail
+      afterWaits()
+      for (let release = 1; release <= 4; release++) {
+        expect(await issue()).toBeUndefined()
+        await refuse(tenantId)
+        await evaluate(id)
+      }
+      return { id, tenantId, issue }
+    }
+
+    it('says from the fourth refused release on why the tenant refused the last one', async () => {
+      const { issue } = await refusedFourTimes()
+      expect(await issue()).toEqual({ releases: 4, code: 'downgrade_below_usage' })
+    })
+
+    it('closes the failure the refused releases opened once the workspace has ended', async () => {
+      const { id, tenantId, issue } = await refusedFourTimes()
+      await refuse(tenantId)
+      await apply(snapshotOf({ id, revision: 2, status: 'ended', renewal_date: null }))
+      await watermarkAfterStored()
+      await evaluate(id)
+      expect(await issue()).toBeDefined()
+      await recordStatusPushed(pool, tenantId, 'suspended', 'non_payment')
+      await evaluate(id)
+      expect(await state(tenantId)).toMatchObject({ status: 'ended' })
+      expect(await issue()).toBeUndefined()
     })
 
     it('authors one more release a day after the cap, never more often', async () => {
@@ -463,29 +523,21 @@ suite('billing source: snapshots, lifecycle and releases', () => {
   describe('the modules chosen on a line', () => {
     const people = (options?: string[]) => [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null, ...(options ? { options } : {}) }]
     const crm = { product_code: 'APP-CRM', quantity: 1, free_until: null }
-    const issueOf = async (id: number) => (await openIssues('subscription_held')).find(issue => issue.subject === `subscription:${id}`)
     const appliedOf = async (tenantId: string) => (await pool.query('SELECT applied_release_id AS id FROM entitlement_state WHERE control_tenant_id=$1', [tenantId])).rows[0].id
-    /** The tenant confirmed its newest release: the job is done and the release applied, as the engine records it. */
-    async function deliver(id: number, tenantId: string) {
-      const newest = (await releases(tenantId)).at(-1)!
-      await pool.query("UPDATE shared_jobs SET state='verified' WHERE control_tenant_id=$1 AND state='queued'", [tenantId])
-      await transaction(pool, client => markApplied(client, newest.id))
-      await evaluate(id)
-      expect(await row(id)).toMatchObject({ hold: null })
-      return newest
-    }
-    /** A tenant that runs a delivered choice of the leave module alone. */
+    /** A tenant that runs a delivered choice of the maps module alone. */
     async function delivered() {
-      const subscription = await active({ lines: people(['hr.leave']) })
+      const subscription = await active({ lines: people(['fieldwork.maps']) })
       const release = await deliver(subscription.id, subscription.tenantId)
-      expect(release.entitlement.features).toMatchObject({ 'hr.enabled': true, 'hr.leave': true, 'hr.shifts': false })
+      expect(release.entitlement.features).toMatchObject({ 'hr.enabled': true, 'fieldwork.maps': true, 'fieldwork.routes': false })
       return { ...subscription, release }
     }
 
     beforeAll(async () => {
       const modular = structuredClone(solution)
-      Object.assign(modular.tiers.find(tier => tier.id === 'people')!, { feature_modules: {
-        'hr.leave': { parent: 'hr.enabled' }, 'hr.shifts': { parent: 'hr.enabled' }, 'hr.payroll': { parent: 'hr.enabled', requires: ['hr.leave'] },
+      const peopleTier = modular.tiers.find(tier => tier.id === 'people')!
+      peopleTier.features.push('boolean:fieldwork.maps', 'boolean:fieldwork.routes', 'boolean:fieldwork.live')
+      Object.assign(peopleTier, { feature_modules: {
+        'fieldwork.maps': { parent: 'hr.enabled' }, 'fieldwork.routes': { parent: 'hr.enabled' }, 'fieldwork.live': { parent: 'hr.enabled', requires: ['fieldwork.maps'] },
       } })
       const version = `modules-${randomUUID()}`
       await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)",
@@ -495,12 +547,12 @@ suite('billing source: snapshots, lifecycle and releases', () => {
     })
 
     it('are delivered, and a choice that cannot be granted is held with its fault in the issue', async () => {
-      const { id, tenantId } = await active({ lines: people(['hr.leave', 'hr.payroll']) })
+      const { id, tenantId } = await active({ lines: people(['fieldwork.maps', 'fieldwork.live']) })
       const [release] = await releases(tenantId)
-      expect(release.entitlement.features).toMatchObject({ 'hr.enabled': true, 'hr.leave': true, 'hr.payroll': true, 'hr.shifts': false })
-      await apply(snapshotOf({ id, revision: 2, status: 'active', lines: people(['hr.payroll']) }))
+      expect(release.entitlement.features).toMatchObject({ 'hr.enabled': true, 'fieldwork.maps': true, 'fieldwork.live': true, 'fieldwork.routes': false })
+      await apply(snapshotOf({ id, revision: 2, status: 'active', lines: people(['fieldwork.live']) }))
       expect(await row(id)).toMatchObject({ revision: 2, hold: 'compile_refused' })
-      expect((await issueOf(id))!.detail).toEqual({ hold: 'compile_refused', code: 'module_requirement_missing', app: 'people', feature: 'hr.payroll', needs: 'hr.leave' })
+      expect((await issueOf(id))!.detail).toEqual({ hold: 'compile_refused', code: 'module_requirement_missing', app: 'people', feature: 'fieldwork.live', needs: 'fieldwork.maps' })
       expect(await releases(tenantId)).toHaveLength(1)
     })
 
@@ -508,13 +560,13 @@ suite('billing source: snapshots, lifecycle and releases', () => {
       const { id, tenantId, release } = await delivered()
       await apply(snapshotOf({ id, revision: 2, status: 'active', lines: people() }))
       expect(await row(id)).toMatchObject({ revision: 2, hold: 'compile_refused' })
-      expect((await issueOf(id))!.detail).toEqual({ hold: 'compile_refused', code: 'module_choice_withdrawn', app: 'people', feature: expect.stringMatching(/^hr\.(shifts|payroll)$/) })
+      expect((await issueOf(id))!.detail).toEqual({ hold: 'compile_refused', code: 'module_choice_withdrawn', app: 'people', feature: expect.stringMatching(/^fieldwork\.(routes|live)$/) })
       expect(await releases(tenantId)).toHaveLength(1)
       expect(await appliedOf(tenantId)).toBe(release.id)
-      await apply(snapshotOf({ id, revision: 3, status: 'active', lines: people(['hr.leave', 'hr.shifts']) }))
+      await apply(snapshotOf({ id, revision: 3, status: 'active', lines: people(['fieldwork.maps', 'fieldwork.routes']) }))
       expect(await row(id)).toMatchObject({ revision: 3, hold: 'delivery_in_flight' })
       expect(await issueOf(id)).toBeUndefined()
-      expect((await releases(tenantId)).at(-1)!.entitlement.features).toMatchObject({ 'hr.leave': true, 'hr.shifts': true, 'hr.payroll': false })
+      expect((await releases(tenantId)).at(-1)!.entitlement.features).toMatchObject({ 'fieldwork.maps': true, 'fieldwork.routes': true, 'fieldwork.live': false })
     })
 
     it('do not hold back a suspension or a reactivation that comes without the key', async () => {
@@ -532,18 +584,18 @@ suite('billing source: snapshots, lifecycle and releases', () => {
       const { id, tenantId } = await delivered()
       await apply(snapshotOf({ id, revision: 2, status: 'active', lines: [crm] }))
       expect(await row(id)).toMatchObject({ hold: 'delivery_in_flight' })
-      expect((await deliver(id, tenantId)).entitlement.features).toMatchObject({ 'crm.enabled': true, 'hr.enabled': false, 'hr.leave': false })
+      expect((await deliver(id, tenantId)).entitlement.features).toMatchObject({ 'crm.enabled': true, 'hr.enabled': false, 'fieldwork.maps': false })
       await apply(snapshotOf({ id, revision: 3, status: 'active', lines: [crm, ...people()] }))
-      expect((await releases(tenantId)).at(-1)!.entitlement.features).toMatchObject({ 'hr.enabled': true, 'hr.leave': true, 'hr.shifts': true })
+      expect((await releases(tenantId)).at(-1)!.entitlement.features).toMatchObject({ 'hr.enabled': true, 'fieldwork.maps': true, 'fieldwork.routes': true })
     })
 
     it('leave no trace when they were never delivered: a revision without the key compiles whole', async () => {
-      const { id, tenantId } = await active({ lines: people(['hr.leave']) })
+      const { id, tenantId } = await active({ lines: people(['fieldwork.maps']) })
       await apply(snapshotOf({ id, revision: 2, status: 'active', lines: people() }))
       expect(await row(id)).toMatchObject({ hold: 'delivery_in_flight' })
       const all = await releases(tenantId)
       expect(all.map(release => release.authorized)).toEqual([false, true])
-      expect(all[1]!.entitlement.features).toMatchObject({ 'hr.leave': true, 'hr.shifts': true, 'hr.payroll': true })
+      expect(all[1]!.entitlement.features).toMatchObject({ 'fieldwork.maps': true, 'fieldwork.routes': true, 'fieldwork.live': true })
     })
 
     it('are not read from the applied release of another source', async () => {
@@ -561,7 +613,7 @@ suite('billing source: snapshots, lifecycle and releases', () => {
       await bind(id, tenantId)
       await evaluate(id)
       expect(await row(id)).toMatchObject({ hold: 'delivery_in_flight' })
-      expect((await releases(tenantId)).at(-1)).toMatchObject({ source: 'billing_source', entitlement: { features: { 'hr.leave': true, 'hr.shifts': true } } })
+      expect((await releases(tenantId)).at(-1)).toMatchObject({ source: 'billing_source', entitlement: { features: { 'fieldwork.maps': true, 'fieldwork.routes': true } } })
     })
   })
 })

@@ -23,12 +23,18 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
     get_channel,
     no_content,
     reject,
+    require_in_working_company,
 )
 from odoo.addons.liwan_inbox.controllers.reply_parsing import parse_object
-from odoo.addons.liwan_inbox.models.access_service import CAMPAIGNS, MANAGE_AUTOMATION
+from odoo.addons.liwan_inbox.models.access_service import (
+    CAMPAIGNS,
+    MANAGE_AUTOMATION,
+    MANAGE_SETTINGS,
+)
 from odoo.addons.liwan_inbox.models.constants import (
     AUTOMATION_FEATURE,
     CAMPAIGNS_FEATURE,
+    TEAM_FEATURE,
 )
 from odoo.addons.liwan_inbox.serializers.automation import (
     dump_channel_automation,
@@ -78,42 +84,46 @@ class AutomationController(http.Controller):
 
     @http.route(HOURS, type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
-    @requires_feature('inbox.enabled', AUTOMATION_FEATURE, operation='read')
-    @requires_capability(MANAGE_AUTOMATION)
+    @requires_feature('inbox.enabled', operation='read')
+    @requires_feature(AUTOMATION_FEATURE, CAMPAIGNS_FEATURE, TEAM_FEATURE, operation='read', match='any')
+    @requires_capability(MANAGE_AUTOMATION, MANAGE_SETTINGS, match='any')
     def get_working_hours(self, **_):
+        require_in_working_company(MANAGE_AUTOMATION, MANAGE_SETTINGS)
         return hours_service()._liwan_dump(request.env['liwan.inbox.settings']._liwan_read_for_company())
 
     @http.route(HOURS, type='json2', auth='user', methods=['PUT'], readonly=False)
     @api_handler
-    @requires_feature('inbox.enabled', AUTOMATION_FEATURE, operation='write')
-    @requires_capability(MANAGE_AUTOMATION)
+    @requires_feature('inbox.enabled', operation='write')
+    @requires_feature(AUTOMATION_FEATURE, CAMPAIGNS_FEATURE, TEAM_FEATURE, operation='write', match='any')
+    @requires_capability(MANAGE_AUTOMATION, MANAGE_SETTINGS, match='any')
     def put_working_hours(self, **payload):
+        require_in_working_company(MANAGE_AUTOMATION, MANAGE_SETTINGS)
         data = parse_working_hours(payload, 'body')
         settings = request.env['liwan.inbox.settings']._get_for_company()
         hours_service()._liwan_write(settings, data)
         return hours_service()._liwan_dump(settings)
 
-    @http.route('/api/v1/inbox/departments/<int:department_id>/working-hours', type='json2', auth='user', methods=['GET'], readonly=False)
+    @http.route('/api/v1/inbox/teams/<int:team_id>/working-hours', type='json2', auth='user', methods=['GET'], readonly=False)
     @api_handler
-    @requires_feature('inbox.enabled', AUTOMATION_FEATURE, operation='read')
+    @requires_feature('inbox.enabled', AUTOMATION_FEATURE, TEAM_FEATURE, operation='read')
     @requires_capability(MANAGE_AUTOMATION)
-    def get_department_hours(self, department_id, **_):
-        department = get_record('liwan.inbox.department', department_id)
-        return {'working_hours': hours_service()._liwan_dump(department) if department.hours_own else None}
+    def get_team_hours(self, team_id, **_):
+        team = get_record('liwan.inbox.team', team_id)
+        return {'working_hours': hours_service()._liwan_dump(team) if team.hours_own else None}
 
-    @http.route('/api/v1/inbox/departments/<int:department_id>/working-hours', type='json2', auth='user', methods=['PUT'], readonly=False)
+    @http.route('/api/v1/inbox/teams/<int:team_id>/working-hours', type='json2', auth='user', methods=['PUT'], readonly=False)
     @api_handler
-    @requires_feature('inbox.enabled', AUTOMATION_FEATURE, operation='write')
+    @requires_feature('inbox.enabled', AUTOMATION_FEATURE, TEAM_FEATURE, operation='write')
     @requires_capability(MANAGE_AUTOMATION)
-    def put_department_hours(self, department_id, **payload):
-        department = get_record('liwan.inbox.department', department_id)
+    def put_team_hours(self, team_id, **payload):
+        team = get_record('liwan.inbox.team', team_id)
         parse_object(payload, 'body', {'working_hours'}, ('working_hours',))
         if payload['working_hours'] is None:
-            hours_service()._liwan_clear(department)
+            hours_service()._liwan_clear(team)
             return {'working_hours': None}
         data = parse_working_hours(payload['working_hours'])
-        hours_service()._liwan_write(department, data)
-        return {'working_hours': hours_service()._liwan_dump(department)}
+        hours_service()._liwan_write(team, data)
+        return {'working_hours': hours_service()._liwan_dump(team)}
 
     # channel automation
 
@@ -136,7 +146,10 @@ class AutomationController(http.Controller):
         Channel = request.env['liwan.inbox.channel']
         return {
             'items': [
-                {**dump_ref(channel), 'kind': channel.kind, 'state': channel.state, **dump_channel_provider(channel)}
+                {
+                    **dump_ref(channel), 'company_id': channel.owner_company_id.id, 'kind': channel.kind, 'state': channel.state,
+                    **dump_channel_provider(channel),
+                }
                 for channel in Channel.search(domain, limit=limit, offset=offset)
             ],
             'total': Channel.search_count(domain),

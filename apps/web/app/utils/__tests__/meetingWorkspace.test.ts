@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   calendarCoverage,
   filterMeetingResolutions,
   groupMeetingsByMonth,
+  meetingCalendarDays,
   meetingTimelinePhase,
   prioritizeTimelinePage,
   resolutionActions,
@@ -141,5 +142,62 @@ describe('meeting workspace projections', () => {
     expect(calendarCoverage(18, 2000)).toEqual({ status: 'complete', total: 18 })
     expect(calendarCoverage(2001, 2000)).toEqual({ status: 'truncated', total: 2001 })
     expect(calendarCoverage(null, 2000)).toEqual({ status: 'unknown', total: null })
+  })
+})
+
+describe('meetingCalendarDays', () => {
+  const originalTimezone = process.env.TZ
+  beforeEach(() => { process.env.TZ = 'UTC' })
+  afterAll(() => {
+    if (originalTimezone === undefined) delete process.env.TZ
+    else process.env.TZ = originalTimezone
+  })
+
+  it('places a meeting on its meeting_date when the browser day of its start is the one before', () => {
+    const meeting = { meeting_date: '2026-12-24', start_datetime: '2026-12-23T23:00:00Z', end_datetime: '2026-12-23T23:30:00Z' }
+    expect(meetingCalendarDays(meeting, 2026, 11)).toEqual(['2026-12-24'])
+  })
+
+  it('covers the following days of a longer meeting, not the one it ends on at company midnight, within the month', () => {
+    // 2026-11-30 12:00 to 2026-12-02 00:00 in Asia/Riyadh.
+    const meeting = { meeting_date: '2026-11-30', start_datetime: '2026-11-30T09:00:00Z', end_datetime: '2026-12-01T21:00:00Z' }
+    expect(meetingCalendarDays(meeting, 2026, 10)).toEqual(['2026-11-30'])
+    expect(meetingCalendarDays(meeting, 2026, 11)).toEqual(['2026-12-01'])
+  })
+
+  it('covers the next day when a meeting ends after company midnight', () => {
+    // 2026-11-30 12:00 to 2026-12-02 00:01 in Asia/Riyadh.
+    const meeting = { meeting_date: '2026-11-30', start_datetime: '2026-11-30T09:00:00Z', end_datetime: '2026-12-01T21:01:00Z' }
+    expect(meetingCalendarDays(meeting, 2026, 11)).toEqual(['2026-12-01', '2026-12-02'])
+  })
+
+  it('keeps a late-evening Riyadh meeting on a single day even when the browser timezone is east of Riyadh', () => {
+    process.env.TZ = 'Asia/Dubai'
+    // 22:30–23:30 in Asia/Riyadh (23:30–00:30 in Asia/Dubai).
+    const meeting = { meeting_date: '2026-12-24', start_datetime: '2026-12-24T19:30:00Z', end_datetime: '2026-12-24T20:30:00Z' }
+    expect(meetingCalendarDays(meeting, 2026, 11)).toEqual(['2026-12-24'])
+  })
+
+  it('spans a midnight-crossing Riyadh meeting across both days even when the browser timezone is UTC', () => {
+    // 23:30–00:30 in Asia/Riyadh (20:30–21:30 on 2026-12-24 in UTC).
+    const meeting = { meeting_date: '2026-12-24', start_datetime: '2026-12-24T20:30:00Z', end_datetime: '2026-12-24T21:30:00Z' }
+    expect(meetingCalendarDays(meeting, 2026, 11)).toEqual(['2026-12-24', '2026-12-25'])
+  })
+
+  it('keeps zero-duration meetings on a single day and derives a missing meeting_date in the company timezone', () => {
+    const zeroDuration = { meeting_date: '2026-12-24', start_datetime: '2026-12-23T21:00:00Z', end_datetime: '2026-12-23T21:00:00Z' }
+    expect(meetingCalendarDays(zeroDuration, 2026, 11)).toEqual(['2026-12-24'])
+
+    // 2026-12-24 00:30–01:30 in Asia/Riyadh (still 2026-12-23 in UTC).
+    const missingDate = { meeting_date: null, start_datetime: '2026-12-23T21:30:00Z', end_datetime: '2026-12-23T22:30:00Z' }
+    expect(meetingCalendarDays(missingDate, 2026, 11)).toEqual(['2026-12-24'])
+  })
+
+  it('returns only the shown month of a meeting that spans years', () => {
+    const meeting = { meeting_date: '2020-01-01', start_datetime: '2020-01-01T09:00:00Z', end_datetime: '9999-01-01T10:00:00Z' }
+    const days = meetingCalendarDays(meeting, 2026, 11)
+    expect(days).toHaveLength(31)
+    expect([days[0], days.at(-1)]).toEqual(['2026-12-01', '2026-12-31'])
+    expect(meetingCalendarDays(meeting, 2019, 11)).toEqual([])
   })
 })

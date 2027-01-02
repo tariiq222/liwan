@@ -35,7 +35,7 @@ from odoo.addons.liwan_inbox.serializers.reports import (
 )
 
 REPORTS_FEATURE = 'inbox.reports'
-BREAKDOWNS = ('agent', 'department', 'channel')
+BREAKDOWNS = ('agent', 'team', 'channel')
 EXPORT_COLUMNS = (
     'conversations_opened', 'conversations_resolved', 'conversations_auto_closed', 'messages_in', 'messages_out',
     'messages_automated', 'messages_failed', 'templates_sent', 'templates_failed',
@@ -103,7 +103,7 @@ class ReportController(http.Controller):
             if kind:
                 domain.append(('kind', '=', kind))
         else:
-            Model = request.env['liwan.inbox.department']
+            Model = request.env['liwan.inbox.team']
             domain = [('company_id', '=', request.env.company.id)]
         return {
             'items': [dump_ref(record) for record in Model.search(domain, limit=limit, offset=offset)],
@@ -116,7 +116,7 @@ class ReportController(http.Controller):
     @requires_capability(REPORTS_READ)
     def overview(self, **_):
         args = request.httprequest.args
-        reject_unknown(args, {'from', 'to', 'channel_id', 'department_id', 'agent_id'})
+        reject_unknown(args, {'from', 'to', 'channel_id', 'team_id', 'agent_id'})
         date_from, date_to = report_range(args)
         filters = parse_filters(args)
         result = request.env['liwan.inbox.report.query']._liwan_overview(request.env.company, date_from, date_to, **filters)
@@ -128,7 +128,7 @@ class ReportController(http.Controller):
     @requires_capability(REPORTS_READ)
     def breakdown(self, **_):
         args = request.httprequest.args
-        reject_unknown(args, {'by', 'from', 'to', 'channel_id', 'department_id', 'agent_id'})
+        reject_unknown(args, {'by', 'from', 'to', 'channel_id', 'team_id', 'agent_id'})
         by = parse_by(args)
         date_from, date_to = report_range(args)
         rows = request.env['liwan.inbox.report.query']._liwan_breakdown(
@@ -142,7 +142,7 @@ class ReportController(http.Controller):
     @requires_capability(REPORTS_READ)
     def export(self, **_):
         args = request.httprequest.args
-        reject_unknown(args, {'by', 'from', 'to', 'channel_id', 'department_id', 'agent_id'})
+        reject_unknown(args, {'by', 'from', 'to', 'channel_id', 'team_id', 'agent_id'})
         by = parse_by(args)
         date_from, date_to = report_range(args)
         rows = request.env['liwan.inbox.report.query']._liwan_breakdown(

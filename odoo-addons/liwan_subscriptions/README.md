@@ -74,7 +74,8 @@ An active subscription whose coverage moves (a payment, a manual cover) stays ac
 | Resume renewal (reason) | yes | yes | refused | refused |
 | Activate by hand (reason, the period) | only from the first billing day on | refused `not_activatable` | yes | refused |
 | Cover by hand (reason, the period) | refused `not_active` | only while overdue (`nothing_due`) | refused | refused |
-| Edit lines, quantities, prices, free days (reason) | only while no charge has a live invoice | yes, billed from the next charge | refused `not_editable` | refused |
+| Edit lines, quantities, prices, free days (reason) | only while no charge has a live invoice | yes, billed from the next charge | refused `not_editable` | refused `not_editable` |
+| Change the modules of lines and nothing else (reason) | yes, also while a charge has a live invoice | yes | refused `not_editable` | refused `not_editable` |
 | Change the cycle (reason, a new price per line) | only while no charge has a live invoice | refused `not_founding` | refused | refused |
 | Edit administrator, chosen address, external reference, salesperson (reason) | yes | yes | yes | refused `ended` |
 | Change the customer | always refused `customer_fixed` | | | |
@@ -99,7 +100,8 @@ written by a caller). Each bump stamps `revised_at` (UTC, to the second) in the 
 
 - on the subscription: `external_ref`, `admin_name`, `admin_login`, `cycle`, `status`, `founding_ends_on`, `paid_until`,
   `renewal_stopped`, `delivery_state`, `workspace_slug` (`SNAPSHOT_FIELDS`); a write that changes nothing does not bump;
-- on its lines: a line added or removed, a changed quantity or free day (a price alone does not bump);
+- on its lines: a line added or removed, a changed quantity, free day, choice of modules or limit (a price alone does not bump). One edit
+  of the lines is one bump, however many of them it changes;
 - on its customer: `name`, `liwan_legal_name` (where the field exists), `vat`, `company_registry`, `street`, `city`, `zip`,
   `country_id`, `phone`, `email`, `image_1920`, `ref` bump every subscription of that customer, ended ones included;
 - on a product: a change of `default_code` bumps the subscriptions that have a line on it.
@@ -112,12 +114,68 @@ receiver must see that as a newer revision.
 ## Outbound events
 
 The snapshot (`serializers/snapshot.py`, `dump_snapshot`) is the `SubscriptionSnapshot` of the integration contract, key for key
-(`packages/contracts/src/subscriptions`): the lines (`product_code`, `quantity`, `free_until`), `cycle`, `status`, `founding_ends_on`,
-`renewal_date`, `covered_until`, `delivery_state`, the administrator, `customer` (`id` and `external_ref` = the partner's `ref`), the
+(`packages/contracts/src/subscriptions`): the lines (`product_code`, `quantity`, `free_until`, `options` only on a line with a
+choice of modules, and `limits` only on a line that has some), `cycle`, `status`, `founding_ends_on`, `renewal_date`,
+`covered_until`, `delivery_state`, the administrator, `customer` (`id` and `external_ref` = the partner's `ref`), the
 `company_profile` read from the customer (legal name only where the partner has the field, an address object or null, `logo_url`
 below), `workspace_slug` only when an address was chosen, `revision` and `updated_at` (= `revised_at`, UTC with `Z`).
 `customer_portal_url` comes from the hook `_liwan_customer_portal_url()`, which answers `None` in this addon; the statement portal
 supplies the https address, and the contract allows null until then.
+
+## The modules of a line
+
+An application is sold as a base and modules. `options` of a line is the choice of modules for it, and has three values:
+
+| `options` | The line is | Served line and snapshot |
+| --- | --- | --- |
+| null, the default: no choice was ever made | the whole application, with every module added to it later | no `options` key |
+| `[]` | the base alone, only ever by an explicit choice | `[]` |
+| a list | exactly those modules | the list |
+
+A list holds feature keys such as `hr.payroll`: at most 50 different keys of at most 64 characters, stored in order.
+
+- In a create or an edit of the lines, `[]` or a list sets the choice. Left out, a line that exists keeps what it has and a new line
+  has no choice. `null` is no choice, accepted on a new line and on one that has none. A value of another shape is 422 `invalid` on
+  `lines`.
+- **A choice is permanent.** `null` on a line that has one, `[]` included, is 422 `invalid` on `lines` with `details.reason`
+  `module_choice_kept`, and nothing is written: list the modules instead, all of them for everything the application has today. So
+  once a line carries `options` in the snapshot it always carries it, which the integration contract promises: a receiver holds a
+  delivered choice whose key disappears.
+- A change is logged as one `line` row with its old and new value (`whole application`, `base only` or the keys). The
+  same keys in another order are no change.
+- Modules change no price and no invoice, so an edit that changes nothing else is allowed while the first charge has a live invoice.
+- **Which modules a product has is not known here.** The hook `_liwan_check_line_options(variant, options)` is called before anything
+  is written, for each line that gets another list with keys in it, and refuses it (422 `invalid` on `lines`). An extension that knows
+  the feature registry overrides it on `liwan.subscription` without `super()`: it raises for a list it does not accept and returns
+  for one it does.
+- The vendor addon `liwan_platform_center` is that extension: it accepts registered modules listed with every module each one
+  requires, and refuses anything else with `details.reason`. The control plane, not Odoo, judges which application a module
+  belongs to.
+- The upgrade to `19.0.1.6.0` changes no existing subscription: its lines have no choice, so their bodies and revisions stay as they
+  were.
+
+## The limits of a line
+
+An application has limits of its own, such as the number of channels. `limits` of a line replaces some of these numbers for one
+customer: a map of limit key to whole number, such as `{"inbox.channels": 2}`. It is null by default, and a limit it does not name
+stays the application's own. `0` means none allowed, which is not the same as no number.
+
+A map holds at most 50 limits. A key is lower-case segments joined by dots, at least one dot and at most 64 characters, and a value
+is a whole number from 0 to 1,000,000,000.
+
+- In a create or an edit of the lines, a map replaces the stored one whole and `{}` clears it. Left out, a line that exists keeps what
+  it has and a new line has none. `null`, or a value of another shape, is 422 `invalid` on `lines`, and nothing is written.
+- The served line and the snapshot carry `limits` only while the map holds something.
+- A change is logged as one `line` row with its old and new value (`key=value` pairs in order, or `default` for none) and raises the
+  revision. The same map again is no change.
+- `expected_lines` does not take `limits`: every change of them raises the revision, so `expected_revision` is their review.
+- Limits change no price and no invoice, so an edit of limits, modules or both is allowed while the first charge has a live invoice.
+- **Which limits a product has is not known here.** The hook `_liwan_check_line_limits(variant, limits)` is called before anything is
+  written, for each line that gets another map with something in it, and refuses it (422 `invalid` on `lines`). An extension turns
+  limits on by overriding it, as it does for [the modules](#the-modules-of-a-line). The vendor addon `liwan_platform_center`
+  is what accepts registered limits: it overrides the hook and accepts the numbers for the limits the registry holds.
+- The upgrade to `19.0.1.8.0` changes no existing subscription: its lines have no limits, so their bodies and revisions stay as they
+  were.
 
 ## The workspace to be founded
 
@@ -140,7 +198,7 @@ supplies the https address, and the contract allows null until then.
 
 Registered with the integrations service: the event types `subscription.created`, `subscription.updated` and `subscription.ended`
 (owner `liwan_subscriptions`, feature `subscriptions.enabled`) and the key scopes `subscriptions.read`,
-`subscriptions.delivery.write` and `subscriptions.usage.write` (unbound, not browser-safe).
+`subscriptions.delivery.write`, `subscriptions.usage.write` and `subscriptions.founding.execute` (unbound, not browser-safe).
 
 **Exactly one event per revision**, inside the business transaction (`liwan.integration.event._liwan_emit`: a rolled-back change
 leaves no event and no sequence number). A revision rises in two places only, and both emit through `_liwan_emit_revision`:
@@ -198,6 +256,24 @@ All four are methods of `liwan.subscription` (`models/subscription_integration.p
   `total` counts every such row, not only the page. `updated_since` may be aware or naive UTC. Which rows are visible is the
   caller's record rule. `revised_at` is moved only by a revision bump, so a usage report never moves a subscription in the pull;
   the field carries an index on `(revised_at, id)`.
+
+### Reading the founding retry deadline
+
+`GET /api/v1/integration/subscriptions/<id>/founding-retry-eligibility` requires the existing secret-key
+`subscriptions.read` scope and `subscriptions.enabled`. A bound key, inaccessible company or missing subscription has
+the same 404 as a refused key. The response has `Cache-Control: no-store` and contains only `subscription_id`, `revision`,
+`allowed`, `reason`, `checked_at` and `retry_before` (UTC timestamps; the deadline is nullable on a refusal).
+
+The decision reads current source state and checks record read access. It allows only a founding or active subscription
+with a recorded failed-delivery clock, a pending or failed delivery, no refund mark, and a deadline still in the future.
+Refusals are `subscription_not_founding`, `already_delivered`, `refund_due`, `delivery_failure_expired`,
+`delivery_failure_not_recorded` or `delivery_failure_clock_invalid`. Exactly 72 hours after the original failure refuses
+even before the hourly timer runs. The read changes no subscription, clock, refund mark, log or revision.
+
+The typed control-plane source reader rejects a foreign subscription, unknown or inconsistent response, an expired allowed
+decision, or a response older than 30 seconds or more than 5 seconds ahead. This read is a recovery prerequisite, not an
+effect authorization: retrying still needs the original job identity, proven physical state and worker fencing. It does
+not queue, repeat or delete any workspace operation.
 
 ## Refund clock of a failed delivery
 
@@ -264,13 +340,31 @@ mark; it does not refund (the billing bridge reads the mark).
   too. So does late money that a period served unpaid had taken and an accountant took off it again: its arrival is only a `payment`
   row of the log (`SERVED_PERIOD_PAID`), which the run looks for. A subscription that no payment reached after its end is never marked this way.
 - Nothing is marked or announced when a subscription ends without a failed delivery, whatever money it still holds.
-- `delivered` clears `delivery_failed_at` and `refund_due_at`. A failure after it starts a new clock. A refund that leaves
+- A newer `delivered` report is accepted only strictly before the running failure clock reaches 72 hours and while no
+  `refund_due_at` mark exists (owner decision Q10, 2026-12-28). The source checks its current time after taking the
+  subscription lock; the caller's `reported_at` cannot backdate success. At/after the deadline, or with a mark already
+  present, it leaves the state, report timestamp, address, revision and original clock unchanged and returns
+  `{"applied": false, "reason": "delivery_deadline_reached"}`. This is a terminal delivery refusal requiring reconciliation,
+  not a stale packet to restamp. Ordinary stale packets still return `{"applied": false}`, and ended subscriptions keep their
+  existing no-change acknowledgement. A successful delivery with no running failure clock retains normal replay behavior.
+- The refusal wakes the trusted timer to check the actual money and emit the existing once-per-episode notice. The machine
+  route reads no financial records, awards no refund, and sends no team alert. An expired unpaid/unknown-money delivery is
+  held for verification too; the timer still marks no refund when nothing is held. `refund_due_at` is the original
+  failure deadline only when currently refundable money is authoritatively proved held by it. The source uses the
+  associated non-refunded paid charge's server-created `invoice_paid` log timestamp. Prepaid evidence belongs to the
+  billing bridge's `_liwan_prepaid_held_by(deadline)` hook, whose default is False; an old or unallocated receipt or a date
+  alone is no proof. Late or unproved receipt time keeps the recognition timestamp and requires team verification,
+  so a late first payment is never silently backdated. Subscription log times use the owning trusted UTC clock.
+  This source guard does not establish physical execution/routing exclusion or authorize payout; those require the separate
+  durable execution and inactive-closure contract.
+- An accepted `delivered` report stops `delivery_failed_at`. A failure after it starts a new clock. A refund that leaves
   nothing to give back clears `refund_due_at`, and `delivery_failed_at` only when the subscription is ended: a live one that is still
   failed keeps its clock.
-- While the feature is closed the routes refuse the reports, so the timer only holds the clocks: each one older than 68 hours is
-  moved forward to 68, so at least `CLOSED_GATE_MARGIN_HOURS` (4) remain after the last hourly hold. Each row is moved in its own
-  savepoint; a failing one is logged and the rest still move. The notices of the episode move
-  with its start, so nobody is told twice.
+- While the feature is closed the routes refuse reports and the timer writes nothing. The original failure clock keeps
+  running: it is never shifted and no new clock is invented (owner decisions Q11/Q12, 2026-12-28). When the feature opens,
+  the timer recognizes proven money held by the cutoff as due at that original cutoff and notifies once for the unchanged
+  episode. When nothing was paid it refers the case to the team once without awarding money. Both paid and unpaid late
+  activations stay refused. The earlier 68-hour/4-hour extension is removed.
 
 ## Charges and billing
 
@@ -475,7 +569,9 @@ All models are company scoped except the settings (one per tenant).
   (the moment of the last bump), and the lines, charges and log.
   With the setting on, a customer has one live subscription; the check runs after a real update of the settings row (`_liwan_fence`), so concurrent creates in the tenant (any customer) take turns and the later one is retried on fresh data.
 - `liwan.subscription.line`: product (a variant, with a code), `quantity` (>= 1), `unit_price` (per unit per cycle, tax
-  exclusive), `free_until`, `usage_used`, `usage_limit` (numbers >= 0). One line per product.
+  exclusive), `free_until`, `options` (the modules chosen for the application, see [The modules of a line](#the-modules-of-a-line)),
+  `limits` (the numbers set for its limits, see [The limits of a line](#the-limits-of-a-line)),
+  `usage_used`, `usage_limit` (numbers >= 0). One line per product.
 - `liwan.subscription.charge`: `sequence`, `period_start`, `period_end`, `due_on`, `invoice_id` (opaque), `invoiced_on`,
   `settlement`, `settled_on`, `refunded_on`, `paid_on_ended`, `autocharge_state`, `autocharge_reason`, `autocharge_tx_id` (the
   attempt; a reader sees it without any right on the payments), and its frozen `liwan.subscription.charge.line` rows.
@@ -519,10 +615,18 @@ Capabilities: `subscriptions.read`; `subscriptions.manage` (create, edit, lines,
 Routes (`/api/v1/subscriptions`, session API, `{items, total}` lists, structured 403/404/409/422): GET list (`status`,
 `customer_id`, `seller_id`, `q`, paging); POST create (when `user_id` is omitted, the salesperson defaults to the customer's
 responsible user, `res.partner.user_id`, if they are an internal user of the company who reads subscriptions, otherwise the
-caller); GET, PATCH `/{id}`; GET `/{id}/log`; PUT `/{id}/lines`; POST `/{id}/cycle`,
+caller); GET, PATCH `/{id}`; GET `/{id}/log`; PUT `/{id}/lines` (every desired line, the reason and mandatory
+`expected_revision` and `expected_lines`; `options` as in
+[The modules of a line](#the-modules-of-a-line) and `limits` as in [The limits of a line](#the-limits-of-a-line)); POST `/{id}/cycle`,
 `/founding-end`, `/renewal/stop`, `/renewal/resume`, `/activate`, `/cover`, `/end`; GET and PUT `/settings`. The detail carries
 `today`, the day the server judges by, and `settle_period`, whose `period_start` and `period_end` the bodies of `/activate` and
 `/cover` name. `product_id` on the wire is the product service's id; `customer_id` is the customer's.
+
+The line edit is atomic: `expected_lines` contains the complete reviewed line set, each with `id`, `product_id`, `quantity`,
+`unit_price`, `free_until` and `options` (the reviewed selection or `null`). Under the subscription lock the server compares
+both the revision and the full reviewed values before running due timers or changing lines. A stale revision or any changed
+reviewed value, including a price-only change, returns HTTP 409 `conflict` with `details.reason='revision_changed'` and writes
+none of the proposed edit. Refresh and review the current lines before retrying.
 
 ## Assumed defaults that need the owner
 
@@ -537,3 +641,54 @@ caller); GET, PATCH `/{id}`; GET `/{id}/log`; PUT `/{id}/lines`; POST `/{id}/cyc
 - `customer_portal_url` (the hook answers `None` until the statement portal supplies it).
 - The 300-second bound on `reported_at` is the route's check, not the model's.
 - Adjustment charges and proration for a mid-cycle change.
+
+
+## Durable founding execution authority (local 19.0.1.7.0)
+
+`POST /api/v1/integration/subscriptions/<subscription_id>/founding-execution` requires the dedicated secret-key scope
+`subscriptions.founding.execute`, an unbound key and the company's ordinary machine identity. It never accepts a browser
+session or a caller timestamp. Requests and responses use the exact snake-case binding/grant contract; diagnostic errors
+never contain submitted values. Every response is `Cache-Control: no-store`. The old retry-eligibility endpoint remains a
+read-only diagnostic and grants no execution authority.
+
+The source owns one immutable `liwan.subscription.founding.execution` per subscription, with a source-issued UUID,
+generation 1, typed job/request/attempt/fence, source revision, payload/founding digests and physical resources. Issue replay
+recovers a lost response; changing any binding member conflicts. No expiry, retry or feature closure releases that row or
+issues another generation. Its monotonic path is `issued -> consumed -> publishing -> delivered -> confirmed`, or
+`issued/consumed/publishing/delivered -> closing -> closed`. `abort` is durable closing intent, never stopped proof. `close` needs
+`{host_closed: true, route_disabled: true, receipt_id: <canonical UUID>}` from the authenticated machine, and the receipt is
+immutable. A closed grant cannot activate; only a confirmed grant retains ordinary service lifecycle.
+
+Consume, publication, provisional delivery and confirmation all check the current trusted source time strictly before the original failure
+plus 72 hours and reject terminal intent/refund due. The grant's original deadline never moves. An initially null grant
+deadline does not bypass a failure clock that begins later. Provisional `deliver` validates the bound URL but changes only the execution state: its failure clock, business delivery and financial hold remain. After exact physical and enabled-route readback, `confirm` takes no URL input and derives it from the immutable host. It atomically commits `confirmed`, the source-owned delivery timestamp, workspace URL and business delivery state strictly before cutoff. Exact confirmed replay/status survives lost acknowledgment, later cutoff or later ordinary termination without another revision or effect; other admission actions refuse. Provisional delivery may abort to closing; confirmed cannot. Generic machine reports and direct ORM
+staff writes cannot deliver a managed execution, clear closing intent or beat the deadline. Ordinary unmanaged workflows
+retain their contracts and gain the same direct-write deadline protection.
+
+`_liwan_founding_financial_permission()` returns `{allowed, reason}` separately from refund entitlement; actual refund/end
+callers must hold the subscription lock, or use `_liwan_require_founding_financial_permission()`, before acting. Issued,
+consumed, publishing, provisional delivered and closing rows remain held without a time limit. Refund entitlement and its existing one-time team
+notices continue while held, including prepaid/unsettled money. Service activation and new period coverage are held for
+**every unconfirmed execution**, including issued, consumed and publishing, not only provisional delivery or terminal intent.
+Settlement reports retain the payment fact and original settlement time with pending coverage; neither a payment nor a free
+timer activates service before confirmation. After timely confirmation, trusted billing/timer reconciliation awards pending
+coverage once without another payment report. Already-earned active coverage stays intact; ordinary delivered active
+workspaces with no managed execution, and confirmed executions, retain normal renewal eligibility.
+
+`_liwan_founding_financial_fact()` handles an already-executed refund under the source lock: record failed delivery and start
+or preserve its original failure clock **before** moving outstanding authority to closing. All subscriptions of a grouped
+refund receive that fact before accounting follow-up. Termination still waits for the closure receipt. The recorded refund
+and outbound payment survive a refused post-accounting clock listener, whose cause is retried by the finishing cron without
+another payout; neither the refund mark nor later subscriptions' marks are cleared while a credit note or that listener still
+waits. Replaying closing with its existing failed-delivery clock preserves the episode. Existing financial facts are never
+undone to satisfy an interlock.
+
+The binding fields that can contain a customer-derived hostname/resource are machine-only; ordinary subscription readers
+can read authority state for the financial permission check, not the physical binding. No PII is added to logs or diagnostic
+responses, and no elevation or application bridge is introduced. This is source-side exclusion only: physical stopped-marker,
+route exclusion and control-plane reconciliation must also pass their independent checks before local activation acceptance.
+Native regression selectors: `/liwan_subscriptions:TestFoundingExecution` and
+`/liwan_subscriptions:TestFoundingExecutionRoutes`; the wire policy also runs offline with
+`python3 -B odoo-addons/liwan_subscriptions/tests/test_founding_execution_wire.py`.
+
+Issue explicitly supplies issued state, generation 1 and empty closure receipt, as well as every immutable grant fact; persisted `ir.default` or caller context cannot inject confirmed authority. This extends the same unpublished 19.0.1.7.0 schema, with no additional version or old-data rewrite.

@@ -2,7 +2,7 @@ import type { H3Event } from 'h3'
 import { getProxyRequestHeaders } from 'h3'
 import { type HeavyBudget, legacyTenantResponse, MAX_PUBLIC_HOOK_BODY, MAX_PUBLIC_MFA_BODY, tenantTransport } from './tenantTransport'
 import { INTEGRATION_API_NAMESPACE } from './integrationNamespace'
-import { integrationUpstreamHeaders } from './authUpstreamHeaders'
+import { visitorUpstreamHeaders } from './authUpstreamHeaders'
 import { tenantUpstreamHeaders } from './tenantRequest'
 import { withUiLocale } from './uiLocale'
 
@@ -37,6 +37,7 @@ export const PROVIDER_HOOK_PATHS: ReadonlySet<string> = new Set([WHATSAPP_HOOK_P
 export const BRANDING_PATH = '/api/v1/branding'
 export const PUBLIC_API_METHODS = new Map<string, readonly string[]>([
   [BRANDING_PATH, ['GET', 'HEAD']],
+  ...['preview', 'challenge', 'verify', 'quote', 'order'].map(action => [`/api/v1/public/payments/buy-links/${action}`, ['POST']] as [string, readonly string[]]),
   ['/api/v1/auth/channels', ['GET']],
   ['/api/v1/auth/code', ['POST']],
   ['/api/v1/auth/verify', ['POST']],
@@ -87,7 +88,7 @@ export async function forwardPublicApi(event: H3Event, odooUrl: string, path: st
   const integration = isIntegration ? { integration: true } : {}
   // The caller's address (for the key's per-client rate limit) is the edge's overwritten value (`x-liwan-client-ip` on the
   // bound hop, `x-forwarded-*` on the dedicated one), never a client-supplied one.
-  const identity = isIntegration ? integrationUpstreamHeaders(event, options.clientIpHeader) : {}
+  const identity = isIntegration ? visitorUpstreamHeaders(event, options.clientIpHeader) : {}
   const response = Object.keys(tenantUpstreamHeaders(event)).length
     ? await tenantTransport(event, odooUrl, path, { method: options.method, body: options.body, headers: { cookie: '', ...identity }, heavy: options.heavy, ...integration })
     : await legacyTenantResponse(event, odooUrl, path, { method: options.method, body: options.body, headers: { ...withUiLocale(event, withoutCookie(getProxyRequestHeaders(event, { host: false }), isIntegration)), ...identity }, heavy: options.heavy, ...integration })

@@ -15,6 +15,7 @@ from .sales_settings import (
 )
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_payments.models.access_service import REFUND
+from odoo.addons.liwan_payments.models.order_service import InvoicingRefused
 from odoo.addons.liwan_payments.models.payer_service import payment_stuck
 from odoo.addons.liwan_products.models.products_service import is_number
 
@@ -190,9 +191,13 @@ class SaleOrder(models.Model):
         self.ensure_one()
 
     def _get_order_lines_to_report(self):
-        """The quotation PDF of a staff document lists what was sold, not stock's down payment section."""
+        """Every order PDF lists what was sold, not stock's down payment section or lines."""
         lines = super()._get_order_lines_to_report()
-        return lines.filtered(lambda line: not (line.is_downpayment and line.order_id.liwan_staff_document))
+        return lines.filtered(lambda line: not line.is_downpayment)
+
+    def _liwan_public_subscription_terms(self):
+        """Public billing terms of this document, supplied only by the subscription bridge."""
+        self.ensure_one()
 
     def _liwan_public_open(self):
         """Whether the customer's page of this order opens: a staff document sent for an answer and not reopened since."""
@@ -360,16 +365,31 @@ class SaleOrder(models.Model):
         """Whether a live gateway can take this quotation's payment: the check the pay page makes."""
         return bool(self.env['liwan.payments.payer']._liwan_options(self))
 
+    def _liwan_awaits_payment(self):
+        """Whether this order is still a quotation that asks to be paid and has not received what it asks."""
+        self.ensure_one()
+        return self._liwan_asks_payment() and self.state in QUOTATION_STATES and not self._liwan_reached()
+
+    def _liwan_payment_invoiceable(self):
+        """Whether a payment of this quotation could be invoiced. The reason it could not is for who sends it, not for its pages."""
+        try:
+            self.env['liwan.payments.service']._liwan_require_order_invoicing(self.company_id, self.partner_id)
+        except InvoicingRefused:
+            return False
+        return True
+
     def _liwan_payment_link_state(self, status):
         """What the customer can do about the payment now, given the payer ``status``: ``ready`` (pay), ``no_gateway``
         (payable, but no live gateway), ``awaiting_signature`` (sign first), ``none`` (nothing to pay, or paid or being
-        paid, or confirmed) or ``unavailable``."""
-        self.ensure_one()
-        if not self._liwan_asks_payment() or self.state not in QUOTATION_STATES or self._liwan_reached() or status == 'processing':
+        paid, or confirmed) or ``unavailable`` (expired, not sent, or a payment that could not be invoiced)."""
+        if not self._liwan_awaits_payment() or status == 'processing':
             return 'none'
-        if status == 'payable':
-            return 'ready' if self._liwan_gateway_ready() else 'no_gateway'
-        return 'awaiting_signature' if self._liwan_awaiting_signature() else 'unavailable'
+        payable = status == 'payable'
+        if not (payable or self._liwan_awaiting_signature()) or not self._liwan_payment_invoiceable():
+            return 'unavailable'
+        if not payable:
+            return 'awaiting_signature'
+        return 'ready' if self._liwan_gateway_ready() else 'no_gateway'
 
     def _liwan_held_reason(self):
         """Why money on this quotation does not confirm it, or None. ``expired``, ``reopened`` (a draft again, also when a
@@ -422,10 +442,10 @@ class SaleOrder(models.Model):
         # The payer's facts are read elevated by the payments service; the caller already reads this order.
         summary = self.env['liwan.payments.service']._liwan_summary(self)
         held = self._liwan_held_reason()
-        refundable = self.liwan_refund_due_amount
+        refundable = self.env['liwan.payments.service']._liwan_refund_recordable_amount(self)
         attention = self._liwan_attention(summary)
         # What must go back: all of it once held, what a confirmed order received beyond its total, nothing on an open one.
-        due_back = refundable if held in NOTES or self.state == 'sale' else 0.0
+        due_back = self.liwan_refund_due_amount if held in NOTES or self.state == 'sale' else 0.0
         return {
             'mode': self._liwan_payment_mode(),
             'percent': self._liwan_payment_percent(),
@@ -451,7 +471,7 @@ class SaleOrder(models.Model):
         mine = self.user_id == user or self.env['liwan.sales.visibility']._liwan_can_assign(user, self.company_id)
         return bool(
             mine and REFUND in keys and payments_open(self.env)
-            and self.currency_id.compare_amounts(self.liwan_refund_due_amount, 0.0) > 0,
+            and self.currency_id.compare_amounts(self.env['liwan.payments.service']._liwan_refund_recordable_amount(self), 0.0) > 0,
         )
 
     def _liwan_public_payment(self):

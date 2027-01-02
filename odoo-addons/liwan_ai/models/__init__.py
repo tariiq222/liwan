@@ -22,6 +22,7 @@ from . import (
     readiness,
     res_company,
     res_users,
+    restore_handover,
     setting_registry,
     setup_agent,
     tool_registry,

@@ -10,6 +10,7 @@ from odoo.tools import mute_logger
 from .common import ACCESS_TOKEN, ACCOUNT_ID, APP_SECRET, LiwanIntegrationsCase, grant
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models import secret_box
+from odoo.addons.liwan_integrations_sa.models.errors import ReconnectRequired
 from odoo.addons.liwan_integrations_sa.providers import errors, meta
 
 
@@ -47,6 +48,11 @@ class TestIntegrationAccess(LiwanIntegrationsCase):
         set_probe_feature(self, enabled=False)
         with self.assertRaises(AccessError):
             connection._liwan_access('test.meta')
+        # What the provider does by itself outlives the feature, so a call that stops it still gets the credentials.
+        self.assertEqual(connection._liwan_access('test.meta', closing=True)['access_token'], ACCESS_TOKEN)
+        connection.state = 'disabled'
+        with self.assertRaises(UserError):
+            connection._liwan_access('test.meta', closing=True)
 
     def test_a_disabled_connection_is_refused_and_not_offered_to_a_use(self):
         connection = self.make_meta(state='disabled')
@@ -57,7 +63,7 @@ class TestIntegrationAccess(LiwanIntegrationsCase):
     def test_a_missing_scope_is_refused(self):
         narrow = grant(scopes={'user.info.basic'})
         connection = self.make_tiktok(narrow)
-        with self.assertRaisesRegex(UserError, 'message.list.read|connect the account again'):
+        with self.assertRaisesRegex(ReconnectRequired, 'connect the account again'):
             connection._liwan_access('test.tiktok')
         full = self.make_tiktok(grant(open_id='other-open-id'))
         self.assertEqual(full._liwan_access('test.tiktok')['external_id'], 'other-open-id')

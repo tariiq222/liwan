@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The presence and the return date of a person on leave follow the leave module, wherever stock hr_holidays writes them."""
+"""The presence and the return date of a person on leave follow the HR base, wherever stock hr_holidays writes them."""
 from datetime import date, timedelta
 
 from odoo.tests import tagged
@@ -32,23 +32,23 @@ class TestLeavePresence(LeaveCancellationCase):
         dates = [record.leave_date_to for record in (self.staff, public, self.employee, self.employee.partner_id)]
         return dates, [self.staff.is_absent, public.is_absent]
 
-    def test_a_readable_leave_module_marks_the_person_on_leave(self):
+    def test_a_readable_hr_base_marks_the_person_on_leave(self):
         for enabled, retained in ((True, False), (False, True)):
-            set_hr_feature(self, 'hr.leave', enabled, retained=retained)
+            set_hr_feature(self, 'hr.enabled', enabled, retained=retained)
             with self.subTest(enabled=enabled, retained=retained):
                 self.assertEqual(self._statuses(), ('leave_offline', 'leave_offline'))
                 dates, absent = self._absences()
                 self.assertTrue(all(dates), dates)
                 self.assertEqual(absent, [True, True])
 
-    def test_nobody_is_on_leave_while_the_module_is_off(self):
-        set_hr_feature(self, 'hr.leave', False)
+    def test_nobody_is_on_leave_while_hr_is_off(self):
+        set_hr_feature(self, 'hr.enabled', False)
         self.assertEqual(self._statuses(), ('offline', 'offline'))
         self.assertEqual(self._absences(), ([False] * 4, [False, False]))
 
-    def test_an_online_colleague_stays_online_while_the_module_is_off(self):
+    def test_an_online_colleague_stays_online_while_hr_is_off(self):
         self.env['mail.presence'].create({'user_id': self.employee.id, 'status': 'online'})
-        set_hr_feature(self, 'hr.leave')
+        set_hr_feature(self, 'hr.enabled')
         self.assertEqual(self._statuses(), ('leave_online', 'leave_online'))
-        set_hr_feature(self, 'hr.leave', False)
+        set_hr_feature(self, 'hr.enabled', False)
         self.assertEqual(self._statuses(), ('online', 'online'))

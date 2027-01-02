@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createGuard, sessionCodec } from './guard.mjs'
+import { createExportDownloads, createGuard, sessionCodec } from './guard.mjs'
 import { createDedicatedGuard } from './dedicated_guard.mjs'
 import { connect } from 'node:net'
 
@@ -104,9 +104,10 @@ function reader(t, f) {
   return { take: limit => { const bytes = socket.read(Math.min(limit, socket.readableLength)); return bytes ? bytes.length : 0 } }
 }
 /** Every slot of the tenant is free and none was given back twice: exactly two downloads fit. */
-async function assertAllSlotsFree(f) {
+async function assertAllSlotsFree(f, { moving = false } = {}) {
   const open = [await f.open(), await f.open()]
   assert.deepEqual(open.map(reply => reply.status), [200, 200])
+  if (moving) await until(() => open.every(reply => reply.body.length > 0 && !reply.res.destroyed && !reply.res.readableEnded), 'both downloads must be moving and stay open')
   assert.equal((await f.open()).status, 429)
   for (const reply of open) reply.req.destroy()
   await until(() => !f.leases().length, 'the leases must close with their downloads')
@@ -226,8 +227,9 @@ for (const kind of kinds) {
     // A slow one lives on while bytes move.
     answer = (_req, res) => { res.writeHead(200, streamed); let sent = 0; const timer = setInterval(() => { res.write('.'); if (++sent === 8) { clearInterval(timer); res.end() } }, 50) }
     assert.equal((await finished(await f.open())).body, '........')
-    answer = held([])
-    await assertAllSlotsFree(f)
+    // Recount while bytes move: an idle fixture may correctly lose its slot within this test's 150ms limit.
+    answer = endless([])
+    await assertAllSlotsFree(f, { moving: true })
   })
 }
 
@@ -284,8 +286,8 @@ test('shared: a disabled or republished tenant loses its download, a neighbour a
     assert.equal(await reply.ended, 'cut', JSON.stringify(change))
   }
   f.publish(tenants)
-  // Sealed an hour ago but for one second: admitted now, expired while the file still moves.
-  const ageing = sessionCodec(keys, 'first', () => Math.floor(Date.now() / 1000) - 3599 + 1).seal('raw_sid', tenants[0])
+  // Sealed eight hours ago but for two seconds: admitted now, expired while the file still moves.
+  const ageing = sessionCodec(keys, 'first', () => Math.floor(Date.now() / 1000) - 8 * 60 * 60 + 2).seal('raw_sid', tenants[0])
   const long = await f.open(DOWNLOAD, { headers: { cookie: `__Host-session_id=${ageing}` }, signedIn: false })
   assert.equal(long.status, 200)
   await wait(2200)
@@ -305,4 +307,79 @@ test('shared: four downloads run at once in one guard, and a tenant at its limit
   running[3].req.destroy()
   await until(() => f.leases().length === 3, 'the lease of a caller that left must close')
   assert.equal((await f.open(DOWNLOAD, { of: tenants[1] })).status, 200)
+})
+
+
+test('shared: verified web-only forward switch and reversal preserve a real file transfer and its slot until completion', { timeout: 8000 }, async t => {
+  const replies = []
+  const f = await fixture(t, 'shared', { reply: held(replies), timings: { recheckMs: 20, idleMs: 4000 } })
+  const pools = JSON.parse(readFileSync(join(f.root, 'pools.json')))
+  pools.pools.green = { ...pools.pools.blue, poolId: 'green', releaseId: 'r2', webUrl: 'http://127.0.0.1:1' }
+  writeFileSync(join(f.root, 'pools.json'), JSON.stringify(pools))
+  const first = JSON.parse(readFileSync(join(f.root, 'tenant_a.json')))
+  const forward = { ...first, poolId: 'green', releaseId: 'r2', routeRevision: 2, fence: 2, drainMode: 'web-only', draining: [{ poolId: 'blue', releaseId: 'r1', routeRevision: 1, fence: 1 }] }
+  const publish = route => writeFileSync(join(f.root, 'tenant_a.json'), JSON.stringify(route))
+  const old = await f.open()
+  publish(forward); writeFileSync(join(f.root, 'tenant_a.blue.1.retired'), '{}')
+  await wait(100)
+  assert.equal(old.res.destroyed, false, 'the admitted transfer must survive the forward switch')
+  replies[0].write(' forward')
+  await until(() => old.body === 'first part forward', 'file bytes must still pass after switch')
+  const green = await f.open()
+  publish({ ...first, routeRevision: 3, fence: 3, drainMode: 'web-only', draining: [...forward.draining, { poolId: 'green', releaseId: 'r2', routeRevision: 2, fence: 2 }] })
+  writeFileSync(join(f.root, 'tenant_a.green.2.retired'), '{}')
+  await wait(100)
+  assert.equal(old.res.destroyed, false); assert.equal(green.res.destroyed, false)
+  assert.equal(f.leases().length, 2)
+  assert.equal((await f.open()).status, 429, 'old transfers keep their metered places across reversal')
+  replies[0].end(' reverse done'); replies[1].end(' green done')
+  assert.equal((await finished(old)).body, 'first part forward reverse done')
+  assert.equal((await finished(green)).body, 'first part green done')
+  await until(() => !f.leases().length, 'completed transfers must release every generation lease')
+  await assertAllSlotsFree(f)
+})
+
+const fileRevocations = {
+  'unknown marker': f => { const route = JSON.parse(readFileSync(join(f.root, 'tenant_a.json'))); writeFileSync(join(f.root, 'tenant_a.json'), JSON.stringify({ ...route, drainMode: 'unknown' })) },
+  'same-revision database rebind': f => f.publish([{ ...tenants[0], database: 'db_other', filestore: 'db_other' }, ...tenants.slice(1)]),
+  'removed durable lease': f => rmSync(join(f.root, 'leases/tenant_a', f.leases()[0])),
+  'changed evented endpoint': f => { const pools = JSON.parse(readFileSync(join(f.root, 'pools.json'))); pools.pools.green.wsUrl = 'http://127.0.0.1:1'; writeFileSync(join(f.root, 'pools.json'), JSON.stringify(pools)) },
+  'maintenance': f => writeFileSync(join(f.root, 'tenant_a.maintenance'), '{}'),
+}
+for (const [reason, revoke] of Object.entries(fileRevocations)) test(`shared: verified web-only file transfer closes on ${reason}`, { timeout: 5000 }, async t => {
+  const f = await fixture(t, 'shared', { reply: held([]), timings: { recheckMs: 20 } })
+  const pools = JSON.parse(readFileSync(join(f.root, 'pools.json')))
+  pools.pools.green = { ...pools.pools.blue, poolId: 'green', releaseId: 'r2' }
+  writeFileSync(join(f.root, 'pools.json'), JSON.stringify(pools))
+  const route = JSON.parse(readFileSync(join(f.root, 'tenant_a.json')))
+  const reply = await f.open()
+  writeFileSync(join(f.root, 'tenant_a.json'), JSON.stringify({ ...route, poolId: 'green', releaseId: 'r2', routeRevision: 2, fence: 2, drainMode: 'web-only', draining: [{ poolId: 'blue', releaseId: 'r1', routeRevision: 1, fence: 1 }] }))
+  revoke(f)
+  assert.equal(await Promise.race([reply.ended, wait(DEADLINE).then(() => 'hanging')]), 'cut', reason)
+  await until(() => !f.leases().length, 'a revoked file transfer must return its lease')
+})
+
+
+test('an already transferred file completes while its own lease removal is settling', { timeout: 3000 }, async t => {
+  const source = http.createServer((_req, res) => { res.writeHead(200, streamed); res.write('file bytes'); setTimeout(() => res.end(' complete'), 60) })
+  const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)))
+  const target = new URL(await listen(source))
+  let held = true
+  const serve = createExportDownloads({ idleMs: 2000, recheckMs: 10 })
+  const edge = http.createServer((req, res) => serve(req, res, {
+    tenantId: 'tenant_a', signedIn: true, target, headers: {}, replyHeaders: headers => headers,
+    stillServed: () => held,
+    // The durable removal can settle after unlink has already removed the admission record.
+    closeLease: async () => { held = false; await wait(100) },
+  }))
+  const base = await listen(edge)
+  t.after(() => { for (const server of [edge, source]) { server.closeAllConnections(); server.close() } })
+  const reply = await new Promise((resolve, reject) => {
+    const req = http.get(new URL(DOWNLOAD, base), res => {
+      const reply = { body: '' }; res.on('data', chunk => { reply.body += chunk })
+      reply.ended = new Promise(done => { res.on('end', () => done('complete')); res.on('error', () => done('cut')) }); resolve(reply)
+    }); req.on('error', reject)
+  })
+  assert.equal((await finished(reply)).body, 'file bytes complete')
+  assert.equal(held, false)
 })

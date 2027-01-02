@@ -20,9 +20,12 @@ const ID = z.number().int().positive()
 const CrmIntakeTagSchema = z.strictObject({ id: ID, name: z.string() })
 
 /** A web form is only safe behind a human check, and a server intake (a secret key) has none: the mode decides. */
-function checkWebFormNeedsHumanCheck(value: { mode?: z.infer<typeof CrmIntakeModeSchema>; human_check?: z.infer<typeof CrmIntakeHumanCheckSchema> }, ctx: z.RefinementCtx) {
+function checkWebFormNeedsHumanCheck(value: { mode?: z.infer<typeof CrmIntakeModeSchema>; human_check?: z.infer<typeof CrmIntakeHumanCheckSchema>; allow_sales_requests?: boolean }, ctx: z.RefinementCtx) {
   if (value.mode === 'web_form' && value.human_check !== 'turnstile') {
     ctx.addIssue({ code: 'custom', path: ['human_check'], message: 'a web form needs the Turnstile human check' })
+  }
+  if (value.mode === 'web_form' && value.allow_sales_requests) {
+    ctx.addIssue({ code: 'custom', path: ['allow_sales_requests'], message: 'sales requests require a server intake' })
   }
   if (value.mode === 'server' && value.human_check === 'turnstile') {
     ctx.addIssue({ code: 'custom', path: ['human_check'], message: 'a server intake has no human check' })
@@ -47,6 +50,7 @@ export const CrmIntakeSchema = z.strictObject({
   tags: z.array(CrmIntakeTagSchema),
   dedup: CrmIntakeDedupSchema,
   business_email_only: z.boolean(),
+  allow_sales_requests: z.boolean(),
   human_check: CrmIntakeHumanCheckSchema,
   /** A usable Turnstile connection exists for the company. */
   human_check_available: z.boolean(),
@@ -73,6 +77,7 @@ const writableFields = {
   tag_ids: z.array(ID),
   dedup: CrmIntakeDedupSchema,
   business_email_only: z.boolean(),
+  allow_sales_requests: z.boolean(),
   human_check: CrmIntakeHumanCheckSchema,
   rate_limit_per_minute: RATE_LIMIT,
   per_client_limit_per_minute: PER_CLIENT_LIMIT,
@@ -88,6 +93,7 @@ export const CrmIntakeCreateSchema = z.strictObject({
   tag_ids: writableFields.tag_ids.default([]),
   dedup: writableFields.dedup.default('email_or_phone'),
   business_email_only: writableFields.business_email_only.default(false),
+  allow_sales_requests: writableFields.allow_sales_requests.default(false),
   human_check: writableFields.human_check.default('off'),
   rate_limit_per_minute: writableFields.rate_limit_per_minute.default(CRM_INTAKE_RATE_LIMIT_DEFAULT),
   per_client_limit_per_minute: writableFields.per_client_limit_per_minute.default(CRM_INTAKE_PER_CLIENT_LIMIT_DEFAULT),
@@ -106,20 +112,31 @@ export const CrmIntakePatchSchema = z.strictObject({
  * owner and tags come from the intake the key is bound to, never from the body. `human_check_token` is the Turnstile
  * answer of a web form and is read only for a publishable key.
  */
+export const CrmSalesRequestBodySchema = z.discriminatedUnion('contact', [
+  z.strictObject({ id: z.uuid(), company: NAME.max(120), activity: NAME.max(120), contact: z.literal('registered') }),
+  z.strictObject({ id: z.uuid(), company: NAME.max(120), activity: NAME.max(120), contact: z.literal('alternate'), contact_name: NAME.max(120), contact_mobile: z.string().regex(/^\+[1-9][0-9]{7,14}$/) }),
+])
+
 export const CrmLeadIntakeRequestSchema = z.strictObject({
   name: NAME,
+  sales_request: CrmSalesRequestBodySchema.optional(),
   email: z.email().max(254).optional(),
   phone: z.string().max(32).optional(),
   company: z.string().max(200).optional(),
   message: z.string().max(5000).optional(),
   page_url: z.url().max(2048).refine(url => url.startsWith('https://'), 'page_url must be https').optional(),
   human_check_token: z.string().max(2048).optional(),
-}).refine(body => Boolean(body.email) || Boolean(body.phone?.trim()), { path: ['email'], message: 'an email or a phone is needed' })
+}).refine(body => Boolean(body.email) || Boolean(body.phone?.trim()), { path: ['email'], message: 'an email or a phone is needed' }).superRefine((body, ctx) => {
+  if (!body.sales_request) return
+  if (!body.email || !body.phone?.trim() || !body.company?.trim()) ctx.addIssue({ code: 'custom', path: ['sales_request'], message: 'the original registration identity is required' })
+  if (body.message !== undefined || body.page_url !== undefined || body.human_check_token !== undefined) ctx.addIssue({ code: 'custom', path: ['sales_request'], message: 'a sales request accepts the original registration identity only' })
+})
 
 /** The answer is the same for a new and a matched lead; only a secret key also gets the lead's id. */
 export const CrmLeadIntakeResponseSchema = z.union([
   z.strictObject({ status: z.literal('received'), lead_id: ID }),
   z.strictObject({ status: z.literal('received') }),
+  z.strictObject({ status: z.literal('review') }),
 ])
 
 export type CrmIntakeMode = z.infer<typeof CrmIntakeModeSchema>

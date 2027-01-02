@@ -7,7 +7,7 @@ const meta = {
   component: ShellNoticeBar,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/layouts/default.vue:103', 'الإشعار الواحد أعلى المحتوى، للاشتراك أو للتجربة: يختاره useShellNotice، وهذا المكوّن يرسم نصه وزره الواحد وإغلاقه إن سمح به.'),
+    ...storyContext('apps/web/app/layouts/default.vue:108', 'إشعار الاشتراك أعلى المحتوى، وتاغ التجربة ثابت على حافة الصفحة ويعيد فتح ملخص التجربة. يختار useShellNotice المعلومة والوقت.'),
   },
 } satisfies Meta<typeof ShellNoticeBar>
 
@@ -75,11 +75,11 @@ export const WorkspaceDeletionHold: Story = {
   },
 }
 export const DemoActive: Story = {
-  name: 'تجربة جارية بالوقت المتبقي',
+  name: 'تاغ جانبي لتجربة جارية',
   args: {
     notice: {
       key: 'demo_active', severity: 'info', params: { time: '23:45' }, messageKey: 'demo.notice.active',
-      action: { labelKey: 'demo.notice.requestQuote', to: '/demo/quote' }, dismissible: false,
+      action: { labelKey: 'demo.notice.requestCall', to: '/demo/quote' }, dismissible: false,
     },
   },
 }
@@ -88,7 +88,21 @@ export const DemoActiveReadOnlyApplication: Story = {
   args: {
     notice: {
       key: 'demo_active', severity: 'warning', params: { time: '01:20' }, messageKey: 'demo.notice.activeReadOnly',
-      action: { labelKey: 'demo.notice.requestQuote', to: '/demo/quote' }, dismissible: false,
+      action: { labelKey: 'demo.notice.requestCall', to: '/demo/quote' }, dismissible: false,
+    },
+  },
+}
+
+export const DemoMobile: Story = {
+  ...DemoActive,
+  name: 'تاغ التجربة على الجوال',
+  decorators: [() => ({ template: '<div class="max-w-sm"><story /></div>' })],
+}
+export const DemoVendorSupport: Story = {
+  name: 'مساحة تجريبية لحساب الدعم بلا إجراء تجاري',
+  args: {
+    notice: {
+      key: 'demo_active', severity: 'info', params: { time: '23:45' }, messageKey: 'demo.notice.active', dismissible: false,
     },
   },
 }

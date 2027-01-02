@@ -27,7 +27,7 @@ const requestStateSchema = <S extends readonly [string, ...string[]]>(states: S)
 export const platformOperationDetailSchema = platformOperationSchema.extend({
   events: z.array(z.strictObject({ stage: z.string(), status: z.string(), at: platformInstantSchema })),
   abandonment: requestStateSchema(['pending', 'abandoned', 'effect_present', 'failed']).nullable(),
-  recovery: requestStateSchema(['pending', 'verified', 'still_needs_intervention', 'failed']).nullable(),
+  recovery: requestStateSchema(['pending', 'verified', 'still_needs_intervention', 'failed', 'requeued', 'cleaned', 'not_applied']).nullable(),
   /** The publication of a verified shared restore: its status and code only, never the host. */
   publication: z.strictObject({ status: z.enum(['not_requested', 'queued', 'published', 'needs_intervention']), code: z.string().nullable() }).nullable(),
   /** Read from the stored result of a legacy operation: the deployment stopped short, or a backup was not verified. */

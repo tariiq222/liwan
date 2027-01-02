@@ -31,7 +31,9 @@ const canReadPayrollStrict = computed(() => can('hr.payroll.read'))
 const canEditPayrollStrict = computed(() => can('hr.payroll.config'))
 const canReadFinanceStrict = computed(() => can('finance.setup.read'))
 const canEditFinanceStrict = computed(() => can('finance.setup.manage'))
-const canReadAnyBranchStrict = computed(() => canReadHrStrict.value || canReadPayrollStrict.value || canReadFinanceStrict.value)
+const canReadHealthcareStrict = computed(() => canView('healthcare.settings.manage'))
+const canEditHealthcareStrict = computed(() => can('healthcare.settings.manage'))
+const canReadAnyBranchStrict = computed(() => canReadHrStrict.value || canReadPayrollStrict.value || canReadFinanceStrict.value || canReadHealthcareStrict.value)
 const accessPolicy = useAccessPolicy(() => shows('access-policy'))
 const canChangePolicy = computed(() => can('access.users.assign_roles') && can('settings.company.manage'))
 async function reloadAccessPolicy() {
@@ -117,6 +119,8 @@ const rolesSearchPlaceholder = computed(() => {
           <BranchStrictCard scope="hr" path="/api/v1/hr/branch-strictness" :can-read="canReadHrStrict" :can-edit="canEditHrStrict" />
           <BranchStrictCard scope="payroll" path="/api/v1/hr/payroll/branch-strictness" :can-read="canReadPayrollStrict" :can-edit="canEditPayrollStrict" />
           <BranchStrictCard scope="finance" path="/api/v1/finance/branch-strictness" :can-read="canReadFinanceStrict" :can-edit="canEditFinanceStrict" />
+          <BranchStrictCard scope="healthcare" path="/api/v1/healthcare/branch-strictness" :can-read="canReadHealthcareStrict" :can-edit="canEditHealthcareStrict" />
+          <BranchStrictCard scope="healthcare_records" path="/api/v1/healthcare/records/branch-strictness" :can-read="canReadHealthcareStrict" :can-edit="canEditHealthcareStrict" />
         </SharedSettingsSection>
       </section>
       <section v-if="shows('access-policy')" v-show="inTab('access-policy')" id="access-policy" class="liwan-settings-anchor">

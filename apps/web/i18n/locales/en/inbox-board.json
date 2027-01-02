@@ -1,0 +1,182 @@
+{
+  "inboxBoard": {
+    "label": "Incoming message journey",
+    "channel": "Channel",
+    "noChannel": "No channel is available to you, so the channel steps are not shown.",
+    "locked": "You do not have permission to view the settings of this step.",
+    "stepGone": "This step or its channel no longer exists, and your changes to it were not saved.",
+    "moveFailed": "Could not save the place of the step",
+    "reorderFailed": "Could not change the order of the rules",
+    "partlySaved": "Some changes were saved, the rest were not",
+    "edges": {
+      "stop": "If the rule does not match",
+      "continue": "Whether it matches or not",
+      "addRule": "Add a rule here"
+    },
+    "units": {
+      "start": {
+        "title": "Customer message arrives",
+        "condition": "Every new message on the chosen channel."
+      },
+      "tiktok": {
+        "title": "TikTok",
+        "condition": "What TikTok shows when a chat opens."
+      },
+      "opportunity": {
+        "title": "Sales opportunity",
+        "condition": "At the first message of a new conversation."
+      },
+      "hours": {
+        "title": "Working hours",
+        "condition": "Decide whether the message arrived inside or outside working hours."
+      },
+      "rules": {
+        "title": "Auto-reply rules",
+        "condition": "Tried in order on every message."
+      },
+      "new": {
+        "title": "New rule",
+        "condition": "Not saved yet."
+      },
+      "distribution": {
+        "title": "Conversation distribution",
+        "condition": "For a conversation still without an assignee after the rules."
+      },
+      "general": {
+        "title": "General inbox",
+        "condition": "Where a conversation that no rule moved arrives."
+      },
+      "alert": {
+        "title": "First-reply alert",
+        "condition": "When the customer waits longer than the set time for a first reply."
+      },
+      "autoclose": {
+        "title": "Automatic close",
+        "condition": "When the conversation stays idle for the set time."
+      },
+      "survey": {
+        "title": "Satisfaction survey",
+        "condition": "After the conversation is resolved."
+      }
+    },
+    "rule": {
+      "partsLabel": "Parts of the rule",
+      "parts": {
+        "when": "When it runs",
+        "then": "What it does",
+        "after": "Afterwards"
+      },
+      "paused": "Paused",
+      "stops": "Stop here",
+      "continues": "Go on to the next rule",
+      "noTeam": "No team · general inbox",
+      "reply": {
+        "text": "Text reply",
+        "interactive": "Interactive reply",
+        "commerce": "Products reply"
+      },
+      "actions": {
+        "assignee": "Assign: {name}",
+        "tag": "Tag: {name}",
+        "priority": "Priority: {name}"
+      },
+      "newTag": "New tag",
+      "nameRequired": "Enter a name for the rule.",
+      "invalid": "One of the values of the rule is not accepted. Check its three parts.",
+      "notPlaced": "The rule was saved last, and could not be moved to its place",
+      "openTeam": "Settings of the team \"{name}\""
+    },
+    "tester": {
+      "atHint": "Leave it empty to try it now.",
+      "clear": "Clear the test"
+    },
+    "hours": {
+      "on": "On",
+      "off": "Off",
+      "welcome": {
+        "new": "On the first message of a new conversation, unless it is outside working hours and the away message is on.",
+        "returning": "On the first message of a new conversation, or after {days} days without one, unless it is outside working hours and the away message is on."
+      },
+      "away": "Outside working hours or on a holiday, at most once every {hours} hours in a conversation."
+    },
+    "start": {
+      "channel": "Channel: {name}",
+      "team": "The channel's team",
+      "teamHint": "The channel's new conversations start with this team, until a rule moves them."
+    },
+    "general": {
+      "teamCondition": "The channel's team: a conversation that no rule moved arrives here.",
+      "landsTeam": "Conversations of the channel \"{channel}\" that no rule moved go to the team \"{team}\".",
+      "landsGeneral": "Conversations of the channel \"{channel}\" that no rule moved stay in the general inbox, without a team.",
+      "openStart": "The channel's team, in the message arrival step",
+      "teams": "Teams",
+      "addTeam": "Add a team",
+      "noTeams": "No teams yet."
+    },
+    "team": {
+      "new": "New team",
+      "members": "Members",
+      "membersHint": "Staff who see the team's conversations and reply to them.",
+      "noMembers": "No members",
+      "policy": "Distribution of the team's conversations",
+      "policyHint": "How this team's conversations are assigned automatically.",
+      "policyInherit": "Follow the company distribution",
+      "hoursAfterSave": "Once the team is saved you can set its working hours.",
+      "ownHours": "Hours for this team only",
+      "ownHoursOn": "The team follows the hours below instead of the company's.",
+      "ownHoursOff": "The team follows the company working hours.",
+      "memberHours": "Custom hours for members",
+      "memberHoursHint": "One company setting that applies to every agent, in a team or not, and a person has the same hours in all their teams. These hours only decide when automatic distribution may pick them. A person without hours always counts as in shift and does not follow the team's hours.",
+      "shift": "Hours",
+      "memberShift": "Hours of {name}",
+      "memberCannotReply": "This member may not reply, so they receive no conversations and have no hours.",
+      "deleteTitle": "Delete the team \"{name}\"?",
+      "deleteDescription": "Its conversations stay without a team, and the channels and rules that use it lose it."
+    },
+    "distribution": {
+      "assignmentLabel": "Who a conversation goes to",
+      "assignmentDescription": "A conversation left without an assignee after the rules goes to a member of its team, or to any agent when it has no team.",
+      "assignment": {
+        "manual": "Manual",
+        "round_robin": "Round robin",
+        "least_open": "Least busy"
+      },
+      "assignmentHint": {
+        "manual": "Nothing is assigned automatically; staff pick what they handle.",
+        "round_robin": "New conversations go to the members in turn.",
+        "least_open": "New conversations go to the member with the fewest open conversations."
+      },
+      "releaseLabel": "When an agent becomes unavailable",
+      "releaseDescription": "What happens to their open and pending conversations when they switch to unavailable.",
+      "release": {
+        "keep": "Stay with them",
+        "release": "Take them back"
+      },
+      "releaseHint": {
+        "keep": "Conversations stay assigned to them until they return (default).",
+        "release": "They are unassigned and assigned again when the customer's next message arrives."
+      },
+      "teamless": "Agents who are in no team",
+      "teamlessHint": "The hours of a team's members are among the settings of the team.",
+      "noTeamless": "Every agent who may reply is in a team."
+    },
+    "alert": {
+      "label": "First-response alert (minutes)",
+      "hint": "The assignee is notified when a customer has waited this long without a reply. 0 turns the alert off.",
+      "after": "After {value} minutes without a reply",
+      "off": "The alert is off"
+    },
+    "autoclose": {
+      "label": "Close automatically after (hours)",
+      "hint": "0 means never close automatically.",
+      "after": "After {value} idle hours",
+      "never": "Conversations never close by themselves"
+    },
+    "tiktok": {
+      "welcomeTitle": "What TikTok shows when the chat opens",
+      "welcomeHint": "A welcome message TikTok shows itself. Text only, up to 250 characters; TikTok may review it first.",
+      "welcomeLocked": "You may not view the welcome message.",
+      "shortcutsLocked": "You may not view the suggested questions and chat prompts."
+    }
+  }
+}

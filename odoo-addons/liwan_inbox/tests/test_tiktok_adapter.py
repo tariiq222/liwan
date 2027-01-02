@@ -77,10 +77,10 @@ class TestTikTokAdapter(BaseCase):
                 'echo': False, 'auto': False, 'media_id': None, 'option_id': None,
             }),
             ('image', tt.receive_image(), tiktok.InboundMessage, {
-                'kind': 'image', 'media_id': 'media-image-1', 'media_type': 'IMAGE', 'body': '',
+                'kind': 'image', 'media_id': 'media-image-1', 'body': '',
             }),
             ('video', tt.receive_video(), tiktok.InboundMessage, {
-                'kind': 'video', 'media_id': 'media-video-1', 'media_type': 'VIDEO',
+                'kind': 'video', 'media_id': 'media-video-1',
             }),
             ('share_post', tt.receive_share_post(), tiktok.InboundMessage, {'kind': 'text', 'body': share_url}),
             ('sticker', tt.receive_sticker(), tiktok.InboundMessage, {'kind': 'sticker', 'body': sticker_url}),
@@ -157,6 +157,28 @@ class TestTikTokAdapter(BaseCase):
         with patch.object(requests, 'request', return_value=no_data):
             with self.assertRaises(errors.ProviderError) as caught:
                 tiktok.get_auto_messages(CREDENTIALS, 'WELCOME_MESSAGE')
+        self.assertFalse(caught.exception.retryable)
+
+    def test_a_status_call_tells_an_unknown_outcome_from_a_refusal(self):
+        unreadable = response()
+        unreadable.json.side_effect = ValueError('not json')
+        cases = [
+            ('not json', unreadable, (False, True)),
+            ('no object', response(['OK']), (False, True)),
+            ('no data', response({'code': 0, 'message': 'OK'}), (False, True)),
+            *((code, response({'code': code, 'message': 'later'}), (True, False)) for code in (40016, 40100, 40133, 50000, 51001, 51002, 51004, 51041, 51043, 51065, 60001)),
+            ('code as text', response({'code': '40100', 'message': 'later'}), (True, False)),
+            *((code, response({'code': code, 'message': 'refused'}), (False, False)) for code in (40001, 40002, 40105)),
+        ]
+        for name, answer, expected in cases:
+            with self.subTest(case=name), patch.object(requests, 'request', return_value=answer):
+                with self.assertRaises(errors.ProviderError) as caught:
+                    tiktok.set_auto_message_status(CREDENTIALS, 'WELCOME_MESSAGE', False)
+                self.assertEqual((caught.exception.retryable, caught.exception.unconfirmed), expected)
+        # A send keeps its own rule: repeating it could reach the customer twice.
+        with patch.object(requests, 'request', return_value=response({'code': 50000, 'message': 'later'})):
+            with self.assertRaises(errors.ProviderError) as caught:
+                tiktok.send_text(CREDENTIALS, tt.CONVERSATION_ID, 'Hello')
         self.assertFalse(caught.exception.retryable)
 
     def test_send_text_with_quote(self):
@@ -280,6 +302,14 @@ class TestTikTokAdapter(BaseCase):
         self.assertFalse(get.call_args.kwargs['allow_redirects'])
         self.assertTrue(get.call_args.kwargs['stream'], 'the body is streamed, never buffered whole')
         self.assertTrue(content.closed)
+
+    def test_fetch_media_may_be_repeated_after_a_transient_code_and_names_a_refused_token(self):
+        cases = [*((code, True, False) for code in tiktok.TRANSIENT_CODES), ('40105', False, True), ('40002', False, False)]
+        for code, retryable, unauthorized in cases:
+            with self.subTest(code=code), patch.object(requests, 'request', return_value=response({'code': int(code), 'message': 'no'})):
+                with self.assertRaises(errors.ProviderError) as caught:
+                    tiktok.fetch_media(CREDENTIALS, tt.CONVERSATION_ID, 'msg-image-1', 'media-image-1', 'IMAGE')
+                self.assertEqual((caught.exception.retryable, caught.exception.unauthorized), (retryable, unauthorized))
 
     def test_fetch_media_never_sends_the_token_to_an_untrusted_url(self):
         for url in (

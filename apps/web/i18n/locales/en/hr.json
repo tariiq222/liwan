@@ -41,7 +41,10 @@
         "manager": "Manager",
         "account": "Account",
         "actions": "Actions",
-        "status": "Status"
+        "status": "Status",
+        "joinedOn": "Joining date",
+        "employeeNumber": "Employee number",
+        "email": "Email"
       },
       "access": {
         "noAccount": "No account",
@@ -154,6 +157,10 @@
       "access": "Access",
       "name": "Name",
       "workEmail": "Work email",
+      "employeeNumber": "Employee number",
+      "employeeNumberHint": "Optional. Latin letters and digits, up to 18.",
+      "employeeNumberInvalid": "Use Latin letters and digits only, up to 18.",
+      "employeeNumberTaken": "Another employee already has this number.",
       "workPhone": "Work phone",
       "jobTitle": "Job title",
       "department": "Department",
@@ -390,16 +397,14 @@
     },
     "shiftSettings": {
       "title": "Default work schedule and timezone",
-      "hint": "Choose the reference timezone used for employee schedules and the default work schedule assigned to new employees.",
+      "hint": "Choose the reference timezone used for employee schedule days.",
       "reference": "Day reference",
       "company": "Company timezone (default)",
       "user": "Each user timezone",
       "defaultHint": "Company timezone: {timezone}. Users without a timezone use the company timezone.",
       "conflict": "These settings changed while you were editing. Reload to review the latest value before saving.",
       "reload": "Discard draft and reload",
-      "saveError": "Could not save schedule settings",
-      "defaultSchedule": "Company default work schedule",
-      "defaultScheduleHint": "The schedule new employees start on. It does not change anyone already added."
+      "saveError": "Could not save schedule settings"
     },
     "self": {
       "profile": "My employment profile",
@@ -475,7 +480,10 @@
       "leaveAwaitsFinalApproval": "A leave request ({dates}) is waiting for your final approval",
       "onboardingStep": "An onboarding step was assigned to you: {step}",
       "warningIssued": "An administrative warning was issued to you: {type}",
-      "insurancePlanExpiring": "The insurance plan \"{plan}\" is about to expire"
+      "insurancePlanExpiring": "The insurance plan \"{plan}\" is about to expire",
+      "shiftChangeRequested": "Schedule change requested for {employee}",
+      "shiftRequestApplied": "Schedule change applied for {employee}",
+      "shiftRequestRejected": "Schedule change rejected for {employee}: {reason}"
     },
     "lifecycleErrors": {
       "manager_missing": "Set the employee's manager on the employee page first, then try again.",
@@ -491,6 +499,39 @@
     },
     "settingsGroups": {
       "label": "HR settings sections"
+    },
+    "departure": {
+      "title": "Employee departure",
+      "record": "Record departure",
+      "empty": "No departure has been recorded for this employee.",
+      "noReason": "No reason recorded",
+      "forbidden": "You do not have permission to manage employees.",
+      "form": {
+        "departureDate": "Departure date",
+        "departureReason": "Departure reason",
+        "departureReasonRequired": "Choose a departure reason",
+        "description": "Departure notes",
+        "setContractEnd": "End the contract on the departure date",
+        "saveError": "Could not save the departure"
+      }
+    },
+    "workWeek": {
+      "title": "Work week",
+      "hint": "The company default work days and hours. Edits apply to employees using this schedule and to leave duration calculations.",
+      "name": "Schedule name",
+      "timezone": "Timezone",
+      "defaultSchedule": "Default work schedule",
+      "defaultHint": "Changing the default applies only to new employees. Existing employees keep their schedules. Save work-week edits before changing the default.",
+      "otherSchedules": "{count} employee uses another schedule | {count} employees use another schedule",
+      "defaultBadge": "Default",
+      "editDefault": "Edit in work-week settings",
+      "timeTab": "Time and work schedules"
+    },
+    "lifecycle": {
+      "stepDetails": "Plan details"
+    },
+    "insurance": {
+      "stepValidity": "Validity & cost"
     }
   }
 }

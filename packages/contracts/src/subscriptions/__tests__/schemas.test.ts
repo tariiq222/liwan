@@ -11,17 +11,21 @@ import {
   SubscriptionChargeSchema,
   SubscriptionCreateSchema,
   SubscriptionEditSchema,
+  SUBSCRIPTION_LIMITS,
   WorkspaceSlugSchema,
   SubscriptionNoticeEventSchema,
   SubscriptionLineSchema,
+  SubscriptionLineWriteSchema,
   SubscriptionListQuerySchema,
   SubscriptionLogRowSchema,
   SubscriptionReasonBodySchema,
+  SubscriptionRefundSchema,
   SubscriptionSchema,
   SubscriptionPullQuerySchema,
   SubscriptionPullResponseSchema,
   SubscriptionSettleBodySchema,
   SubscriptionSettleRefusalDetailsSchema,
+  SubscriptionSetLinesSchema,
   SubscriptionSnapshotSchema,
   SubscriptionSummarySchema,
   SubscriptionUsageWriteSchema,
@@ -125,8 +129,8 @@ describe('the workspace address', () => {
     const create = { customer_id: 1, lines: [], admin_name: 'Sara', admin_login: 'sara@rowad.example.sa' }
     for (const extra of [{}, { workspace_slug: null }, { workspace_slug: 'rowad' }]) expect(SubscriptionCreateSchema.safeParse({ ...create, ...extra }).success).toBe(true)
     expect(SubscriptionCreateSchema.safeParse({ ...create, workspace_slug: 'a_b' }).success).toBe(false)
-    expect(SubscriptionEditSchema.safeParse({ reason: 'fix', workspace_slug: null }).success).toBe(true)
-    expect(SubscriptionEditSchema.safeParse({ reason: 'fix', workspace_slug: 'a_b' }).success).toBe(false)
+    expect(SubscriptionEditSchema.safeParse({ reason: 'fix', workspace_slug: null, expected_revision: 1 }).success).toBe(true)
+    expect(SubscriptionEditSchema.safeParse({ reason: 'fix', workspace_slug: 'a_b', expected_revision: 1 }).success).toBe(false)
   })
 
   it('needs an email of at most 100 characters for a new administrator login', () => {
@@ -208,6 +212,14 @@ describe('session bodies', () => {
 })
 
 describe('the session record', () => {
+  it('accepts a refund awaiting execution verification without granting permission', () => {
+    const held = { allowed: false, reason: 'founding_execution_held' }
+    expect(SubscriptionRefundSchema.parse(held)).toEqual(held)
+    expect(SubscriptionRefundSchema.safeParse({ ...held, allowed: true }).success).toBe(false)
+    expect(SubscriptionRefundSchema.safeParse({ ...held, disbursement: true }).success).toBe(false)
+    expect(SubscriptionRefundSchema.safeParse({ ...held, reason: 'unknown_hold' }).success).toBe(false)
+  })
+
   it('a charge carries no kind and the record carries the server\'s day', () => {
     expect(Object.keys(SubscriptionChargeSchema.shape)).not.toContain('kind')
     expect(Object.keys(SubscriptionSchema.shape)).toContain('today')
@@ -253,5 +265,77 @@ describe('the session record', () => {
       expect(SubscriptionListQuerySchema.safeParse({ customer_id: bad }).success, `customer_id ${bad}`).toBe(false)
       expect(SubscriptionListQuerySchema.safeParse({ seller_id: bad }).success, `seller_id ${bad}`).toBe(false)
     }
+  })
+})
+
+describe('the modules of a line', () => {
+  const snapshot = fixture('subscription.created')
+  const served = { id: 1, product_id: 2, product_code: 'APP-HR', product_name: 'HR', quantity: 5, unit_price: 100, free_until: null, usage_used: 3, usage_limit: 5 }
+  const write = { product_id: 2, quantity: 5 }
+  const shapes = {
+    snapshot: (line: object) => SubscriptionSnapshotSchema.safeParse({ ...snapshot, lines: [{ ...snapshot.lines[0], ...line }] }).success,
+    served: (line: object) => SubscriptionLineSchema.safeParse({ ...served, ...line }).success,
+    write: (line: object) => SubscriptionLineWriteSchema.safeParse({ ...write, ...line }).success,
+  }
+  const keys = (count: number) => Array.from({ length: count }, (_, index) => `hr.module_${index}`)
+
+  it.each(Object.entries(shapes))('the %s line takes a list of feature keys and refuses a bad one', (_name, accepts) => {
+    for (const options of [['hr.payroll', 'hr.attendance'], [], keys(SUBSCRIPTION_LIMITS.options), ['x'.repeat(SUBSCRIPTION_LIMITS.optionKey)]]) {
+      expect(accepts({ options }), JSON.stringify(options)).toBe(true)
+    }
+    for (const options of [
+      [''], [' hr.payroll'], ['hr.payroll '], ['x'.repeat(SUBSCRIPTION_LIMITS.optionKey + 1)], ['hr.payroll', 'hr.payroll'],
+      keys(SUBSCRIPTION_LIMITS.options + 1), 'hr.payroll', {}, [1],
+    ]) expect(accepts({ options }), JSON.stringify(options)).toBe(false)
+  })
+
+  it('is left out of a snapshot or served line without a choice, and never null there', () => {
+    expect(SubscriptionSnapshotSchema.parse(snapshot)).toEqual(snapshot)
+    expect(snapshot.lines[0]).not.toHaveProperty('options')
+    expect(SubscriptionLineSchema.parse(served)).toEqual(served)
+    expect(shapes.snapshot({ options: null })).toBe(false)
+    expect(shapes.served({ options: null })).toBe(false)
+  })
+
+  it('may be left out of a write, and null there is no choice', () => {
+    for (const line of [write, { ...write, options: null }, { ...write, options: [] }]) expect(SubscriptionLineWriteSchema.parse(line)).toEqual(line)
+  })
+})
+
+describe('the limits of a line', () => {
+  const snapshot = fixture('subscription.created')
+  const served = { id: 1, product_id: 2, product_code: 'APP-INBOX', product_name: 'Inbox', quantity: 5, unit_price: 100, free_until: null, usage_used: 3, usage_limit: 5 }
+  const write = { product_id: 2, quantity: 5 }
+  const shapes = {
+    snapshot: { schema: SubscriptionSnapshotSchema, body: (line: object) => ({ ...snapshot, lines: [{ ...snapshot.lines[0], ...line }] }) },
+    served: { schema: SubscriptionLineSchema, body: (line: object) => ({ ...served, ...line }) },
+    write: { schema: SubscriptionLineWriteSchema, body: (line: object) => ({ ...write, ...line }) },
+  }
+  const entries = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`inbox.limit_${index}`, index]))
+  const longKey = `inbox.${'x'.repeat(SUBSCRIPTION_LIMITS.optionKey - 'inbox.'.length)}`
+
+  it.each(Object.entries(shapes))('the %s line keeps a map of limit keys and may leave it out', (_name, { schema, body }) => {
+    for (const line of [{ limits: { 'inbox.channels': 2 } }, { limits: {} }, {}]) expect(schema.parse(body(line))).toEqual(body(line))
+  })
+
+  it.each(Object.entries(shapes))('the %s line refuses a bad limits map', (_name, { schema, body }) => {
+    const accepts = (limits: unknown) => schema.safeParse(body({ limits })).success
+    for (const limits of [{ 'inbox.channels': 0 }, { 'inbox.channels': SUBSCRIPTION_LIMITS.limitValue }, entries(SUBSCRIPTION_LIMITS.limits), { [longKey]: 1 }]) {
+      expect(accepts(limits), JSON.stringify(limits)).toBe(true)
+    }
+    for (const limits of [
+      null, [], { 'inbox.channels': -1 }, { 'inbox.channels': 1.5 }, { 'inbox.channels': SUBSCRIPTION_LIMITS.limitValue + 1 },
+      { 'inbox.channels': null }, { 'inbox.channels': '2' }, { ' inbox.channels': 1 }, { 'inbox.channels ': 1 }, { seats: 1 },
+      { [`${longKey}x`]: 1 }, entries(SUBSCRIPTION_LIMITS.limits + 1),
+    ]) expect(accepts(limits), JSON.stringify(limits)).toBe(false)
+  })
+
+  it('is not part of the reviewed line of a lines write', () => {
+    const body = {
+      expected_revision: 1, reason: 'change', lines: [write],
+      expected_lines: [{ id: 1, product_id: 2, quantity: 5, unit_price: 100, free_until: null, options: null }],
+    }
+    expect(SubscriptionSetLinesSchema.safeParse(body).success).toBe(true)
+    expect(SubscriptionSetLinesSchema.safeParse({ ...body, expected_lines: [{ ...body.expected_lines[0], limits: {} }] }).success).toBe(false)
   })
 })

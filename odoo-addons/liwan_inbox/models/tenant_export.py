@@ -17,7 +17,7 @@ CHANNEL_FIELDS = (
     'kind',
     'state',
     'owner_company_id',
-    'department_id',
+    'team_id',
     'connection_id',
     'phone_number_id',
     'display_phone_number',
@@ -75,7 +75,7 @@ SETTINGS_FIELDS = (
     'write_date',
 )
 DATASETS = (
-    ('inbox_departments', 'Departments', 'liwan.inbox.department', False),
+    ('inbox_teams', 'Teams', 'liwan.inbox.team', False),
     ('inbox_tags', 'Tags', 'liwan.inbox.tag', False),
     ('inbox_canned_replies', 'Canned replies', 'liwan.inbox.canned.reply', False),
     ('inbox_contacts', 'Contacts', 'liwan.inbox.contact', False),
@@ -128,7 +128,8 @@ class LiwanInboxTenantExport(models.AbstractModel):
     def _liwan_export_technical_models(self):
         runtime = (
             'liwan.inbox.report.day', 'liwan.inbox.cost.day', 'liwan.inbox.template.day', 'liwan.inbox.template.click',
-            'liwan.inbox.tiktok.sync', 'liwan.inbox.tiktok.unbind', 'liwan.inbox.applied.preset',
+            'liwan.inbox.tiktok.pause', 'liwan.inbox.tiktok.sync', 'liwan.inbox.tiktok.unbind',
+            'liwan.inbox.applied.preset', 'liwan.inbox.board.node',
         )
         return {
             **super()._liwan_export_technical_models(),

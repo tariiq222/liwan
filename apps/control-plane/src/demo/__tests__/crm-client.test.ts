@@ -1,13 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createCrmClient, CrmError } from '../crm-client.js'
+import { createCrmClient, CrmError, submitRegistrationLead } from '../crm-client.js'
 
 const url = 'https://liwan.example.com'
 const key = `liwan_sk_${'k'.repeat(43)}`
-const form = { name: 'Sara', email: 'sara@company.example.com', phone: '+966500000001', company: 'Example Co' }
-const reference = { kind: 'demo' as const, id: '00000000-0000-4000-8000-000000000001', title: 'تجربة النظام', state: 'pending' as const, reported_at: '2026-12-23T10:00:00.000Z' }
+const form = { name: 'Sara', company: 'Example Co', email: 'sara@company.example.com', phone: '+966500000001' }
 
 const answering = (status: number, body: unknown = {}) => vi.fn<typeof fetch>(async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status }))
-const failureOf = async (send: typeof fetch) => createCrmClient({ url, fetch: send }).submitLead(key, form).then(() => { throw new Error('expected a failure') }, error => error as CrmError)
+const failureOf = async (send: typeof fetch) => submitRegistrationLead(createCrmClient({ url, fetch: send }), key, form).then(() => { throw new Error('expected a failure') }, error => error as CrmError)
 
 describe('demo CRM client', () => {
   it('posts the form to the intake with the key, and returns the lead id of a 202', async () => {
@@ -19,11 +18,38 @@ describe('demo CRM client', () => {
     expect(init!.signal).toBeInstanceOf(AbortSignal)
   })
 
-  it('puts the reference on the lead and says whether it was applied', async () => {
-    const send = answering(200, { applied: false })
-    expect(await createCrmClient({ url, fetch: send }).putReference(key, 41, reference)).toBe(false)
-    expect(send.mock.calls[0]![0]).toBe(`${url}/api/v1/integration/crm/leads/41/reference`)
-    expect(send.mock.calls[0]![1]).toMatchObject({ method: 'PUT', body: JSON.stringify(reference) })
+  it('sends only the four submitted registration fields and never reads tracking or historical text', async () => {
+    const send = answering(202, { lead_id: 41 })
+    const guarded = Object.defineProperties({ ...form }, {
+      message: { get() { throw new Error('old quote read') } },
+      page_url: { get() { throw new Error('visitor page read') } },
+      source_id: { get() { throw new Error('intake source read') } },
+    })
+    expect(await submitRegistrationLead(createCrmClient({ url, fetch: send }), key, guarded)).toBe(41)
+    expect(JSON.parse(send.mock.calls[0]![1]!.body as string)).toEqual({ name: 'Sara', company: 'Example Co', email: 'sara@company.example.com', phone: '+966500000001' })
+  })
+
+  it('sends the structured sales request with its stable id and the original registration identity', async () => {
+    const send = answering(202, { lead_id: 41 })
+    const sales_request = { id: '00000000-0000-4000-8000-000000000001', company: 'New Co', activity: 'Retail', contact: 'alternate' as const, contact_name: 'Ali', contact_mobile: '+966500000099' }
+    const callback = { ...form, sales_request, message: 'old private text', page_url: 'https://demo.example.test/private', state: 'active' }
+    expect(await createCrmClient({ url, fetch: send }).submitLead(key, callback)).toBe(41)
+    expect(JSON.parse(send.mock.calls[0]![1]!.body as string)).toEqual({ ...form, sales_request })
+  })
+
+  it('rejects invalid original identities and malformed structured requests without calling CRM', async () => {
+    const send = answering(202, { lead_id: 41 })
+    const client = createCrmClient({ url, fetch: send })
+    expect(client).not.toHaveProperty('putReference')
+    for (const bad of [{ ...form, name: '' }, { ...form, company: '' }, { ...form, phone: '0500000001' }, { ...form, sales_request: { id: 'bad' } }])
+      await expect(client.submitLead(key, bad as typeof form)).rejects.toMatchObject({ code: 'invalid_form' })
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('accepts only an explicit review receipt without a lead id', async () => {
+    expect(await createCrmClient({ url, fetch: answering(202, { status: 'review' }) }).submitLead(key, form)).toBe('review')
+    for (const body of [{ status: 'received' }, {}, { status: 'review', email: 'private@example.test' }])
+      await expect(createCrmClient({ url, fetch: answering(202, body) }).submitLead(key, form)).rejects.toMatchObject({ code: 'invalid_body' })
   })
 
   it('names the field a 422 refused', async () => {
@@ -49,6 +75,6 @@ describe('demo CRM client', () => {
     const stopped = new AbortController()
     stopped.abort()
     const send = vi.fn<typeof fetch>(async (_url, init) => { init!.signal!.throwIfAborted(); return new Response('{}') })
-    await expect(createCrmClient({ url, fetch: send }).submitLead(key, form, stopped.signal)).rejects.toMatchObject({ code: 'timeout' })
+    await expect(submitRegistrationLead(createCrmClient({ url, fetch: send }), key, form, stopped.signal)).rejects.toMatchObject({ code: 'timeout' })
   })
 })

@@ -16,14 +16,26 @@ An online order is a stock quotation that a selling application opens for its cu
 `_liwan_request_cancel(orders, requested_by_customer, service_start)`, `_liwan_summary(order)`,
 `_liwan_payment_path(document)`, and the refund rules of a product it sells: `_liwan_refund_rules(product)`
 and `_liwan_set_refund_rules(product, refund_policy, refund_amounts, refund_tiers)`. No method takes a price or an amount:
-the product's price and the stock order computation decide them. The order asks to be paid online
-(all of it, or a deposit), asks for no signature, and stock confirms it once paid (and invoices it
+the product's price and the stock order computation decide them. Before it makes anything, `_liwan_new_order` asks
+`_liwan_require_order_invoicing(company, partner)`, as a buy link does before it is issued and on every step of its buyer. It
+allows everything here; an addon overrides it to refuse, with `InvoicingRefused(reason, message)`, an order whose payment could
+not be invoiced. `liwan_finance` refuses a company registered for VAT whose sales journal is not linked to ZATCA. Staff read
+422 `invalid` with `details.reason`; a public route answers its own generic refusal, because the reason describes the
+tenant's tax setup. An order that already exists keeps its pay page (`/pay/order/<id>`), and its payments are recorded; the
+buy link it came from still leads its buyer back to it until its deadline, and confirming the same quote again answers its
+order, paid or not, while the product is still sold. While the buyer is unknown, invoicing closes a buy link only when no buyer
+could be invoiced and no order of the link may still be paid. On the public routes of a buy link, a product no longer sold and a
+tenant that can take no payment for it (invoicing refused, no live gateway, no sales journal) answer alike: 422 `invalid` with
+`details.reason` `buy_link_unavailable`, and no word of the setup, which staff read when they issue a link. `liwan_sales` asks
+`_liwan_require_order_invoicing` too before it sends or shares a quotation that asks for payment.
+The order asks to be paid online (all of it, or a deposit), asks for no signature, and stock confirms it once paid (and invoices it
 when the tenant keeps "invoice when paid" on). The application keeps a link to the order line it
 added; this addon has no field pointing at any application.
 
 An online order has no salesperson, whoever is responsible for its customer (`res.partner.user_id`), so everyone who reads
 Sales sees it. When it is made, an invoice from an order takes the order's salesperson, or none when the order has none;
-any other invoice takes the user who made it (`_compute_invoice_default_sale_person`). If Finance later changes the customer
+any other invoice takes the internal user who made it, or none when a portal or public user did
+(`_compute_invoice_default_sale_person`). If Finance later changes the customer
 of an invoice that has no salesperson, the user who makes the change takes it, never the employee responsible for the
 customer. A final invoice that comes out negative, which stock turns into a credit note and computes again, keeps the order's
 salesperson; when the order has none it takes the user who made it, never the employee responsible for the customer. Stock
@@ -129,15 +141,16 @@ address, a tenant that was not active, a ZATCA answer. So the same cron, once it
 documents that were not mailed (`is_move_sent`) to `account.move._liwan_mail_online_documents`, the shared entry of "Mail of a document"
 that also tells the staff of a document only they can deliver:
 
-- It takes the invoices of the recorded payments of confirmed orders, and the credit notes linked to the recorded refunds of any
-  order (`MAILED_DOCUMENTS`). This run is the only one that mails a credit note by itself; recording a refund wakes it.
+- It takes the invoices of the recorded payments of confirmed orders, the credit notes linked to the recorded refunds of any
+  order (`MAILED_DOCUMENTS`), and the notes of what nobody paid of a cancelled order, which no refund is linked to (`UNPAID_CREDIT`). This run is the only one that mails a credit note by itself; recording a refund wakes it.
 - The payment or refund is of the last 30 days (`MAIL_WINDOW`), or its last try is. A try can match an old payment with an old
   document, so it counts only for a document dated inside those 30 days. The date of the document plays no part when the payment or
-  refund itself is recent: a credit note older than 30 days is mailed when its refund is recorded within the last 30 days. Each document is judged by itself: an old invoice is
+  refund itself is recent: a credit note older than 30 days is mailed when its refund is recorded within the last 30 days. The note
+  of an unpaid part has no refund, so its own date is of the last 30 days. Each document is judged by itself: an old invoice is
   left out and never hides a newer one of the same payment.
 - It does nothing while the tenant invoices by hand, as stock's own run, or may not act outward. That holds for the credit notes too:
   such a tenant mails its documents itself.
-- It offers `MAIL_BATCH` documents a call, in random order, and commits after each. A batch that mailed something is offered again for
+- It offers `MAIL_BATCH` documents a call, the orders in random order and the documents of one order as they were made, and commits after each. A batch that mailed something is offered again for
   what the call left; one that mailed nothing is over for this run. If a call fails, each of its documents is offered alone.
 - The receipts take the time of the run first. When the time is over, Odoo is asked to call again at once only if something was mailed
   or there was no time to try, so a backlog that can never be mailed lets the run end and waits for the next hour.
@@ -404,6 +417,18 @@ Design.
   most 50 a run, longest unasked first, and, once an hour for 30 days after they were created, about attempts that ended
   as `authentication_required`: a capture that still arrives is recorded (stock allows `error` to `done`) and the attempt's
   `liwan_charge_reason` becomes `paid_after_ended`, the flag the refund part reads to make the money due back.
+- Initiation and outcome recording have separate gates. New Moyasar payment requests, resends and 3-D Secure voids
+  require both outward permission and `payments.enabled`. When either gate closes, a 404 leaves the existing attempt
+  unknown and open without resending, and a 3-D Secure demand remains pending without voiding. The exact GET of a
+  registered offline attempt, and an authenticated webhook's exact existing hosted invoice, may still record money
+  in `active`, `payment_suspended` or `expired` states even with the payments feature closed. Demo, vendor suspension
+  and unknown/future lifecycle states permit no such inquiry. The 30-day watch for an already ended 3-D Secure attempt
+  remains in place.
+- Immediately before Moyasar transport, both the caller's policy and a fresh committed policy must authorize the
+  exact request. A caller-local denial always wins, including uncommitted restrictions. The fresh policy read is the
+  send decision: a closure committed before that read wins; no database lock spans the network, and a later closure
+  cannot revoke an already authorized/in-flight request. Its existing receipt settles the outcome; uncertainty never
+  justifies a blind retry.
 - Caller contract. The caller runs on an elevated environment (the gateway keys and the token and transaction models are
   system-only); the cursors of the charge take the caller's user, context and elevation, so this addon adds no `sudo()`
   for it. The charge commits on its own cursors: a caller that created or changed the invoice in its own transaction
@@ -472,8 +497,8 @@ export names the model as credentials, and the privacy erase of `liwan_payments_
 - Staff. Issuing and replacing a link tell its address, which shows the root company and every branch. They need the right in
   the root company and in each active branch. With the right in the root company alone, reading tells when the link was issued
   and no address (`path` is null), and revoking works. The right in a company is
-  `payments.links.manage` with `finance.invoices.read`, or a system administrator there while that company's own
-  `system_admin_links` is on: the root's setting does not cover a branch. A branch counts whether or not it has rows of
+  `payments.links.manage` with `finance.invoices.read`, or with `access.roles.manage` and `payments.settings.manage` (a
+  system administrator there) while that company's own `system_admin_links` is on: the root's setting does not cover a branch. A branch counts whether or not it has rows of
   the customer, and one the person is no member of refuses. The live branch policy decides: a role held in the branch
   counts in every mode, a role of the parent only in `inherited` mode where the branch inherits it. An archived branch does
   not count, since nobody works in it and the link shows none of its rows. The session may work in any company where the person
@@ -713,7 +738,7 @@ looks unpaid and is not. It is never more than what they ask (`amount_residual`)
 It is credited of the newest invoice first, and the refund of what that leaves. With money still due back the rest waits for its own refund.
 
 The note of the unpaid part is a note of its own, also of an invoice paid in part. It gives no money back, so it is linked to no
-refund: a linked note counts as credit of its refund. Its reference reads "Unpaid part of" its invoice, and the order's chatter
+refund: a linked note counts as credit of its refund. `account.move.liwan_credits_unpaid` marks it. Its reference reads "Unpaid part of" its invoice, and the order's chatter
 says once why more is credited than was refunded. The ledger matches it with its invoice. Staff may reset, cancel or delete it later:
 the refund stays finished and no run makes the note again, but a draft of it holds back the note of a later refund, and once it is
 gone a later refund of the order credits the unpaid part again. For a staff order the guard of `liwan_sales_finance` refuses to take
@@ -753,8 +778,8 @@ A refund before any invoice, or of money received twice, has only the last step.
 
 Each posted credit note linked to a refund is mailed to the customer once, by the hourly run ("A document that was not mailed yet"),
 which the recording of the refund wakes. A note that staff posted by hand follows the same rule once it is matched with the refund,
-unless they mailed it themselves: the sent flag of the note decides. The note of an unpaid part is linked to no refund, so it is
-not mailed by itself.
+unless they mailed it themselves: the sent flag of the note decides. The note of an unpaid part is mailed by the same run and the
+same rules, before the note of the refund.
 
 Under the Saudi localization each carries the ZATCA reason "cancellation". If the notes of a refund do not total it, the
 order's chatter says so. Release gate: an accountant reviews partial credit notes before the first
@@ -802,6 +827,14 @@ Payer routes, under the public namespace (`auth='public'`, no session, the docum
   merchant, number, amounts, status and payment options.
 - `POST .../invoices/<id>/transactions`, `POST .../orders/<id>/transactions` — start a payment of what the
   document asks now; one open checkout per document (409 `payment_in_progress`).
+
+The link of one invoice, behind `payments.enabled` and `payments.links.manage`:
+
+- `POST /api/v1/payments/links` — `{invoice_id}`, answers `{path}`. The caller needs in the invoice's company, whatever
+  company the session works in, the right the staff side of a statement link asks for ("Statement portal"). Reading the
+  invoice through the stock record rules is not enough: a salesman reads those without a salesperson. 403
+  `link_access_required` without that right, whatever the state or the kind of the document; 404 `not_found`; 409 `not_payable`; 422 `invalid` (not a customer invoice),
+  `not_invoiceable` or `no_gateway`.
 
 Statement portal, under `/api/v1/public/payments/statements/<id>` with the token of the customer's link:
 

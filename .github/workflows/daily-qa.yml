@@ -1,0 +1,508 @@
+name: daily-qa
+
+# Daily QA of main on GitHub's runners (e2e/daily-qa/README.md): the deterministic stages of ci.yml that cover the
+# priority areas, plus a bounded set of exploratory browser cases that Claude proposes on the owner's subscription.
+# Only the `discover` job holds the subscription token; only the `report` job can write (issues).
+# The job logs are public: every test command runs through `daily_qa_report.py quiet`, and service containers keep no log.
+on:
+  schedule:
+    - cron: '0 2 * * *'  # 05:00 Asia/Riyadh (UTC+3, no daylight saving)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-qa
+  cancel-in-progress: false
+
+env:
+  PGHOST: 127.0.0.1
+  PGPORT: '5432'
+  PGUSER: odoo
+  PGPASSWORD: odoo
+  ODOO_PORT: '8169'
+  ISOLATION_PORT: '8170'
+  MOCK_PORT: '8172'
+  AI_MOCK_PORT: '8173'
+  WEB_PORT: '3101'
+
+jobs:
+  scope:
+    if: github.repository == 'tariiq222/liwan' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      modules: ${{ steps.scope.outputs.modules }}
+      shards: ${{ steps.scope.outputs.shards }}
+      total: ${{ steps.scope.outputs.total }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the in-scope Odoo modules
+        id: scope
+        run: |
+          set -euo pipefail
+          modules="$(python3 -B tools/daily_qa.py modules)"
+          shards="$(python3 -B tools/odoo_shards.py matrix --modules "$modules")"
+          {
+            echo "modules=$modules"
+            echo "shards=$shards"
+            echo "total=$(jq length <<< "$shards")"
+          } >> "$GITHUB_OUTPUT"
+
+  # One model call with no tools: it returns data, which tools/daily_qa.py filters. No repository code from the
+  # dependency tree runs here.
+  discover:
+    needs: scope
+    runs-on: ubuntu-24.04
+    environment: agent
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          npm-ci: 'false'
+          npm-cache: 'false'
+      - name: Install the pinned Claude Code CLI
+        run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: qa-history/history.json
+          key: daily-qa-history-${{ github.run_id }}
+          restore-keys: daily-qa-history-
+      - name: Discover cases on the subscription
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: >-
+          python3 -B tools/daily_qa.py discover --run "$GITHUB_RUN_NUMBER"
+          --history qa-history/history.json --out "$RUNNER_TEMP/qa/discovery.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: daily-qa-discovery
+          path: ${{ runner.temp }}/qa/discovery.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  odoo:
+    name: odoo (shard ${{ matrix.shard }})
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.scope.outputs.shards) }}
+    services:
+      postgres:
+        image: postgres:16@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
+        env:
+          POSTGRES_USER: odoo
+          POSTGRES_PASSWORD: odoo
+        ports:
+          - 5432:5432
+        options: >-
+          --log-driver none
+          --health-cmd "pg_isready -U odoo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node: 'false'
+          odoo: 'true'
+      - name: Odoo tests of the in-scope modules
+        id: stage
+        env:
+          ODOO_TEST_MODULES: ${{ needs.scope.outputs.modules }}
+          SHARD: ${{ matrix.shard }}/${{ needs.scope.outputs.total }}
+        run: |
+          set -euo pipefail
+          export LIWAN_TEST_REPORT_DIR="$RUNNER_TEMP/reports"
+          mkdir -p "$LIWAN_TEST_REPORT_DIR"
+          python3 -B tools/daily_qa_report.py quiet deploy/ci/odoo.sh --shard "$SHARD"
+      - name: Collect the outcomes
+        if: always()
+        run: >-
+          python3 -B tools/daily_qa_report.py collect odoo-${{ matrix.shard }} odoo
+          --outcome "${{ steps.stage.outcome }}" --input "$RUNNER_TEMP/reports" --out "$RUNNER_TEMP/qa"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: daily-qa-results-odoo-${{ matrix.shard }}
+          path: ${{ runner.temp }}/qa
+          retention-days: 1
+
+  web:
+    name: web (shard ${{ matrix.shard }})
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          playwright: 'true'
+      - name: Browser specs on the mock stack
+        id: stage
+        env:
+          SHARD: ${{ matrix.shard }}/3
+        run: >-
+          E2E_REPORT_DIR="$RUNNER_TEMP/reports"
+          python3 -B tools/daily_qa_report.py quiet deploy/ci/e2e-mock.sh --shard "$SHARD"
+      - name: Collect the outcomes
+        if: always()
+        run: >-
+          python3 -B tools/daily_qa_report.py collect web-${{ matrix.shard }} playwright
+          --outcome "${{ steps.stage.outcome }}" --input "$RUNNER_TEMP/reports" --out "$RUNNER_TEMP/qa"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: daily-qa-results-web-${{ matrix.shard }}
+          path: ${{ runner.temp }}/qa
+          retention-days: 1
+
+  web-unit:
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          playwright: 'true'
+          python: 'true'
+      - name: Web unit tests
+        id: stage
+        run: |
+          set -euo pipefail
+          python3 -B tools/daily_qa_report.py quiet npm -w apps/web run postinstall
+          python3 -B tools/daily_qa_report.py quiet npm -w apps/web test -- --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/reports/web-unit.json"
+      - name: Collect the outcomes
+        if: always()
+        run: >-
+          python3 -B tools/daily_qa_report.py collect web-unit vitest
+          --outcome "${{ steps.stage.outcome }}" --input "$RUNNER_TEMP/reports" --out "$RUNNER_TEMP/qa"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: daily-qa-results-web-unit
+          path: ${{ runner.temp }}/qa
+          retention-days: 1
+
+  rtl:
+    name: rtl (shard ${{ matrix.shard }})
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          playwright: 'true'
+      - name: Story tests
+        id: stage
+        env:
+          SHARD: ${{ matrix.shard }}/2
+        run: python3 -B tools/daily_qa_report.py quiet deploy/ci/rtl-stories.sh --shard "$SHARD"
+      - name: Collect the outcome
+        if: always()
+        run: >-
+          python3 -B tools/daily_qa_report.py collect rtl-${{ matrix.shard }} stage
+          --outcome "${{ steps.stage.outcome }}" --out "$RUNNER_TEMP/qa"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: daily-qa-results-rtl-${{ matrix.shard }}
+          path: ${{ runner.temp }}/qa
+          retention-days: 1
+
+  # Company creation by the team, orders, invitations, free limits and entitlements.
+  commercial:
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
+        env:
+          POSTGRES_USER: odoo
+          POSTGRES_PASSWORD: odoo
+        ports:
+          - 5432:5432
+        options: >-
+          --log-driver none
+          --health-cmd "pg_isready -U odoo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      mailpit:
+        image: axllent/mailpit:v1.27.10@sha256:b1f1be18af530d939a11ee8820b379e0c88eeec204d904bfad68862adced3a5a
+        ports:
+          - 1025:1025
+          - 8025:8025
+        options: --log-driver none
+    env:
+      LIWAN_MAILPIT_SMTP_PORT: '1025'
+      LIWAN_MAILPIT_API_PORT: '8025'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          python: 'true'
+      - name: Control plane tests
+        id: control
+        run: |
+          set -euo pipefail
+          export LIWAN_TEST_REPORT_DIR="$RUNNER_TEMP/reports"
+          mkdir -p "$LIWAN_TEST_REPORT_DIR"
+          python3 -B tools/daily_qa_report.py quiet deploy/ci/control-plane.sh
+      # The Liwan team's side of a managed registration: its console layer, then the guarded effects that build the
+      # workspace and set the first administrator's password (Odoo and Docker are doubles there).
+      - name: Team console tests
+        id: team
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 -B tools/daily_qa_report.py quiet npm -w apps/web run postinstall
+          python3 -B tools/daily_qa_report.py quiet npm -w vendor/web-layer run test -- --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/team-reports/team-console.json"
+      - name: Workspace setup effect tests
+        id: effects
+        if: ${{ !cancelled() }}
+        run: >-
+          python3 -B tools/daily_qa_report.py quiet python3 -B -m unittest
+          tools/shared_saas_lifecycle/test_effect_gate.py
+          tools/shared_saas_lifecycle/test_odoo_effect.py
+          tools/shared_saas_lifecycle/test_subscription_effect.py
+          tools/shared_saas_lifecycle/test_founding_execution_host.py
+          tools/shared_saas_lifecycle/test_admin_password_effect.py
+      - name: Vendor console tests
+        id: vendor
+        if: ${{ !cancelled() }}
+        run: python3 -B tools/daily_qa_report.py quiet deploy/ci/vendor-admin.sh
+      - name: Collect the outcomes
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 -B tools/daily_qa_report.py collect control-plane vitest \
+            --outcome "${{ steps.control.outcome }}" --input "$RUNNER_TEMP/reports" --out "$RUNNER_TEMP/qa"
+          python3 -B tools/daily_qa_report.py collect vendor-admin stage \
+            --outcome "${{ steps.vendor.outcome }}" --out "$RUNNER_TEMP/qa"
+          python3 -B tools/daily_qa_report.py collect team-console vitest \
+            --outcome "${{ steps.team.outcome }}" --input "$RUNNER_TEMP/team-reports" --out "$RUNNER_TEMP/qa"
+          python3 -B tools/daily_qa_report.py collect workspace-effects stage \
+            --outcome "${{ steps.effects.outcome }}" --out "$RUNNER_TEMP/qa"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: daily-qa-results-commercial
+          path: ${{ runner.temp }}/qa
+          retention-days: 1
+
+  # The assistant service with its fake model: no provider key exists in this workflow.
+  ai-service:
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ODOO_PYTHON: python
+      PGUSER: postgres
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: odoo
+        ports:
+          - 5432:5432
+        options: >-
+          --log-driver none
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node: 'false'
+          python: 'true'
+      - name: Assistant service tests
+        id: stage
+        run: python3 -B tools/daily_qa_report.py quiet deploy/ci/ai-service.sh
+      - name: Collect the outcome
+        if: always()
+        run: >-
+          python3 -B tools/daily_qa_report.py collect ai-service stage
+          --outcome "${{ steps.stage.outcome }}" --out "$RUNNER_TEMP/qa"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: daily-qa-results-ai-service
+          path: ${{ runner.temp }}/qa
+          retention-days: 1
+
+  # The real-Odoo journeys, then the exploratory cases on the same scratch stack. Runs whether or not discovery worked.
+  journeys:
+    needs: [scope, discover]
+    if: ${{ !cancelled() && needs.scope.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    services:
+      postgres:
+        image: postgres:16@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
+        env:
+          POSTGRES_USER: odoo
+          POSTGRES_PASSWORD: odoo
+        ports:
+          - 5432:5432
+        options: >-
+          --log-driver none
+          --health-cmd "pg_isready -U odoo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          playwright: 'true'
+          odoo: 'true'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: daily-qa-discovery
+          path: ${{ runner.temp }}/discovery
+      - name: Build the exploration plan
+        run: >-
+          python3 -B tools/daily_qa.py plan --discovery "$RUNNER_TEMP/discovery/discovery.json"
+          --out "$RUNNER_TEMP/plan.json"
+      - name: Journeys and exploration on scratch Odoo
+        id: stage
+        run: |
+          set -euo pipefail
+          export E2E_REPORT_DIR="$RUNNER_TEMP/reports" E2E_QA_PLAN="$RUNNER_TEMP/plan.json"
+          export E2E_QA_RESULTS="$RUNNER_TEMP/explore/results.jsonl"
+          python3 -B tools/daily_qa_report.py quiet deploy/ci/e2e-odoo.sh
+      - name: Collect the outcomes
+        if: always()
+        run: |
+          set -euo pipefail
+          results="$RUNNER_TEMP/explore/results.jsonl"
+          # A planned case without a result makes the source incomplete, not a product failure; the report itself
+          # turns a blocked case into an incomplete, red run.
+          explored=skipped
+          if [ -f "$results" ] && [ "$(wc -l < "$results")" -ge "$(jq '.cases | length' "$RUNNER_TEMP/plan.json")" ]; then
+            explored=success
+          fi
+          python3 -B tools/daily_qa_report.py collect journeys playwright \
+            --outcome "${{ steps.stage.outcome }}" --input "$RUNNER_TEMP/reports" --out "$RUNNER_TEMP/qa"
+          python3 -B tools/daily_qa_report.py collect explore explore \
+            --outcome "$explored" --input "$results" --out "$RUNNER_TEMP/qa"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: daily-qa-results-journeys
+          path: ${{ runner.temp }}/qa
+          retention-days: 1
+
+  report:
+    needs: [scope, discover, odoo, web, web-unit, rtl, commercial, ai-service, journeys]
+    if: ${{ always() && github.repository == 'tariiq222/liwan' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: daily-qa-results-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/results
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: daily-qa-discovery
+          path: ${{ runner.temp }}/discovery
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: qa-history/history.json
+          key: daily-qa-history-${{ github.run_id }}
+          restore-keys: daily-qa-history-
+      - name: Write the Arabic report
+        id: report
+        continue-on-error: true
+        env:
+          SHARDS: ${{ needs.scope.outputs.shards || '[1]' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/results" qa-history
+          odoo="$(jq -r 'map("odoo-\(.)") | join(",")' <<< "$SHARDS")"
+          status=0
+          python3 -B tools/daily_qa_report.py report --results "$RUNNER_TEMP/results" \
+            --expect "$odoo,web-1,web-2,web-3,web-unit,rtl-1,rtl-2,control-plane,vendor-admin,team-console,workspace-effects,ai-service,journeys,explore" \
+            --discovery "$RUNNER_TEMP/discovery/discovery.json" --history qa-history/history.json \
+            --run "$GITHUB_RUN_NUMBER" --out "$RUNNER_TEMP/report" || status=$?
+          cat "$RUNNER_TEMP/report/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Say that no report was produced
+        if: always()
+        run: |
+          [ -s "$RUNNER_TEMP/report/summary.md" ] || echo '# فحص ليوان اليومي: تعذّر إنشاء التقرير، ولا تُحسب أي نتيجة نجاحًا' >> "$GITHUB_STEP_SUMMARY"
+      - name: Open one issue per new confirmed failure
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [ ! -f "$RUNNER_TEMP/report/findings.json" ] || python3 -B tools/daily_qa_report.py issues \
+            --findings "$RUNNER_TEMP/report/findings.json" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: ${{ always() && hashFiles('qa-history/history.json') != '' }}
+        with:
+          path: qa-history/history.json
+          key: daily-qa-history-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: daily-qa-report
+          path: ${{ runner.temp }}/report
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Fail the run on any failure or missing evidence
+        if: ${{ always() && steps.report.outcome != 'success' }}
+        run: exit 1

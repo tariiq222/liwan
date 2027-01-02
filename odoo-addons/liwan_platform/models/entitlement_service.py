@@ -25,6 +25,12 @@ POLICY_FIELDS = TRIAL_POLICY_FIELDS | frozenset({
 READ_ONLY_STATES = frozenset({'expired', 'payment_suspended'})
 NOTIFICATION_READ_PATH = re.compile(r'/api/v1/notifications/\d+/read')
 OPERATOR_CONTEXT = 'liwan_platform.operator_policy'
+# A customer's inbound file is stored and counted whatever the tenant's state and storage limit: the code that receives it
+# sets this context key to the token below around that one attachment write. Staff uploads never carry it.
+INBOUND_MEDIA_CONTEXT = 'liwan_platform.inbound_media'
+INBOUND_MEDIA_TOKEN = object()
+# The key of the ordinary role every member of the team holds.
+EMPLOYEE_ROLE = 'employee'
 PROFILE_CACHE_KEY = 'liwan_platform.tenant_profile_id'
 TERMINOLOGY_LOCALES = ('ar', 'en')
 TERMINOLOGY_MAX_KEYS = 64
@@ -130,6 +136,11 @@ class LiwanEntitlementService(models.AbstractModel):
             raise LiwanAccessRule(code, 'a demo workspace sends nothing outward', status=403)
 
     @api.model
+    def _liwan_restore_hold_active(self):
+        """Private gate for authenticated prior-outcome handlers; ordinary suspension is separate."""
+        return bool(self._liwan_profile().restore_hold)
+
+    @api.model
     def _liwan_may_act_outward(self):
         """False while the tenant is not paid up or is a demo: nothing may be sent to an end customer, and no job may spend the vendor's money.
 
@@ -137,7 +148,8 @@ class LiwanEntitlementService(models.AbstractModel):
         goes out after payment. It is true only for an active tenant that may send outward, so a vendor suspension,
         an expired tenant and a demo workspace stop too.
         """
-        return self._liwan_external_comms_allowed() and self._liwan_effective_state() == 'active'
+        return (not self._liwan_restore_hold_active()
+                and self._liwan_external_comms_allowed() and self._liwan_effective_state() == 'active')
 
     @api.model
     def _liwan_is_support_user(self, user=None):
@@ -488,23 +500,10 @@ class LiwanEntitlementService(models.AbstractModel):
         if limit_key == 'users.limit':
             return self._liwan_count_users()
         if limit_key == 'storage.limit_mb':
-            return -(-self._liwan_profile().storage_used_bytes // 1048576)
+            return -(-self._liwan_storage_used() // 1048576)
         if limit_key == 'branches.extra_limit':
             return self._liwan_count_full_branches()
         return 0
-
-    @api.model
-    def _liwan_count_storage_bytes(self):
-        """The recount: bytes of every binary attachment. Claims and usage read ``storage_used_bytes`` instead."""
-        self.env['ir.attachment'].flush_model(['type', 'file_size'])
-        self.env.cr.execute(
-            """
-                SELECT COALESCE(SUM(file_size), 0)
-                  FROM ir_attachment
-                 WHERE type = 'binary'
-            """,
-        )
-        return self.env.cr.fetchone()[0]
 
     @api.model
     def _liwan_claim(self, key, current, delta):
@@ -526,37 +525,37 @@ class LiwanEntitlementService(models.AbstractModel):
 
     @api.model
     def _liwan_claim_storage(self, delta_bytes):
-        """Apply ``delta_bytes`` to the stored total under the profile row lock; no attachment is read.
+        """Record ``delta_bytes`` in this transaction, refusing a growth above the limit; no attachment is read.
 
-        PostgreSQL holds the row lock until commit, so concurrent claims serialize and a limit stays exact, while the work
-        under the lock is constant.
+        The limit is exact while uploads overlap and nobody waits for another upload's content: see ``storage_ledger``.
+        An inbound file (``INBOUND_MEDIA_TOKEN``) is recorded in every state and above the limit, reserving nothing.
         """
         if delta_bytes == 0:
             return True
+        used = limit_bytes = None
         if delta_bytes > 0:
-            self._liwan_assert_lifecycle(write=True)
-        profile = self._liwan_profile()._liwan_lock()
-        used = profile.storage_used_bytes
-        if used + delta_bytes < 0:
-            # The total undercounts: the caller has already applied its change, so the recount is the exact answer.
-            self._liwan_repair_storage_drift(used, delta_bytes)
-            profile._liwan_bump_quota_revision()
-            return True
-        limit_mb = self._liwan_limit_value('storage.limit_mb') if delta_bytes > 0 else None
-        if limit_mb is not None:
-            if not isinstance(limit_mb, int) or isinstance(limit_mb, bool) or limit_mb < 0:
-                code = 'tenant_configuration_invalid'
-                raise LiwanAccessRule(code, 'tenant limit payload is invalid', status=503)
-            if used + delta_bytes > limit_mb * 1048576:
-                code = 'feature_not_included'
-                raise LiwanAccessRule(
-                    code, 'this limit has been reached', status=403,
-                    details={'reason': 'limit', 'limit_key': 'storage.limit_mb'},
-                )
-        profile._liwan_set_storage_used(used + delta_bytes)
-        profile._liwan_bump_quota_revision()
-        if limit_mb is not None:
-            self._liwan_storage_claimed(used, used + delta_bytes, limit_mb * 1048576)
+            inbound = self.env.context.get(INBOUND_MEDIA_CONTEXT) is INBOUND_MEDIA_TOKEN
+            if not inbound:
+                self._liwan_assert_lifecycle(write=True)
+            limit_mb = self._liwan_limit_value('storage.limit_mb')
+            if limit_mb is not None:
+                if not isinstance(limit_mb, int) or isinstance(limit_mb, bool) or limit_mb < 0:
+                    code = 'tenant_configuration_invalid'
+                    raise LiwanAccessRule(code, 'tenant limit payload is invalid', status=503)
+                limit_bytes = limit_mb * 1048576
+                used = self._liwan_storage_used() if inbound else self._liwan_reserve_storage(delta_bytes, limit_bytes)
+                if used is None:
+                    code = 'feature_not_included'
+                    raise LiwanAccessRule(
+                        code, 'this limit has been reached', status=403,
+                        details={'reason': 'limit', 'limit_key': 'storage.limit_mb'},
+                    )
+                # The warning writes rows as its recipients, which a suspended tenant refuses: it must not lose the file.
+                if inbound and self._liwan_effective_state() != 'active':
+                    used = None
+        self._liwan_record_storage(delta_bytes)
+        if used is not None:
+            self._liwan_storage_claimed(used, used + delta_bytes, limit_bytes)
         return True
 
     @api.model
@@ -797,33 +796,112 @@ class LiwanEntitlementService(models.AbstractModel):
         return result
 
     @api.model
-    def _liwan_entitled_admin_roles(self):
-        """Administrator role keys the current policy opens.
+    def _liwan_domain_gates(self, permissions):
+        """The registered ``<domain>.enabled`` booleans of PERMISSIONS; a base application or a shared service has none."""
+        return {f'{domain}.enabled' for domain in permissions.mapped('domain')}.intersection(
+            self._liwan_registry()._liwan_boolean_keys(),
+        )
 
-        A role holding a liwan_core system permission (a ``SYSTEM_PERMISSIONS`` key)
-        is always open, including a mixed role like ``system_admin`` that also holds
-        meetings permissions. Any other role opens when every registered
-        ``<domain>.enabled`` boolean among its permission domains is granted. A domain
-        without a registered boolean (a base application or a shared service such as
-        documents or operations) neither opens nor closes a role. Installed modules
-        never decide it: every application of the release is installed in every tenant.
+    @api.model
+    def _liwan_permission_gates(self, permissions):
+        """What each of PERMISSIONS follows, by record: its own gates and those of every permission it requires.
+
+        Its own are the gate of its domain and its module's. The module is the ``feature`` its addon declares in
+        ``_liwan_capability_definitions``. Without one it is the longest dotted prefix of the key that is a registered
+        boolean: ``<app>.<module>.read`` follows ``<app>.<module>`` as well as ``<app>.enabled``.
+
+        ``_liwan_permission_dependencies`` names what it requires, directly or through another permission: a role that
+        holds it without them cannot be saved, so it is as closed as the first of them.
         """
-        registry = self._liwan_registry()._liwan_feature_map()
+        booleans = set(self._liwan_registry()._liwan_boolean_keys())
+        access = self.env['liwan.access.service']
+        definitions = access._liwan_capability_map()
+        dependencies = access._liwan_permission_dependencies()
+
+        def own_gates(key):
+            parts = key.split('.')
+            prefixes = ('.'.join(parts[:length]) for length in range(len(parts) - 1, 0, -1))
+            module = definitions.get(key, {}).get('feature') or next((prefix for prefix in prefixes if prefix in booleans), None)
+            return ({f'{parts[0]}.enabled'} & booleans) | ({module} - {None})
+
+        def with_required(key):
+            found, pending = set(), {key}
+            while pending:
+                found |= pending
+                pending = {required for item in pending for required in dependencies.get(item, ())} - found
+            return found
+
+        return {
+            permission: {gate for key in with_required(permission.key) for gate in own_gates(key)}
+            for permission in permissions
+        }
+
+    @api.model
+    def _liwan_gates_granted(self, gates):
+        """The policy grants every one of GATES now; a feature only retained for reading is not granted."""
         payload = self._liwan_features_payload()
+        return all(payload.get(gate) is True for gate in gates)
+
+    @api.model
+    def _liwan_role_always_open(self, role):
+        """The employee role, or one holding a liwan_core system permission (a ``SYSTEM_PERMISSIONS`` key), including a
+        mixed role like ``system_admin`` that also holds meetings permissions: no policy closes it."""
+        return role.key == EMPLOYEE_ROLE or not SYSTEM_PERMISSIONS.isdisjoint(role.permission_ids.mapped('key'))
+
+    @api.model
+    def _liwan_entitled_admin_roles(self):
+        """Role keys the first administrator is GRANTED: ``employee`` and the administrator roles whose every domain gate is granted.
+
+        What a picker offers is another question, answered by ``_liwan_unlisted_roles``. Installed modules never decide
+        either: every application of the release is installed in every tenant.
+        """
         roles = self.env['liwan.access.role']
         keys = []
-        for key in self.env['liwan.access.service']._liwan_legacy_admin_roles():
+        for key in (EMPLOYEE_ROLE, *self.env['liwan.access.service']._liwan_legacy_admin_roles()):
             role = roles.search([('key', '=', key)], limit=1)
-            if not role:
-                continue
-            if not SYSTEM_PERMISSIONS.isdisjoint(role.permission_ids.mapped('key')):
-                keys.append(key)
-                continue
-            gates = {f'{domain}.enabled' for domain in role.permission_ids.mapped('domain')}
-            registered = {gate for gate in gates if registry.get(gate, {}).get('type') == 'boolean'}
-            if all(payload.get(gate) is True for gate in registered):
+            if role and (
+                self._liwan_role_always_open(role) or self._liwan_gates_granted(self._liwan_domain_gates(role.permission_ids))
+            ):
                 keys.append(key)
         return keys
+
+    @api.model
+    def _liwan_unlisted_roles(self):
+        """Built-in roles no list or picker OFFERS; what the first administrator is granted is ``_liwan_entitled_admin_roles``.
+
+        A role follows the application whose addon owns it, whatever permissions a bridge adds. A role of an addon without
+        an application gate (a bridge or a foundation) needs every application its permissions belong to. Either way one of
+        its permissions must work now, its module included. A custom role is always listed.
+        """
+        roles = self.env['liwan.access.role'].with_context(active_test=False).search([('type', '=', 'built_in')])
+        owners = {role_id: xmlid.split('.')[0] for role_id, xmlid in roles.get_external_id().items()}
+        application_gates = {
+            item['owner']: key for key, item in self._liwan_registry()._liwan_feature_map().items()
+            if item['type'] == 'boolean' and key.endswith('.enabled')
+        }
+        gates = self._liwan_permission_gates(roles.permission_ids)
+
+        def offered(role):
+            if self._liwan_role_always_open(role):
+                return True
+            own = application_gates.get(owners[role.id])
+            return self._liwan_gates_granted({own} if own else self._liwan_domain_gates(role.permission_ids)) and any(
+                self._liwan_gates_granted(gates[permission]) for permission in role.permission_ids
+            )
+
+        return roles.filtered(lambda role: not offered(role))
+
+    @api.model
+    def _liwan_listed_permissions(self):
+        """The permissions that can still grant something: those whose gates are all readable.
+
+        A closed application kept for reading still serves its reads to whoever holds the permission, so an administrator
+        must see it and be able to take it away.
+        """
+        readable = set(self._liwan_readable_features())
+        permissions = self.env['liwan.access.permission'].search([], order='key')
+        gates = self._liwan_permission_gates(permissions)
+        return permissions.filtered(lambda permission: gates[permission] <= readable)
 
     @api.model
     def _liwan_legacy_features_for(self, selected_modules):

@@ -37,8 +37,8 @@ class AgentCase(AutomationCase):
 
     def distribute(self, policy, members):
         self.settings.assignment_policy = policy
-        self.department.member_ids = members
-        self.channel.department_id = self.department
+        self.team.member_ids = members
+        self.channel.team_id = self.team
 
     def today_in_riyadh(self):
         return datetime.now(ZoneInfo('Asia/Riyadh')).weekday()
@@ -331,18 +331,19 @@ class TestAgentShiftsApi(AgentCase):
         self.assertError(self.api('PUT', self.shifts(self.outsider), {'ranges': []}), 404, 'not_found')
         self.assertError(self.get(f'{AGENTS}/999999999/shifts'), 404, 'not_found')
 
-    def test_a_settings_manager_writes_agent_shifts_but_not_the_company_hours(self):
+    def test_a_settings_manager_writes_agent_shifts_and_company_hours_but_not_team_hours(self):
         Range = self.env['liwan.inbox.hours.range']
         self.set_shifts(self.agent, [SUNDAY_SHIFT])
         shift = Range.search([('agent_id.user_id', '=', self.agent.id)])
-        company_hours = Range.create({'settings_id': self.settings.id, 'weekday': 1, 'start_minute': 60, 'end_minute': 120})
+        weekly = {'weekday': 1, 'start_minute': 60, 'end_minute': 120}
+        company_hours = Range.create({**weekly, 'settings_id': self.settings.id})
+        team_hours = Range.create({**weekly, 'team_id': self.team.id})
         settings_only = self.custom_user('settings_only', 'inbox.settings.manage')
-        shift.with_user(settings_only).write({'end_minute': 1000})
+        (shift | company_hours).with_user(settings_only).write({'end_minute': 1000})
         with self.assertRaises(AccessError):
-            company_hours.with_user(settings_only).write({'end_minute': 1000})
-        automation = self.automation_user
-        company_hours.with_user(automation).write({'end_minute': 130})
-        self.assertEqual(company_hours.end_minute, 130)
+            team_hours.with_user(settings_only).write({'end_minute': 1000})
+        (company_hours | team_hours).with_user(self.automation_user).write({'end_minute': 130})
+        self.assertEqual((company_hours.end_minute, team_hours.end_minute), (130, 130))
 
     def test_a_range_has_exactly_one_owner(self):
         Range = self.env['liwan.inbox.hours.range']

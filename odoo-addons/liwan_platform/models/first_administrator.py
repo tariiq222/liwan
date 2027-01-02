@@ -61,13 +61,16 @@ class LiwanFirstAdministrator(models.AbstractModel):
                 return nobody, f'an invitation is pending until {invitation["expires_at"]}; nobody was invited'
         name, login = self._liwan_invitee(values)
         self._liwan_require_outbound_mail()
-        role = self.env.ref('liwan_core.role_system_admin')
+        # An employee too, as in a SaaS workspace: only that role has a personal task list.
+        roles = self.env.ref('liwan_core.role_system_admin') | self.env.ref('liwan_core.role_employee')
         try:
             # A refused address leaves the invitations it was to replace as they were.
             with self.env.cr.savepoint():
                 for holder in holders:
                     self._liwan_withdraw(holder)
-                user = service._liwan_invite_account(name, login, [{'role_id': role.id, 'company_id': company.id}])
+                user = service._liwan_invite_account(name, login, [
+                    {'role_id': role.id, 'company_id': company.id} for role in roles
+                ])
         except LiwanAccessRule as error:
             if error.code not in TAKEN_LOGIN_CODES:
                 raise

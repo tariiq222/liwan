@@ -5,7 +5,7 @@ import { Pool } from 'pg'
 import { DemoEffectFailure } from '../scheduler.js'
 import { demoStatus, redeem } from '../service.js'
 import {
-  acceptedRequest, claimOf, endDemo, engineOf, handoffRows, KEYS, lapseLease, MortalPool, openDemoDatabase, pretendHost, queuedReferences, resetDemo, retryNow, runUntilIdle,
+  acceptedRequest, claimOf, endDemo, engineOf, handoffRows, KEYS, lapseLease, MortalPool, openDemoDatabase, pretendHost, localReference, queuedReferences, resetDemo, retryNow, runUntilIdle,
   sessionRow, startDemo, storeCode, url, verifyCode, type Moment, type PretendHost, type StartedDemo,
 } from './support-engine.js'
 
@@ -58,19 +58,22 @@ describe.skipIf(!url)('demo engine recovery', { timeout: 60_000 }, () => {
   const scenarios: Scenario[] = [
     { name: 'the start of a demo', prepare: () => startDemo(pool), expectDone: async demo => {
       await expectWorkingLink(demo)
-      expect(await queuedReferences(pool, demo.requestId)).toEqual(['active'])
+      expect(await localReference(pool, demo.requestId)).toEqual('active')
+      expect(await queuedReferences(pool, demo.requestId)).toEqual([])
     } },
     { name: 'the end of a demo', prepare: async () => { const demo = await running(); await endDemo(pool, demo.sessionId, 'operator'); return demo }, expectDone: async demo => {
       expect(await sessionRow(pool, demo.sessionId)).toMatchObject({ state: 'dropped', registry_published: false, dropped_at: expect.any(Date) })
       expect([host.databases.size, await host.publishedHosts()]).toEqual([0, []])
-      expect(await queuedReferences(pool, demo.requestId)).toEqual(['active', 'ended'])
+      expect(await localReference(pool, demo.requestId)).toEqual('ended')
+      expect(await queuedReferences(pool, demo.requestId)).toEqual([])
       expect((await pool.query('SELECT 1 FROM demo_requests WHERE purged_at IS NULL')).rowCount).toBe(0)
     } },
     { name: 'an extension', prepare: async () => { const demo = await running(); await pool.query("UPDATE demo_sessions SET expires_at=expires_at + interval '3 hours'"); return demo }, expectDone: async demo => {
       const session = await sessionRow(pool, demo.sessionId)
       expect(session.applied_expires_at).toEqual(session.expires_at)
       expect(new Date(host.databases.get(session.database_name)!.expiresAt)).toEqual(session.expires_at)
-      expect(await queuedReferences(pool, demo.requestId)).toEqual(['active', 'active'])
+      expect(await localReference(pool, demo.requestId)).toEqual('active')
+      expect(await queuedReferences(pool, demo.requestId)).toEqual([])
       await expectWorkingLink(demo)
     } },
     { name: 'a re-entry', prepare: async () => reenter(await running()), expectDone: expectWorkingLink },
@@ -182,7 +185,8 @@ describe.skipIf(!url)('demo engine recovery', { timeout: 60_000 }, () => {
       await runUntilIdle(pool, host)
       expect(await sessionRow(pool, demo.sessionId)).toMatchObject({ state: 'dropped' })
       expect([host.databases.size, await host.publishedHosts()]).toEqual([0, []])
-      expect(await queuedReferences(pool, demo.requestId)).toEqual(['ended'])
+      expect(await localReference(pool, demo.requestId)).toEqual('ended')
+      expect(await queuedReferences(pool, demo.requestId)).toEqual([])
       expect(await claimOf(pool, demo.sessionId)).toBe(revoke ? 'revoked' : 'open')
     })
 
@@ -198,10 +202,12 @@ describe.skipIf(!url)('demo engine recovery', { timeout: 60_000 }, () => {
       await engineOf(pool, host).tick()
       expect(ended).toBe(true)
       expect(await demoStatus(pool, KEYS, demo)).toEqual({ status: 'expired' })
+      expect(await localReference(pool, demo.requestId)).toEqual(null)
       expect(await queuedReferences(pool, demo.requestId)).toEqual([])
       await runUntilIdle(pool, host)
       expect(host.calls).toEqual<Moment[]>(['clone', 'drop'])
-      expect(await queuedReferences(pool, demo.requestId)).toEqual(['ended'])
+      expect(await localReference(pool, demo.requestId)).toEqual('ended')
+      expect(await queuedReferences(pool, demo.requestId)).toEqual([])
       expect(await host.publishedHosts()).toEqual([])
     })
 

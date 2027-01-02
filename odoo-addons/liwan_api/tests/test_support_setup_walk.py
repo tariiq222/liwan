@@ -51,6 +51,7 @@ SETTINGS_STEPS = (
         signature_methods='draw',
     )),
     ('liwan_purchase', '/api/v1/purchase/settings', revised(receipt_mode='manual')),
+    ('liwan_queue', '/api/v1/queue/settings', revised(recall_limit=4)),
     ('liwan_inventory', '/api/v1/inventory/settings', revised(negative_stock='allow')),
     ('liwan_inbox', '/api/v1/settings/inbox', lambda state: {'auto_close_hours': 24, 'retention_months': 36}),
     ('liwan_meetings', '/api/v1/meetings/settings', wrapped(reminder_hours=48, reference_prefix='MOM')),
@@ -86,7 +87,7 @@ SETUP_STEPS = (
     ('liwan_sales', '/api/v1/sales/templates', {
         'name': 'Standard offer', 'validity_days': 14, 'terms': 'Net 14', 'lines': [{'kind': 'note', 'name': 'Delivery within a week'}],
     }),
-    ('liwan_inbox', '/api/v1/inbox/departments', {'name': 'Complaints', 'member_ids': [], 'assignment_policy': None}),
+    ('liwan_inbox', '/api/v1/inbox/teams', {'name': 'Complaints', 'member_ids': [], 'assignment_policy': None}),
     ('liwan_inbox', '/api/v1/inbox/tags', {'name': 'Urgent'}),
     ('liwan_inbox', '/api/v1/inbox/canned-replies', {'shortcut': 'thanks', 'body': 'Thank you!'}),
     ('liwan_meetings', '/api/v1/meetings', {'name': 'Kick-off', 'meeting_date': '2030-01-07'}),

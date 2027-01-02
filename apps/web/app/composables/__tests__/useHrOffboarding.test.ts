@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { hrDepartureKeys, hrDepartureListQuery } from '../useHrOffboarding'
+import { hrEmployeeDepartureKeys } from '../useHrDepartures'
 
 describe('hr offboarding departure queries', () => {
   it('trims the search and drops an unset filter', () => {
@@ -13,9 +14,15 @@ describe('hr offboarding departure queries', () => {
 
   it('keeps the departure keys scoped to the offboarding area', () => {
     expect(hrDepartureKeys.all).toEqual(['hr', 'offboarding'])
-    expect(hrDepartureKeys.reasons).toEqual(['hr', 'offboarding', 'reasons'])
     expect(hrDepartureKeys.departure(10)).toEqual(['hr', 'offboarding', 'departure', 10])
     expect(hrDepartureKeys.departures({ limit: 25, offset: 0 }))
       .toEqual(['hr', 'offboarding', 'departures', { limit: 25, offset: 0 }])
   })
+
+  it('scopes departure reasons and employee departure records to base HR', () => {
+    expect(hrEmployeeDepartureKeys.reasons).toEqual(['hr', 'departure-reasons'])
+    expect(hrEmployeeDepartureKeys.all).toEqual(['hr', 'employee-departures'])
+    expect(hrEmployeeDepartureKeys.employee(10)).toEqual(['hr', 'employee-departures', 10])
+  })
+
 })

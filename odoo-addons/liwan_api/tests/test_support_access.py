@@ -49,7 +49,7 @@ class TestSupportAccess(LiwanApiCase):
 
     def _switch(self, value, version=None):
         return self.api('PATCH', PATH, {
-            'approval_settings': value, 'expected_version': version or self._state()['version'],
+            'support_access_enabled': True, 'approval_settings': value, 'expected_version': version or self._state()['version'],
         })
 
     def _stored(self):
@@ -59,7 +59,7 @@ class TestSupportAccess(LiwanApiCase):
     def test_the_administrator_turns_the_switch_on_and_off_with_an_audit_row(self):
         self._sign_in(self.admin)
         state = self._state()
-        self.assertEqual(set(state), {'approval_settings', 'version'})
+        self.assertEqual(set(state), {'support_access_enabled', 'approval_settings', 'version'})
         self.assertIs(state['approval_settings'], False)
         for value in (True, False):
             with self.subTest(value=value):
@@ -121,7 +121,7 @@ class TestSupportAccess(LiwanApiCase):
         self._sign_in(self.admin)
         version = self._state()['version']
         # One version covers the whole access policy of the root, the self-grant setting included.
-        self.api('PATCH', '/api/v1/admin/access/policy', {'self_grant': 'allowed', 'expected_version': version})
+        self.api('PATCH', '/api/v1/admin/access/policy', {'self_grant': 'allowed', 'expected_version': self.api('GET', '/api/v1/admin/access/policy').json()['version']})
         response = self._switch(True, version=version)
         self.assertEqual((response.status_code, response.json()['code']), (409, 'conflict'), response.text)
         self.assertEqual(response.json()['details']['current_version'], self._state()['version'])
@@ -131,17 +131,20 @@ class TestSupportAccess(LiwanApiCase):
         self._sign_in(self.admin)
         version = self._state()['version']
         for body in (
-            {'approval_settings': 'yes', 'expected_version': version},
-            {'approval_settings': 1, 'expected_version': version},
-            {'approval_settings': None, 'expected_version': version},
-            {'approval_settings': True},
+            {'support_access_enabled': False, 'approval_settings': 'yes', 'expected_version': version},
+            {'support_access_enabled': True, 'approval_settings': 1, 'expected_version': version},
+            {'support_access_enabled': True, 'approval_settings': None, 'expected_version': version},
+            {'support_access_enabled': True, 'approval_settings': True},
             {'expected_version': version},
-            {'approval_settings': True, 'expected_version': version, 'extra': 1},
+            {'support_access_enabled': True, 'approval_settings': True, 'expected_version': version, 'extra': 1},
         ):
             with self.subTest(body=body):
                 response = self.api('PATCH', PATH, body)
                 self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'), response.text)
         self.assertIs(self._stored(), False)
+
+        self.tenant_profile.invalidate_recordset()
+        self.assertIs(self.tenant_profile.support_access_enabled, True)
 
     def test_me_says_who_may_change_approval_settings(self):
         for allowed in (False, True):
@@ -152,18 +155,21 @@ class TestSupportAccess(LiwanApiCase):
                     self._sign_in(user)
                     self.assertIs(self.api('GET', '/api/v1/me').json()['can_change_approval_settings'], expected)
 
+    def _classify_workspace(self, mode, source, demo=False):
+        # Fixture-only classification: the ORM refuses to change it, as it must in production.
+        self.env.cr.execute(
+            'UPDATE liwan_tenant_profile SET commercial_mode=%s, entitlement_source=%s, is_demo=%s, valid_until=NULL, '
+            'commercial_valid_until=NULL WHERE id=%s', [mode, source, demo, self.tenant_profile.id],
+        )
+        self.tenant_profile.invalidate_recordset()
+
     def test_the_switch_works_the_same_in_every_mode(self):
-        """SaaS, on the customer's own servers, and in a demo workspace, whose only administrator may change it too."""
+        """Both ordinary hosting modes retain the same administrator and vendor-support authority."""
         for mode, source, demo in (
-            ('saas', 'control_plane', False), ('non_saas', 'local_policy', False), ('saas', 'control_plane', True),
+            ('saas', 'control_plane', False), ('non_saas', 'local_policy', False),
         ):
             with self.subTest(mode=mode, demo=demo):
-                # Fixture-only classification: the ORM refuses to change it, as it must in production.
-                self.env.cr.execute(
-                    'UPDATE liwan_tenant_profile SET commercial_mode=%s, entitlement_source=%s, is_demo=%s, valid_until=NULL, '
-                    'commercial_valid_until=NULL WHERE id=%s', [mode, source, demo, self.tenant_profile.id],
-                )
-                self.tenant_profile.invalidate_recordset()
+                self._classify_workspace(mode, source, demo)
                 self._sign_in(self.admin)
                 for value in (True, False):
                     response = self._switch(value)
@@ -171,3 +177,98 @@ class TestSupportAccess(LiwanApiCase):
                 self._sign_in(self.support)
                 self.assertIs(self._state()['approval_settings'], False)
                 self.assertEqual(self._switch(True).status_code, 403)
+
+    def test_demo_refuses_support_authorization_changes_without_mutating_authority(self):
+        self._classify_workspace('saas', 'control_plane')
+        self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True}).write({
+            'is_demo': True, 'support_access_enabled': False,
+        })
+        before = (self._stored(), self.tenant_profile.support_access_enabled, self.tenant_profile.policy_revision)
+        assignments = self.env['liwan.access.assignment'].search([('user_id', 'in', (self.admin | self.support).ids)]).ids
+        self._sign_in(self.admin)
+        audits = self.env['liwan.access.audit'].search_count([])
+        self.assertEqual(self.api('GET', PATH).status_code, 403)
+        for enabled in (True, False):
+            response = self.api('PATCH', PATH, {
+                'support_access_enabled': True, 'approval_settings': enabled, 'expected_version': 'unused',
+            })
+            self.assertEqual((response.status_code, response.json()['code']), (403, 'demo_operation_disabled'))
+        for actor in (self.admin, self.support):
+            with self.assertRaises(LiwanAccessRule), self.cr.savepoint():
+                self.env['liwan.access.service'].with_user(actor).sudo()._liwan_set_support_access('unused', True, True)
+        self.assertEqual((self._stored(), self.tenant_profile.support_access_enabled, self.tenant_profile.policy_revision), before)
+        self.assertEqual(self.env['liwan.access.assignment'].search([('user_id', 'in', (self.admin | self.support).ids)]).ids, assignments)
+        self.assertEqual(self.env['liwan.access.audit'].search_count([]), audits)
+
+    def test_general_access_switch_is_tenant_wide_and_separate_from_approval_settings(self):
+        self._sign_in(self.admin)
+        before = self._state()
+        self.assertIs(before['support_access_enabled'], True)
+        for enabled in (False, True):
+            response = self.api('PATCH', PATH, {
+                'support_access_enabled': enabled, 'approval_settings': False,
+                'expected_version': self._state()['version'],
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIs(response.json()['support_access_enabled'], enabled)
+            self.assertIs(response.json()['approval_settings'], False)
+            self.tenant_profile.invalidate_recordset()
+            self.assertIs(self.tenant_profile.support_access_enabled, enabled)
+            entry = self.env['liwan.access.audit'].search([
+                ('action', '=', 'access.policy_changed'),
+            ], order='id desc', limit=1)
+            self.assertEqual(entry.actor_id, self.admin)
+            self.assertEqual(entry.before, {'support_access_enabled': not enabled})
+            self.assertEqual(entry.after, {'support_access_enabled': enabled})
+
+    def test_general_switch_rejects_an_operator_revision_that_changed_after_read(self):
+        self._sign_in(self.admin)
+        version = self._state()['version']
+        self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True}).write({'support_access_enabled': False})
+        response = self.api('PATCH', PATH, {
+            'support_access_enabled': True, 'approval_settings': True, 'expected_version': version,
+        })
+        self.assertEqual((response.status_code, response.json()['code']), (409, 'conflict'), response.text)
+        state = self._state()
+        self.assertEqual(response.json()['details']['current_version'], state['version'])
+        self.assertIs(state['support_access_enabled'], False)
+        self.assertIs(state['approval_settings'], False)
+
+    def test_support_cannot_enable_its_general_access_even_with_carried_capabilities(self):
+        service = self.env['liwan.access.service'].with_user(self.support)
+        with self.assertRaises(AccessError):
+            service.sudo()._liwan_set_support_access(self._version(), True, False)
+        self._sign_in(self.support)
+        response = self.api('PATCH', PATH, {
+            'support_access_enabled': False, 'approval_settings': False, 'expected_version': self._state()['version'],
+        })
+        self.assertEqual((response.status_code, response.json()['code']), (403, 'forbidden'), response.text)
+
+    def _version(self):
+        return self.env['liwan.access.service']._liwan_support_access()['version']
+
+    def test_general_switch_requires_a_boolean_and_both_fields_before_writing(self):
+        self._sign_in(self.admin)
+        for value in ('yes', 1, None):
+            response = self.api('PATCH', PATH, {
+                'support_access_enabled': value, 'approval_settings': True, 'expected_version': self._state()['version'],
+            })
+            self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'), response.text)
+        self.assertIs(self._state()['approval_settings'], False)
+
+    def test_disabling_support_blocks_each_surface_of_an_existing_session(self):
+        for method, path, body in (
+            ('GET', '/api/v1/admin/users', None),
+            ('PATCH', '/api/v1/me/appearance', {'mode': 'dark'}),
+            ('GET', '/api/v1/admin/tenant-export/1/download', None),
+        ):
+            with self.subTest(surface=path):
+                profile = self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True})
+                profile.write({'support_access_enabled': True})
+                self._sign_in(self.support)
+                self.assertEqual(self.api('GET', '/api/v1/me').status_code, 200)
+                profile.write({'support_access_enabled': False})
+                response = self.api(method, path, body)
+                self.assertEqual((response.status_code, response.json()['code']), (403, 'tenant_suspended'), response.text)
+                # The rejected request also logs the old session out.
+                self.assertEqual(self.api('GET', '/api/v1/me').status_code, 401)

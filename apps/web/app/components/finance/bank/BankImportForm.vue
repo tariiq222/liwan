@@ -44,6 +44,8 @@ import {
 // the bank printed. The server refuses the import unless opening balance + lines = closing balance.
 defineProps<{ backTo: RouteLocationRaw }>()
 const emit = defineEmits<{ saved: [id: number] }>()
+const { me } = useMe()
+const demo = computed(() => me.value?.platform?.is_demo === true)
 const { t } = useI18n()
 const hydrated = useHydrated()
 const journals = useFinanceBankJournals()
@@ -85,6 +87,7 @@ function reset() {
 }
 let filePick = 0
 async function chooseFile(event: Event) {
+  if (demo.value) return
   const pick = ++filePick
   const file = (event.target as HTMLInputElement).files?.[0]
   draft.fileName = ''
@@ -107,6 +110,7 @@ async function chooseFile(event: Event) {
   draft.content = decoded.text
 }
 async function readFile() {
+  if (demo.value) return
   if (!hydrated.value || pending.value || !draft.content || !draft.journalId) return
   error.value = ''
   reset()
@@ -142,6 +146,7 @@ function importErrorMessage(cause: unknown): string {
   return Array.isArray(rows) ? t('financeBank.import.lockedRows', { rows: rows.join(', ') }) : financeErrorMessage(cause, bankErrorKey, t)
 }
 async function submit() {
+  if (demo.value) return
   if (!hydrated.value || pending.value || !body.value || !preview.value || !matches.value) return
   error.value = ''
   try {
@@ -157,11 +162,14 @@ async function submit() {
     error.value = importErrorMessage(cause)
   }
 }
+
+defineExpose({ isPending: pending })
 </script>
 
 <template>
   <SharedUnsavedChanges :dirty="dirty" />
-  <UForm novalidate :state="draft" class="liwan-form" method="post" data-testid="finance-bank-import-form" @submit="submit">
+  <UAlert v-if="demo" color="info" :title="t('errors.codes.demo_upload_disabled')" />
+  <UForm v-else novalidate :state="draft" class="liwan-form" method="post" data-testid="finance-bank-import-form" @submit="submit">
     <UAlert v-if="error" role="alert" color="error" variant="subtle" :title="error" data-testid="finance-bank-import-error" />
     <UAlert v-if="skipped" role="status" color="warning" variant="subtle" :title="t('financeBank.import.skippedLocked', { count: skipped.count, total: formatAmount(skipped.total) }, skipped.count)" data-testid="finance-bank-import-skipped">
       <template #actions>

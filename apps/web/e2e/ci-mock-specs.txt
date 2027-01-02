@@ -19,6 +19,7 @@ crm-probability.spec.ts
 payments-settings-mocked.spec.ts
 payments-pay-mocked.spec.ts
 payments-statement-mocked.spec.ts
+payments-orders-mocked.spec.ts
 appointments-book-mocked.spec.ts
 pilot-projects.spec.ts
 project-charter-approval.spec.ts
@@ -128,6 +129,7 @@ project-entry-regressions.spec.ts
 project-baselines.spec.ts
 project-evm.spec.ts
 projects-sidebar.spec.ts
+inbox-board.spec.ts
 inbox-campaigns.spec.ts
 inbox-responsive.spec.ts
 inbox-channel-access.spec.ts

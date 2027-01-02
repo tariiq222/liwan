@@ -11,6 +11,7 @@ import {
   CrmOpportunityCreateSchema,
   CrmOpportunityMeetingCreateSchema,
   CrmOpportunityFiltersSchema,
+  CrmOpportunityHistorySchema,
   CrmOpportunityRefSchema,
   CrmOpportunityListSchema,
   CrmOpportunityPatchSchema,
@@ -22,6 +23,8 @@ import {
 const opportunity = {
   id: 7,
   contact_name: 'Customer',
+  company_name: 'Visitor organization',
+  tags: [{ id: 8, name: 'Quotation requested' }],
   phone: '+966501234567',
   email: '',
   notes: '',
@@ -43,9 +46,10 @@ const opportunity = {
   next_call_at: null,
   cycle: 0,
   recycle_at: null,
-  needs_manager: false,
+  needs_manager: false, sales_hot: false, sales_requests: [],
   active: true,
   created_at: '2026-10-28T09:00:00Z',
+  won_at: null,
   properties: [
     { key: 'sector', label: 'القطاع', type: 'selection', options: [{ key: 'retail', label: 'تجزئة' }], value: 'retail' },
     { key: 'followers', label: 'المتابعون', type: 'integer', value: 3 },
@@ -58,6 +62,18 @@ describe('CrmOpportunitySchema', () => {
   it('accepts the serializer shape', () => {
     expect(CrmOpportunitySchema.parse(opportunity)).toEqual(opportunity)
     expect(CrmOpportunityListSchema.parse({ items: [opportunity], total: 1 }).total).toBe(1)
+  })
+
+  it('requires the visitor organization and tags without widening tag references', () => {
+    const { company_name: _company, ...withoutCompany } = opportunity
+    const { tags: _tags, ...withoutTags } = opportunity
+    expect(() => CrmOpportunitySchema.parse(withoutCompany)).toThrow()
+    expect(() => CrmOpportunitySchema.parse(withoutTags)).toThrow()
+    expect(CrmOpportunitySchema.parse({ ...opportunity, company_name: '', tags: [] }).company_name).toBe('')
+    expect(() => CrmOpportunitySchema.parse({ ...opportunity, company_name: null })).toThrow()
+    expect(() => CrmOpportunitySchema.parse({ ...opportunity, tags: [{ id: 8, name: 'Quote', color: 1 }] })).toThrow()
+    expect(() => CrmOpportunitySchema.parse({ ...opportunity, tags: [{ id: '8', name: 'Quote' }] })).toThrow()
+    expect(() => CrmOpportunitySchema.parse({ ...opportunity, tags: [{ id: 8 }] })).toThrow()
   })
 
   it('says whether an order, not a package, wins the opportunity', () => {
@@ -91,6 +107,25 @@ describe('CrmOpportunitySchema', () => {
     expect(() => CrmOpportunitySchema.parse({ ...opportunity, properties: [{ key: 'k', label: 'x', type: 'char' }] })).toThrow()
     expect(() => CrmOpportunitySchema.parse({ ...opportunity, properties: [{ key: 'k', label: 'x', type: 'char', options: [], value: null }] })).toThrow()
     expect(() => CrmOpportunitySchema.parse({ ...opportunity, properties: [{ key: 'k', label: 'x', type: 'tags', options: [{ key: 'a', label: 'أ' }], value: [1] }] })).toThrow()
+  })
+})
+
+describe('the opportunity journey', () => {
+  it('carries the won date or null, and requires it', () => {
+    expect(CrmOpportunitySchema.parse({ ...opportunity, won_at: '2026-12-01T10:00:00Z' }).won_at).toBe('2026-12-01T10:00:00Z')
+    const { won_at: _won, ...without } = opportunity
+    expect(() => CrmOpportunitySchema.parse(without)).toThrow()
+  })
+
+  it('filters the list by the linked customer', () => {
+    expect(CrmOpportunityFiltersSchema.parse({ customer_id: 4 })).toEqual({ customer_id: 4 })
+    expect(() => CrmOpportunityFiltersSchema.parse({ customer_id: 0 })).toThrow()
+  })
+
+  it('serves the history as a page of tracked changes', () => {
+    const change = { field: 'user_id', label: 'Salesperson', old: 'A', new: 'B', old_id: 3, new_id: 5 }
+    const page = { items: [{ id: 1, author: { id: 9, name: 'Manager' }, at: '2026-12-01T10:00:00Z', changes: [change] }], total: 1 }
+    expect(CrmOpportunityHistorySchema.parse(page)).toEqual(page)
   })
 })
 
@@ -222,5 +257,14 @@ describe('the ticket opportunity bridge', () => {
     expect(TicketOpportunityLinkSchema.parse({ opportunity_id: 7 }).opportunity_id).toBe(7)
     expect(() => TicketOpportunityLinkSchema.parse({ opportunity_id: 0 })).toThrow()
     expect(() => TicketOpportunityLinkSchema.parse({ opportunity_id: 7, create_new: true })).toThrow()
+  })
+})
+
+describe('sales request details', () => {
+  it('requires explicit hot state and request history on the opportunity', () => {
+    const quote = { id: 1, request_id: '550e8400-e29b-41d4-a716-446655440000', kind: 'quote', state: 'linked', registration_name: 'Visitor', registration_email: 'visitor@example.com', registration_phone: '+966501234567', registration_company: 'Original company', company: 'Requested company', activity: 'Retail', contact: 'registered', contact_name: null, contact_mobile: null, created_at: '2026-12-29T12:00:00Z' }
+    const parsed = CrmOpportunitySchema.safeParse({ ...opportunity, sales_hot: true, sales_requests: [quote] })
+    expect(parsed.success).toBe(true)
+    expect(CrmOpportunitySchema.safeParse({ ...opportunity, sales_hot: 'yes', sales_requests: [quote] }).success).toBe(false)
   })
 })

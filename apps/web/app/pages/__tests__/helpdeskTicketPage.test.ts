@@ -18,13 +18,13 @@ const ticket = {
   first_response: { at: null, due: null }, created_at: '2026-12-01T08:00:00Z', closed_at: null, portal_link: null, related: [], attachments: [],
 }
 
-function render(mayDecide: boolean, { requesterId = SUPPORT_ID, grants, writable = true }: { requesterId?: number; grants?: string[]; writable?: boolean } = {}) {
+function render(mayDecide: boolean, { requesterId = SUPPORT_ID, grants, writable = true, demo = false }: { requesterId?: number; grants?: string[]; writable?: boolean; demo?: boolean } = {}) {
   const component = (name: string) => [`@/components/helpdesk/${name}.vue`, { __esModule: true, default: empty }]
   return renderShared(resolve(import.meta.dirname, '../helpdesk/[id].vue'), {}, {}, {
     globals: {
       useRoute: () => ({ path: '/helpdesk/4', params: { id: '4' }, query: {}, hash: '' }),
       useAccess: () => ({ can: (key: string) => !grants || grants.includes(key), mayDecide: Vue.ref(mayDecide) }),
-      useMe: () => ({ me: Vue.ref({ id: SUPPORT_ID }) }),
+      useMe: () => ({ me: Vue.ref({ id: SUPPORT_ID, platform: { is_demo: demo } }) }),
       useRecordListPaths: () => Vue.ref([]),
     },
     modules: {
@@ -42,7 +42,7 @@ function render(mayDecide: boolean, { requesterId = SUPPORT_ID, grants, writable
       '@/utils/recordListOrigin': { owningListBack: () => '/helpdesk', recordChildTo: (to: string) => to },
       '@/utils/routePath': { normalizedPath: (path: string) => path },
       ...Object.fromEntries(['HelpdeskMergeSection', 'HelpdeskOpportunityCard', 'HelpdeskTicketDocuments', 'HelpdeskTicketQuotations', 'HelpdeskTicketTasks'].map(component)),
-      '@/components/helpdesk/HelpdeskThread.vue': { __esModule: true, default: Vue.defineComponent({ props: ['canRequest', 'canUpload'], setup: props => () => Vue.h('div', { 'data-can-request': props.canRequest, 'data-can-upload': props.canUpload }) }) },
+      '@/components/helpdesk/HelpdeskThread.vue': { __esModule: true, default: Vue.defineComponent({ props: ['canRequest', 'canUpload', 'attachmentsReadonly'], setup: props => () => Vue.h('div', { 'data-can-request': props.canRequest, 'data-can-upload': props.canUpload, 'data-attachments-readonly': props.attachmentsReadonly }) }) },
     },
     stubs: {
       SharedRecordPage: page, SharedPropertiesPanel: empty, SharedRecordSection: section, SharedPersonPicker: picker, SharedRowActions: rowActions,
@@ -52,6 +52,13 @@ function render(mayDecide: boolean, { requesterId = SUPPORT_ID, grants, writable
 }
 
 describe('the helpdesk ticket page', () => {
+  it('supplies demo attachment policy from its existing identity while keeping ordinary ticket permissions', async () => {
+    const demo = await render(true, { demo: true, grants: ['helpdesk.tickets.write', 'helpdesk.requests.read', 'helpdesk.requests.create'] })
+    expect(demo).toContain('data-attachments-readonly="true"')
+    expect(demo).toContain('data-can-request="true"')
+    expect(await render(true, { demo: false })).toContain('data-attachments-readonly="false"')
+  })
+
   it('offers requester replies only on their own ticket and uploads only with create permission', async () => {
     const reader = ['helpdesk.requests.read']
     expect(await render(true, { grants: reader })).toContain('data-can-request="true"')

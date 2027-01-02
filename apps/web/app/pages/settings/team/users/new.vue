@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { ActionStep } from '@liwan/ui/app/composables/useActionSteps'
+import type SharedActionModal from '@liwan/ui/app/components/shared/layout/ActionModal.vue'
 import { ApiError } from '@/composables/useApi'
 import { owningListBack } from '@/utils/recordListOrigin'
 import { accessErrorMessage, membershipErrorMessage } from '@/utils/accessErrors'
@@ -7,10 +9,13 @@ import { useAdminUser, useAdminUserSeats, useGrantAdminAccount, useReactivateAdm
 import { useEmployeeAccountBridge, useGrantEmployeeAccount } from '@/composables/useEmployeeAccounts'
 import RoleCheckboxes, { type RoleOption } from '@/components/access/users/RoleCheckboxes.vue'
 import ExistingAccountConfirm from '@/components/access/users/ExistingAccountConfirm.vue'
+import { heldRoleOptions, heldRoles } from '@/components/access/memberRoles'
 import { useAddMembership } from '@/composables/useMemberships'
 import { ExistingAccountDetailsSchema, type EmployeeAccountCandidate, type MembershipCompany } from '@liwan/contracts'
 import { useAdminPermissionCatalog, useAdminRoleDetails, useAdminRoles } from '@/composables/useAdminRoles'
 import { adminListQuery } from '@/composables/adminSettingsPaths'
+
+type UserGrantStep = 'account' | 'roles'
 
 const { t, locale } = useI18n()
 const { can } = useAccess()
@@ -49,13 +54,26 @@ const existing = ref<{ name: string; homeCompany: MembershipCompany } | null>(nu
 const membershipError = ref('')
 const added = ref<{ name: string } | null>(null)
 const dirty = computed(() => !saved.value && (name.value !== '' || login.value !== '' || (mode.value === 'employee' && employeeId.value !== undefined) || selectedRoleIds.value.length > 0))
-const availableRoles = computed<RoleOption[]>(() => (roles.data.value?.items ?? []).filter((role) => role.active && role.assignable).map((role) => ({ id: role.id, name: role.name, description: [t('access.roles.companyScope')] })))
 const stoppedUserId = computed<number | null>(() => mode.value === 'employee' && selectedCandidate.value?.user_id != null && selectedCandidate.value.access_active === false ? selectedCandidate.value.user_id : null)
 const existingUser = useAdminUser(stoppedUserId, computed(() => !forbidden.value && stoppedUserId.value !== null))
+// A stopped account comes back with the roles it holds, so each of them is shown, offered or not.
+const availableRoles = computed<RoleOption[]>(() => heldRoleOptions(
+  roles.data.value?.items ?? [],
+  undefined,
+  heldRoles(existingUser.data.value?.assignments ?? []),
+  selectedRoleIds.value,
+  { disabled: t('access.roles.disabledExistingAssignments'), closed: t('access.roles.closedApplication') },
+).map((role) => ({ ...role, description: [t('access.roles.companyScope')] })))
 const catalog = useAdminPermissionCatalog(computed(() => !forbidden.value && can('access.roles.read')))
 const permissionLabels = computed(() => new Map<string, string>((catalog.data.value?.items ?? []).map((permission) => [permission.key, permission.label[locale.value === 'ar' ? 'ar' : 'en'] ?? permission.label.ar])))
 const roleDetails = useAdminRoleDetails(selectedRoleIds, computed(() => !forbidden.value && can('access.roles.read')))
-const selectedCapabilities = computed(() => [...new Set((roleDetails.data.value ?? []).flatMap((role) => role.permissions))].map((key) => permissionLabels.value.get(key) ?? t('access.roles.unknownPermission')))
+// A key outside the loaded catalog belongs to a closed application and says so.
+const selectedCapabilities = computed(() => catalog.data.value ? [...new Set((roleDetails.data.value ?? []).flatMap((role) => role.permissions))].map((key) => permissionLabels.value.get(key) ?? t('access.roles.closedPermission', { key })) : [])
+const capabilitiesError = computed(() => selectedRoleIds.value.length ? catalog.error.value ?? roleDetails.error.value : null)
+function retryCapabilities() {
+  if (catalog.error.value) void catalog.refetch()
+  if (roleDetails.error.value) void roleDetails.refetch()
+}
 const isReactivation = computed(() => stoppedUserId.value !== null)
 const employeeBlocked = computed(() => !selectedCandidate.value || (selectedCandidate.value.user_id !== null && selectedCandidate.value.access_active !== false))
 const loginInvalid = computed(() => login.value.trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(login.value.trim()))
@@ -69,21 +87,91 @@ const seatLimit = computed(() => seats.data.value?.limit ?? null)
 const seatNumber = computed(() => (seats.data.value?.used ?? 0) + 1)
 const atSeatLimit = computed(() => seatLimit.value !== null && (seats.data.value?.used ?? 0) >= seatLimit.value)
 const busy = computed(() => addMembership.isPending.value || grant.isPending.value || grantFromEmployee.isPending.value || reactivate.isPending.value || updateAccess.isPending.value)
+
+const step = ref<UserGrantStep>('account')
+const modalRef = ref<InstanceType<typeof SharedActionModal> | null>(null)
+const accountAttempted = ref(false)
+const rolesAttempted = ref(false)
+const showForm = computed(() => !forbidden.value && !sent.value && !added.value && !existing.value)
+
+const modalStep = computed<string>({
+  get: () => step.value,
+  set: (next) => {
+    if (next === 'account' || next === 'roles') step.value = next
+  },
+})
+
+const nameError = computed(() => (accountAttempted.value && mode.value === 'account' && name.value.trim() === '' ? t('settings.teamUsers.nameRequired') : undefined))
+const loginError = computed(() => (loginInvalid.value || (accountAttempted.value && loginMissing.value) ? t('access.users.loginInvalid') : undefined))
+const employeeError = computed(() => (accountAttempted.value && mode.value === 'employee' && employeeBlocked.value ? t('settings.teamUsers.employeeRequired') : undefined))
+const roleError = computed(() => (rolesAttempted.value && selectedRoleIds.value.length === 0 ? t('settings.teamUsers.roleRequired') : undefined))
+
+const ACCOUNT_ERROR_FIELDS = new Set(['name', 'login', 'employee_id'])
+const ACCOUNT_ERROR_CODES = new Set(['account_exists', 'employee_exists', 'employee_archived', 'employee_contact_required', 'user_already_active'])
+const ROLES_ERROR_FIELDS = new Set(['assignments', 'role_id'])
+const ROLES_ERROR_CODES = new Set(['role_disabled', 'scope_role_invalid', 'scope_kind_invalid', 'unsupported_scope', 'self_grant_restricted'])
+
+function stepForServerError(error: unknown): UserGrantStep | null {
+  if (!(error instanceof ApiError)) return null
+  if ((error.field && ACCOUNT_ERROR_FIELDS.has(error.field)) || ACCOUNT_ERROR_CODES.has(error.code)) return 'account'
+  if ((error.field && ROLES_ERROR_FIELDS.has(error.field)) || ROLES_ERROR_CODES.has(error.code)) return 'roles'
+  return null
+}
+
+function jumpToErrorStep(target: UserGrantStep) {
+  step.value = target
+  modalRef.value?.clearError()
+  modalRef.value?.jumpToStep(target, { markAsError: true })
+}
+
+function validateStep(target: UserGrantStep): boolean {
+  if (target === 'account') {
+    accountAttempted.value = true
+    return !identityMissing.value && !existingUser.isLoading.value && !existingUser.error.value
+  }
+  rolesAttempted.value = true
+  if (!validateStep('account')) {
+    jumpToErrorStep('account')
+    return false
+  }
+  return selectedRoleIds.value.length > 0 && !roles.isLoading.value
+}
+
+const steps = computed<ActionStep[]>(() => [
+  {
+    id: 'account',
+    title: t('access.users.accountDetails'),
+    icon: 'i-lucide-user-plus',
+    validate: () => validateStep('account'),
+  },
+  {
+    id: 'roles',
+    title: t('access.users.rolesTitle'),
+    icon: 'i-lucide-shield',
+    validate: () => validateStep('roles'),
+  },
+])
+
 // The employee's work email is the suggested login; the administrator may change it before sending.
 watch(selectedCandidate, (candidate, previous) => {
   if (mode.value === 'employee' && (login.value === '' || login.value === (previous?.work_email ?? ''))) login.value = candidate?.work_email ?? ''
 })
-watch(existingUser.data, (user) => {
-  if (selectedRoleIds.value.length) return
-  selectedRoleIds.value = user?.assignments.map((assignment) => assignment.role.id).filter((id): id is number => id !== null) ?? []
+// The roles of a stopped account are preselected, and leave with it when another person is chosen.
+watch(existingUser.data, (user, previous) => {
+  if (user?.id === previous?.id) return
+  const left = new Set(heldRoles(previous?.assignments ?? []).map((role) => role.id))
+  const chosen = selectedRoleIds.value.filter((id) => !left.has(id))
+  selectedRoleIds.value = chosen.length ? chosen : heldRoles(user?.assignments ?? []).map((role) => role.id)
 })
 
 async function submit() {
   errorKey.value = ''
+  const companyId = me.value?.company.id
+  if (!hydrated.value || !companyId) return
+  if (!validateStep('roles')) return
   const selectedEmployeeId = employeeId.value
   const selectedRoleIdsSnapshot = selectedRoleIds.value.slice()
   const reactivating = isReactivation.value
-  const companyId = me.value?.company.id
   if (identityMissing.value || selectedRoleIdsSnapshot.length === 0 || !companyId || !hydrated.value) return
   const assignments = selectedRoleIdsSnapshot.map((role_id) => ({ role_id, scope: { kind: 'company' as const, id: companyId } }))
   try {
@@ -106,8 +194,20 @@ async function submit() {
       return
     }
     errorKey.value = accessErrorMessage(error, t)
+    const targetStep = stepForServerError(error)
+    if (targetStep) jumpToErrorStep(targetStep)
   }
 }
+
+function onFormSubmit() {
+  if (!hydrated.value || busy.value) return
+  if (step.value !== 'roles') {
+    modalRef.value?.next()
+    return
+  }
+  return submit()
+}
+
 async function confirmMembership() {
   const companyId = me.value?.company.id
   if (!existing.value || !companyId || !hydrated.value || busy.value) return
@@ -128,6 +228,7 @@ async function confirmMembership() {
 function declineMembership() {
   existing.value = null
   membershipError.value = ''
+  step.value = 'account'
 }
 function inviteAnother() {
   name.value = ''
@@ -135,14 +236,26 @@ function inviteAnother() {
   employeeId.value = undefined
   selectedCandidate.value = undefined
   selectedRoleIds.value = []
+  accountAttempted.value = false
+  rolesAttempted.value = false
+  errorKey.value = ''
   saved.value = false
   sent.value = null
   added.value = null
+  step.value = 'account'
+  modalRef.value?.reset('account')
 }
 </script>
 
 <template>
-  <SharedCreatePanel :title="t('access.users.grantTitle')" :back-to="backTo">
+  <SharedActionModal
+    ref="modalRef"
+    v-model:step="modalStep"
+    :title="t('access.users.grantTitle')"
+    :back-to="backTo"
+    :steps="showForm ? steps : undefined"
+    :pending="busy"
+  >
     <SharedPageState empty-icon="i-lucide-lock" v-if="forbidden" :empty="true" :empty-text="t('access.forbidden')" />
     <div v-else-if="sent" class="liwan-form">
       <UAlert role="status" color="success" variant="subtle" icon="i-lucide-mail-check" :title="t(sent.reactivated ? 'access.users.resetLinkSentTitle' : 'access.users.invitationSentTitle', { email: sent.email })" :description="sent.reactivated ? undefined : t('access.users.invitationSentBody')" />
@@ -163,55 +276,111 @@ function inviteAnother() {
       </SharedFormActions>
     </div>
     <ExistingAccountConfirm v-else-if="existing" :name="existing.name" :home-company="existing.homeCompany" :pending="addMembership.isPending.value" :error="membershipError" @confirm="confirmMembership" @cancel="declineMembership" />
-    <UForm v-else :state="{ name, login, employeeId, selectedRoleIds }" class="liwan-form" method="post" @submit="submit">
+    <UForm v-else :state="{ name, login, employeeId, selectedRoleIds }" class="liwan-form" method="post" novalidate @submit="onFormSubmit">
       <SharedUnsavedChanges :dirty="dirty" />
-      <SharedSegmentedControl v-if="bridge.available.value" :label="t('access.users.mode')" :items="modeItems" :model-value="mode" @update:model-value="chosenMode = $event as Mode" />
-      <SharedFormSection v-if="mode === 'employee'" panel :title="t('access.users.employee')">
-        <div class="grid gap-4">
-          <EmployeeAccountPicker v-model="employeeId" v-model:candidate="selectedCandidate" :requested-employee-id="hasRequestedEmployee ? requestedEmployeeId : undefined" />
-          <UFormField v-if="selectedCandidate && !isReactivation && !employeeBlocked" :label="t('access.users.loginEmail')" name="login" :help="t('access.users.employeeLoginHint')" :error="loginInvalid ? t('access.users.loginInvalid') : undefined" required>
-            <UInput id="login" v-model="login" type="email" autocomplete="off" dir="ltr" class="w-full" required :disabled="!hydrated" />
-          </UFormField>
-        </div>
-      </SharedFormSection>
-      <SharedFormSection v-else panel :title="t('access.users.accountDetails')">
-        <div class="grid gap-4">
-          <UFormField :label="t('access.users.name')" name="name" required>
-            <UInput id="name" v-model="name" autocomplete="off" class="w-full" required :disabled="!hydrated" />
-          </UFormField>
-          <UFormField :label="t('access.users.loginEmail')" name="login" :help="t('access.users.loginHint')" :error="loginInvalid ? t('access.users.loginInvalid') : undefined" required>
-            <UInput id="login" v-model="login" type="email" autocomplete="off" dir="ltr" class="w-full" required :disabled="!hydrated" />
-          </UFormField>
-        </div>
-      </SharedFormSection>
-      <SharedFormSection panel :title="t('access.users.role')">
-        <div class="grid gap-3">
-          <RoleCheckboxes v-model="selectedRoleIds" :roles="availableRoles" :legend="t('access.users.role')" :disabled="!hydrated || roles.isLoading.value" />
-          <p v-if="roles.isLoading.value" class="text-sm text-muted">{{ t('access.users.loadingRoles') }}</p>
-          <UAlert v-else-if="roles.error.value" color="error" variant="subtle" :title="t('errors.generic')" />
-        </div>
-      </SharedFormSection>
-      <p v-if="existingUser.isLoading.value" class="text-sm text-muted">{{ t('access.users.loadingAccount') }}</p>
-      <UAlert v-else-if="existingUser.error.value" color="error" variant="subtle" :title="t('errors.generic')" />
+      <UAlert v-if="errorKey" role="alert" color="error" variant="subtle" :title="errorKey" data-testid="settings-user-error" />
       <UAlert v-if="atSeatLimit" role="alert" color="warning" variant="subtle" icon="i-lucide-users" :title="t('access.users.seatLimitReached', { limit: seatLimit })" />
-      <p v-else-if="seatLimit !== null" class="text-sm text-muted" data-testid="seat-line">{{ t('access.users.seatLine', { number: seatNumber, limit: seatLimit }) }}</p>
-      <SharedFormSection v-if="selectedCapabilities.length" panel :title="t('access.users.resultingCapabilities')">
-        <ul class="flex flex-wrap gap-2">
-          <li v-for="(capability, index) in selectedCapabilities" :key="index"><SharedStatusBadge tone="neutral" size="sm" :label="capability" /></li>
-        </ul>
-      </SharedFormSection>
-      <UAlert v-if="errorKey" role="alert" color="error" variant="subtle" :title="errorKey" />
+
+      <div v-show="step === 'account'" class="flex flex-col gap-(--liwan-gap-card)" data-testid="settings-user-step-account">
+        <SharedSegmentedControl v-if="bridge.available.value" :label="t('access.users.mode')" :items="modeItems" :model-value="mode" @update:model-value="chosenMode = $event as Mode" />
+        <SharedFormSection v-if="mode === 'employee'" panel :title="t('access.users.employee')">
+          <div class="grid gap-4">
+            <EmployeeAccountPicker v-model="employeeId" v-model:candidate="selectedCandidate" :requested-employee-id="hasRequestedEmployee ? requestedEmployeeId : undefined" />
+            <p v-if="employeeError" class="text-sm text-error" role="alert" data-testid="settings-user-employee-error">{{ employeeError }}</p>
+            <UFormField v-if="selectedCandidate && !isReactivation && !employeeBlocked" :label="t('access.users.loginEmail')" name="login" :help="t('access.users.employeeLoginHint')" :error="loginError" required>
+              <UInput id="login" v-model="login" type="email" autocomplete="off" dir="ltr" class="w-full" required :disabled="!hydrated" />
+            </UFormField>
+          </div>
+        </SharedFormSection>
+        <SharedFormSection v-else panel :title="t('access.users.accountDetails')">
+          <div class="grid gap-4">
+            <UFormField :label="t('access.users.name')" :error="nameError" name="name" required>
+              <UInput id="name" v-model="name" autocomplete="off" class="w-full" required :disabled="!hydrated" />
+            </UFormField>
+            <UFormField :label="t('access.users.loginEmail')" name="login" :help="t('access.users.loginHint')" :error="loginError" required>
+              <UInput id="login" v-model="login" type="email" autocomplete="off" dir="ltr" class="w-full" required :disabled="!hydrated" />
+            </UFormField>
+          </div>
+        </SharedFormSection>
+        <p v-if="existingUser.isLoading.value" class="text-sm text-muted">{{ t('access.users.loadingAccount') }}</p>
+        <UAlert v-else-if="existingUser.error.value" color="error" variant="subtle" :title="t('errors.generic')" />
+      </div>
+
+      <div v-show="step === 'roles'" class="flex flex-col gap-(--liwan-gap-card)" data-testid="settings-user-step-roles">
+        <SharedFormSection panel :title="t('access.users.role')">
+          <div class="grid gap-3">
+            <RoleCheckboxes v-model="selectedRoleIds" :roles="availableRoles" :legend="t('access.users.role')" :disabled="!hydrated || roles.isLoading.value" />
+            <p v-if="roleError" class="text-sm text-error" role="alert" data-testid="settings-user-role-error">{{ roleError }}</p>
+            <p v-if="roles.isLoading.value" class="text-sm text-muted">{{ t('access.users.loadingRoles') }}</p>
+            <UAlert v-else-if="roles.error.value" color="error" variant="subtle" :title="t('errors.generic')" />
+          </div>
+        </SharedFormSection>
+        <p v-if="!atSeatLimit && seatLimit !== null" class="text-sm text-muted" data-testid="seat-line">{{ t('access.users.seatLine', { number: seatNumber, limit: seatLimit }) }}</p>
+        <SharedFormSection v-if="capabilitiesError || selectedCapabilities.length" panel :title="t('access.users.resultingCapabilities')">
+          <SharedPageState :error="capabilitiesError" @retry="retryCapabilities">
+            <ul class="flex flex-wrap gap-2">
+              <li v-for="(capability, index) in selectedCapabilities" :key="index"><SharedStatusBadge tone="neutral" size="sm" :label="capability" /></li>
+            </ul>
+          </SharedPageState>
+        </SharedFormSection>
+      </div>
+
       <SharedFormActions>
-        <div class="ms-auto flex flex-wrap items-center gap-2">
-          <UButton :to="backTo" color="neutral" variant="outline" :label="t('app.cancel')" />
+        <div class="flex flex-wrap items-center gap-2">
           <UButton
+            v-if="step === 'account'"
+            :to="backTo"
+            color="neutral"
+            variant="outline"
+            :disabled="!hydrated || busy"
+            :label="t('app.cancel')"
+            data-testid="settings-user-cancel"
+          />
+          <template v-else>
+            <UButton
+              type="button"
+              color="neutral"
+              variant="outline"
+              icon="i-lucide-arrow-left"
+              :ui="{ leadingIcon: 'rtl:rotate-180' }"
+              :disabled="!hydrated || busy"
+              :label="t('states.previous')"
+              data-testid="settings-user-prev"
+              @click="modalRef?.prev()"
+            />
+            <UButton
+              :to="backTo"
+              color="neutral"
+              variant="ghost"
+              :disabled="!hydrated || busy"
+              :label="t('app.cancel')"
+              data-testid="settings-user-cancel"
+            />
+          </template>
+        </div>
+        <div class="ms-auto flex flex-wrap items-center gap-2">
+          <UButton
+            v-if="step === 'account'"
             type="submit"
             color="primary"
+            trailing-icon="i-lucide-arrow-right"
+            :ui="{ trailingIcon: 'rtl:rotate-180' }"
+            :disabled="!hydrated || busy || existingUser.isLoading.value"
+            :label="t('states.next')"
+            data-testid="settings-user-next"
+          />
+          <UButton
+            v-else
+            type="submit"
+            color="primary"
+            icon="i-lucide-check"
+            :loading="busy"
             :label="isReactivation ? t('access.users.reactivateAccount') : t('access.users.sendInvitation')"
             :disabled="!hydrated || busy || roles.isLoading.value || existingUser.isLoading.value || identityMissing || selectedRoleIds.length === 0"
+            data-testid="settings-user-submit"
           />
         </div>
       </SharedFormActions>
     </UForm>
-  </SharedCreatePanel>
+  </SharedActionModal>
 </template>

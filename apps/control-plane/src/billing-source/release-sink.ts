@@ -7,7 +7,6 @@ import { assertNewestAuthorized, requeueUnstartedReleases } from '../entitlement
 import { markApplied, releaseOf } from '../entitlements/store.js'
 import { foundedStageOf, foundingSkippedOf } from '../shared/onboarding.js'
 import { reportFoundingSkipped } from './founding-state.js'
-import { resolveIssue } from './issues.js'
 import { reportDelivery } from './writeback.js'
 
 /**
@@ -20,12 +19,13 @@ async function lock(client: PoolClient, job: SharedReconfigureJob): Promise<void
 
 /**
  * The job must deliver the newest authorized release of this source (`assertNewestAuthorized`). A tenant no subscription is
- * bound to has nothing that may release anything (`order_not_released`).
+ * bound to has nothing that may release anything (`order_not_released`). A restore targets the applied release,
+ * checked by assertReleaseAuthority, even when a newer release is pending.
  */
 async function verifyTarget(client: PoolClient, job: SharedReconfigureJob): Promise<void> {
   const bound = await client.query('SELECT 1 FROM billing_source_subscriptions WHERE control_tenant_id=$1', [job.controlTenantId])
   if (!bound.rowCount) throw Error('order_not_released')
-  await assertNewestAuthorized(client, job, 'billing_source')
+  if (!job.restore) await assertNewestAuthorized(client, job, 'billing_source')
 }
 
 /**
@@ -39,25 +39,30 @@ async function welcomeFounded(client: PoolClient, tenantId: string, subscription
 }
 
 /**
- * The tenant confirmed the release: in one transaction, the subscription row first, then the release and the state
- * (`markApplied`), then the delivery written back to Liwan (`delivered`, with the workspace URL) and the holds a delivery
- * explains are cleared. A founded workspace then invites its administrator.
+ * The tenant confirmed the release, in the caller's transaction: the subscription row first, then the release and the state
+ * (`markApplied`), then the delivery written back to Liwan (`delivered`, with the workspace URL). The holds a delivery
+ * explains are cleared when it was authored for the stored revision; after a change the hold stays for the next evaluation,
+ * which is asked for either way. The issue of a failed delivery is left to that evaluation: the job can still stop after this.
+ * A founded workspace then invites its administrator.
  */
+export async function recordApplied(client: PoolClient, releaseId: string): Promise<void> {
+  const release = await releaseOf(client, releaseId)
+  if (!release) throw new Error('entitlement_release_missing')
+  const row = (await client.query('SELECT subscription_id FROM billing_source_subscriptions WHERE control_tenant_id=$1 FOR UPDATE', [release.control_tenant_id])).rows[0]
+  await markApplied(client, releaseId)
+  if (!row) return
+  const subscriptionId = String(row.subscription_id)
+  const binding = (await client.query('SELECT host FROM shared_registry_bindings WHERE control_tenant_id=$1', [release.control_tenant_id])).rows[0]
+  await reportDelivery(client, { subscriptionId, state: 'delivered', ...(binding ? { workspaceUrl: `https://${binding.host}` } : {}) })
+  await client.query(`UPDATE billing_source_subscriptions SET hold=NULL,held_since=NULL WHERE subscription_id=$1 AND hold IN ('delivery_in_flight','delivery_failed')
+    AND delivery_attempts_key LIKE revision::text||':%:'||$2::text`, [subscriptionId, release.entitlement.digest])
+  await client.query(`UPDATE billing_source_subscriptions SET delivery_attempts=0,delivery_attempts_key=NULL,evaluated_at=NULL WHERE subscription_id=$1`, [subscriptionId])
+  await welcomeFounded(client, release.control_tenant_id, subscriptionId)
+}
+
+/** The engine's receipt of a delivery, in a transaction of its own. */
 async function applied(pool: Pool, input: { releaseId: string }): Promise<void> {
-  await transaction(pool, async client => {
-    const release = await releaseOf(client, input.releaseId)
-    if (!release) throw new Error('entitlement_release_missing')
-    const row = (await client.query('SELECT subscription_id FROM billing_source_subscriptions WHERE control_tenant_id=$1 FOR UPDATE', [release.control_tenant_id])).rows[0]
-    await markApplied(client, input.releaseId)
-    if (!row) return
-    const subscriptionId = String(row.subscription_id)
-    const binding = (await client.query('SELECT host FROM shared_registry_bindings WHERE control_tenant_id=$1', [release.control_tenant_id])).rows[0]
-    await reportDelivery(client, { subscriptionId, state: 'delivered', ...(binding ? { workspaceUrl: `https://${binding.host}` } : {}) })
-    await resolveIssue(client, 'delivery_failed', `subscription:${subscriptionId}`)
-    await client.query(`UPDATE billing_source_subscriptions SET delivery_attempts=0,delivery_attempts_key=NULL WHERE subscription_id=$1`, [subscriptionId])
-    await client.query(`UPDATE billing_source_subscriptions SET hold=NULL,held_since=NULL WHERE subscription_id=$1 AND hold IN ('delivery_in_flight','delivery_failed')`, [subscriptionId])
-    await welcomeFounded(client, release.control_tenant_id, subscriptionId)
-  })
+  await transaction(pool, client => recordApplied(client, input.releaseId))
 }
 
 /**

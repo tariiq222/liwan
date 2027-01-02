@@ -1,4 +1,4 @@
-import { HrLeaveBellKindSchema, HrLeaveBellRowSchema, HrOnboardingStepBellRowSchema } from '../index'
+import { HrLeaveBellKindSchema, HrLeaveBellRowSchema, HrOnboardingStepBellRowSchema, HrShiftRequestBellRowSchema, HrShiftRequestDecidedBellRowSchema } from '../index'
 
 const row = { id: 4, kind: 'hr.leave_approved', leave_id: 9, title: '2026-11-02 - 2026-11-03', created_at: '2026-10-29T09:00:00Z', is_read: false }
 
@@ -24,5 +24,34 @@ describe('HrOnboardingStepBellRowSchema', () => {
   it('rejects a row without its run or with another kind', () => {
     expect(() => HrOnboardingStepBellRowSchema.parse({ ...step, run_id: undefined })).toThrow()
     expect(() => HrOnboardingStepBellRowSchema.parse({ ...step, kind: 'hr.leave_approved' })).toThrow()
+  })
+})
+
+describe('HrShiftRequestBellRowSchema', () => {
+  const request = { id: 6, kind: 'hr.shift_change_requested', request_id: 12, title: 'Noura', created_at: '2026-10-29T09:00:00Z', is_read: false }
+
+  it('accepts a row that points at its request', () => {
+    expect(HrShiftRequestBellRowSchema.parse(request).request_id).toBe(12)
+  })
+
+  it('rejects a row without its request or with another kind', () => {
+    expect(() => HrShiftRequestBellRowSchema.parse({ ...request, request_id: undefined })).toThrow()
+    expect(() => HrShiftRequestBellRowSchema.parse({ ...request, kind: 'hr.warning_issued' })).toThrow()
+  })
+})
+
+describe('HrShiftRequestDecidedBellRowSchema', () => {
+  const applied = { id: 7, kind: 'hr.shift_request_decided', request_id: 12, title: 'Noura', outcome: 'applied', reason: null, created_at: '2026-10-30T09:00:00Z', is_read: false }
+
+  it('accepts the two outcomes, a rejection with its reason', () => {
+    expect(HrShiftRequestDecidedBellRowSchema.parse(applied).reason).toBeNull()
+    expect(HrShiftRequestDecidedBellRowSchema.parse({ ...applied, outcome: 'rejected', reason: 'لا يوجد بديل' }).outcome).toBe('rejected')
+  })
+
+  it('rejects another outcome or kind and a row without its request or its reason key', () => {
+    expect(() => HrShiftRequestDecidedBellRowSchema.parse({ ...applied, outcome: 'withdrawn' })).toThrow()
+    expect(() => HrShiftRequestDecidedBellRowSchema.parse({ ...applied, kind: 'hr.shift_change_requested' })).toThrow()
+    expect(() => HrShiftRequestDecidedBellRowSchema.parse({ ...applied, request_id: undefined })).toThrow()
+    expect(() => HrShiftRequestDecidedBellRowSchema.parse({ ...applied, reason: undefined })).toThrow()
   })
 })

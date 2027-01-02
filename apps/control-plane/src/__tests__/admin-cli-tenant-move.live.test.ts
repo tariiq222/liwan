@@ -157,7 +157,7 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
     return customer
   }
   const insertJob = (on: Plane, w: Workspace, state: string, authority: Record<string, unknown> = {}) => on.pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state)
-    VALUES($1,$2,$3,$4,repeat('a',64),'test',1,'In flight',$5)`, [randomUUID(), w.id, randomUUID(), { operation: 'reconfigure', authority }, state])
+    VALUES($1,$2,$3,$4,repeat('a',64),'test',1,'In flight',$5) RETURNING id`, [randomUUID(), w.id, randomUUID(), { operation: 'reconfigure', authority }, state])
   /** A restore approved for the workspace into `target`; returns the approval. */
   async function approvedRestore(on: Plane, w: Workspace, target = `liwan_scratch_${hex()}`) {
     const backup = randomUUID(), approval = randomUUID()
@@ -187,7 +187,12 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
     ['tenant_suspension_unconfirmed', 'the workspace has not confirmed the suspension', w => production.pool.query('UPDATE entitlement_state SET status_pushed=NULL WHERE control_tenant_id=$1', [w.id])],
     ['tenant_suspension_unconfirmed', 'the workspace confirmed another reason', w => production.pool.query("UPDATE entitlement_state SET suspension_reason_pushed='non_payment' WHERE control_tenant_id=$1", [w.id])],
     ['tenant_job_open', 'a job is queued', w => insertJob(production, w, 'queued')],
-    ['tenant_job_open', 'a job is running', w => insertJob(production, w, 'running')],
+    ['tenant_job_open', 'a job is running', async w => {
+      const inserted = await insertJob(production, w, 'running')
+      const id: string = inserted.rows[0]!.id
+      // No worker owns this fabricated actor; retire its exact row after the refusal assertions.
+      return async () => { await production.pool.query("UPDATE shared_jobs SET state='failed' WHERE id=$1 AND state='running'", [id]) }
+    }],
     ['tenant_job_open', 'an AI push needs intervention', w => insertJob(production, w, 'needs_intervention', { ai_push: true })],
     ['tenant_job_open', 'a restored copy waits for its route', async w => production.pool.query("INSERT INTO shared_restore_publications(approval_id,control_tenant_id,runtime_scope,issuer,actor_uid,reason) VALUES($1,$2,'scope','test',7,'Publish the copy')", [await approvedRestore(production, w), w.id])],
     ['tenant_job_open', 'a storage run is due', w => production.pool.query('INSERT INTO tenant_storage(control_tenant_id) VALUES($1)', [w.id])],
@@ -196,14 +201,18 @@ suite('admin CLI tenant move (requires CONTROL_TEST_DATABASE_URL)', () => {
   describe('tenant-export', () => {
     it.each(REFUSED)('refuses with %s when %s, and so does the hand-over; neither changes anything', async (code, _why, breakIt) => {
       const w = await movable()
-      await breakIt(w)
-      await publish(production)
-      await unchangedBy(production, async () => {
-        await expect(exportTenant(production.pool, w.id)).rejects.toMatchObject({ code })
-        // A disabled route of a shared workspace is no state the hand-over knows, so it is named for what it is; so is a customer's own host.
-        const inconsistent = ['tenant_binding_unavailable', 'tenant_hosted_elsewhere'].includes(code)
-        await expect(move(production, w, 'dedicated')).rejects.toMatchObject({ code: inconsistent ? 'tenant_hosting_inconsistent' : code })
-      })
+      const cleanup = await breakIt(w)
+      try {
+        await publish(production)
+        await unchangedBy(production, async () => {
+          await expect(exportTenant(production.pool, w.id)).rejects.toMatchObject({ code })
+          // A disabled route of a shared workspace is no state the hand-over knows, so it is named for what it is; so is a customer's own host.
+          const inconsistent = ['tenant_binding_unavailable', 'tenant_hosted_elsewhere'].includes(code)
+          await expect(move(production, w, 'dedicated')).rejects.toMatchObject({ code: inconsistent ? 'tenant_hosting_inconsistent' : code })
+        })
+      } finally {
+        if (typeof cleanup === 'function') await cleanup()
+      }
     })
 
     it('refuses an unknown tenant, one without a binding, one suspended for non-payment and one still on a billing release', async () => {

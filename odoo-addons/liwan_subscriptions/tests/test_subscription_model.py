@@ -200,17 +200,17 @@ class TestSubscriptionRevision(LiwanSubscriptionsCase):
         subscription = self.make()
         specs = self.default_lines()
         specs[0]['unit_price'] = 120.0
-        subscription._liwan_set_lines(specs, 'new price')
+        subscription._liwan_set_lines(specs, 'new price', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         self.assertEqual(self.revision(subscription), 1)
         specs[0]['quantity'] = 6
-        subscription._liwan_set_lines(specs, 'more seats')
+        subscription._liwan_set_lines(specs, 'more seats', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         self.assertEqual(self.revision(subscription), 2)
         specs[1]['free_until'] = self.day(20)
-        subscription._liwan_set_lines(specs, 'free days')
+        subscription._liwan_set_lines(specs, 'free days', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         self.assertEqual(self.revision(subscription), 3)
-        subscription._liwan_set_lines(specs[:1], 'drop one')
+        subscription._liwan_set_lines(specs[:1], 'drop one', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         self.assertEqual(self.revision(subscription), 4)
-        subscription._liwan_set_lines([*specs[:1], {'product_id': self.desk.id, 'quantity': 1}], 'add one')
+        subscription._liwan_set_lines([*specs[:1], {'product_id': self.desk.id, 'quantity': 1}], 'add one', expected_revision=subscription.revision, expected_lines=subscription._liwan_reviewed_lines())
         self.assertEqual(self.revision(subscription), 5)
 
     def test_a_snapshot_field_of_the_customer_bumps_every_live_subscription_of_it(self):

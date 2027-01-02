@@ -13,6 +13,10 @@ from odoo.addons.liwan_api.tests.common import LiwanApiCase
 from odoo.addons.liwan_core.models import secret_box
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_subscriptions.models.periods import period_end, period_start
+from odoo.addons.liwan_subscriptions.models.subscription_actions import (
+    LiwanSubscriptionActions,
+)
+from odoo.addons.liwan_subscriptions.serializers.subscription import dump_subscription
 
 SUBSCRIPTIONS = '/api/v1/subscriptions'
 MANAGER_ROLE = 'liwan_subscriptions.role_subscriptions_manager'
@@ -22,6 +26,20 @@ MANAGE = 'subscriptions.manage'
 ACTIVATE = 'subscriptions.activate'
 END = 'subscriptions.end'
 SETTINGS = 'subscriptions.settings.manage'
+
+
+# What ``line_options`` and ``line_limits`` answer for a line without the key.
+ABSENT = 'absent'
+
+
+def line_options(body):
+    """The ``options`` of each line of a served body or a snapshot, by product code."""
+    return {line['product_code']: line.get('options', ABSENT) for line in body['lines']}
+
+
+def line_limits(body):
+    """The ``limits`` of each line of a served body or a snapshot, by product code."""
+    return {line['product_code']: line.get('limits', ABSENT) for line in body['lines']}
 
 
 def billing_period(anchor, index=0, months=1):
@@ -129,6 +147,20 @@ class LiwanSubscriptionsCase(LiwanApiCase):
 
         self.patch(type(self.env['liwan.mail.send']), '_liwan_send', send)
 
+    def refuse_modules(self):
+        """Pin the hook on the modules of a line to the refusal of this addon: an installed extension overrides it."""
+        self.patch(
+            type(self.env['liwan.subscription']), '_liwan_check_line_options',
+            LiwanSubscriptionActions._liwan_check_line_options,
+        )
+
+    def refuse_limits(self):
+        """Pin the hook on the limits of a line to the refusal of this addon: an installed extension overrides it."""
+        self.patch(
+            type(self.env['liwan.subscription']), '_liwan_check_line_limits',
+            LiwanSubscriptionActions._liwan_check_line_limits,
+        )
+
     # ---- fixtures ----
 
     def day(self, days=0, base=None):
@@ -189,6 +221,16 @@ class LiwanSubscriptionsCase(LiwanApiCase):
     def api_as(self, user, method, path, json=None):
         self.authenticate(user.login, f'{user.login}_pass_123')
         return self.api(method, path, json=json)
+
+    def lines_review(self, subscription):
+        detail = dump_subscription(subscription)
+        return {
+            'expected_revision': detail['revision'],
+            'expected_lines': [{
+                **{key: row[key] for key in ('id', 'product_id', 'quantity', 'unit_price', 'free_until')},
+                'options': row.get('options'),
+            } for row in detail['lines']],
+        }
 
     def call(self, user, method, path, json=None, expect=200):
         response = self.api_as(user, method, path, json)

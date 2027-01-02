@@ -3,7 +3,7 @@ from collections import defaultdict
 from math import copysign
 from typing import NamedTuple
 
-from odoo import Command, api, models
+from odoo import Command, api, fields, models
 from odoo.tools import float_round
 from odoo.tools.osutil import clean_filename
 
@@ -55,6 +55,36 @@ def overlap(amounts, others):
 class AccountMove(models.Model):
     _inherit = 'account.move'
 
+    def _liwan_settled_money(self):
+        """The payments and bank lines settled against this document. A linked payment with no journal entry counts while
+        in process or paid: a bounced cheque keeps its link and state, and contributes no money."""
+        self.ensure_one()
+        linked = self.matched_payment_ids.filtered(lambda payment: not payment.move_id and payment.state in ('in_process', 'paid'))
+        payments = self._get_reconciled_payments() | linked
+        return payments, self._get_reconciled_statement_lines()
+
+    def _liwan_has_outbound_money(self):
+        """Whether a real outbound payment or a debit from the bank statement settled any of this document."""
+        payments, statements = self._liwan_settled_money()
+        return bool(payments.filtered(lambda payment: payment.payment_type == 'outbound')) or any(line.amount < 0 for line in statements)
+
+    def _liwan_outbound_settled_amount(self):
+        """Money actually returned against this credit note, in its currency; accounting-only matches contribute zero."""
+        self.ensure_one()
+        parts = self.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable').matched_debit_ids
+        returned = parts.filtered(lambda part: part.debit_move_id.payment_id.payment_type == 'outbound'
+                                  or part.debit_move_id.move_id.statement_line_id.amount < 0)
+        linked = self.matched_payment_ids.filtered(
+            lambda payment: not payment.move_id and payment.state in ('in_process', 'paid') and payment.payment_type == 'outbound'
+            and payment.invoice_ids == self and payment.company_id == self.company_id and payment.currency_id == self.currency_id,
+        )
+        # A shared no-entry voucher carries no per-note allocation; neither its links nor currency conversion prove a share.
+        unallocated = max(0.0, self._liwan_amount_paid() - sum(parts.mapped('credit_amount_currency')))
+        return sum(returned.mapped('credit_amount_currency')) + min(sum(linked.mapped('amount')), unallocated)
+
+    # Set by the payment flow alone. No refund is linked to such a note, and nothing else tells it from a note staff wrote.
+    liwan_credits_unpaid = fields.Boolean('Credits What Nobody Paid', readonly=True, copy=False)
+
     @api.model_create_multi
     def create(self, vals_list):
         return super().create([self._liwan_note_values(vals) for vals in vals_list])
@@ -78,14 +108,16 @@ class AccountMove(models.Model):
     def _compute_invoice_default_sale_person(self):
         """When it is made, an invoice from an order carries the order's salesperson, or none; any other takes the user who
         made it. A later change of the customer by Finance gives an invoice with no salesperson to the user who makes the
-        change, never to the employee responsible for the customer. Stock puts that employee first, and its personal rule
+        change, never to the employee responsible for the customer. When the acting user is not internal, the invoice takes
+        its creator if that is an internal user, otherwise nobody. Stock puts that employee first, and its personal rule
         for the salesman group (which ``sales.read`` implies) would then open Finance's invoices to them."""
         unsold = self.filtered(
             lambda move: move.partner_id and not move.invoice_user_id and move.is_sale_document(include_receipts=True),
         )
         super()._compute_invoice_default_sale_person()
         for move in unsold:
-            move.invoice_user_id = self.env.user if self.env.user._is_internal() else move.create_uid
+            maker = self.env.user if self.env.user._is_internal() else move.create_uid
+            move.invoice_user_id = maker.filtered(lambda user: user._is_internal())
 
     def _liwan_customer(self):
         """The one customer the receivable items of these entries are booked on, or an empty partner."""

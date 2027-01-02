@@ -26,11 +26,13 @@ class LiwanDirectory(models.AbstractModel):
         return False
 
     @api.model
-    def _liwan_search_people(self, query=None, limit=20, offset=0):
+    def _liwan_search_people(self, query=None, limit=20, offset=0, user_id=None):
         """The people offered to choose from: never vendor support, which is not one of the customer's own people."""
         domain = self.env['liwan.access.service']._liwan_people_domain()
         if query:
             domain.append(('name', 'ilike', query))
+        if user_id is not None:
+            domain.append(('id', '=', user_id))
         return self.env['res.users'].search(domain, order='name, id', limit=limit, offset=offset)
 
     @api.model

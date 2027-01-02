@@ -9,6 +9,7 @@ from psycopg2.extensions import TRANSACTION_STATUS_IDLE
 from odoo import api, fields, models
 from odoo.tools import escape_psql
 
+from .client_address import client_address, client_bucket
 from .res_users import DEVICE_COOKIE
 
 _logger = logging.getLogger(__name__)
@@ -42,23 +43,20 @@ def delay_after(failures):
 class LiwanApiLoginThrottle(models.Model):
     """The counters of wrong sign-in attempts of one account: one per origin, and two for all origins together.
 
-    The origin is the account's own remembered device when the request presents one, else the address Odoo sees, so
-    that a delay closes the account only to whoever earned it. Known limit: behind the shared guard neither reaches Odoo
-    today (``proxy_mode`` is off, so the address is the guard's, and sign-in forwards no ``liwan_device`` cookie), so
-    every browser shares one origin per account and anyone's wrong guesses can still delay the holder. For it to hold,
-    the edge, the guard and the web login must forward the client address and that cookie to
-    ``/web/session/authenticate``, and ``_liwan_origin`` must read the forwarded address. The delay is checked before the
-    password and counted after it, so attempts sent in parallel can outrun it.
+    The origin is the account's own remembered device when the request presents one, else the client's address (an IPv6
+    client is its /64, ``client_bucket``), so that a delay closes the account only to whoever earned it. Behind the
+    shared guard that address is the one the edge set (``client_address``); a request there without a valid one counts
+    under the address Odoo sees, the guard's, which all such requests share. The delay is checked before the password and
+    counted after it, so attempts sent in parallel can outrun it.
 
     Guesses spread over many origins, or sent in parallel, stop at the account cap: a window admits
     ``ACCOUNT_MAX_FAILURES`` attempts to a password check, each taken atomically before the check, and a success gives
     them all back. A second row counts those that did fail, and its reaching the cap is what the owner is told. So
     whoever knows a login can close it until the window ends; a password set from an emailed link opens it at once. A
-    remembered device of the account is neither refused nor counted by the cap (owner decision 2026-12-08), which has
-    effect only once that cookie reaches Odoo on sign-in. An attempt that cannot be taken because the counter itself
-    faulted is refused like a taken-out cap, even with the right password (owner decision 2026-12-09); a fault when
-    counting its failure or giving the attempts back afterwards does not change the answer, since the attempt was
-    already taken.
+    remembered device of the account is neither refused nor counted by the cap (owner decision 2026-12-08). An attempt
+    that cannot be taken because the counter itself faulted is refused like a taken-out cap, even with the right password
+    (owner decision 2026-12-09); a fault when counting its failure or giving the attempts back afterwards does not change
+    the answer, since the attempt was already taken.
 
     The key is the SHA-256 of the normalized login and the origin a SHA-256 too, so neither is stored, and an unknown
     login gets rows like a known one so the answer never tells them apart. A counter is written on its own cursor and
@@ -103,7 +101,8 @@ class LiwanApiLoginThrottle(models.Model):
         device = devices._liwan_usable(httprequest.cookies.get(DEVICE_COOKIE))
         if device and self._liwan_key(device.user_id.login) == key:
             return self._liwan_key(f'device:{device.token_hash}'), True
-        return self._liwan_key(f"address:{httprequest.environ['REMOTE_ADDR']}"), False
+        address = client_bucket(client_address(httprequest)) or httprequest.environ['REMOTE_ADDR']
+        return self._liwan_key(f'address:{address}'), False
 
     @api.model
     def _liwan_account_origins(self):

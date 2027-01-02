@@ -5,6 +5,7 @@ import {
   InboxChannelPatchSchema,
   InboxChannelSchema,
   InboxChannelWorkListSchema,
+  InboxAutomationChannelListSchema,
   InboxEventListSchema,
   InboxConversationCountsSchema,
   InboxConversationListSchema,
@@ -16,8 +17,8 @@ import {
   InboxAgentAvailabilityPatchSchema,
   InboxAgentListSchema,
   InboxAgentShiftsSchema,
-  InboxDepartmentSchema,
-  InboxDepartmentWriteSchema,
+  InboxTeamSchema,
+  InboxTeamWriteSchema,
   InboxSettingsPatchSchema,
   InboxChannelAutomationSchema,
   InboxRuleSchema,
@@ -33,7 +34,7 @@ const CONVERSATION = {
   id: 1,
   contact: { id: 2, name: 'Sara', phone: '+966500000000', email: null, erased: false },
   channel: { id: 3, name: 'Main WhatsApp', kind: 'whatsapp' },
-  department: null,
+  team: null,
   assignee: { id: 4, name: 'Agent' },
   state: 'open',
   priority: 'normal',
@@ -159,6 +160,17 @@ describe('InboxChannelSchema', () => {
     expect(InboxChannelSchema.safeParse({ ...native, twilio_webhook_url: twilio.twilio_webhook_url }).success).toBe(false)
   })
 
+  it('carries what TikTok is being told to stop or restore, none by default', () => {
+    const channel = channelFixture.items[0]!
+    const pause = { type: 'welcome', state: 'stopping', error: null }
+    const parsed = (tiktok_pauses?: unknown) => InboxChannelSchema.safeParse({ ...channel, tiktok_pauses })
+    expect(parsed().data?.tiktok_pauses).toEqual([])
+    expect(parsed([pause, { type: 'prompt', state: 'restoring', error: 'refused' }]).success).toBe(true)
+    expect(parsed([{ ...pause, type: 'away' }]).success).toBe(false)
+    expect(parsed([{ ...pause, state: 'done' }]).success).toBe(false)
+    expect(parsed([{ ...pause, attempts: 1 }]).success).toBe(false)
+  })
+
   it('never carries a secret value', () => {
     const keys = Object.keys(InboxChannelSchema.shape)
     expect(keys).not.toContain('access_token')
@@ -179,7 +191,7 @@ describe('InboxEventListSchema', () => {
 })
 
 describe('InboxChannelWorkListSchema', () => {
-  const WORK = { id: 3, name: 'Main WhatsApp', kind: 'whatsapp', department: { id: 7, name: 'Support' } }
+  const WORK = { id: 3, company_id: 1, name: 'Main WhatsApp', kind: 'whatsapp', team: { id: 7, name: 'Support' } }
 
   it('carries provider and Meta availability for Twilio references', () => {
     const twilio = { provider: 'twilio', has_meta: true }
@@ -197,7 +209,17 @@ describe('InboxChannelWorkListSchema', () => {
     expect(() => InboxChannelWorkListSchema.parse({
       items: [{ ...WORK, has_access_token: true }], total: 1,
     })).toThrow()
-    expect(InboxChannelWorkListSchema.parse({ items: [{ ...WORK, department: null }], total: 1 }).items[0].department).toBeNull()
+    expect(InboxChannelWorkListSchema.parse({ items: [{ ...WORK, team: null }], total: 1 }).items[0].team).toBeNull()
+  })
+
+  it('names the company of every channel reference', () => {
+    const { company_id: company, ...work } = WORK
+    const { team: _team, ...reference } = work
+    const automation = { ...reference, state: 'connected' }
+    expect(InboxChannelWorkListSchema.safeParse({ items: [work], total: 1 }).success).toBe(false)
+    expect(InboxAutomationChannelListSchema.safeParse({ items: [automation], total: 1 }).success).toBe(false)
+    expect(InboxAutomationChannelListSchema.parse({ items: [{ ...automation, company_id: company }], total: 1 }).items[0]?.company_id).toBe(1)
+    expect(InboxChannelSchema.parse(channelFixture.items[0]).company_id).toBe(1)
   })
 })
 
@@ -313,14 +335,14 @@ describe('automation schemas', () => {
     channel_id: null, name: 'Hours', active: true, match_kind: 'contains', keywords: ['الدوام', 'hours'], option_id: null,
     flow_field_key: null, flow_answer_value: null,
     hours: 'any', stop: true, reply: { body: 'نعمل من 9 إلى 5' }, resolve: false, flow_id: null,
-    department_id: null, assignee_id: null, tag_ids: [], priority: null,
+    team_id: null, assignee_id: null, tag_ids: [], priority: null,
   }
 
   it('accepts a keyword rule, an option rule and an order rule', () => {
     expect(InboxRuleWriteSchema.parse(RULE)).toEqual(RULE)
-    const option = { ...RULE, match_kind: 'option', keywords: [], option_id: 'menu_booking', reply: null, department_id: 3 }
+    const option = { ...RULE, match_kind: 'option', keywords: [], option_id: 'menu_booking', reply: null, team_id: 3 }
     expect(InboxRuleWriteSchema.parse(option)).toEqual(option)
-    const order = { ...RULE, match_kind: 'order', keywords: [], reply: null, department_id: 3 }
+    const order = { ...RULE, match_kind: 'order', keywords: [], reply: null, team_id: 3 }
     expect(InboxRuleWriteSchema.parse(order)).toEqual(order)
   })
 
@@ -334,13 +356,15 @@ describe('automation schemas', () => {
 
   it('validates the read rule schema with flow answer fields', () => {
     const readRule = {
-      id: 10, sequence: 1, channel: null, name: 'Hours', active: true, match_kind: 'contains', keywords: ['hours'],
+      id: 10, company_id: 1, sequence: 1, channel: null, name: 'Hours', active: true, match_kind: 'contains', keywords: ['hours'],
       option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true,
-      reply: { body: '9-5' }, resolve: false, flow: null, department: null, assignee: null, tags: [], priority: null,
+      reply: { body: '9-5' }, resolve: false, flow: null, team: null, assignee: null, tags: [], priority: null,
     }
     expect(InboxRuleSchema.parse(readRule)).toEqual(readRule)
     const { flow_field_key: _key, ...missingFieldKey } = readRule
     expect(InboxRuleSchema.safeParse(missingFieldKey).success).toBe(false)
+    const { company_id: _company, ...missingCompany } = readRule
+    expect(InboxRuleSchema.safeParse(missingCompany).success).toBe(false)
   })
 
   it('validates working hours ranges', () => {
@@ -361,35 +385,35 @@ describe('automation schemas', () => {
   })
 
   it('carries the assignment policy in settings', () => {
-    const settings = { visibility_policy: 'department', auto_close_hours: 72, retention_months: 24, assignment_policy: 'round_robin', first_response_alert_minutes: 15, report_retention_months: 36, agent_shifts_enabled: true, unavailable_release: 'release' }
+    const settings = { visibility_policy: 'team', auto_close_hours: 72, retention_months: 24, assignment_policy: 'round_robin', first_response_alert_minutes: 15, report_retention_months: 36, agent_shifts_enabled: true, unavailable_release: 'release' }
     expect(InboxSettingsSchema.parse(settings)).toEqual(settings)
     expect(InboxSettingsPatchSchema.parse({ agent_shifts_enabled: false, unavailable_release: 'keep' })).toEqual({ agent_shifts_enabled: false, unavailable_release: 'keep' })
     expect(InboxSettingsPatchSchema.safeParse({ unavailable_release: 'drop' }).success).toBe(false)
   })
 })
 
-describe('InboxDepartmentSchema and InboxDepartmentWriteSchema', () => {
-  const DEPT = { id: 7, name: 'Support', members: [{ id: 4, name: 'منى' }], assignment_policy: null }
-  const DEPT_WRITE = { name: 'Support', member_ids: [4], assignment_policy: null }
+describe('InboxTeamSchema and InboxTeamWriteSchema', () => {
+  const TEAM = { id: 7, name: 'Support', members: [{ id: 4, name: 'منى' }], assignment_policy: null }
+  const TEAM_WRITE = { name: 'Support', member_ids: [4], assignment_policy: null }
 
   it('accepts null and every assignment policy on read and write', () => {
     for (const assignment_policy of [null, 'manual', 'round_robin', 'least_open'] as const) {
-      expect(InboxDepartmentSchema.parse({ ...DEPT, assignment_policy })).toEqual({ ...DEPT, assignment_policy })
-      expect(InboxDepartmentWriteSchema.parse({ ...DEPT_WRITE, assignment_policy })).toEqual({ ...DEPT_WRITE, assignment_policy })
+      expect(InboxTeamSchema.parse({ ...TEAM, assignment_policy })).toEqual({ ...TEAM, assignment_policy })
+      expect(InboxTeamWriteSchema.parse({ ...TEAM_WRITE, assignment_policy })).toEqual({ ...TEAM_WRITE, assignment_policy })
     }
   })
 
-  it('rejects invalid, omitted or extra fields on department read and write', () => {
+  it('rejects invalid, omitted or extra fields on team read and write', () => {
     for (const bad of ['random', '', 123]) {
-      expect(InboxDepartmentSchema.safeParse({ ...DEPT, assignment_policy: bad }).success).toBe(false)
-      expect(InboxDepartmentWriteSchema.safeParse({ ...DEPT_WRITE, assignment_policy: bad }).success).toBe(false)
+      expect(InboxTeamSchema.safeParse({ ...TEAM, assignment_policy: bad }).success).toBe(false)
+      expect(InboxTeamWriteSchema.safeParse({ ...TEAM_WRITE, assignment_policy: bad }).success).toBe(false)
     }
-    const { assignment_policy: _a, ...deptWithoutPolicy } = DEPT
-    const { assignment_policy: _b, ...writeWithoutPolicy } = DEPT_WRITE
-    expect(InboxDepartmentSchema.safeParse(deptWithoutPolicy).success).toBe(false)
-    expect(InboxDepartmentWriteSchema.safeParse(writeWithoutPolicy).success).toBe(false)
-    expect(InboxDepartmentSchema.safeParse({ ...DEPT, extra: true }).success).toBe(false)
-    expect(InboxDepartmentWriteSchema.safeParse({ ...DEPT_WRITE, extra: true }).success).toBe(false)
+    const { assignment_policy: _a, ...teamWithoutPolicy } = TEAM
+    const { assignment_policy: _b, ...writeWithoutPolicy } = TEAM_WRITE
+    expect(InboxTeamSchema.safeParse(teamWithoutPolicy).success).toBe(false)
+    expect(InboxTeamWriteSchema.safeParse(writeWithoutPolicy).success).toBe(false)
+    expect(InboxTeamSchema.safeParse({ ...TEAM, extra: true }).success).toBe(false)
+    expect(InboxTeamWriteSchema.safeParse({ ...TEAM_WRITE, extra: true }).success).toBe(false)
   })
 })
 
@@ -430,12 +454,12 @@ describe('InboxPresetPreviewSchema', () => {
   const PREVIEW = {
     key: 'clinic',
     applied: false,
-    departments: [{ name: 'الاستقبال', exists: true }],
+    teams: [{ name: 'الاستقبال', exists: true }],
     tags: [{ name: 'استفسار', exists: false }],
     canned_replies: [{ shortcut: 'hours', body: 'ساعات الدوام: نستقبل رسائلكم في أي وقت.', exists: false }],
     welcome: { body: 'أهلًا', buttons: ['حجز موعد', 'ساعات الدوام', 'التحدث مع موظف'] },
     away: { body: 'نحن خارج الدوام' },
-    rules: [{ name: 'قائمة: حجز موعد', button: 'حجز موعد', reply: 'يسعدنا حجز موعد لك', department: 'المواعيد', tags: ['حجز موعد'], exists: false }],
+    rules: [{ name: 'قائمة: حجز موعد', button: 'حجز موعد', reply: 'يسعدنا حجز موعد لك', team: 'المواعيد', tags: ['حجز موعد'], exists: false }],
     campaigns: { stop_keywords: ['إيقاف التذكيرات'], start_keywords: ['تفعيل العروض'], stop_reply: 'تم الإيقاف', start_reply: 'تم التفعيل' },
     settings: null,
   }

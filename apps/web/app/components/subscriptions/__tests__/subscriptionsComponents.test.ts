@@ -5,9 +5,13 @@ import { renderToString } from 'vue/server-renderer'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
+import { createI18n } from 'vue-i18n'
+import ar from '../../../../i18n/locales/ar/subscriptions.json'
+import en from '../../../../i18n/locales/en/subscriptions.json'
 import { formatDate, formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { vueBindings } from '../../../../tests/vueBindings'
 import { activeSubscription, endedSubscription, foundingSubscription, overdueSubscription, subscriptionRows, suspendedSubscription } from '../../../../stories/subscriptions/subscriptionsFixtures'
+import { newSubscriptionLine, subscriptionLinesBody, subscriptionLinesDraft } from '../../../composables/subscriptions/subscriptionsDraft'
 import * as status from '../../../composables/subscriptions/subscriptionsStatus'
 
 // The compiled component with its script's imports supplied by name, so it runs without Nuxt's auto-imports.
@@ -35,8 +39,9 @@ function stubs(app: Vue.App) {
   return app
 }
 
-async function render(file: string, props: Record<string, unknown>) {
-  const component = new Function(...Object.keys(globals), compile(file))(...Object.values(globals))
+async function render(file: string, props: Record<string, unknown>, locale?: 'ar' | 'en') {
+  const bindings = locale ? { ...globals, useI18n: () => createI18n({ legacy: false, locale, messages: { ar, en } }).global } : globals
+  const component = new Function(...Object.keys(bindings), compile(file))(...Object.values(bindings))
   // The date helpers wrap each date in a left-to-right isolate; the text is read without it.
   return (await renderToString(stubs(Vue.createSSRApp(component, props)))).replace(/[\u2066\u2069]/g, '')
 }
@@ -82,6 +87,42 @@ describe('SubscriptionsCharges', () => {
 })
 
 describe('SubscriptionsDelivery', () => {
+  it.each(['ar', 'en'] as const)('shows an unpaid execution hold as awaiting verification in %s, without a denial or money due', async (locale) => {
+    const html = await render('SubscriptionsDelivery.vue', { subscription: {
+      ...foundingSubscription, refund: { allowed: false, reason: 'founding_execution_held' },
+    } }, locale)
+    expect(html).toContain(locale === 'ar' ? 'بانتظار التحقق' : 'Awaiting verification')
+    expect(html).toContain(locale === 'ar' ? 'تحقق فريق التشغيل' : 'operations team verifies')
+    expect(html).not.toContain(locale === 'ar' ? 'لا استرداد' : 'No refund')
+    expect(html).not.toContain('subscriptions.refund.')
+    expect(html).not.toContain('subscriptions-refund-due')
+    expect(html).not.toContain('<button')
+    expect(html).not.toContain('data-tone="success"')
+  })
+
+  it.each(['ar', 'en'] as const)('preserves the original refund due date while disbursement awaits verification in %s', async (locale) => {
+    const html = await render('SubscriptionsDelivery.vue', { subscription: {
+      ...suspendedSubscription, refund: { allowed: false, reason: 'founding_execution_held' },
+    } }, locale)
+    expect(html).toContain(formatDateTime(suspendedSubscription.refund_due_at).replace(/[\u2066\u2069]/g, ''))
+    expect(html).toContain('data-testid="subscriptions-refund-due"')
+    expect(html).toContain(locale === 'ar' ? 'موعد الاسترداد الأصلي' : 'Original refund due date')
+    expect(html).toContain(locale === 'ar' ? 'صرف الاسترداد معلّق' : 'Refund disbursement is on hold')
+    expect(html).toContain(locale === 'ar' ? 'بانتظار التحقق' : 'Awaiting verification')
+    expect(html).not.toContain(locale === 'ar' ? 'لا استرداد' : 'No refund')
+    expect(html).not.toContain('subscriptions.refund.')
+    expect(html).not.toContain('data-tone="success"')
+  })
+
+  it.each(['ar', 'en'] as const)('words an aborted execution reason safely in %s', async (locale) => {
+    const html = await render('SubscriptionsDelivery.vue', { subscription: {
+      ...foundingSubscription, delivery_reason: 'founding_execution_aborted',
+    } }, locale)
+    expect(html).toContain(locale === 'ar' ? 'توقف تجهيز مساحة العمل' : 'Workspace setup has stopped')
+    expect(html).not.toContain('founding_execution_aborted')
+    expect(html).not.toContain('subscriptions.delivery.reasons.')
+  })
+
   it('shows the state, the reason of a failure and the refund the server allows', async () => {
     const failed = await render('SubscriptionsDelivery.vue', { subscription: suspendedSubscription })
     expect(failed).toContain('subscriptions.delivery.failed')
@@ -184,5 +225,29 @@ describe('SubscriptionsLinesPanel', () => {
     expect(html).toContain('31/12/2026')
     expect(html).toContain('data-testid="subscriptions-amount"')
     expect(html).toContain('1300.00 SAR')
+  })
+
+  it.each<[string, string[] | undefined, string]>([
+    ['the whole application without a choice', undefined, 'wholeApplication'],
+    ['the base only for an empty choice', [], 'baseOnly'],
+    ['the chosen module keys in LTR isolates', ['hr.expenses', 'hr.payroll'], 'modules'],
+  ])('shows %s', async (_name, options, shown) => {
+    const { options: _options, ...line } = activeSubscription.lines[1]!
+    const html = await render('SubscriptionsLinesPanel.vue', { subscription: { ...activeSubscription, lines: [{ ...line, ...(options && { options }) }] } })
+    expect(html).toContain('data-testid="subscriptions-record-line-options-12"')
+    for (const key of ['wholeApplication', 'baseOnly', 'modules']) expect(html.includes(`subscriptions.record.${key}`), key).toBe(key === shown)
+    expect([...html.matchAll(/<bdi dir="ltr">(hr\.[^<]*)<\/bdi>/g)].map(match => match[1])).toEqual(options ?? [])
+  })
+})
+
+describe('SubscriptionsLinesEditPanel', () => {
+  it('builds the lines update body without an options key on any line', () => {
+    const draft = [
+      ...subscriptionLinesDraft(activeSubscription),
+      { ...newSubscriptionLine(), productId: 23, productName: 'تطبيق المشاريع' },
+    ]
+    const body = subscriptionLinesBody(draft)
+    expect(body).toHaveLength(3)
+    for (const line of body) expect('options' in line).toBe(false)
   })
 })

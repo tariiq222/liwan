@@ -2,7 +2,7 @@
 import type { RouteLocationRaw } from 'vue-router'
 import type { HelpdeskTicket, HelpdeskTicketCreate } from '@liwan/contracts'
 import { focusFormField, type ErrorSummaryItem } from '@liwan/ui/app/utils/formErrors'
-import { plainTextFromHtml } from '@/utils/meetingMinutesForm'
+import { plainTextFromHtml } from '@/utils/htmlText'
 import { initialTicketTeam } from '@/composables/helpdesk/helpdeskKeys'
 import { useHelpdeskReference, useCreateHelpdeskTicket, useUpdateHelpdeskTicket } from '@/composables/helpdesk/useHelpdesk'
 

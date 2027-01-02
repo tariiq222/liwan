@@ -59,6 +59,8 @@ async function header(invoice: Record<string, unknown>) {
   server.invoice = invoice
   const app = createSSRApp(InvoiceRecordActions, { record: useInvoiceRecord('out_invoice') as InvoiceRecordState })
   app.component('UButton', Button).component('SharedRowActions', { render: () => null })
+    .component('UFieldGroup', defineComponent({ setup: (_, { slots }) => () => h('div', slots.default?.()) }))
+    .component('UDropdownMenu', defineComponent({ setup: (_, { slots }) => () => h('div', slots.default?.()) }))
   return renderToString(app)
 }
 
@@ -108,5 +110,30 @@ describe('the send action of a document', () => {
     await record.send()
     expect(record.actionError).toBe('financeDocuments.errors.mailNoSender')
     expect(server.refetch).toHaveBeenCalled()
+  })
+})
+
+
+describe('the paper-print action', () => {
+  const saudi = () => ({ ...document('not_sent', ['pdf']), debit_origin: null, zatca: { submission: { state: 'pending', retry_count: 0 } } })
+
+  it('offers printing only for a posted Saudi customer invoice with PDF permission', async () => {
+    for (const mode of ['clearance', 'reporting']) {
+      expect(await header({ ...saudi(), zatca: { ...saudi().zatca, mode } })).toContain('data-testid="finance-invoice-print"')
+    }
+    for (const changes of [
+      { state: 'draft' }, { state: 'cancel' }, { move_type: 'out_refund' }, { move_type: 'in_invoice' },
+      { zatca: null }, { debit_origin: { id: 1 } }, { allowed_actions: [] },
+      { allowed_actions: [], blocked_actions: [{ action: 'pdf', reason: 'missing_capability' }] },
+    ]) {
+      expect(await header({ ...saudi(), ...changes })).not.toContain('data-testid="finance-invoice-print"')
+    }
+  })
+
+  it('keeps the original PDF download for every document entitled to it', async () => {
+    for (const changes of [{}, { state: 'draft' }, { zatca: null }, { move_type: 'in_invoice' }, { debit_origin: { id: 1 } }]) {
+      const html = await header({ ...saudi(), ...changes })
+      expect(html).toMatch(/href="\/api\/v1\/finance\/invoices\/9\/pdf"[^>]*data-testid="finance-invoice-pdf"/)
+    }
   })
 })

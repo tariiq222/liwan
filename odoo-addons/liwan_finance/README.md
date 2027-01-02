@@ -1048,6 +1048,10 @@ exchange rate and asset checks still apply. Every other posting needs a person's
 order posted meanwhile and a person's own credit note included. When the sales journal is not linked to ZATCA, the money is
 recorded and what waits keeps the cause `not_linked` (`liwan_payments`, "A receipt is always recorded").
 
+No new online order starts on that path: `payments_tax_gate.py` overrides `_liwan_require_order_invoicing` of `liwan_payments`
+and refuses one whose invoice `zatca_blocks_posting` would refuse. `details.reason` is `zatca_not_linked` when the tenant has
+Finance, and `tax_invoicing_needs_finance` when it does not, since the journal is linked inside Finance only.
+
 A captured gateway payment is always recorded, whatever became of the invoice it was paid for. One that was cancelled or went
 back to a draft meanwhile is never posted by the payment; the payment stays open on the customer that
 invoice was booked on (`_liwan_payment_customer`), for staff to allocate or refund, and settles the draft when staff post it. Starting a payment of such an invoice is
@@ -1348,10 +1352,41 @@ gives the document (`_liwan_pdf_filename` of `liwan_payments`; Arabic is kept, R
 characters are replaced). The report lists the
 invoice's payments, so it is `account.account_invoices` only for a caller who also holds `finance.payments.read`;
 anyone else gets `account.account_invoices_without_payment`. For a Saudi company Odoo prints the `l10n_sa` tax
-invoice (its file name is the ZATCA one, `<seller VAT>_<issue time>_<number>`, or the document's display name when the company has no VAT number), with the ZATCA QR code once the company has a VAT number. The language is Odoo's own: the partner's
-language, or both languages when the company has `l10n_gcc_dual_language_invoice` on. A draft or cancelled invoice
+invoice (its file name is the ZATCA one, `<seller VAT>_<issue time>_<number>`, or the document's display name when the company has no VAT number), with the ZATCA QR code once the company has a VAT number. Saudi customer invoices always print Arabic as the primary language and direction, with English accompanying
+non-Arabic customers automatically. Arabic customers also get English when `l10n_gcc_dual_language_invoice` is on.
+Other document types retain Odoo's native partner language. Saudi customer invoices
+use one LiwanOS presentation for standard and simplified tax invoices: a separate title and reference, clear seller
+and buyer blocks, a compact date strip, an ink table header and a prominent total, and an embedded ZATCA QR. Uploaded company
+logos appear; Odoo's default placeholder does not. Header, body and footer use the deployed Noto Arabic and Latin fonts. Every SAR monetary value uses the official Saudi
+riyal symbol to the left of Western digits in one isolated LTR group, including precise unit prices, discounts, tax totals,
+payments and remaining amounts. The symbol is an embedded local SVG, with no network request or currency-data change;
+other currencies and other document types retain their existing formatting.
+Known untranslated stock VAT captions have a scoped Arabic fallback; custom tax-group and fiscal-identifier labels remain data.
+Line unit prices and monetary discounts print excluding VAT, with the original discount percentage retained. Unit prices
+and discounts retain the least precision needed to reproduce the native subtotal through both the printed discount amount
+and percentage (up to 10 decimal places), with the currency shown separately. Gross and discount values also retain their
+native currency rounding. If no pair fits the bounded precision, both native projections print at full precision without a
+synthetic adjustment or refusing the report. Tax-treatment
+reasons accompany zero-rated or exempt lines. These print values come from Odoo's tax engine without changing the invoice. Ordinary sales-line VAT and VAT-inclusive
+amounts use the native allocation rounded against posted tax lines, as Saudi UBL does. Retention, special/prepayment
+lines and incompatible tax bases retain their stock display.
+This presentation does not change bills, credit notes, debit
+notes, the localization's monetary calculations, legal-document warnings or payment visibility. A draft or cancelled invoice
 is 422 `not_posted`, an invoice of another company 404, a missing `finance.invoices.read` 403, a missing or
 failing `wkhtmltopdf` 503 `pdf_unavailable` (any other render error stays 422 `invalid`).
+
+The same route accepts `paper=a4|80|58`; omitted paper remains the ordinary A4 download.
+`inline=1` opens the PDF in the browser viewer, where the operator chooses a system printer or saves a PDF.
+Every other `inline` value keeps attachment disposition. Unknown paper values answer 422 `invalid` on `paper`.
+The thermal sizes are only for posted Saudi customer invoices, excluding debit notes, and share the invoice's
+standard or simplified tax type. Both sizes use a dedicated QWeb template and hidden report action, with physical
+58 or 80 mm paper and 3 mm print gutters. The native renderer lays out 600 mm sheets, then trims the final sheet
+of each receipt to its actual rendered footer with a 4 mm bottom gutter; long invoices paginate at the same width.
+An inert local footer annotation supplies that position and is removed from the finished PDF. Missing or malformed
+markers refuse generation instead of risking clipped content. Content streams and ordinary hyperlinks remain intact.
+No shared paperformat or attachment is updated. Direct native report access rechecks the finance feature,
+invoice capability, record access, supported document type and separate payments permission. Email attachments
+and A4 rendering remain on their existing report actions. These checks do not establish physical printer testing.
 
 - The route is the only `type='http'` finance route: a file download is not JSON (the same convention as the
   meeting minutes PDF). After authentication `api_handler` answers every refusal with the JSON error shape; an
@@ -1382,7 +1417,8 @@ the capability, the company and the document first. Each mail queued writes one 
   holds neither `finance.invoices.post` nor `customers.read`. A sent or failed document is mailed again only with `resend: true`.
 - **A corrected address.** When the email of the contact or of the customer changes, a mail that has not left and would go to
   the old address is cancelled (`res.partner.write` in `models/res_partner.py`), whoever corrects it and in every company. The
-  document counts as not sent again and may be sent to the new address; the invoice of an online payment and the credit note of its refund leave by themselves.
+  document counts as not sent again and may be sent to the new address; the invoice of an online payment and the credit notes of its
+  refund and unpaid part leave by themselves.
 - **Offer.** `send` is offered to a holder on a posted document of the current ZATCA environment, and blocked with the code the
   route refuses with: `zatca_pending` (ZATCA has not accepted it yet), `customer_email_missing`, `mail_waiting` (the last mail
   has not left yet).
@@ -1753,6 +1789,18 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
 - **Log.** `liwan.finance.payment.reminder` (read with `finance.setup.read`, written by the cron only) keeps one row per
   step sent, unique on `(move_id, offset_days, due_date)`: two overlapping runs cannot send the same step twice, and a
   changed due date starts its steps again.
+
+## Customer privacy export and erase
+
+`models/privacy_hooks.py` lists, counts and erases as the caller, within the companies where they hold the capability that
+reads the data on its finance route: `finance.invoices.read` for documents, drafts and entry lines, `finance.payments.read`
+for payments, `finance.bank.read` for statement lines. The ACL is not the gate, because stock groups that other
+applications imply (`sales.read`, `crm.leads.assign`, `purchase.orders.read`) read accounting documents too. What the caller
+does not reach is on the export's "Not included" sheet and refuses the erase (409 `erase_incomplete`), both with
+`caller_cannot_reach_all_records`. The paid-invoice announcements (below) are opened by the privacy capabilities. Journal
+entries (`move_type` `entry`) follow `finance.invoices.read` here and not the `finance.entries.read` of their own route, on
+purpose: these requests are about a customer's documents, which one right opens. An erase clears the copied address on a
+draft, so it is also refused while a draft belongs to a company where the caller lacks `finance.invoices.manage`.
 
 ## Event `finance.invoice.paid`
 

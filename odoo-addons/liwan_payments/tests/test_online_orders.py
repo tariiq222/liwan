@@ -114,6 +114,35 @@ class TestOnlineOrders(LiwanOrderCase):
                 self.assertEqual((credit_note.move_type, credit_note.amount_total), ('out_refund', 115.0))
                 self.assertEqual(credit_note.invoice_user_id, expected)
 
+    def test_an_invoice_made_from_an_order_carries_its_salesperson_not_the_customer_owner(self):
+        owner, seller = (
+            new_test_user(self.env, login=login, groups='sales_team.group_sale_salesman')
+            for login in ('invoiced_owner', 'invoiced_seller')
+        )
+        self.customer.user_id = owner
+        order = self.online_order()
+        order.user_id = seller
+        self.pay(order, 115.0)
+        self.assertEqual((order.invoice_ids.move_type, order.invoice_ids.invoice_user_id), ('out_invoice', seller))
+
+    def test_a_change_of_customer_on_an_invoice_never_gives_it_to_the_new_customer_owner(self):
+        owner, seller = (
+            new_test_user(self.env, login=login, groups='sales_team.group_sale_salesman')
+            for login in ('moved_owner', 'moved_seller')
+        )
+        changer = new_test_user(self.env, login='moving_accountant', groups='account.group_account_invoice')
+        other = self.env['res.partner'].create({'name': 'Other customer', 'user_id': owner.id})
+        for salesperson, expected in ((self.env['res.users'], changer), (seller, seller)):
+            with self.subTest(salesperson=salesperson.login):
+                order = self.online_order()
+                order.user_id = salesperson
+                order.action_confirm()
+                invoice = order._create_invoices()
+                self.assertEqual(invoice.invoice_user_id, salesperson)
+                changed = invoice.with_user(changer)
+                changed.partner_id = other
+                self.assertEqual((changed.partner_id, changed.invoice_user_id), (other, expected))
+
     def test_the_payer_sees_and_starts_an_online_order_like_an_invoice(self):
         order = self.online_order()
         response = self.summary(order)

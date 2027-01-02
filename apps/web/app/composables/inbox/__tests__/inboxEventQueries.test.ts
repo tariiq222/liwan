@@ -47,7 +47,7 @@ describe('inboxEventAffectsQuery', () => {
   })
 
   it('ignores conversation and template events for the report filter names while keeping the reports themselves affected', () => {
-    for (const by of ['channel', 'department', 'agent']) {
+    for (const by of ['channel', 'team', 'agent']) {
       expect(inboxEventAffectsQuery(['inbox', 'reports', 'options', by, null], undefined, conv3, tpl2)).toBe(false)
     }
     expect(inboxEventAffectsQuery(['inbox', 'reports', 'overview', {}], undefined, conv3, none)).toBe(true)

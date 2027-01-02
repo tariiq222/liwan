@@ -24,6 +24,13 @@ export const CSAT_TONE: Record<CsatScore, StatusTone> = { good: 'success', neutr
 export const CHANNEL_STATE_TONE: Record<InboxChannelState, StatusTone> = {
   draft: 'neutral', connected: 'success', error: 'destructive', disabled: 'neutral',
 }
+
+/** The badge of a channel: a connected one whose kind's module is off sends and receives nothing, so it is not called connected. */
+export function channelStatus(state: InboxChannelState, moduleOff: boolean): { tone: StatusTone; labelKey: string } {
+  return moduleOff && state === 'connected'
+    ? { tone: 'neutral', labelKey: 'inbox.channelStates.moduleOff' }
+    : { tone: CHANNEL_STATE_TONE[state], labelKey: `inbox.channelStates.${state}` }
+}
 export const DELIVERY_ICON: Record<InboxDeliveryState, string> = {
   received: 'i-lucide-check', queued: 'i-lucide-clock', sent: 'i-lucide-check', delivered: 'i-lucide-check-check', read: 'i-lucide-check-check', failed: 'i-lucide-circle-alert',
 }
@@ -55,7 +62,7 @@ export function inboxAbsoluteTime(value: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 }
 
-/** The calendar day a message belongs to, for the day separators of the thread. */
+/** The viewer's local calendar day of a message (`YYYY-MM-DD`), for the day separators of the thread. */
 export function inboxDayKey(value: string): string {
-  return value.slice(0, 10)
+  return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value))
 }

@@ -20,7 +20,7 @@
         <field name="key">inbox.conversations.assign</field><field name="domain">inbox</field>
         <field name="resource">conversations</field><field name="action">assign</field>
         <field name="name_ar">إسناد المحادثات</field><field name="name_en">Assign conversations</field>
-        <field name="description_ar">إسناد المحادثات إلى الموظفين والأقسام ورؤية كل محادثات الشركة</field><field name="description_en">Assign conversations to agents and departments and see every company conversation</field>
+        <field name="description_ar">إسناد المحادثات إلى الموظفين والفرق ورؤية كل محادثات الشركة</field><field name="description_en">Assign conversations to agents and teams and see every company conversation</field>
         <field name="group_xmlid">liwan_inbox.group_cap_inbox_conversations_assign</field>
         <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="False"/>
     </record>
@@ -52,7 +52,7 @@
         <field name="key">inbox.settings.manage</field><field name="domain">inbox</field>
         <field name="resource">settings</field><field name="action">manage</field>
         <field name="name_ar">إدارة إعدادات رسائل العملاء</field><field name="name_en">Manage inbox settings</field>
-        <field name="description_ar">إدارة سياسة الظهور والأقسام والوسوم والردود الجاهزة</field><field name="description_en">Manage the visibility policy, departments, tags and canned replies</field>
+        <field name="description_ar">إدارة سياسة الظهور والفرق والوسوم والردود الجاهزة وساعات دوام الشركة</field><field name="description_en">Manage the visibility policy, teams, tags, canned replies and the company working hours</field>
         <field name="group_xmlid">liwan_inbox.group_cap_inbox_settings_manage</field>
         <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
     </record>

@@ -25,7 +25,7 @@ describe.skipIf(!url)('demo start and resend on scratch PostgreSQL', { timeout: 
     return h('/v1/customer/demo/start', 'POST', request.raw, request.headers)
   }
   const resend = (h: ReturnType<typeof handler>, challenge_id: string, ip?: string) => {
-    const request = signed('resend', { challenge_id }, { ip })
+    const request = signed('resend', { challenge_id, channel: 'email' }, { ip })
     return h('/v1/customer/demo/resend', 'POST', request.raw, request.headers)
   }
   const requests = async () => (await pool.query('SELECT * FROM demo_requests ORDER BY created_at')).rows
@@ -52,7 +52,7 @@ describe.skipIf(!url)('demo start and resend on scratch PostgreSQL', { timeout: 
     const [row] = await requests()
     expect(answer).toEqual({ status: 200, data: { challenge_id: row.id, resend_after_seconds: 60 } })
     expect(calls).toEqual(['turnstile', 'crm.lead', 'mail'])
-    expect(crm.leads).toEqual([{ key: settings.crmKey, form: { name: 'Sara', email: 'sara+site@company.example.com', phone: '+966500000001', company: 'Example Co', page_url: 'https://www.example.com/demo?utm_source=x' } }])
+    expect(crm.leads).toEqual([{ key: settings.crmKey, form: { name: 'Sara', company: 'Example Co', email: 'sara+site@company.example.com', phone: '+966500000001' } }])
     expect(row).toMatchObject({ intake_state: 'received', lead_id: 1, reference_state: 'pending', purged_at: null })
     expect((await intake())[0]).toMatchObject({ status: 'done', payload: { request_id: row.id } })
     expect((await pool.query('SELECT octet_length(code_digest) AS bytes, attempts FROM demo_codes')).rows).toEqual([{ bytes: 32, attempts: 0 }])
@@ -71,11 +71,22 @@ describe.skipIf(!url)('demo start and resend on scratch PostgreSQL', { timeout: 
     expect(await deliveries()).toBe(0)
   })
 
+  it('does not issue codes or allocate a demo when registration identity is held for manual review', async () => {
+    const reviewed = { ...crm.client, submitLead: async () => 'review' as const }
+    expect(await start(handler({ crm: reviewed }))).toMatchObject({ status: 422, data: { code: 'validation_failed' } })
+    expect((await requests())[0]).toMatchObject({ intake_state: 'refused', name: null, email: null, mobile: null, company: null, lead_id: null })
+    expect(mail.sent).toEqual([])
+    expect(await deliveries()).toBe(0)
+    expect((await pool.query('SELECT id FROM demo_sessions')).rows).toEqual([])
+  })
+
   it('keeps the request while the CRM cannot answer, and the worker stores the lead later', async () => {
+    const submitLead = vi.fn(crm.client.submitLead)
+    const contactCrm = { ...crm.client, submitLead }
     for (const code of ['http_500', 'http_429', 'http_404', 'timeout']) {
       await resetDemo(pool)
       crm.failure = new CrmError(code)
-      expect(await start(handler())).toMatchObject({ status: 503, data: { code: 'unavailable' } })
+      expect(await start(handler({ crm: contactCrm }), { ...form, page_url: 'https://site.example.com/demo?private=query' })).toMatchObject({ status: 503, data: { code: 'unavailable' } })
       expect((await requests())[0]).toMatchObject({ intake_state: 'pending', email: form.email, lead_id: null })
       expect(await intake()).toEqual([{ status: 'pending', payload: { request_id: expect.any(String) }, held: true }])
       const alerts = (await pool.query("SELECT dedupe_key FROM commercial_outbox WHERE kind='vendor.alert' AND aggregate_id='demo'")).rows
@@ -85,9 +96,10 @@ describe.skipIf(!url)('demo start and resend on scratch PostgreSQL', { timeout: 
 
     crm.failure = undefined
     await pool.query("UPDATE commercial_outbox SET next_attempt_at=now() WHERE kind='demo.intake'")
-    await createLeadDelivery({ pool, crm: crm.client, settings }).deliverDue(running)
+    await createLeadDelivery({ pool, crm: contactCrm, settings }).deliverDue(running)
     expect((await requests())[0]).toMatchObject({ intake_state: 'received', lead_id: 1, reference_state: 'pending' })
     expect((await intake())[0].status).toBe('done')
+    expect(submitLead.mock.calls.map(([key, form]) => ({ key, form }))).toEqual(Array(5).fill({ key: settings.crmKey, form: { name: 'Sara', company: 'Example Co', email: 'sara@company.example.com', phone: '+966500000001' } }))
     expect(mail.sent).toEqual([])
   })
 
@@ -96,7 +108,7 @@ describe.skipIf(!url)('demo start and resend on scratch PostgreSQL', { timeout: 
       await resetDemo(pool)
       const h = handler({ settings: extra.settings, bucket: () => 'one-network' })
       await start(h, { ...form, email: 'first@company.example.com' })
-      if (extra.spent) await pool.query(`INSERT INTO demo_deliveries(id,email_key,address_key) SELECT gen_random_uuid(), decode(repeat('00', 32), 'hex'), address_key
+      if (extra.spent) await pool.query(`INSERT INTO demo_deliveries(id,recipient_key,address_key) SELECT gen_random_uuid(), decode(repeat('00', 32), 'hex'), address_key
         FROM demo_deliveries CROSS JOIN generate_series(2, $1)`, [extra.spent])
       const sent = mail.sent.length
       expect(await start(h)).toMatchObject({ status: 429, data: { code: 'rate_limited' } })

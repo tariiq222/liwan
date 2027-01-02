@@ -20,6 +20,7 @@ ALL_OFF = dict.fromkeys(ALL_KEYS, False)
 ALL_ON = dict.fromkeys(ALL_KEYS, True)
 SMALL = {'id': 'small', 'label_ar': 'صغيرة', 'label_en': 'Small', 'features': (BASIC,)}
 FULL = {'id': 'full', 'label_ar': 'كاملة', 'label_en': 'Full', 'features': MODULE_KEYS}
+WARNINGS = {'off_warning_ar': 'ستتوقف الرسائل', 'off_warning_en': 'Messages will stop'}
 
 
 def _boolean(key, **fields):
@@ -194,6 +195,37 @@ class TestFeatureHierarchyDefinitions(FeatureHierarchyCase):
                 self._assert_refused(
                     f'preset small of {ROOT} needs a list of features', _boolean(ROOT, presets=(preset,)), _module(BASIC),
                 )
+
+    def test_a_module_with_both_switch_off_warnings_is_accepted(self):
+        self._grow_registry(_boolean(ROOT), _module(BASIC, **WARNINGS))
+        self.assertEqual(self.features._liwan_feature_children(ROOT), (BASIC,))
+
+    def test_a_switch_off_warning_in_one_language_is_refused(self):
+        for field, text in WARNINGS.items():
+            for warnings in ({field: text}, {**WARNINGS, field: ''}, {**WARNINGS, field: 7}):
+                with self.subTest(warnings=warnings):
+                    self._assert_refused(
+                        f'{BASIC} needs both off_warning_ar and off_warning_en',
+                        _boolean(ROOT), _module(BASIC, **warnings),
+                    )
+
+    def test_a_switch_off_warning_without_a_parent_is_refused(self):
+        limit = _boolean('zz_app.max_items', type='limit', **WARNINGS)
+        for definition in (_boolean(ROOT, **WARNINGS), limit):
+            with self.subTest(definition=definition):
+                self._assert_refused(f"{definition['key']} has a switch-off warning but no parent", definition)
+
+    def test_a_limit_label_in_one_language_is_refused(self):
+        for labels in ({'label_ar': 'حد'}, {'label_en': 'Limit'}, {'label_ar': 'حد', 'label_en': ''}):
+            with self.subTest(labels=labels):
+                self._assert_refused(
+                    'zz_app.max_items needs both label_ar and label_en',
+                    _boolean('zz_app.max_items', type='limit', **labels),
+                )
+
+    def test_a_limit_with_both_labels_is_accepted(self):
+        self._grow_registry(_boolean('zz_app.max_items', type='limit', label_ar='حد', label_en='Limit'))
+        self.assertIn('zz_app.max_items', self.features._liwan_limit_keys())
 
     def test_a_limit_cannot_carry_the_hierarchy_fields(self):
         self._assert_refused(

@@ -22,7 +22,7 @@ import sys
 # A filestore is named like its database; a release keeps two copies beside it (the suffixes of `deploy/release/databases.py`).
 FILESTORE_NAME = re.compile(r'[a-z][a-z0-9_]{0,62}(?:\.pre|\.failed)?')
 UUID_NAME = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}')
-FILE_NAME = re.compile(r'[a-z][a-z0-9_]{0,62}\.(?:json|hosts)')
+FILE_NAME = re.compile(r'[a-z][a-z0-9_]{0,62}\.(?:json|hosts|pending)')
 EXPORT_DIRECTORY = 'tenant_exports'
 # The Odoo data directory inside the `odoo` and `restore-odoo` containers. Source: `deploy/shared/validate_odoo_config.py`
 # refuses any shared or restore Odoo config whose `data_dir` is not exactly this value, and the other lifecycle effects
@@ -37,6 +37,10 @@ MAX_RECORD = 4096
 
 class FileRefused(Exception):
     """A refusal with a stable, non-secret code."""
+
+
+class RecordUnreadable(FileRefused):
+    """A record that is a regular file of a valid size but not JSON: what a write that was cut short leaves."""
 
 
 def _fsync_directory(path):
@@ -197,7 +201,7 @@ def read_record(parent, name):
     try:
         record = json.loads(target.read_bytes())
     except ValueError:
-        raise FileRefused('path_invalid') from None
+        raise RecordUnreadable('path_invalid') from None
     if not isinstance(record, dict):
         raise FileRefused('path_invalid')
     return record

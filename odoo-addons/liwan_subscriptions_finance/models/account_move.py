@@ -14,7 +14,6 @@ from .subscription import BILLING_CRON
 from odoo.addons.liwan_subscriptions.models.subscription_billing import APPLIED
 
 SUBSCRIPTION_MOVE = 'out_invoice'
-PAID_STATES = ('in_process', 'paid')
 SETTLED_STATES = ('paid', 'in_payment')
 # A line of the invoice is compared to a billed line at this many digits.
 DIGITS = 6
@@ -95,24 +94,16 @@ class AccountMove(models.Model):
 
     # ---- what money did ----
 
-    def _liwan_money(self):
-        """The payments and the bank statement lines settled against this document. A payment that is only linked to it counts
-        while it has no journal entry to reconcile: a bounced cheque keeps its link and its state."""
-        self.ensure_one()
-        linked = self.matched_payment_ids.filtered(lambda payment: not payment.move_id and payment.state in PAID_STATES)
-        payments = self._get_reconciled_payments() | linked
-        return payments, self._get_reconciled_statement_lines()
-
     def _liwan_paid_by_money(self):
         """Whether the invoice is settled and a real payment or bank line did it: a write-off or a credit note alone is not
         a payment, nor is a cheque the bank has not collected yet (Finance's ``_liwan_uncollected_cheques`` decides)."""
         self.ensure_one()
-        return self.payment_state in SETTLED_STATES and any(self._liwan_money()) and not self._liwan_uncollected_cheques()
+        return self.payment_state in SETTLED_STATES and any(self._liwan_settled_money()) and not self._liwan_uncollected_cheques()
 
     def _liwan_paid_beyond(self):
         """Whether a payment that settled this invoice keeps money that settled nothing: part of it is open on the customer's
         account."""
-        lines = self._liwan_money()[0].move_id.line_ids.filtered(
+        lines = self._liwan_settled_money()[0].move_id.line_ids.filtered(
             lambda line: line.account_id.account_type == 'asset_receivable' and line.parent_state == 'posted',
         )
         return any(line.amount_residual < 0 for line in lines)
@@ -128,23 +119,16 @@ class AccountMove(models.Model):
         except AccessError:
             return None
 
-    def _liwan_money_returned(self):
-        """Whether this credit note was paid back to the customer by an outbound payment."""
-        self.ensure_one()
-        return self.payment_state in SETTLED_STATES and bool(
-            self._liwan_money()[0].filtered(lambda payment: payment.payment_type == 'outbound'),
-        )
-
     def _liwan_refunded_invoice(self):
         """The subscription invoice this credit note has just given back in money, or empty: every posted credit note of
         the invoice that was paid back in money adds up to its whole total. A credit that only corrects the books (reconciled
         against the invoice, no money out) is not a refund."""
         self.ensure_one()
         invoice = self._liwan_credited_invoice()
-        if not (invoice.liwan_subscription_id and self._liwan_money_returned()):
+        if not (invoice.liwan_subscription_id and self._liwan_outbound_settled_amount()):
             return self.browse()
         notes = self.search([('reversed_entry_id', '=', invoice.id), ('move_type', '=', 'out_refund'), ('state', '=', 'posted')])
-        returned = sum(note.amount_total for note in notes if note._liwan_money_returned())
+        returned = sum(note._liwan_outbound_settled_amount() for note in notes)
         return invoice if invoice.currency_id.compare_amounts(returned, invoice.amount_total) >= 0 else self.browse()
 
     # ---- the facts, reported ----
@@ -237,6 +221,7 @@ class AccountMove(models.Model):
         counted: Subscriptions ignores the refund of a charge that is not paid. The first report asks for the hourly run,
         which mails the invoice to the customer: no PDF is made here, under the subscription's lock."""
         self.ensure_one()
+        self.reversal_move_ids._liwan_report_founding_refunds()
         Subscription = self.env['liwan.subscription']
         if Subscription._liwan_report_invoice_paid(self.id) == APPLIED:
             self.env.ref(BILLING_CRON)._trigger()
@@ -247,11 +232,18 @@ class AccountMove(models.Model):
         """A credit note paid back in money that completes the refund of a subscription invoice reports it refunded. The
         paid invoices arrive through ``_liwan_announce_paid``."""
         result = super()._invoice_paid_hook()
+        self._liwan_report_founding_refunds()
         for note in self.filtered(lambda move: move.move_type == 'out_refund' and move.state == 'posted'):
             invoice = note._liwan_refunded_invoice()
             if invoice:
                 self.env['liwan.subscription']._liwan_report_invoice_refunded(invoice.id)
         return result
+
+    def _liwan_report_founding_refunds(self):
+        for note in self.filtered(lambda move: move.move_type == 'out_refund' and move.state == 'posted'):
+            subscription = note._liwan_credited_invoice().liwan_subscription_id
+            if subscription and note._liwan_has_outbound_money():
+                subscription._liwan_lock()._liwan_payment_given_back(refunded=True)
 
     def button_draft(self):
         """A posted subscription invoice reset to draft (``button_cancel`` goes through here) is reported voided, after
@@ -271,6 +263,7 @@ class AccountMoveLine(models.Model):
         """An invoice settled in full by a credit note becomes ``reversed``, which stock does not pass to
         ``_invoice_paid_hook``: its subscription is told it was voided."""
         super()._reconcile_post_hook(data)
+        data['not_paid_invoices']._liwan_report_founding_refunds()
         for invoice in data['not_paid_invoices']._liwan_subscription_invoices('posted').filtered(
             lambda move: move.payment_state == 'reversed',
         ):

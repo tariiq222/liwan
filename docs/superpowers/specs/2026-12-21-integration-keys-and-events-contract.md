@@ -221,7 +221,7 @@ types. One fixture per type is in `packages/contracts/fixtures/events/`.
 ## 7. `SubscriptionSnapshot`
 
 Owned by P3a in `packages/contracts/src/subscriptions/**`. Dates are `YYYY-MM-DD`; timestamps are ISO-8601 UTC with
-`Z`. Every key is always present, except `options` of a line while its bridge lasts and the snapshot's `workspace_slug`,
+`Z`. Every key is always present, except `options` on a line for which no modules have been chosen, `limits` on a line that overrides none and the snapshot's `workspace_slug`,
 absent when no address was chosen; "or null" means present with `null`, never absent.
 
 | Key | Type |
@@ -235,7 +235,8 @@ absent when no address was chosen; "or null" means present with `null`, never ab
 | `admin` | `{ name: string, login: string }`; a login set since the address was added is an email of at most 100 characters |
 | `workspace_slug` | string; the workspace address the seller chose: 3 to 30 of `a-z`, `0-9` and single hyphens between them, not digits alone. The key is absent when none was chosen (the control plane generates one), and null only in an event redacted after an erasure. The control plane answers a reserved or taken name with a delivery reason (`workspace_slug_unavailable`, `workspace_slug_invalid`) and holds the founding until it changes. A change after the workspace is reserved is not applied: the team is told |
 | `lines` | `[{ product_code: string, quantity: integer >= 1, free_until: date or null }]`; `free_until` is always present, null when the line has no trial |
-| `lines[].options` | `[string]`, never null: feature keys of the line's application, the full choice of its modules; `[]` means the base alone. Optional during the bridge: a line without the key buys the application whole, and a sender that sent the key keeps sending it (a delivered choice whose key disappears is held, never widened). The subscription's `revision` must rise when the key first appears. The sender emits the keys in a stable order, because a receiver compares the stored snapshot of a revision in order |
+| `lines[].options` | `[string]`, optional: feature keys of the line's application, the full choice of its modules; `[]` means the base alone. A line without the key is the whole application, modules added later included. Once a line carries the key it always carries it: Liwan refuses to clear a choice, and a receiver holds a delivered choice whose key disappears, never widening it. The subscription's `revision` must rise when the key first appears. The sender emits the keys in a stable order, because a receiver compares the stored snapshot of a revision in order |
+| `lines[].limits` | `{ <limit key>: integer 0..1000000000 }`, optional: the line's own numbers for limits of its application; `0` means none allowed. At most 50 entries; a key is a dotted feature key of at most 64 characters. The key is absent when the line overrides none. The subscription's `revision` rises on every change of it |
 | `cycle` | `monthly`, `quarterly`, `yearly` |
 | `status` | `founding`, `active`, `suspended`, `ended` |
 | `founding_ends_on` | date or null |
@@ -287,6 +288,7 @@ server answers 422 for a secret key) and `active`.
 | `helpdesk.tickets.create` | `POST /api/v1/integration/helpdesk/tickets` | no |
 | `subscriptions.read` | `GET /api/v1/integration/subscriptions`, `GET /api/v1/integration/subscriptions/{id}/logo` | no |
 | `subscriptions.delivery.write` | `PUT /api/v1/integration/subscriptions/{id}/delivery` | no |
+| `subscriptions.founding.execute` | `POST /api/v1/integration/subscriptions/{id}/founding-execution` | no |
 | `subscriptions.usage.write` | `PUT /api/v1/integration/subscriptions/{id}/usage` | no |
 | `crm.leads.reference.write` | `PUT /api/v1/integration/crm/leads/{id}/reference` | no |
 | `finance.paid_invoices.read` | `GET /api/v1/integration/finance/paid-invoices` | no |
@@ -413,10 +415,17 @@ every log line, error message and delivery-log `error`.
 - `GET /api/v1/integration/subscriptions/{id}/logo` (scope `subscriptions.read`) answers the logo of the subscription's customer: the
   image itself, written again as `image/png` or `image/jpeg`, scaled down until it is at most 512 KiB, with `nosniff` and
   `no-store`. A customer without a PNG or JPEG image, or with one that cannot be decoded, is the same 404 as every refusal.
-- Both writes are idempotent; the last write wins by `reported_at`. A `reported_at` older than or equal to the stored
+- The dedicated secret-key scope `subscriptions.founding.execute` authorizes the founding execution POST.
+  Its [request, grant and closure rules](../../../odoo-addons/liwan_subscriptions/README.md#durable-founding-execution-authority-local-190170)
+  bind one attempt. Provisional delivery keeps the refund hold. Only exact confirmation before the original
+  failure deadline completes delivery. Aborting records the first failure if no clock exists.
+- A generic delivery report can receive `{ applied: false, reason: "founding_execution_required" }` for a managed
+  execution or `{ applied: false, reason: "delivery_deadline_reached" }` for late delivery. Hold these responses
+  for reconciliation without acknowledging them or refreshing their timestamp.
+- Both timestamped writes are idempotent; the last write wins by `reported_at`. A `reported_at` older than or equal to the stored
   one is ignored and answered `{ applied: false }`. A `reported_at` more than 300 seconds ahead of the server's clock
   is refused with 422 `invalid`, `field: "reported_at"`.
-- A delivery write on an ended subscription is answered `{ applied: true, revision }` with its current revision and is
+- Unless an unresolved or closed founding execution bars it, a delivery write on an ended subscription is answered `{ applied: true, revision }` with its current revision and is
   not stored, whatever its `reported_at` (within the 300 seconds); nothing is reopened.
 - A delivery write that changes `delivery_state` bumps the snapshot `revision` and emits `subscription.updated`. A
   usage write bumps nothing and emits no event.

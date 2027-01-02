@@ -19,11 +19,14 @@ function archiveConfirmKey(mayDecide: boolean): string {
   const modules: Record<string, unknown> = {
     vue: Vue,
     '@/composables/useHrEmployees': { useHrEmployee: query, useArchiveHrEmployee: mutation, useUnarchiveHrEmployee: mutation },
+    '@/composables/useHrDepartures': { useHrEmployeeDeparture: query },
     '@/composables/useHrPayrollCompensation': { useHrCompensation: query },
     '@/composables/useEmployeeAccounts': { useEmployeeAccountBridge: () => ({ available: Vue.ref(true) }) },
   }
   const globals: Record<string, unknown> = {
     ref: Vue.ref, computed: Vue.computed,
+    useHrSettlement: query, useHrEosEstimate: query, useSaveHrSettlement: mutation, useConfirmHrSettlement: mutation,
+    usePayrollConflict: () => ({ failure: Vue.ref(null), conflict: Vue.ref(false), reloading: Vue.ref(false), reloadFailure: Vue.ref(null), reload: () => undefined }),
     useRoute: () => ({ params: { employeeId: '7' }, query: {}, hash: '', path: '/hr/employees/7' }),
     useRecordListPaths: () => Vue.ref(['/hr']),
     useI18n: () => ({ t: (key: string) => key }), useAccess: () => ({ can: () => true, mayDecide: Vue.ref(mayDecide) }),

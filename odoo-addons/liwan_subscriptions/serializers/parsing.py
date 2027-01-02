@@ -6,6 +6,10 @@ from datetime import date
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import parse_iso_date
 from odoo.addons.liwan_subscriptions.models.periods import CYCLE_MONTHS
+from odoo.addons.liwan_subscriptions.models.subscription_line import (
+    check_limits,
+    check_options,
+)
 
 MAX_QUANTITY = 1_000_000
 MAX_PRICE = 1_000_000_000
@@ -68,10 +72,13 @@ def parse_cycle_name(value):
 
 
 def parse_line(item):
-    """One line of a subscription: ``product_id``, ``quantity`` and optionally ``unit_price`` and ``free_until``."""
+    """One line of a subscription: ``product_id``, ``quantity`` and optionally ``unit_price``, ``free_until``, ``options`` and
+    ``limits``. An ``options`` left out stays out: it keeps what the line has. ``null`` is no choice (the whole application), which a
+    line with a choice refuses, and ``[]`` the base alone. A ``limits`` left out keeps what the line has too, and ``{}``
+    clears it; ``null`` is a bad shape."""
     if not isinstance(item, dict):
         raise ApiError(422, 'invalid', 'a line must be an object', field='lines')
-    refuse_unknown(item, ('product_id', 'quantity', 'unit_price', 'free_until'))
+    refuse_unknown(item, ('product_id', 'quantity', 'unit_price', 'free_until', 'options', 'limits'))
     require(item, 'product_id', 'quantity')
     quantity = item['quantity']
     if not isinstance(quantity, int) or isinstance(quantity, bool) or not 1 <= quantity <= MAX_QUANTITY:
@@ -81,6 +88,13 @@ def parse_line(item):
         line['unit_price'] = parse_price(item['unit_price'], 'lines')
     if item.get('free_until') is not None:
         line['free_until'] = parse_date(item['free_until'], 'lines')
+    if 'options' in item:
+        if item['options'] is not None:
+            check_options(item['options'])
+        line['options'] = item['options']
+    if 'limits' in item:
+        check_limits(item['limits'])
+        line['limits'] = item['limits']
     return line
 
 
@@ -115,9 +129,13 @@ def parse_create(payload):
 
 def parse_edit(payload):
     """``(values, reason)`` of an edit of the administrator, the chosen address, the external reference or the salesperson."""
-    refuse_unknown(payload, ('reason', 'admin_name', 'admin_login', 'workspace_slug', 'external_ref', 'user_id', 'customer_id'))
+    refuse_unknown(payload, ('reason', 'admin_name', 'admin_login', 'workspace_slug', 'external_ref', 'user_id', 'customer_id', 'expected_revision'))
     require(payload, 'reason')
     values = {}
+    if {'admin_name', 'admin_login', 'workspace_slug'} & payload.keys():
+        require(payload, 'expected_revision')
+    if 'expected_revision' in payload:
+        values['expected_revision'] = parse_id(payload['expected_revision'], 'expected_revision')
     for name in ('admin_name', 'admin_login', 'workspace_slug', 'external_ref'):
         if name in payload:
             values[name] = parse_text(payload[name], name, required=name in ('admin_name', 'admin_login'))
@@ -125,7 +143,7 @@ def parse_edit(payload):
         values['user_id'] = parse_id(payload['user_id'], 'user_id')
     if 'customer_id' in payload:
         values['customer_id'] = parse_id(payload['customer_id'], 'customer_id')
-    if not values:
+    if not (values.keys() - {'expected_revision'}):
         raise ApiError(422, 'invalid', 'nothing to change')
     return values, parse_text(payload['reason'], 'reason')
 
@@ -151,9 +169,26 @@ def parse_settle(payload):
 
 
 def parse_set_lines(payload):
-    refuse_unknown(payload, ('reason', 'lines'))
-    require(payload, 'reason', 'lines')
-    return parse_lines(payload['lines']), parse_text(payload['reason'], 'reason')
+    refuse_unknown(payload, ('reason', 'lines', 'expected_revision', 'expected_lines'))
+    require(payload, 'reason', 'lines', 'expected_revision', 'expected_lines')
+    reviewed = payload['expected_lines']
+    if not isinstance(reviewed, list) or not reviewed:
+        raise ApiError(422, 'invalid', 'the reviewed lines are required', field='expected_lines')
+    rows, ids, products = [], set(), set()
+    for item in reviewed:
+        if not isinstance(item, dict):
+            raise ApiError(422, 'invalid', 'a reviewed line must be an object', field='expected_lines')
+        refuse_unknown(item, ('id', 'product_id', 'quantity', 'unit_price', 'free_until', 'options'))
+        require(item, 'id', 'product_id', 'quantity', 'unit_price', 'free_until', 'options')
+        line_id = parse_id(item['id'], 'expected_lines')
+        values = parse_line({key: value for key, value in item.items() if key != 'id'})
+        if item['unit_price'] is None or line_id in ids or values['product_id'] in products:
+            raise ApiError(422, 'invalid', 'reviewed lines must be complete and unique', field='expected_lines')
+        ids.add(line_id)
+        products.add(values['product_id'])
+        rows.append({'id': line_id, **values, 'free_until': values.get('free_until') or None})
+    return (parse_lines(payload['lines']), parse_text(payload['reason'], 'reason'),
+            parse_id(payload['expected_revision'], 'expected_revision'), rows)
 
 
 def parse_cycle(payload):

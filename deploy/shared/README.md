@@ -1,5 +1,16 @@
 # Shared isolation boundary — implementation foundation, not release approval
 
+Host allocation follows the [2026-12-29 target](../../docs/operations/environment-bringup.md#liwan-topology): customer
+workloads/executor on production x86, company and primary CP on separately protected ARM services, isolated staging
+control/test/acceptance services on demand. The full public demo is separately planned beside the website at OVH in
+isolated services under the topology's cost, privacy/transfer, resource, purge and logging gates. The guard's network isolation remains required. Existing local runtime paths and registry
+publication/effect commands below are co-located implementation details; they do not implement a cross-host CP/executor
+transport. Keep vendor payload out of customer images and do not expose CP DB or Docker credentials to bridge the split. Standalone
+demo packaging/admission selection is not implemented here: one destination admits new visitors; original sessions drain
+in place. See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Never clone/migrate demo DBs or fall back into customers. Paid
+conversion creates a clean new Saudi workspace with no demo content.
+
 > Historical checkpoint: the commands, results, branch and unmerged status below
 > describe the execution stage recorded here. Shared packages 1–7 were subsequently
 > integrated into `main` through `7ffee66e` and `3fd76c38`. For the consolidated
@@ -46,7 +57,8 @@ do not merely forward it. Strip forwarding headers, do not trust client proxy IP
 Guard itself rejects DB/session/forwarding selection headers. The edge writes the visitor
 address, `X-Liwan-Client-Ip`, on every request and refuses a client's copy. The guard refuses
 (403) any value that is not one plain IP address and any `X_Liwan_*` spelling, and passes the
-address to Nuxt on every tenant route. Odoo gets it on `/api/v1/integration/*` alone. The common
+address to Nuxt on every tenant route. Odoo gets it on two calls of the trusted hop alone:
+`/api/v1/integration/*` and the exact `POST /web/session/authenticate`. The common
 host keeps it on its lookup, contact, demo and payment-return calls and drops it elsewhere. A
 request without it is served, except on those calls and on the integration namespace. TLS is terminated at
 edge; private HTTP hops are assumed protected. Cookies always Secure in shared.
@@ -134,7 +146,10 @@ A connection outage, timeout, HTTP 408 or 5xx from Authentica permits one Twilio
 mobile. So does an empty Authentica balance: after any other refusal except HTTP 422 and 429, Odoo reads the balance
 once and uses the backup only when the answer confirms zero or less. The same code can arrive twice if the primary
 accepted it before timing out, or accepted it with an unreadable answer and spent the last credit on it, because the
-balance then reads zero. A successful primary send, HTTP 422 (invalid recipient or input), HTTP 429 (rate
+balance then reads zero. A confirmed balance is a finite JSON number or canonical ASCII integer/decimal text
+(optional minus, no leading zeros, exponent, whitespace or separators), with literal `success: true` and HTTP 200.
+The balance response must have unique object keys and finite numbers, decoded exactly without float rounding.
+A successful primary send, HTTP 422 (invalid recipient or input), HTTP 429 (rate
 limit), a refusal with a positive or unreadable balance, a certificate error or a missing primary configuration does
 not trigger a second provider. API acceptance cannot establish handset delivery. No callback triggers a second SMS
 after acceptance.
@@ -317,7 +332,8 @@ and leaves the file and the registry tables untouched, in these cases:
 
 A database at revision 0 with no file also answers `registry_recovery_not_needed`: no file already means no tenant is
 routed. Every authorized call that gets as far as the database snapshot, refused or not, writes the `registry.recovery_requested`
-audit event (an onboarding refusal rolls back before it).
+audit event. An initial onboarding refusal rolls back before that event; a refusal during the host command's final
+authority revalidation keeps the already committed event and the fail-closed publication barrier.
 
 Host command for a rebuilt host. Before any vendor can sign in there is no one to call the route, so the host operator
 runs the same recovery from the control-plane compose project (`<compose files>` are the production control-plane files):
@@ -341,17 +357,23 @@ file untouched. The codes are:
 
 The `registry.recovery_requested` audit event is written, with the actor `operator` instead of a vendor account and the
 trimmed reason, only when the call reaches the database snapshot: the first three codes above leave it, and so does
-success. A bad reason or argument count, `registry_unavailable`, `registry_lock_unavailable` and the onboarding refusals
-stop earlier (the onboarding refusals roll their transaction back) and leave no audit row. The `--release-lock` step above still comes first after
-a hard kill.
+success. A bad reason or argument count, `registry_unavailable`, `registry_lock_unavailable` and an initial onboarding
+refusal stop earlier and leave no committed audit row. If the host command's final authority revalidation refuses after
+the snapshot transaction committed, `registry.recovery_requested` remains and the publication barrier is retained;
+the registry is not made visible. The `--release-lock` step above still comes first after a hard kill.
 
-On a rebuilt host the onboarding refusals are the one case the host command cannot get past. The command skips only its
-own vendor-capability check; the onboarding owner's grants and the tenant must still hold. A commercial-fulfillment onboarding
-still in `activating` with an enabled binding is owned by the commercial-fulfillment identity, which the grant check
-refuses (`actorHolds` knows only vendor accounts), so the command answers `shared_onboarding_forbidden` for the whole
-host until the shared worker moves that onboarding to `active`. An onboarding in any other stage but `activating` or
-`active` (for example `needs_intervention`) answers `shared_onboarding_readiness_required` instead, and needs the operator
-to resolve it first. Start the shared worker, wait for it to finish the onboarding, and run the command again.
+The command skips only its own vendor-capability check; the onboarding owner's current authority and the tenant must
+still hold. For a commercial-fulfillment owner, only this host command can recognize an ordinary commercial activation
+interrupted after route enable: `CONTROL_INSTALLATION_ID` must match the exact persisted service issuer and UID, and the
+onboarding, verified provision job, journal, receipt, enabled binding and tenant must agree. It locks and rechecks the
+existing commercial enrollment authority, including the customer/subscription tenant links, again in the final publication
+transaction. It neither changes the onboarding to `active` nor needs an early shared worker or worker permit.
+A missing, revoked, unpaid, stale, cross-installation or mismatched proof still answers `shared_onboarding_forbidden`.
+Deletion, maintenance, disabled operations and quarantine still block publication. An onboarding in any other stage but
+`activating` or `active` (for example `needs_intervention`) answers `shared_onboarding_readiness_required` instead and needs
+its existing operator resolution. The HTTP route cannot opt into this host-only recognition. Source-founded activation
+keeps its separate confirmation and quarantine gates; this command creates no founding proof. Resolve a refusal through
+its owning workflow before retrying; do not start the worker before the release permits it.
 
 `node --test deploy/shared/registry-recover.test.mjs` covers this offline: recovery leaves the registry bytes
 unchanged, refuses an invalid registry, refuses a registry behind the barrier or a barrier with no revision (and
@@ -482,7 +504,8 @@ paying tenant:
 
 What differs from a tenant host:
 
-- the session envelope and its cookie live 24 hours instead of one, and so does the device cookie (one day instead of 30);
+- the session envelope and its cookie live 24 hours, with neither the renewal nor the seven-day limit of a tenant's, and the device
+  cookie lives one day instead of 30;
 - `/demo/enter` and `POST /api/commercial/demo/enter` work over a stale session cookie, like `/login`, and the call may write the
   device cookie. `enter` and `quote` carry the visitor address and take at most 8 KiB. Nuxt answers 404 for them, and for the pages
   `/demo/enter` and `/demo/quote`, on any host that is not a demo workspace;
@@ -557,10 +580,33 @@ attempt's id after a failed backup or restore, removes those directories, and on
 ## Session and route contract
 
 Cookie name `session_id` replaces raw SID. Value is base64url(JSON array
-`[1,kid,tenantId,registryRevision,exp,sid]`) + '.' + HMAC-SHA256 base64url. HMAC gives
-integrity NOT confidentiality: SID remains decodable. One-hour bounded expiry (24 hours on a demo host),
-constant-time MAC verification, 2048-character envelope limit. Key rotation: retain
-old verification key for <=1 hour (24 hours while demos run); removal revokes old sessions. Changing tenant
+`[2,kid,tenantId,registryRevision,startedAt,exp,sid]`) + '.' + HMAC-SHA256 base64url. HMAC gives
+integrity NOT confidentiality: SID remains decodable. Constant-time MAC verification, 2048-character
+envelope limit; any other shape or version is refused.
+
+Lifetime (owner decision 2026-12-31): 8 hours without use and 7 days from the sign-in, one value for every tenant and no
+setting (`SESSION_IDLE_TTL` and `SESSION_ABSOLUTE_TTL` in `guard.mjs`). `startedAt` is the sign-in time and `exp` never passes
+`startedAt` + 7 days. A session id Odoo rotates is sealed with the same `startedAt`. Only the web server's own
+`POST /web/session/authenticate` starts the 7 days again, also when the browser still holds an envelope that opens: Odoo gets that old
+session, to replace it, and its `startedAt` ends with it. The cookie's Max-Age is what the envelope has left, so the browser
+drops both together and the next call answers 401; an expired envelope sent anyway keeps the 403. A demo host has its own 24 hours.
+A page that polls counts as use.
+
+Renewal: a browser's admitted request with less than half of the 8 hours left is answered with a new envelope of the same session.
+Three replies carry none:
+
+- one that sets or clears the session itself;
+- one a shared cache may store: any `Cache-Control` without `private` or `no-store`. A reply without the header gets
+  `Cache-Control: private` together with the renewal;
+- a late one, whose session Odoo replaced (rotation, new sign-in) or ended (sign-out) while it was on its way. It would put the old
+  session back over the new one. The guard remembers such a session id for 15 minutes, longer than any request that held it, and at
+  most 10,000 of them, the oldest leaving first.
+
+That memory is the guard process's own. It is complete because the stack runs one guard, which sees the browser's hop and the web
+server's hop to Odoo alike; a second guard process for the same tenants would need a shared one. A restart empties it.
+
+Key rotation: retain the old verification key for 8 hours (24 while demos run). Every envelope is sealed with the active key, so by
+then the ones of the old key have expired and sessions in use have moved. Removing it earlier revokes sessions. Changing tenant
 revision invalidates its envelopes only. Raw legacy shared sessions fail closed and
 require a cookie-clear/relogin; there is no silent migration.
 
@@ -579,6 +625,12 @@ The browser holds `__Host-session_id` and `__Host-liwan_device`; the guard renam
 behind it. Any other pair whose name is one of `session_id`, `liwan_device` or their `__Host-` forms once every character
 outside `A-Z a-z 0-9 _ -` is ignored (`session_id =x`, a no-break space, quotes, a tab) is dropped, and never counts
 as a second session. Letter case is not folded: neither werkzeug nor Nuxt's parser reads `Session_ID` as the session.
+
+The device pair passes a hop only as exactly one well-formed pair, and only on the calls that read it: sign-in (the browser's
+`POST /api/auth/login` and the trusted `POST /web/session/authenticate`) and remembering or forgetting a device. Any other call, two
+pairs or a malformed one reach the hop without it, and the call goes on as from an unknown device. A rejected envelope on the login
+call is cleared and the device pair stays. Only the device routes, the code check and demo entry may set the cookie: a sign-in
+reply never does.
 
 The dedicated edge applies the same names and the same header pattern (`x-liwan-*`, also spelled `X_Liwan_*`) but has no
 envelope: the pair holds Odoo's raw id, and Odoo authenticates it. It has no seal rule either: it hands on whatever
@@ -626,7 +678,7 @@ limit. Both guards therefore send it to Odoo's evented port (`LIWAN_GUARD_WS_URL
   generation cuts the download, so a release waits at most that long for its lease.
 - **Signing out or losing the role does not stop a download that is running.** Both are decided by Odoo when the download starts and
   hold for that one file; the next request, a resumed range included, is refused. The guard cannot ask again: it knows the session
-  only as its envelope, which expires after an hour while a large file may take longer. To stop a running download, disable
+  only as its envelope, which may expire while a large file is still moving. To stop a running download, disable
   the tenant or put it in maintenance.
 - **A cut connection never looks complete**, and the browser may resume with `Range` and `If-Range`.
 - **Refusals are the guard's own JSON** (`code`, `message`, `no-store`): Odoo's 401, 403, 404, 412, 416 and 429 keep their status, and
@@ -748,6 +800,11 @@ by a real shared deployment.
 
 
 ## Public pages on the commercial host
+
+The demo routes below describe the current co-located implementation. The approved public target is a standalone full
+visitor service beside the website at OVH, not a dependency on the commercial CP or staging uptime. Hosting/session
+routing remain implementation gates. See the [Saudi CRM rules](../../docs/operations/environment-bringup.md#demo-sales-delivery) for registration and explicit quote requests.
+Paid conversion creates a clean Saudi workspace.
 
 There is no self sign-up and no public price list: the team creates every customer. Add `deploy/stack/compose.yml` after the shared overlay to
 serve the few public pages on the prospect host: the "find my workspace" page (`/find-workspace`, with the widget settings it reads at

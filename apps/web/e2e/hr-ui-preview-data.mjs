@@ -11,10 +11,10 @@ const KHALID = { id: 2, name: 'خالد الشمري' }
 const AHMAD = { id: 1, name: 'أحمد العتيبي' }
 
 const employees = [
-  { id: 1, name: SARA.name, job_title: 'مديرة العمليات', department: OPS, work_email: 'sara@example.test', work_phone: '+966500000001', user_id: 1, manager: AHMAD, active: true, access: { user_id: 1, login: 'sara', role: 'admin', active: true }, nationality: null, contract: null },
-  { id: 2, name: KHALID.name, job_title: 'محلل موارد بشرية', department: PEOPLE, work_email: 'khalid@example.test', work_phone: '+966500000002', user_id: null, manager: SARA, active: true, access: null, nationality: null, contract: null },
-  { id: 3, name: 'منى القحطاني', job_title: '', department: null, work_email: '', work_phone: '', user_id: null, manager: null, active: true, access: null, nationality: null, contract: null },
-  { id: 4, name: 'ليلى الدوسري', job_title: 'منسقة', department: OPS, work_email: 'laila@example.test', work_phone: '', user_id: 4, manager: SARA, active: false, access: { user_id: 4, login: 'laila', role: 'employee', active: false }, nationality: null, contract: null },
+  { id: 1, name: SARA.name, job_title: 'مديرة العمليات', department: OPS, work_email: 'sara@example.test', work_phone: '+966500000001', user_id: 1, manager: AHMAD, active: true, access: { user_id: 1, login: 'sara', role: 'admin', active: true }, nationality: null, contract: null, joined_on: '2023-02-12', employee_number: 'E1001' },
+  { id: 2, name: KHALID.name, job_title: 'محلل موارد بشرية', department: PEOPLE, work_email: 'khalid@example.test', work_phone: '+966500000002', user_id: null, manager: SARA, active: true, access: null, nationality: null, contract: null, joined_on: '2024-07-01', employee_number: 'E1002' },
+  { id: 3, name: 'منى القحطاني', job_title: '', department: null, work_email: '', work_phone: '', user_id: null, manager: null, active: true, access: null, nationality: null, contract: null, joined_on: null, employee_number: null },
+  { id: 4, name: 'ليلى الدوسري', job_title: 'منسقة', department: OPS, work_email: 'laila@example.test', work_phone: '', user_id: 4, manager: SARA, active: false, access: { user_id: 4, login: 'laila', role: 'employee', active: false }, nationality: null, contract: null, joined_on: '2025-01-05', employee_number: 'E1004' },
 ]
 const departments = [
   { id: 1, name: OPS.name, parent_id: null, manager: SARA, child_ids: [3], employee_count: 4 },
@@ -76,6 +76,7 @@ export function hrPreviewData(path, url) {
     const archived = ['1', 'true'].includes(url.searchParams.get('archived') ?? '')
     return page(employees.filter(row => row.active !== archived && matches(row.name, q) && (!department || row.department?.id === department)), url)
   }
+  if (/^\/api\/v1\/hr\/employees\/\d+\/departure$/.test(route)) return hrAreasPreviewData(route, url)
   if (route.startsWith('/api/v1/hr/employees/')) return byId(employees, route, '/api/v1/hr/employees')
   if (route === '/api/v1/hr/saudization') return saudization
   if (route === '/api/v1/hr/expiring') {

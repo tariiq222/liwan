@@ -20,6 +20,7 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
     get_channel,
     parse_ids,
     reject,
+    require_team_module,
 )
 from odoo.addons.liwan_inbox.controllers.reply_parsing import (
     MAX_BODY,
@@ -52,7 +53,7 @@ MAX_FLOW_ANSWERS = 100
 MAX_FLOW_ANSWER_CHOICES = 200
 RULE_FIELDS = {
     'channel_id', 'name', 'active', 'match_kind', 'keywords', 'option_id', 'flow_id', 'flow_field_key',
-    'flow_answer_value', 'hours', 'stop', 'reply', 'resolve', 'department_id', 'assignee_id', 'tag_ids', 'priority',
+    'flow_answer_value', 'hours', 'stop', 'reply', 'resolve', 'team_id', 'assignee_id', 'tag_ids', 'priority',
 }
 TEXT_MATCH_KINDS = ('contains', 'exact', 'starts_with')
 # What only a WhatsApp customer sends: a submitted form and a cart.
@@ -199,7 +200,24 @@ def parse_automation(channel, payload):
             parsed.contents.update(contents)
     if 'csat' in payload:
         parsed.values.update(parse_survey_block(payload))
+    if channel.kind not in channel._liwan_open_kinds():
+        check_closed_channel(channel, parsed)
     return parsed
+
+
+def check_closed_channel(channel, parsed):
+    """403 `feature_not_included` for a change to a channel whose module is off, except switching a TikTok welcome off.
+
+    TikTok sends that welcome itself until it is told to stop. A stored value sent back is no change.
+    """
+    changed = {name: value for name, value in parsed.values.items() if channel[name] != value}
+    for purpose, content in parsed.contents.items():
+        stored = channel._liwan_auto_message(purpose)
+        unchanged = content == {'body': stored.body} and not stored.interactive_type if stored else content is None
+        if not unchanged:
+            changed[purpose] = content
+    if changed and not (channel.kind == 'tiktok' and changed == {'welcome_enabled': False}):
+        channel._liwan_require_kind(channel.kind)
 
 
 @dataclass
@@ -230,7 +248,7 @@ def rule_state(rule):
             'flow_field_key': None, 'flow_answer_value': None, 'actions': set(),
         }
     actions = {name for name, present in (
-        ('reply', rule.reply_ids), ('department', rule.department_id), ('assignee', rule.assignee_id),
+        ('reply', rule.reply_ids), ('team', rule.team_id), ('assignee', rule.assignee_id),
         ('tags', rule.tag_ids), ('priority', rule.priority), ('resolve', rule.resolve),
     ) if present}
     return {
@@ -269,24 +287,29 @@ def check_rule_state(state):
         reject('a rule needs at least one action')
 
 
-def parse_rule_references(payload, state):
-    """The channel, department, assignee and tag references of a rule body, as column values."""
+def parse_rule_references(payload, state, rule):
+    """The channel, team, assignee and tag references of a rule body, as column values.
+
+    Naming a team or an assignee other than the stored `rule`'s needs the team module.
+    """
     values = {}
     if 'channel_id' in payload:
         values['channel_id'] = automation_channel(payload['channel_id']).id if payload['channel_id'] is not None else False
-    if 'department_id' in payload:
-        values['department_id'] = (
-            find_one('liwan.inbox.department', payload['department_id'], 'department_id', request.env.company).id
-            if payload['department_id'] is not None else False
+    if 'team_id' in payload:
+        values['team_id'] = (
+            find_one('liwan.inbox.team', payload['team_id'], 'team_id', request.env.company).id
+            if payload['team_id'] is not None else False
         )
+        require_team_module(values['team_id'], rule and rule.team_id.id)
     if 'assignee_id' in payload:
         values['assignee_id'] = find_agent(payload['assignee_id'], 'assignee_id') if payload['assignee_id'] is not None else False
+        require_team_module(values['assignee_id'], rule and rule.assignee_id.id)
     if 'tag_ids' in payload:
         ids = parse_ids(payload['tag_ids'], 'tag_ids')
         if len(ids) > MAX_RULE_TAGS:
             reject(f'tag_ids holds at most {MAX_RULE_TAGS} tags', 'tag_ids')
         values['tag_ids'] = [(6, 0, find_ids('liwan.inbox.tag', ids, 'tag_ids', request.env.company).ids)]
-    for name, key in (('department', 'department_id'), ('assignee', 'assignee_id'), ('tags', 'tag_ids')):
+    for name, key in (('team', 'team_id'), ('assignee', 'assignee_id'), ('tags', 'tag_ids')):
         if key in payload:
             state['actions'].discard(name)
             if values[key] and values[key] != [(6, 0, [])]:
@@ -312,7 +335,7 @@ def parse_rule(payload, rule=None):
     """The validated ParsedRule of a create (every field) or patch (any) body; `rule` is the stored rule of a patch."""
     check_fields(payload, RULE_FIELDS, required=RULE_FIELDS if rule is None else ())
     state = rule_state(rule)
-    parsed = ParsedRule(values=parse_rule_references(payload, state))
+    parsed = ParsedRule(values=parse_rule_references(payload, state, rule))
     values = parsed.values
     if 'name' in payload:
         values['name'] = parse_string(payload['name'], 'name', 128)
@@ -334,6 +357,8 @@ def parse_rule(payload, rule=None):
         values['option_id'] = state['option_id'] or False
     channel_id = values.get('channel_id', rule.channel_id.id if rule else False)
     channel = request.env['liwan.inbox.channel'].browse(channel_id)
+    for named in channel | rule.channel_id if rule else channel:
+        named._liwan_require_kind(named.kind)
     if channel.kind == 'tiktok':
         check_rule_tiktok(payload, state, rule)
     if 'flow_id' in payload:

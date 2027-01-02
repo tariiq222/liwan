@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { AppointmentBookingRow, AppointmentBookingState } from '@liwan/contracts'
-import { formatCalendarDate, formatLiwanTime } from '@liwan/ui/app/composables/calendarDate'
+import { formatCalendarDate } from '@liwan/ui/app/composables/calendarDate'
 import { localIsoDay } from '@liwan/ui/app/utils/formatDate'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import { useAppointmentBookings } from '@/composables/appointments/useAppointments'
 import { useAppointmentTypes } from '@/composables/appointments/useAppointmentTypes'
 import { appointmentStateTone } from '@/utils/appointmentKpis'
+import { bookingTime } from '@/utils/appointmentTime'
 import { appointmentListQuery } from '@/utils/appointmentList'
 
 type CalendarScale = 'month' | 'week' | 'day'
@@ -85,16 +86,10 @@ watch(anchorDay, (next) => { selectedDay.value = next })
 const items = computed(() => bookings.data.value?.items ?? [])
 const truncated = computed(() => (bookings.data.value?.total ?? 0) > CALENDAR_LIMIT)
 
-function bookingDay(row: AppointmentBookingRow): string | null {
-  if (!row.start) return null
-  const parsed = new Date(row.start)
-  return Number.isNaN(parsed.getTime()) ? null : localIsoDay(parsed)
-}
-
 const byDate = computed(() => {
   const map = new Map<string, AppointmentBookingRow[]>()
   for (const row of items.value) {
-    const key = bookingDay(row)
+    const key = row.day
     if (!key) continue
     const list = map.get(key) ?? []
     list.push(row)
@@ -189,11 +184,10 @@ function setScale(next: string) {
   writeQuery({ scale: next === 'month' ? undefined : next })
 }
 
-function localTime(value: string | null) {
-  if (!value) return t('appointments.list.unscheduled')
-  const parsed = new Date(value)
-  if (Number.isNaN(parsed.getTime())) return ''
-  return hydrated.value ? formatLiwanTime(parsed) : ''
+// A booking's time is read in the zone its `day` is, so the two never disagree.
+function localTime(row: AppointmentBookingRow) {
+  if (!row.start) return t('appointments.list.unscheduled')
+  return hydrated.value ? bookingTime(row.start, row.timezone) : ''
 }
 
 const STATE_DOT: Record<string, string> = {
@@ -303,7 +297,7 @@ const bookingTo = (id: number) => ({ path: `/appointments/${id}`, query: returnT
                   <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
                     <SharedRecordNumber :value="row.reference ?? row.id" />
                     <span>{{ row.type_name }}</span>
-                    <bdi v-if="row.start" dir="ltr" class="tabular-nums">{{ localTime(row.start) }}</bdi>
+                    <bdi v-if="row.start" dir="ltr" class="tabular-nums">{{ localTime(row) }}</bdi>
                     <span v-else>{{ t('appointments.list.unscheduled') }}</span>
                   </div>
                 </NuxtLink>
@@ -336,7 +330,7 @@ const bookingTo = (id: number) => ({ path: `/appointments/${id}`, query: returnT
                   <span class="size-1.5 shrink-0 rounded-full" :class="stateDot(row.state)" aria-hidden="true" />
                   <span class="truncate font-medium">{{ row.requester_name }}</span>
                 </div>
-                <bdi v-if="row.start" dir="ltr" class="text-muted tabular-nums">{{ localTime(row.start) }}</bdi>
+                <bdi v-if="row.start" dir="ltr" class="text-muted tabular-nums">{{ localTime(row) }}</bdi>
               </NuxtLink>
             </div>
           </div>
@@ -404,7 +398,7 @@ const bookingTo = (id: number) => ({ path: `/appointments/${id}`, query: returnT
                       {{ row.requester_name }}
                     </NuxtLink>
                     <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-                      <bdi v-if="row.start" dir="ltr" class="tabular-nums">{{ localTime(row.start) }}</bdi>
+                      <bdi v-if="row.start" dir="ltr" class="tabular-nums">{{ localTime(row) }}</bdi>
                       <span>{{ row.type_name }}</span>
                       <SharedStatusBadge :tone="appointmentStateTone(row.state)" :label="t(`appointments.state.${row.state}`)" size="sm" />
                     </div>

@@ -28,7 +28,7 @@ describe('HR personal contributions', () => {
   })
 })
 
-const employee = { id: 4, name: 'Sara', job_title: 'HR specialist', department: {id:2,name:'People'}, work_email:'sara@example.com', work_phone:'', user_id:2, manager:null, active:true, access:null, nationality:null, contract:null }
+const employee = { id: 4, name: 'Sara', job_title: 'HR specialist', department: {id:2,name:'People'}, work_email:'sara@example.com', work_phone:'', user_id:2, manager:null, active:true, access:null, nationality:null, contract:null, joined_on: null, employee_number: null }
 const translate = (key: string) => key
 
 describe('HR overview privacy and ownership', () => {
@@ -87,7 +87,7 @@ describe('personal schedule policy day', () => {
       calls.push(path)
       queries[path] = options.query
       const data = path === '/api/v1/hr/me' ? employee : path.endsWith('/settings')
-        ? { day_reference: 'company', company_timezone: 'Pacific/Honolulu', effective_timezone: 'Pacific/Honolulu', today, default_schedule: { id: 7, name: 'دوام الأحد إلى الخميس' }, revision: 0 }
+        ? { day_reference: 'company', company_timezone: 'Pacific/Honolulu', effective_timezone: 'Pacific/Honolulu', today, revision: 0 }
         : { items: assignments, total: assignments.length }
       return options.schema.parse(data)
     }) as import('../../types').AppSearchApi

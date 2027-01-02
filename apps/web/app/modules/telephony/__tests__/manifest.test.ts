@@ -9,7 +9,9 @@ const identity = (writable: string[], is_demo = false) => ({
   capabilities: CAPABILITIES,
   platform: { readable_features: FEATURES, writable_features: writable, is_demo },
 })
-const PAGES = ['/calls', '/calls/5', '/calls/routing', '/calls/reports', '/calls/agents', '/settings/apps/telephony', '/settings/apps/telephony/ivr']
+const READ_PAGES = ['/calls', '/calls/5', '/calls/routing', '/calls/reports', '/calls/agents']
+const SETTINGS_PAGES = ['/settings/apps/telephony', '/settings/apps/telephony/ivr']
+const PAGES = [...READ_PAGES, ...SETTINGS_PAGES]
 const WRITE_PAGES = [
   '/calls/report-schedules/new', '/calls/report-schedules/3/edit',
   '/settings/apps/telephony/lines/new', '/settings/apps/telephony/lines/3/edit',
@@ -19,12 +21,19 @@ const WRITE_PAGES = [
 describe.each([false, true])('a tenant that can only read telephony (demo %s)', (is_demo) => {
   const reader = identity([], is_demo)
 
-  it('opens the list, record and settings pages', () => {
-    for (const path of PAGES) {
+  it('opens the safe list and record pages', () => {
+    for (const path of READ_PAGES) {
       expect(canReachPath(reader, path), path).toBe(true)
       expect(planDenialCode(reader, path), path).toBeNull()
     }
-    expect(visibleSettingsPages(reader).map(({ page }) => page.id)).toContain('telephony')
+  })
+
+  it('keeps ordinary read-only settings and refuses them for a demo', () => {
+    for (const path of SETTINGS_PAGES) {
+      expect(canReachPath(reader, path), path).toBe(!is_demo)
+      expect(planDenialCode(reader, path), path).toBeNull()
+    }
+    expect(visibleSettingsPages(reader).some(({ page }) => page.id === 'telephony')).toBe(!is_demo)
   })
 
   it('closes every new and edit page', () => {
@@ -57,5 +66,11 @@ describe('a tenant that can write telephony', () => {
       { id: 'telephony', labelKey: 'settings.domains.telephony-appointments.tabs.telephony', parts: ['lines', 'extensions', 'ivr', 'queues'] },
       { id: 'settings', labelKey: 'settings.domains.telephony-appointments.tabs.settings', parts: ['businessHours', 'recording', 'queueSettings', 'breakReasons'] },
     ])
+  })
+})
+
+describe('demo telephony hosting restrictions with stale management grants', () => {
+  it.each([...SETTINGS_PAGES, ...WRITE_PAGES.filter(path => path.startsWith('/settings/'))])('refuses sensitive settings %s', path => {
+    expect(canReachPath(identity(FEATURES, true), path)).toBe(false)
   })
 })

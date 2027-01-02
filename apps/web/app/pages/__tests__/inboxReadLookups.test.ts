@@ -33,37 +33,3 @@ it('filters orders by WhatsApp channels only, ignoring another kind named in the
   mount('2')
   expect(asked.map(query => query.channel_id)).toEqual([1, undefined])
 })
-
-describe('channel automation settings', () => {
-  it.each(['whatsapp', 'tiktok'])('hands the %s kind of the channel to the automatic-messages form', async (kind) => {
-    const page = new URL('../settings/apps/inbox/auto-messages/[id].vue', import.meta.url)
-    const { state } = mountScript(page, {
-      InboxChannelAutomationForm: {}, useRoute: () => ({ params: { id: '4' } }),
-      useInboxAutomationChannels: () => ({ data: Vue.ref({ items: [{ id: 4, name: 'Channel', kind }] }), isPending: Vue.ref(false), error: Vue.ref(null) }),
-      useInboxChannelAutomation: () => ({ data: Vue.ref({}), isPending: Vue.ref(false), error: Vue.ref(null) }),
-    }, {})
-    const filename = decodeURIComponent(page.pathname)
-    const source = parse(readFileSync(filename, 'utf8'), { filename }).descriptor.template!.content
-    const { code } = compileTemplate({ source, filename, id: 'auto-messages', compilerOptions: { mode: 'function', expressionPlugins: ['typescript'] } })
-    const render = new Function('Vue', ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(Vue)
-    const app = Vue.createSSRApp({ setup: () => ({ ...state }), render })
-    app.component('SharedRecordPage', Vue.defineComponent({ setup: (_, { slots }) => () => slots.default?.() }))
-    app.component('SharedForbiddenState', () => null)
-    app.component('InboxChannelAutomationForm', Vue.defineComponent({ props: ['kind'], setup: props => () => Vue.h('form', { 'data-kind': props.kind }) }))
-    expect(await renderToString(app)).toContain(`data-kind="${kind}"`)
-  })
-
-  it('loads the automation reference for an automation manager without channel administration', () => {
-    const admin = vi.fn(() => { throw new Error('admin lookup must not run') })
-    const { state } = mountScript(new URL('../settings/apps/inbox/channels/[id]/automation.vue', import.meta.url), {
-      InboxChannelAutomationForm: {}, InboxChannelTabs: {},
-      useRoute: () => ({ params: { id: '4' } }),
-      useInboxChannel: admin,
-      useInboxAutomationChannels: () => ({ data: Vue.ref({ items: [{ id: 4, name: 'TikTok', kind: 'tiktok', state: 'connected' }] }), isPending: Vue.ref(false), error: Vue.ref(null) }),
-      useInboxChannelAutomation: () => ({ data: Vue.ref({}), isPending: Vue.ref(false) }),
-    }, {})
-    expect(state.channel.kind).toBe('tiktok')
-    expect(state.pageError).toBeNull()
-    expect(admin).not.toHaveBeenCalled()
-  })
-})

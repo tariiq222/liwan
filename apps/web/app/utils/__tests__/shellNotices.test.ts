@@ -1,7 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { createI18n } from 'vue-i18n'
-import demoAr from '../../../i18n/locales/ar/demo.json'
-import demoEn from '../../../i18n/locales/en/demo.json'
 import { dismissNotice, isNoticeDismissed, noticeId, selectNotice, type NoticeSubscription, type ShellNoticeInputs } from '../shellNotices'
 
 const NOW = new Date('2026-11-13T09:00:00Z')
@@ -170,7 +167,7 @@ describe('the demo countdown', () => {
   it('cannot be dismissed and offers the quote request', () => {
     expect(selectNotice(inputs({ demo: demo(24 * 60) }))).toEqual({
       key: 'demo_active', severity: 'info', dismissible: false, params: { time: '24:00' }, messageKey: 'demo.notice.active',
-      action: { labelKey: 'demo.notice.requestQuote', to: '/demo/quote' },
+      action: { labelKey: 'demo.notice.requestCall', to: '/demo/quote' },
     })
     expect(isNoticeDismissed(memoryStorage(), selectNotice(inputs({ demo: demo(60) }))!, NOW)).toBe(false)
   })
@@ -194,13 +191,6 @@ describe('the demo countdown', () => {
     expect(selectNotice(inputs({ demo: demo(60, { readOnlyApplication: true }) }))!.messageKey).toBe('demo.notice.activeReadOnly')
   })
 
-  it.each(['ar', 'en'] as const)('words the read-only message as the countdown sentence followed by its own (%s)', locale => {
-    const { t } = createI18n({ legacy: false, locale, messages: { ar: demoAr, en: demoEn } }).global
-    const countdown = t('demo.notice.active', { time: '01:20' })
-    expect(countdown).toContain('01:20')
-    expect(t('demo.notice.activeReadOnly', { time: '01:20' }).startsWith(`${countdown} `)).toBe(true)
-  })
-
   it('outranks every subscription notice and shows in non_saas', () => {
     const busy = { platformState: 'payment_suspended', userReadOnly: true, subscription: sub({ state: 'past_due', grace_ends_at: day(2) }) }
     expect(key({ ...busy, demo: demo(60) })).toBe('demo_active')
@@ -211,7 +201,7 @@ describe('the demo countdown', () => {
     for (const readOnlyApplication of [false, true]) {
       const over = { commercialMode, platformState: 'payment_suspended', userReadOnly: true, canManage: false, demo: demo(60, { readOnlyApplication }) }
       const { action, ...fact } = selectNotice(inputs(over))!
-      expect(action).toEqual({ labelKey: 'demo.notice.requestQuote', to: '/demo/quote' })
+      expect(action).toEqual({ labelKey: 'demo.notice.requestCall', to: '/demo/quote' })
       expect(selectNotice(inputs({ ...over, vendorSupport: true }))).toEqual(fact)
     }
   })

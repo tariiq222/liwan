@@ -21,7 +21,7 @@ export const Cancellable: Story = {
 
 export const Cancelled: Story = {
   name: 'ملغاة',
-  parameters: storyContext('apps/web/app/pages/hr/offboarding/[employeeId].vue:184'),
+  parameters: storyContext('apps/web/app/pages/hr/offboarding/[employeeId].vue:141'),
   args: {
     namespace: 'hrOffboarding',
     run: { ...run, state: 'cancelled', can_cancel: false, cancellation: { by: { id: 7, name: 'Huda' }, on: '2026-10-28T09:30:00Z', reason: 'أُطلقت الخطة لموظف آخر بالخطأ' } },

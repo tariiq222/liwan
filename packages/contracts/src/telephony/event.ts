@@ -15,8 +15,8 @@ import { TelephonyIdSchema } from './shared'
  * changed, so the call moves nowhere and only its recording state does.
  *
  * A queue call is keyed by the caller's UUID as `linkedid`, and from `answered` on its party fields name the answering
- * agent's extension; an offer nobody answered is not a call. The envelope carries `agent` instead of `call` when the
- * phone system changes an agent's status itself.
+ * agent's extension; an offer nobody answered is not a call. The envelope carries `offer` instead of `call` for such a
+ * missed offer, and `agent` when the phone system changes an agent's status itself.
  */
 export const TelephonyEventSourceSchema = z.enum(['esl', 'cdr'])
 
@@ -59,6 +59,15 @@ export const TelephonyEventAgentSchema = z
   })
   .describe('An agent the phone system put on break by itself')
 
+export const TelephonyEventOfferSchema = z
+  .strictObject({
+    extension: TelephonyExtensionNumberSchema,
+    queue_id: TelephonyIdSchema,
+    outcome: z.literal('missed'),
+    offered_at: z.string().datetime({ offset: false }),
+  })
+  .describe('A queue call offered to an agent who did not answer it')
+
 const envelope = {
   event_id: z.string().min(1).max(64),
   database: z.string().min(1).max(64),
@@ -71,9 +80,11 @@ export const TelephonyEventSchema = z
   .union([
     z.strictObject({ ...envelope, call: TelephonyEventCallSchema }),
     z.strictObject({ ...envelope, agent: TelephonyEventAgentSchema }),
+    z.strictObject({ ...envelope, offer: TelephonyEventOfferSchema }),
   ])
-  .describe('One event of the machine route: exactly one of `call` or `agent`')
+  .describe('One event of the machine route: exactly one of `call`, `agent` or `offer`')
 
 export type TelephonyEvent = z.infer<typeof TelephonyEventSchema>
 export type TelephonyEventCall = z.infer<typeof TelephonyEventCallSchema>
 export type TelephonyEventAgent = z.infer<typeof TelephonyEventAgentSchema>
+export type TelephonyEventOffer = z.infer<typeof TelephonyEventOfferSchema>

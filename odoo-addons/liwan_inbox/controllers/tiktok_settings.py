@@ -20,7 +20,7 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
 )
 from odoo.addons.liwan_inbox.controllers.reply_parsing import parse_string
 from odoo.addons.liwan_inbox.models.access_service import MANAGE_CHANNELS
-from odoo.addons.liwan_inbox.models.constants import INBOX_FEATURE
+from odoo.addons.liwan_inbox.models.constants import INBOX_FEATURE, TIKTOK_FEATURE
 from odoo.addons.liwan_inbox.models.tiktok_shortcut import LIMITS
 from odoo.addons.liwan_inbox.serializers.tiktok import dump_shortcut, dump_sync
 
@@ -80,7 +80,7 @@ class TikTokSettingsController(http.Controller):
 
     @http.route(SHORTCUTS_PATH, type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
-    @requires_feature(INBOX_FEATURE, operation='read')
+    @requires_feature(INBOX_FEATURE, TIKTOK_FEATURE, operation='read')
     @requires_capability(MANAGE_CHANNELS)
     def list_shortcuts(self, channel_id, **_):
         shortcuts = tiktok_channel(channel_id).tiktok_shortcut_ids
@@ -88,7 +88,7 @@ class TikTokSettingsController(http.Controller):
 
     @http.route(SHORTCUTS_PATH, type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature(INBOX_FEATURE, operation='write')
+    @requires_feature(INBOX_FEATURE, TIKTOK_FEATURE, operation='write')
     @requires_capability(MANAGE_CHANNELS)
     def create_shortcut(self, channel_id, **payload):
         channel = tiktok_channel(channel_id)
@@ -99,7 +99,7 @@ class TikTokSettingsController(http.Controller):
 
     @http.route(f'{SHORTCUTS_PATH}/<int:shortcut_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
-    @requires_feature(INBOX_FEATURE, operation='write')
+    @requires_feature(INBOX_FEATURE, TIKTOK_FEATURE, operation='write')
     @requires_capability(MANAGE_CHANNELS)
     def patch_shortcut(self, channel_id, shortcut_id, **payload):
         shortcut = find_shortcut(tiktok_channel(channel_id), shortcut_id)
@@ -109,7 +109,7 @@ class TikTokSettingsController(http.Controller):
 
     @http.route(f'{SHORTCUTS_PATH}/<int:shortcut_id>', type='json2', auth='user', methods=['DELETE'], readonly=False)
     @api_handler
-    @requires_feature(INBOX_FEATURE, operation='write')
+    @requires_feature(INBOX_FEATURE, TIKTOK_FEATURE, operation='write')
     @requires_capability(MANAGE_CHANNELS)
     def delete_shortcut(self, channel_id, shortcut_id, **_):
         find_shortcut(tiktok_channel(channel_id), shortcut_id).unlink()
@@ -120,12 +120,15 @@ class TikTokSettingsController(http.Controller):
     @requires_feature(INBOX_FEATURE, operation='write')
     @requires_capability(MANAGE_CHANNELS)
     def enable_shortcuts(self, channel_id, **payload):
+        """Switch one kind on or off at TikTok; off needs no TikTok module, because TikTok sends these messages without LiwanOS."""
         channel = tiktok_channel(channel_id)
         check_fields(payload, {'kind', 'enabled'}, required=('kind', 'enabled'))
         if not isinstance(payload['kind'], str) or payload['kind'] not in LIMITS:
             reject('kind must be question or prompt', 'kind')
         if not isinstance(payload['enabled'], bool):
             reject('enabled must be true or false', 'enabled')
+        if payload['enabled']:
+            request.env['liwan.entitlement.service'].require(TIKTOK_FEATURE)
         channel._liwan_tiktok_set_enabled(payload['kind'], payload['enabled'])
         shortcuts = channel.tiktok_shortcut_ids
         return {
@@ -137,7 +140,7 @@ class TikTokSettingsController(http.Controller):
 
     @http.route(SYNC_PATH, type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
-    @requires_feature(INBOX_FEATURE, operation='read')
+    @requires_feature(INBOX_FEATURE, TIKTOK_FEATURE, operation='read')
     @requires_capability(MANAGE_CHANNELS)
     def latest_sync(self, channel_id, **_):
         """The channel's latest history import, or null before the first one."""
@@ -146,7 +149,7 @@ class TikTokSettingsController(http.Controller):
 
     @http.route(SYNC_PATH, type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature(INBOX_FEATURE, operation='write')
+    @requires_feature(INBOX_FEATURE, TIKTOK_FEATURE, operation='write')
     @requires_capability(MANAGE_CHANNELS)
     def start_sync(self, channel_id, **_):
         """Queue a history import on demand; a second one while it runs is 422 `inbox_tiktok_sync_running`."""

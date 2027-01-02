@@ -19,7 +19,7 @@ standing authorization below; release, deployment and the other excluded operati
 need the owner's explicit words for their scope. Prior approved product, access and data decisions remain binding. New
 changes require updated evidence and any authorization their scope needs.
 
-The `ci` workflow reports checks; it does not repair code, merge PRs, create tags or deploy. The `publish` workflow runs only on `release/**` tags and calls the staging hook on release tags as described in the flow below.
+The `ci` workflow reports checks; it does not repair code, merge PRs, create tags or deploy. The `publish` workflow runs only on `release/**` tags and calls the staging hook only after published-document admission on release tags as described in the flow below.
 Task authorization, remote publication, merge, release, production deployment
 and cleanup remain distinct operations. Local consolidation authority does not
 authorize production deployment. Missing services, stale checks and failed
@@ -229,8 +229,27 @@ the release command and the server setup are described in `deploy/release/README
 | 4. Push, PR, ready | none (standing authorization, owner decision 2026-11-23) | the orchestrator | Push the task branch, open the PR as a draft, and mark it ready once step 3 is clean, the tester passed on sensitive work and the applicable local checks passed (the conditions in the standing authorization above). Enable auto-merge on it (owner decision 2026-12-17) under the conditions of [Keep the PR loop short](#keep-the-pr-loop-short). CI then runs, GitHub merges the PR on a green current-head `ci-result`, and the orchestrator returns the lanes (steps 5 and 6 above). |
 | 4a. «انشر» | the owner | the orchestrator | Finish whatever is left of steps 1 to 4 for the named work, including a PR where auto-merge is off, until it is on `main`. |
 | 5. Push to `main` | nobody | `.github/workflows/publish.yml` | A merge to `main` runs CI only. The CI image job builds and tests images locally on the runner. No images or release document are published, no hook is called and no server is updated. |
-| 6. «انشر على الاستيج» | the owner | the coordinator | After verifying the exact commit under [Release numbers](#release-numbers), the coordinator creates and pushes `release/19.0.X.Y.Z` on it. The publish workflow runs only on a `release/**` tag. On the tag push it checks that the commit is on `main`, builds the nine images for amd64 and arm64 (staging and customers run amd64; the Liwan host may run arm64, owner decision 2026-12-22) in two parallel native jobs (`ubuntu-24.04`, `ubuntu-24.04-arm`), which push them as `<commit>` and `<commit>-arm64` tags to private GHCR after each scan passes. The release document and the staging hook call need both builds: a failed build means no document and no staging call. Staging therefore waits for those builds; the x86_64 staging host `liwanos-staging-x86` (owner decision 2026-12-17: staging and production are x86_64) then serves the tag; both old arm64 hosts were deleted on 2026-12-18; customer staging and production stay x86_64, and only the Liwan instance will run on the old free Oracle Arm host (owner decision 2026-12-22). The Openship panel runs on the production host `liwanos-prod-x86` (80.225.72.68; its edge owns 80 and 443 there, and in the panel "This Server" is production) and reaches staging over SSH (user `ubuntu`, a key restricted to the production address); the staging host still runs its own `openship-edge` container, which the panel manages over SSH, certificates included. The job `liwan-staging-release` names the staging server. Use one release tag per commit: the image tags are `<commit>` and `<commit>-arm64`, so a second tag on the same commit could overwrite them. A staging host that is stopped when unused is started through OCI and reachable before the tag is pushed, because the hook calls it. A tag that fails on staging is never promoted; the fix takes the next number. |
-| 7. «انشر على الإنتاج» | the owner, after testing staging | the owner starts the job from Openship; the coordinator prepares and verifies | The job `liwan-production-release` has no hook and no credential on GitHub. It is started with an explicit tag (`release.py run --environment production --tag release/19.0.X.Y.Z`) and never picks the highest tag by itself (owner decision 2026-11-21). It takes only a tag that staging served: production's release config names the staging proof URL and the staging public key, so the run fetches `/_liwan/release-proof/<commit>.json` over HTTPS and refuses with `staging_proof_missing` or `staging_proof_invalid` before anything stops, with no flag that skips it; the pair is required by its `LIWAN_RELEASE_TAG_POLICY=explicit`, so a config without it is `invalid_config` instead of an ungated release ([release/README.md](../../deploy/release/README.md), row A4.7a of [environment-bringup.md](../operations/environment-bringup.md)). That proof establishes that staging served the tag, commit and release document; it does not establish that staging passed its checks, so the owner and the coordinator still confirm that before «انشر على الإنتاج». Staging is x86_64 like production, so staging serving and passing a tag also proves the amd64 images production runs. The x86_64 production host `liwanos-prod-x86` is the host for it (no production release has been deployed there yet, owner decision 2026-12-19), and the job `liwan-production-release` does not exist yet. Owner decision in principle, 2026-11-21, on who starts the production and rollback jobs: «نستخدم الايجنت الموجود في اوبن شيب ونضع اليه سليمه له مع ربطه معنا هنا». It is not built: the Openship assistant is still disabled on the panel, which now runs on `liwanos-prod-x86`, and no agent exists. The hosts `liwanos-prod` and `liwanos-staging` were registered in the panel on 2026-11-21, when it ran on `liwanos-staging`; since 2026-12-17 the panel runs on production and reaches staging over SSH, and the Contabo tooling host reaches neither Oracle host. Until that mechanism is designed and approved, the owner starts the production job from Openship himself. |
+| 6. «انشر على الاستيج» | the owner | the coordinator | After verifying the exact commit under [Release numbers](#release-numbers), the coordinator creates and pushes `release/19.0.X.Y.Z` on it. The publish workflow runs only on a `release/**` tag. On the tag push it checks that the commit is on `main`, builds the image targets registered in `deploy/production-images.json` for amd64 and arm64 in two parallel native jobs (`ubuntu-24.04`, `ubuntu-24.04-arm`), which push them as `<commit>` and `<commit>-arm64` tags to private GHCR after each scan passes. The release document needs both builds: a failed build means no document and no staging call. After fresh publication or an already-final document, `notify-staging` independently reads the actual GHCR document for the exact SHA before its secret-bearing send step. Only an explicitly reviewed online release affecting exactly `web`, with no module upgrade/install, all compatibility flags and old-write compatibility proven in its evidence, real reviewed web files, both platforms, and the exact supported customer image set may notify staging; private vendor twins are refused. The triggering tag must still be the current highest remote release tag for that SHA. Generated `infrastructure_maintenance` documents remain published but held, including on retry. This owner-approved notification gate (2026-12-30) supersedes unconditional notification. The staging job must preserve active 24-hour demos. Confirm the staging destination and check for active sessions before the tag. Wait for expiry and safe cleanup if the release would interrupt a visitor. The [approved host roles](../operations/environment-bringup.md#liwan-topology) keep the staging x86 test services separate from the primary company ARM host and customer x86 production. Coordinator verification on 2026-12-30 places the OpenShip 1.0.1 panel (`openship.liwanos.com`) on the Jeddah ARM management host, whose local host-control is disabled; its local CLI runs there only. Both x86 hosts are REMOTE SSH targets using `ubuntu`, separate management-address-restricted keys and key-specific Docker sudo, each retaining its own `openship-edge` for 80/443. The former production-to-staging SSH path was removed. The staging project is named `staging.liwanos.com` but its domains remain `stg.liwanos.com` and `*.stg.liwanos.com`, with no project deployment. Separate enabled status-only and release hooks target that same staging server; only the release hook belongs to this release flow. The job `liwan-staging-release` names staging. Use one release tag per commit: the image tags are `<commit>` and `<commit>-arm64`, so a second tag on the same commit could overwrite them. A staging host that is stopped when unused is started through OCI and reachable before the tag is pushed, because the hook calls it. A tag that fails on staging is never promoted; the fix takes the next number. |
+| 7. «انشر على الإنتاج» | the owner, after testing staging | the owner starts the job from Openship; the coordinator prepares and verifies | The job `liwan-production-release` has no hook and no credential on GitHub. It is started with an explicit tag (`release.py run --environment production --tag release/19.0.X.Y.Z`) and never picks the highest tag by itself (owner decision 2026-11-21). It takes only a tag that staging served: production's release config names the staging proof URL and the staging public key, so the run fetches `/_liwan/release-proof/<commit>.json` over HTTPS and refuses with `staging_proof_missing` or `staging_proof_invalid` before anything stops, with no flag that skips it; the pair is required by its `LIWAN_RELEASE_TAG_POLICY=explicit`, so a config without it is `invalid_config` instead of an ungated release ([release/README.md](../../deploy/release/README.md), row A4.7a of [environment-bringup.md](../operations/environment-bringup.md)). That proof establishes that staging served the tag, commit and release document; it does not establish that staging passed its checks, so the owner and the coordinator still confirm that before «انشر على الإنتاج». Staging is x86_64 like production, so staging serving and passing a tag also proves the amd64 images production runs. The x86_64 production host `liwanos-prod-x86` is the host for it (no production release has been deployed there yet, owner decision 2026-12-19), and the job `liwan-production-release` does not exist yet. Owner decision in principle, 2026-11-21, on who starts the production and rollback jobs: «نستخدم الايجنت الموجود في اوبن شيب ونضع اليه سليمه له مع ربطه معنا هنا». It is not built: the Openship assistant is still disabled on the panel, which now runs on the Jeddah ARM management host, and no agent exists. The hosts `liwanos-prod` and `liwanos-staging` were registered in the panel on 2026-11-21, when it ran on `liwanos-staging`; the 2026-12-17 placement on production is historical. By coordinator verification on 2026-12-30 the panel runs on ARM management and both x86 hosts are REMOTE SSH targets, with no production release job. The earlier record that the Contabo tooling host reaches neither Oracle host is historical, not fresh connectivity evidence. Until that mechanism is designed and approved, the owner starts the production job from Openship himself. |
+
+### Coordinated production release (owner decision 2026-12-31)
+
+For Liwan product releases, step 7 covers a coordinated production window in Saudi Arabia (customer
+platform) and Germany (public demo and website on OVH). Confirm the explicit tag and both destinations
+with the owner. Keep the company ARM operation separately authorized. Staging acceptance can prepare a
+candidate for testing but cannot switch public admissions. Require the signed staging and company proofs
+for the identical tag, commit and release document, the separate staging acceptance record, and a pinned
+website commit and build digest. A website-only content change does not authorize a product release.
+
+Prepare the two production targets in parallel. Check both current readiness receipts, including available
+demo capacity, before dispatching either switch. Dispatch both switches together. Finish only after verifying
+the Saudi customer version, German new-trial version and website build. Existing trials expire in place.
+If a target fails or its reply is lost, record partial or unknown status and reconcile both targets before
+retrying. Never repeat a migration on timeout or restore customer data automatically. Hold new trials on a
+version mismatch. See [environment acceptance](../operations/environment-bringup.md#e-moving-the-liwan-workspace-to-its-own-host-plan-part-v5).
+
+This decision defines the intended production process. It neither installs host jobs nor authorizes a
+release. The staging hook, local customer proof checks and existing authorization boundaries remain in force.
 
 Rules of the flow:
 
@@ -252,6 +271,15 @@ Rules of the flow:
   deferred. The gate follows the environment's tag policy, never its name: `explicit` (production) refuses
   `invalid_config` without the pair and so has no ungated state, while `highest` (staging) may release without verifying
   and says so in one log line.
+- Notification admission is a registry-document check, not host qualification or independent proof of a human review. Its
+  reviewer identity, reference, narrow reviewed web paths and compatibility flags remain claims trusted through the registry
+  writer; it does not manufacture evidence or change the conservative document the publisher emits. It does not establish
+  unchanged non-web runtime images, live capacity, session/drain safety or compatibility of the old serving driver. A fresh
+  highest-tag read refuses an already-obsolete tag, but a new tag or registry change after admission can still race the
+  highest-only staging job. Keep operator coordination and the active-session and serving-driver gates in force.
+- Historical tag workflow reruns execute historical workflow code and do not gain this gate. Direct/manual OpenShip
+  release-job invocations also lack this publisher gate. Never trigger either to work around a held notification. A send
+  failure after admission requires inspecting the matching job receipt; do not manually start the release as a retry.
 - Publish runs for one commit are serialized (the concurrency group is keyed on the commit), and the workflow runs only on a
   `release/**` tag, so a release document exists only for a tagged commit.
 - A pull request never triggers the publish workflow, so pull-request code never reaches the registry or a hook.
@@ -328,6 +356,40 @@ Inspect actual rulesets and required checks before remote delivery. A source
 change does not modify GitHub settings or prove the live rules match this policy.
 Report mismatches and obtain any required settings authorization; do not add a
 required context whose producer no longer exists or bypass a stale gate.
+
+### Independent staging web checks (owner decision 2027-01-01)
+
+The first web release is limited to a reviewed presentation change on the served 30 base for one
+verified internal staging tenant. The existing whole-release tag ladder, production, other tenants,
+demos and restores retain their current behavior. The web delivery needs a separate signed image,
+a dedicated OpenShip job, tenant-specific permission and verified reversal before routing. No
+maintenance approval follows from a web release.
+
+For the same protected main commit, run the [pinned web check](../testing.md#what-each-event-runs)
+and then a fresh ordinary full main check. Both attempts must pass completely. The pinned check uses
+a different tree, so its `staging-web-result` cannot satisfy the ordinary `ci-result` requirement.
+As the latest dispatch it deliberately blocks whole-release evidence until a newer complete ordinary
+run succeeds. Never relabel a check, launch the full-stack tag to deliver a web change, or substitute
+a lab receipt. See [the source check](../../deploy/release/README.md#independent-staging-web-source)
+for the operational boundary.
+
+The owner approved [isolated test checkouts](../../deploy/release/README.md#independent-staging-web-source)
+for release 30. The four [designated jobs](../testing.md#what-each-event-runs) keep the three
+calendar corrections approved on 2027-01-01. On 2027-01-02 the owner approved the app card
+readiness correction for `static (tests)` alone and the cheque clock correction from #1624
+for `e2e-mock` alone. Each checkout starts from the canonical candidate and admits exactly the
+corrections assigned to that job. Missing, additional or different corrections block the check.
+The approved source, image build and signed receipt stay unchanged. All jobs and both complete
+verdicts remain required.
+
+The independent image publisher is a separate manual action on protected `main`, after
+the two check runs above, in that order, on the same controller SHA. Neither run grants
+permission to launch. A full-release tag, a pull request, a scheduled job and a push to
+`main` cannot launch this workflow. The authorizing operator supplies the reviewed controller
+SHA and the exact tree from the pinned source receipt. Only the [dedicated staging job](../operations/environment-bringup.md#internal-staging-web-job)
+may consume its signal. Keep the previous web generation available until every old connection,
+asset and session can safely finish. Never substitute the maintenance driver or a different
+tenant when verification, isolation or recovery is uncertain.
 
 ## Release numbers
 

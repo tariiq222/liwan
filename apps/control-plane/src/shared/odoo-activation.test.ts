@@ -8,7 +8,7 @@ function fixture(enabled:boolean){
   const flags={quarantined:false,lostCas:false,badEvidence:false}
   const result=(rows:unknown[]=[])=>({rows,rowCount:rows.length})
   const writes:Array<{sql:string;params:unknown[]}>=[]
-  const row={payload:job,issuer:'vendor:vendor-account',actor_uid:7,job_digest:payloadDigest(job),request_id:id,control_tenant_id:id,job_id:id,recheck_failures:0}
+  const row={payload:job,issuer:'vendor:vendor-account',actor_uid:7,job_digest:payloadDigest(job),request_id:id,control_tenant_id:id,job_id:id,recheck_failures:0,source_owned:false}
   const client={release(){},async query(sql:string,params:unknown[]=[]){
     if(['BEGIN','COMMIT','ROLLBACK'].includes(sql))return result()
     if(sql.includes('FROM vendor_accounts WHERE id'))return result([{}])
@@ -20,14 +20,22 @@ function fixture(enabled:boolean){
     throw Error('unexpected SQL:'+sql)
   }}
   const pool={connect:async()=>client,async query(sql:string,params:unknown[]=[]){
+    if(sql.startsWith('SELECT * FROM billing_source_founding_executions'))return result()
     if(sql.includes('FROM shared_onboardings'))return {rows:[row]}
     if(sql.includes('FROM shared_registry_bindings'))return {rows:[{enabled:true,revision:2}]}
     if(sql.startsWith('UPDATE')){writes.push({sql,params});return result()}
     throw Error('unexpected SQL:'+sql)
   }} as unknown as Pool
   const adapter={observe:async()=>({state:'present',binding:job.binding,businessKey:businessKey(job),payloadDigest:payloadDigest(job),verified:true}),applyFenced:async()=>{throw Error('read-only activation')}}
-  return {pool,adapter,writes,flags}
+  return {pool,adapter,writes,flags,row}
 }
+it('does not activate an original source onboarding from physical verification and ambient actor alone',async()=>{
+  const f=fixture(true);f.row.source_owned=true
+  const log=vi.fn()
+  await reconcileOdooOnboardings(f.pool,{tenantRegistryPath:'/nonexistent/shared-test-registry.json'} as any,f.adapter,log)
+  expect(f.writes.some(entry=>entry.sql.startsWith("UPDATE tenants SET status='active'"))).toBe(false)
+  expect(f.writes.find(entry=>entry.sql.includes("stage='needs_intervention'"))?.params).toEqual([id,'founding_execution_unavailable'])
+})
 it('refuses activation when tenant operations were disabled after physical verification',async()=>{
   const f=fixture(false)
   const log=vi.fn()
@@ -50,7 +58,7 @@ it('clears the founding payload in the update that activates and in no earlier o
   expect(f.writes.filter(({sql})=>sql.includes('founding')).map(({sql})=>sql)).toEqual([expect.stringContaining("SET stage='active',error_code=NULL,founding=NULL")])
   const candidates=String(read.mock.calls[0]![0])
   expect(candidates).toContain('FROM shared_onboardings')
-  expect(candidates).not.toMatch(/founding|\*/)
+  expect(candidates).not.toMatch(/o\.founding(?:,|\s)|\*/)
 })
 
 it('quarantines a full failed batch so the healthy eleventh tenant activates next tick',async()=>{

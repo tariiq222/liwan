@@ -10,14 +10,19 @@ from odoo import api, fields, models
 from odoo.exceptions import UserError, ValidationError
 from odoo.fields import Domain
 
-from .batch import process_each
+from .batch import is_conflict, process_each
 from .campaign_constants import (
     DISPATCH_ATTEMPTS,
     MEDIA_MAX_AGE_DAYS,
     PREPARE_FAILURES,
     WHATSAPP_ADDRESS_DIGITS,
 )
-from .constants import CAMPAIGN_IN_FLIGHT, CAMPAIGNS_FEATURE, SNAPSHOT_CHUNK
+from .constants import (
+    CAMPAIGN_IN_FLIGHT,
+    CAMPAIGNS_FEATURE,
+    SNAPSHOT_CHUNK,
+    WHATSAPP_FEATURE,
+)
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.adapters import errors, whatsapp
 
@@ -32,7 +37,9 @@ class LiwanInboxCampaignDispatch(models.Model):
     @api.model
     def _liwan_run_campaigns(self):
         """Start due campaigns, free the paused ones' queued messages, then advance every running campaign by one step."""
-        if not self.env['liwan.entitlement.service']._liwan_feature_write(CAMPAIGNS_FEATURE):
+        entitlement = self.env['liwan.entitlement.service']
+        # Campaigns are WhatsApp sends: without the channel module they wait, and none is failed.
+        if not (entitlement._liwan_feature_write(CAMPAIGNS_FEATURE) and entitlement._liwan_feature_write(WHATSAPP_FEATURE)):
             return
         self._liwan_release_inactive()
         self.search([('state', '=', 'scheduled'), ('scheduled_at', '<=', fields.Datetime.now())]).write({'state': 'running'})
@@ -42,12 +49,19 @@ class LiwanInboxCampaignDispatch(models.Model):
                 with self.env.cr.savepoint():
                     selected, media_id = campaign._liwan_prepare(run)
             except Exception as error:  # noqa: BLE001 - one campaign's failure must not stop the others
-                campaign._liwan_prepare_failed(error)
+                if is_conflict(error):
+                    _logger.warning('campaign %s lost a conflict and waits for the next run: %s', campaign.id, type(error).__name__)
+                    self.env['ir.cron']._commit_progress()  # the next campaign starts on a fresh snapshot
+                else:
+                    campaign._liwan_prepare_failed(error)
                 continue
             if campaign.prepare_failures:
                 campaign.prepare_failures = 0
             if selected:
-                process_each(selected, partial(campaign._liwan_dispatch_one, media_id=media_id), self._liwan_dispatch_failed)
+                process_each(
+                    selected, partial(campaign._liwan_dispatch_one, media_id=media_id), self._liwan_dispatch_failed,
+                    replay_conflicts=True,
+                )
                 self.env['liwan.inbox.message']._liwan_wake_outbox()
             campaign._liwan_finish_if_done()
 
@@ -261,7 +275,7 @@ class LiwanInboxCampaignDispatch(models.Model):
             ('channel_id', '=', self.channel_id.id), ('identity_id', '=', identity.id), ('state', '!=', 'closed'),
         ], limit=1) or Conversation.create({
             'company_id': self.company_id.id, 'channel_id': self.channel_id.id, 'contact_id': identity.contact_id.id,
-            'identity_id': identity.id, 'department_id': self.channel_id.department_id.id, 'state': 'resolved',
+            'identity_id': identity.id, 'team_id': self.channel_id._liwan_receiving_team().id, 'state': 'resolved',
         })
 
     @api.model

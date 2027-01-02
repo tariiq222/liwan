@@ -293,7 +293,7 @@ def _request_path(request: Request) -> str | None:
     return request.url.path
 
 
-async def _verify_reverse(
+async def verify_reverse(
     request: Request,
     settings: Settings,
     *,
@@ -344,7 +344,7 @@ async def _verify_reverse(
     return raw_body, tenant
 
 
-def _parse_body(raw_body: bytes, model_cls: type[_ModelT], tenant: TenantConfig) -> _ModelT:
+def parse_body(raw_body: bytes, model_cls: type[_ModelT], tenant: TenantConfig) -> _ModelT:
     """Parse and validate a JSON body, enforcing that ``database`` matches the authenticated tenant."""
     try:
         data = json.loads(raw_body.decode("utf-8"))
@@ -537,8 +537,8 @@ def register_odoo_routes(
     @app.post("/registration", response_model=RegistrationAnswer)
     async def registration(request: Request) -> RegistrationAnswer:
         now = clock()
-        raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
-        body = _parse_body(raw_body, RegistrationRequest, tenant)
+        raw_body, tenant = await verify_reverse(request, settings, now=now, queue=queue)
+        body = parse_body(raw_body, RegistrationRequest, tenant)
         extension = _require_extension(body.extension)
         try:
             issued = await run_in_threadpool(sessions.issue, tenant, extension, company_id=body.company_id, now=now)
@@ -558,7 +558,7 @@ def register_odoo_routes(
     @app.delete("/registration/{extension}")
     async def revoke_registration(extension: str, request: Request) -> dict:
         now = clock()
-        _raw, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
+        _raw, tenant = await verify_reverse(request, settings, now=now, queue=queue)
         ext = _require_extension(extension)
         try:
             await run_in_threadpool(sessions.revoke, tenant, ext)
@@ -569,8 +569,8 @@ def register_odoo_routes(
     @app.put("/extensions/{extension}")
     async def update_extension(extension: str, request: Request) -> dict:
         now = clock()
-        raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
-        body = _parse_body(raw_body, ExtensionUpdateRequest, tenant)
+        raw_body, tenant = await verify_reverse(request, settings, now=now, queue=queue)
+        body = parse_body(raw_body, ExtensionUpdateRequest, tenant)
         ext = _require_extension(extension)
         try:
             await run_in_threadpool(store.set_extension_active, tenant.tenant_id, extension=ext, active=body.active, company_id=body.company_id)
@@ -582,9 +582,9 @@ def register_odoo_routes(
 
     @app.put("/extensions/{extension}/routing")
     async def sync_extension_routing(extension: str, request: Request) -> dict:
-        raw_body, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
+        raw_body, tenant = await verify_reverse(request, settings, now=clock(), queue=queue)
         ext = _require_extension(extension)
-        body = _parse_body(raw_body, ExtensionRoutingRequest, tenant)
+        body = parse_body(raw_body, ExtensionRoutingRequest, tenant)
         try:
             await run_in_threadpool(store.upsert_extension_routing, body.snapshot(tenant.tenant_id, ext))
             if callcenter is not None:
@@ -602,7 +602,7 @@ def register_odoo_routes(
     @app.delete("/extensions/{extension}")
     async def delete_extension(extension: str, request: Request) -> dict:
         now = clock()
-        _raw, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
+        _raw, tenant = await verify_reverse(request, settings, now=now, queue=queue)
         ext = _require_extension(extension)
         try:
             await run_in_threadpool(store.set_extension_active, tenant.tenant_id, extension=ext, active=False)
@@ -614,8 +614,8 @@ def register_odoo_routes(
     @app.post("/recordings/link")
     async def link(request: Request) -> dict:
         now = clock()
-        raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
-        body = _parse_body(raw_body, LinkRequest, tenant)
+        raw_body, tenant = await verify_reverse(request, settings, now=now, queue=queue)
+        body = parse_body(raw_body, LinkRequest, tenant)
         now_int = int(now)
         if body.expires_at <= now_int:
             raise HTTPException(status_code=410)
@@ -649,8 +649,8 @@ def register_odoo_routes(
     @app.put("/recording/config")
     async def set_recording_config(request: Request) -> dict:
         now = clock()
-        raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
-        body = _parse_body(raw_body, RecordingConfigRequest, tenant)
+        raw_body, tenant = await verify_reverse(request, settings, now=now, queue=queue)
+        body = parse_body(raw_body, RecordingConfigRequest, tenant)
         try:
             await run_in_threadpool(
                 store.upsert_recording_config,
@@ -665,8 +665,8 @@ def register_odoo_routes(
     @app.post("/recordings/stop")
     async def stop_calls(request: Request) -> dict:
         now = clock()
-        raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
-        _parse_body(raw_body, RecordingStopRequest, tenant)
+        raw_body, tenant = await verify_reverse(request, settings, now=now, queue=queue)
+        parse_body(raw_body, RecordingStopRequest, tenant)
         try:
             stopped = await run_in_threadpool(_stop_recordings, esl, settings.recordings_dir, tenant, queue)
         except EslError as error:
@@ -676,8 +676,8 @@ def register_odoo_routes(
     @app.post("/recordings/delete")
     async def delete_recordings(request: Request) -> dict:
         now = clock()
-        raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
-        body = _parse_body(raw_body, RecordingDeleteRequest, tenant)
+        raw_body, tenant = await verify_reverse(request, settings, now=now, queue=queue)
+        body = parse_body(raw_body, RecordingDeleteRequest, tenant)
         linkedids = _require_call_ids(body.linkedids)
         try:
             deleted, missing, failed = await run_in_threadpool(
@@ -696,8 +696,8 @@ def register_odoo_routes(
     @app.post("/recordings/sweep")
     async def sweep(request: Request) -> dict:
         now = clock()
-        raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
-        body = _parse_body(raw_body, RecordingSweepRequest, tenant)
+        raw_body, tenant = await verify_reverse(request, settings, now=now, queue=queue)
+        body = parse_body(raw_body, RecordingSweepRequest, tenant)
         if body.older_than > int(now) - MIN_SWEEP_AGE_SECONDS:
             raise HTTPException(status_code=422)
         deleted, failed = await run_in_threadpool(
@@ -718,13 +718,13 @@ def register_odoo_routes(
 
     @app.get("/recordings/usage")
     async def usage(request: Request) -> dict:
-        _raw, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
+        _raw, tenant = await verify_reverse(request, settings, now=clock(), queue=queue)
         total, files = await run_in_threadpool(recording_usage, settings.recordings_dir, tenant.tenant_id)
         return {"bytes": total, "files": files}
 
     @app.get("/lines/info")
     async def lines_info(request: Request) -> dict:
-        _raw, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
+        _raw, tenant = await verify_reverse(request, settings, now=clock(), queue=queue)
         return {
             "sip_host": tenant.sip_host,
             "sip_port": tenant.sip_port,
@@ -733,8 +733,8 @@ def register_odoo_routes(
 
     @app.put("/routing/ivr/{company_id}")
     async def sync_ivr(company_id: str, request: Request) -> dict:
-        raw_body, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue, max_body_bytes=MAX_IVR_BODY_BYTES)
-        body = _parse_body(raw_body, IvrRequest, tenant)
+        raw_body, tenant = await verify_reverse(request, settings, now=clock(), queue=queue, max_body_bytes=MAX_IVR_BODY_BYTES)
+        body = parse_body(raw_body, IvrRequest, tenant)
         parsed_id = _require_record_id(company_id)
         snapshot = body.snapshot(tenant.tenant_id, parsed_id)
         try:
@@ -763,8 +763,8 @@ def register_odoo_routes(
 
     @app.put("/routing/hours/{company_id}")
     async def sync_hours(company_id: str, request: Request) -> dict:
-        raw_body, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
-        body = _parse_body(raw_body, BusinessHoursRequest, tenant)
+        raw_body, tenant = await verify_reverse(request, settings, now=clock(), queue=queue)
+        body = parse_body(raw_body, BusinessHoursRequest, tenant)
         parsed_id = _require_record_id(company_id)
         destination = body.closed_destination
         try:
@@ -784,8 +784,8 @@ def register_odoo_routes(
     async def sync_line(line_id: str, request: Request) -> dict:
         started = time.monotonic()
         now = clock()
-        raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
-        body = _parse_body(raw_body, LineSyncRequest, tenant)
+        raw_body, tenant = await verify_reverse(request, settings, now=now, queue=queue)
+        body = parse_body(raw_body, LineSyncRequest, tenant)
         parsed_id = _require_record_id(line_id)
         device_username: str | None = None
         device_password: str | None = None
@@ -854,7 +854,7 @@ def register_odoo_routes(
 
     @app.delete("/lines/{line_id}")
     async def delete_line(line_id: str, request: Request) -> dict:
-        _raw, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
+        _raw, tenant = await verify_reverse(request, settings, now=clock(), queue=queue)
         parsed_id = _require_record_id(line_id)
         try:
             await run_in_threadpool(store.delete_line, tenant.tenant_id, line_id=parsed_id)
@@ -868,8 +868,8 @@ def register_odoo_routes(
     @app.post("/lines/{line_id}/test")
     async def test_line(line_id: str, request: Request) -> dict:
         now = clock()
-        raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
-        _parse_body(raw_body, LineTestRequest, tenant)
+        raw_body, tenant = await verify_reverse(request, settings, now=now, queue=queue)
+        parse_body(raw_body, LineTestRequest, tenant)
         parsed_id = _require_record_id(line_id)
         if not await run_in_threadpool(esl.reachable):
             return {"state": "failed", "detail": "FreeSWITCH ESL is unreachable."}
@@ -894,8 +894,8 @@ def register_odoo_routes(
 
     @app.post("/queues/status")
     async def read_queue_status(request: Request) -> dict:
-        raw_body, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
-        body = _parse_body(raw_body, QueueStatusRequest, tenant)
+        raw_body, tenant = await verify_reverse(request, settings, now=clock(), queue=queue)
+        body = parse_body(raw_body, QueueStatusRequest, tenant)
         try:
             return await run_in_threadpool(statuses.read, tenant, body.queue_ids)
         except ValueError as error:
@@ -907,8 +907,8 @@ def register_odoo_routes(
     @app.put("/queues/config")
     async def set_queue_config(request: Request) -> dict:
         now = clock()
-        raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
-        body = _parse_body(raw_body, QueueConfigRequest, tenant)
+        raw_body, tenant = await verify_reverse(request, settings, now=now, queue=queue)
+        body = parse_body(raw_body, QueueConfigRequest, tenant)
         try:
             await run_in_threadpool(
                 store.upsert_queue_config,
@@ -925,8 +925,8 @@ def register_odoo_routes(
     @app.put("/queues/{queue_id}")
     async def sync_queue(queue_id: str, request: Request) -> dict:
         now = clock()
-        raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
-        body = _parse_body(raw_body, QueueSyncRequest, tenant)
+        raw_body, tenant = await verify_reverse(request, settings, now=now, queue=queue)
+        body = parse_body(raw_body, QueueSyncRequest, tenant)
         if body.callback_enabled and not now < body.callback_expires_at <= now + 300:
             raise HTTPException(status_code=422, detail="invalid_callback_lease")
         parsed_id = _require_record_id(queue_id)
@@ -985,7 +985,7 @@ def register_odoo_routes(
 
     @app.delete("/queues/{queue_id}")
     async def delete_queue(queue_id: str, request: Request) -> dict:
-        _raw, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
+        _raw, tenant = await verify_reverse(request, settings, now=clock(), queue=queue)
         parsed_id = _require_record_id(queue_id)
         try:
             await run_in_threadpool(store.delete_queue, tenant.tenant_id, queue_id=parsed_id)
@@ -997,8 +997,8 @@ def register_odoo_routes(
     @app.put("/agents/{extension}/status")
     async def set_agent_status(extension: str, request: Request) -> dict:
         now = clock()
-        raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
-        body = _parse_body(raw_body, AgentStatusRequest, tenant)
+        raw_body, tenant = await verify_reverse(request, settings, now=now, queue=queue)
+        body = parse_body(raw_body, AgentStatusRequest, tenant)
         ext = _require_extension(extension)
         try:
             await run_in_threadpool(callcenter.agent_status_requested, tenant, ext, body.status)
@@ -1008,7 +1008,7 @@ def register_odoo_routes(
 
     @app.get("/agents/state")
     async def agents_state(request: Request) -> dict:
-        _raw, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
+        _raw, tenant = await verify_reverse(request, settings, now=clock(), queue=queue)
         try:
             extensions = await run_in_threadpool(store.list_agent_extensions, tenant.tenant_id)
         except CellStoreError as error:

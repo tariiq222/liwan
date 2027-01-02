@@ -1,5 +1,6 @@
 import { isCommercialEnrollmentActor, requireCommercialEnrollmentAuthority } from './commercial-enrollment-authority.js'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import { sharedPolicySchema, type TenantBinding } from '@liwan/commercial-contracts/shared'
@@ -10,7 +11,7 @@ import { bindJob, businessKey, payloadDigest, assertSameBinding } from './provis
 import type { TenantStorage } from './fenced-adapter.js'
 import { assertRestoreTargetInspectable, assertRestoreTargetUnreserved } from './shared-backup.js'
 import { actorHolds, actorLabel } from '../admin-auth/grants.js'
-import { actorHasCapability, isPlatformJobActor } from '../platform/actors.js'
+import { platformJobHasCapability, isPlatformJobActor } from '../platform/actors.js'
 import { isTenantRetiring } from '../commercial/tenant-deletion-read.js'
 
 /** Restore enqueues may carry the caller's tenant-database connector so the
@@ -53,7 +54,7 @@ export async function requireJobAuthority(client: PoolClient, controlTenantId: s
  */
 export async function requireJobRequestAuthority(client: PoolClient, controlTenantId: string, actor: RegistryActor) {
   if (isPlatformJobActor(actor)) {
-    if (!Number.isSafeInteger(actor.actorUid) || actor.actorUid <= 0 || !await actorHasCapability(client, actor.actorUid, 'operations.manage', true)) throw new Error('shared_job_forbidden')
+    if (!await platformJobHasCapability(client, actor, 'operations.manage', true)) throw new Error('shared_job_forbidden')
   } else if (!isHostOperatorIdentity(actor)) return requireJobAuthority(client, controlTenantId, actor)
   await requireOperableTenant(client, controlTenantId)
 }
@@ -62,7 +63,7 @@ export async function requireJobRequestAuthority(client: PoolClient, controlTena
  * read again and pinned in this transaction. No vendor account, enrollment or host operator passes.
  */
 export async function requireCaptureGrant(client: PoolClient, actor: RegistryActor) {
-  if (!isPlatformJobActor(actor) || !Number.isSafeInteger(actor.actorUid) || actor.actorUid <= 0 || !await actorHasCapability(client, actor.actorUid, 'backups.start', true)) throw new Error('shared_job_forbidden')
+  if (!isPlatformJobActor(actor) || !await platformJobHasCapability(client, actor, 'backups.start', true)) throw new Error('shared_job_forbidden')
 }
 /** What the worker checks before and all through a `capture` job: the grant, the tenant's operations, and that no deletion has reached it. */
 export async function requireCaptureAuthority(client: PoolClient, controlTenantId: string, actor: RegistryActor) {
@@ -77,6 +78,18 @@ async function requireOperableTenant(client: PoolClient, controlTenantId: string
 /** Serializes everything that decides, queues or claims a job for one tenant. The one key every such path takes. */
 export async function lockTenantJobs(client: Pick<PoolClient, 'query'>, controlTenantId: string) {
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [controlTenantId])
+}
+/** Queued jobs whose observations or writes start one-off Odoo processes. Capture has its own admission. */
+export const heavyJobSql = (alias: string) => `${alias}.payload->>'operation' IN ('provision','backup','restore','reconfigure')`
+/** Serialize claim decisions across workers sharing this control database/runtime. The running row is the reservation,
+ * not the transaction lock: commit publishes it before another claim can pass. A busy candidate stays untouched; the next
+ * dispatch retries from current authority. Never wait with a consumed grant or add an execution-time capacity refusal. */
+export async function hasHeavyJobCapacity(client: Pick<PoolClient, 'query'>, id: string): Promise<boolean> {
+  const lock = await client.query("SELECT pg_try_advisory_xact_lock(hashtextextended('shared-heavy-job-claim',0)) AS acquired")
+  if (lock.rows[0]?.acquired !== true) return false
+  const running = await client.query(`SELECT heavy.id FROM shared_jobs heavy WHERE heavy.state='running'
+    AND heavy.id IS DISTINCT FROM $1::uuid AND ${heavyJobSql('heavy')} LIMIT 1`, [id])
+  return !running.rows.length
 }
 /**
  * The one rule for what blocks a job from running: a `running` job of the same tenant always does; a job in
@@ -95,15 +108,20 @@ export async function findBlockingJob(client: Pick<PoolClient, 'query'>, control
     [controlTenantId, candidate.id ?? null, candidate.aiPush])
   return found.rows[0]?.id ?? null
 }
-/** Internal paid-order path: authority comes from locked commercial records, not a vendor/browser actor. */
-export async function enqueueReconfigureJob(client: PoolClient, value: unknown, opts: { unique?: boolean } = {}) {
-  const { sharedReconfigureJobSchema } = await import('@liwan/commercial-contracts/shared')
-  const { createHash } = await import('node:crypto')
-  const job = sharedReconfigureJobSchema.parse(value)
+/** The immutable business key and payload digest used by every reconfigure enqueue and same-job retry. */
+export function reconfigureJobIdentity(job: SharedReconfigureJob, opts: { unique?: boolean } = {}) {
   const expiry = Object.hasOwn(job.authority, 'commercial_valid_until') ? `:commercial:${job.authority.commercial_valid_until ?? 'none'}:order:${job.authority.order_id}` : ''
   // `unique`: a push of live state (not an order's one-time effect) must never be swallowed as a replay of an earlier one.
   const key = `${job.controlTenantId}:${job.authority.target_revision_id}${job.restore ? ':restore:'+job.restoreId : ''}${expiry}${opts.unique ? ':push:'+job.authority.operation_id : ''}`
   const digest = createHash('sha256').update(JSON.stringify(job)).digest('hex')
+  return { key, digest }
+}
+
+/** Internal paid-order path: authority comes from locked commercial records, not a vendor/browser actor. */
+export async function enqueueReconfigureJob(client: PoolClient, value: unknown, opts: { unique?: boolean } = {}) {
+  const { sharedReconfigureJobSchema } = await import('@liwan/commercial-contracts/shared')
+  const job = sharedReconfigureJobSchema.parse(value)
+  const { key, digest } = reconfigureJobIdentity(job, opts)
   await lockTenantJobs(client, job.controlTenantId)
   const existing = await client.query('SELECT id,state,payload FROM shared_jobs WHERE control_tenant_id=$1 AND business_key=$2', [job.controlTenantId,key])
   if (existing.rowCount) {

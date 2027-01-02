@@ -16,6 +16,7 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_api.serializers.attachment import MAX_ENCODED_CHARS
 from odoo.addons.liwan_inbox.models.access_service import REPLY
+from odoo.addons.liwan_inbox.models.constants import TEAM_FEATURE
 
 PROVIDER_ID = re.compile(r'^\d{5,32}$')
 CONVERSATION_STATES = ('open', 'pending', 'resolved', 'closed')
@@ -97,6 +98,16 @@ def find_agent(user_id, field, company=None):
     return user.id
 
 
+def require_team_module(linked_id, current_id):
+    """403 `feature_not_included` when a request names a team, or the assignee of a rule, other than the stored one while the
+    team module is off.
+
+    Clearing the link, or sending the stored one back, never needs the module.
+    """
+    if linked_id and linked_id != current_id:
+        request.env['liwan.entitlement.service'].require(TEAM_FEATURE)
+
+
 def not_found():
     return MissingError(request.env._('Record does not exist'))
 
@@ -161,6 +172,15 @@ def visible_message(message_id):
         raise not_found()
     visible_conversation(message.conversation_id.id)
     return message
+
+
+def require_in_working_company(*capabilities):
+    """403 unless the caller holds one of `capabilities` in the working company, whose settings the route serves.
+
+    The route gate admits a session whose grant is in a branch only.
+    """
+    if not any(holds(capability, request.env.company) for capability in capabilities):
+        raise ApiError(403, 'forbidden', f'{" or ".join(capabilities)} capability is required in the current company')
 
 
 def no_content():

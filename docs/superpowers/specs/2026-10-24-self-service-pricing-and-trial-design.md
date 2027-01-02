@@ -110,6 +110,8 @@ bundles, and the base price covers only the platform.
    bell notice and an email when usage rises past 80% and past 95% of `storage.limit_mb` (SaaS
    only, since `non_saas` has no subscription page; one notice per level and limit, 95% only when
    one upload passes both); uploads are refused at 100%. Implemented in PR 437 (not merged when this was written).
+   The exception is a file a customer sends (owner decision 2026-12-31): it is stored above the limit
+   and in a read-only tenant, and is counted; staff uploads stay refused.
 6. A trial produces the same entitlements as the paid subscription for the same choices.
 7. **Selecting an application grants every selectable boolean feature it owns.** Today a
    bundle must list each key explicitly in `selections.feature_keys`, so `People (HR)` selects

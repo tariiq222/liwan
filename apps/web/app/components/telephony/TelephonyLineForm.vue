@@ -36,7 +36,7 @@ import { hasFeature } from '@/modules/registry'
 import TelephonyDestinationField from './TelephonyDestinationField.vue'
 
 /*
- * Create or edit one telephony line (SIP trunk or FXO/GSM gateway). Used inside `SharedCreatePanel` on
+ * Create or edit one telephony line (SIP trunk or FXO/GSM gateway). Used inside `SharedActionModal` on
  * `/settings/apps/telephony/lines/new` and inside the full edit page `/settings/apps/telephony/lines/<id>/edit`.
  * Passwords are write-only and never stored in Liwan; mode `b` provisioning credentials returned on create are handed
  * to the transient in-memory provisioning banner and stripped before updating the vue-query cache.
@@ -47,6 +47,11 @@ const FORM_FIELDS = new Set([
   'name', 'kind', 'authMethod', 'providerHost', 'providerPort', 'authUsername', 'authPassword',
   'numbers', 'callerId', 'outboundFormat', 'maxConcurrent',
 ])
+const BASICS_FIELDS = new Set(['name', 'kind'])
+const CONNECTION_FIELDS = new Set(['authMethod', 'providerHost', 'providerPort', 'authUsername', 'authPassword'])
+const OUTBOUND_FIELDS = new Set(['callerId', 'outboundFormat', 'maxConcurrent'])
+
+type TelephonyLineStep = 'basics' | 'connection' | 'numbers' | 'outbound'
 
 interface NumberRow {
   key: number
@@ -58,8 +63,14 @@ interface NumberRow {
 const props = defineProps<{
   line?: TelephonyLine
   backTo: string
+  activeStep?: TelephonyLineStep
 }>()
-const emit = defineEmits<{ saved: [line: TelephonyLineWrite] }>()
+const emit = defineEmits<{
+  saved: [line: TelephonyLineWrite]
+  next: []
+  prev: []
+  'error-step': [step: TelephonyLineStep]
+}>()
 
 const { t } = useI18n()
 const { $api } = useApi()
@@ -69,6 +80,7 @@ const queryClient = useQueryClient()
 const { setProvisioning } = useTelephonyProvisioning()
 
 const isEdit = computed(() => Boolean(props.line))
+const isStepped = computed(() => props.activeStep !== undefined)
 
 const extensionsQuery = useTelephonyExtensionsQuery()
 const hoursEnabled = computed(() => hasFeature(me.value, 'telephony.ivr'))
@@ -265,17 +277,57 @@ function buildPayload() {
   return base
 }
 
+function stepForServerField(field: string | undefined): TelephonyLineStep | null {
+  if (!field) return null
+  if (BASICS_FIELDS.has(field)) return 'basics'
+  if (CONNECTION_FIELDS.has(field)) return 'connection'
+  if (field === 'numbers') return 'numbers'
+  if (OUTBOUND_FIELDS.has(field)) return 'outbound'
+  return null
+}
+
+function validateStep(target: TelephonyLineStep): boolean {
+  if (target === 'basics') {
+    if (!form.name.trim()) {
+      fieldErrors.value = { name: t('telephony.settings.lineNameRequired') }
+      return false
+    }
+    return true
+  }
+  if (target === 'connection') return true
+  if (target === 'numbers') {
+    if (filledNumbers().some(row => destinationIncomplete(row.destination))) {
+      fieldErrors.value = { numbers: t('telephony.destination.incomplete') }
+      return false
+    }
+    return true
+  }
+  if (!validateStep('basics')) {
+    emit('error-step', 'basics')
+    return false
+  }
+  if (!validateStep('numbers')) {
+    emit('error-step', 'numbers')
+    return false
+  }
+  return true
+}
+
 async function submit() {
   if (locked.value) return
   summaryError.value = null
   fieldErrors.value = {}
-  if (!form.name.trim()) {
-    fieldErrors.value = { name: t('telephony.settings.lineNameRequired') }
-    return
-  }
-  if (filledNumbers().some(row => destinationIncomplete(row.destination))) {
-    fieldErrors.value = { numbers: t('telephony.destination.incomplete') }
-    return
+  if (isStepped.value) {
+    if (!validateStep('outbound')) return
+  } else {
+    if (!form.name.trim()) {
+      fieldErrors.value = { name: t('telephony.settings.lineNameRequired') }
+      return
+    }
+    if (filledNumbers().some(row => destinationIncomplete(row.destination))) {
+      fieldErrors.value = { numbers: t('telephony.destination.incomplete') }
+      return
+    }
   }
 
   submitting.value = true
@@ -307,6 +359,10 @@ async function submit() {
       if (error.field && FORM_FIELDS.has(error.field)) {
         fieldErrors.value = { [error.field]: error.message }
       }
+      if (isStepped.value) {
+        const targetStep = stepForServerField(error.field)
+        if (targetStep) emit('error-step', targetStep)
+      }
     } else {
       summaryError.value = t('errors.generic')
     }
@@ -314,10 +370,21 @@ async function submit() {
     submitting.value = false
   }
 }
+
+function onFormSubmit() {
+  if (locked.value) return
+  if (isStepped.value && props.activeStep !== 'outbound') {
+    emit('next')
+    return
+  }
+  return submit()
+}
+
+defineExpose({ validateStep, submit, isPending: submitting })
 </script>
 
 <template>
-  <form class="grid gap-(--liwan-gap-card)" novalidate data-testid="telephony-line-form" @submit.prevent="submit">
+  <form class="grid gap-(--liwan-gap-card)" novalidate data-testid="telephony-line-form" @submit.prevent="onFormSubmit">
     <SharedUnsavedChanges :dirty="dirty" />
 
     <UAlert
@@ -330,7 +397,8 @@ async function submit() {
       data-testid="telephony-line-form-error"
     />
 
-    <SharedFormSection panel :title="t('telephony.settings.lineBasicsTitle')">
+    <div v-show="!isStepped || props.activeStep === 'basics'" class="grid gap-(--liwan-gap-card)" data-testid="telephony-line-step-basics">
+      <SharedFormSection panel :title="t('telephony.settings.lineBasicsTitle')">
       <div class="grid gap-(--liwan-gap-card)">
         <UFormField
           name="line-name"
@@ -365,9 +433,11 @@ async function submit() {
           />
         </UFormField>
       </div>
-    </SharedFormSection>
+      </SharedFormSection>
+    </div>
 
-    <SharedFormSection panel :title="t('telephony.settings.lineConnectionTitle')">
+    <div v-show="!isStepped || props.activeStep === 'connection'" class="grid gap-(--liwan-gap-card)" data-testid="telephony-line-step-connection">
+      <SharedFormSection panel :title="t('telephony.settings.lineConnectionTitle')">
       <div v-if="isSipTrunk" class="grid gap-(--liwan-gap-card)">
         <UFormField name="line-auth-method" :label="t('telephony.settings.lineAuthMethod')" :error="fieldErrors.authMethod">
           <SharedOptionCards
@@ -513,13 +583,15 @@ async function submit() {
           </template>
         </UAlert>
       </div>
-    </SharedFormSection>
+      </SharedFormSection>
+    </div>
 
-    <SharedFormSection
-      panel
-      :title="t('telephony.settings.lineNumbersTitle')"
-      :description="t('telephony.settings.lineNumbersHint')"
-    >
+    <div v-show="!isStepped || props.activeStep === 'numbers'" class="grid gap-(--liwan-gap-card)" data-testid="telephony-line-step-numbers">
+      <SharedFormSection
+        panel
+        :title="t('telephony.settings.lineNumbersTitle')"
+        :description="t('telephony.settings.lineNumbersHint')"
+      >
       <div class="grid gap-(--liwan-gap-card)">
         <UAlert
           v-if="fieldErrors.numbers"
@@ -600,9 +672,11 @@ async function submit() {
           </p>
         </div>
       </div>
-    </SharedFormSection>
+      </SharedFormSection>
+    </div>
 
-    <SharedFormSection panel :title="t('telephony.settings.lineOutboundTitle')">
+    <div v-show="!isStepped || props.activeStep === 'outbound'" class="grid gap-(--liwan-gap-card)" data-testid="telephony-line-step-outbound">
+      <SharedFormSection panel :title="t('telephony.settings.lineOutboundTitle')">
       <div class="liwan-auto-grid liwan-field-grid">
         <UFormField
           name="line-caller-id"
@@ -654,9 +728,68 @@ async function submit() {
           />
         </UFormField>
       </div>
-    </SharedFormSection>
+      </SharedFormSection>
+    </div>
 
-    <SharedFormActions>
+    <SharedFormActions v-if="isStepped">
+      <div class="flex flex-wrap items-center gap-2">
+        <UButton
+          v-if="props.activeStep === 'basics'"
+          type="button"
+          color="neutral"
+          variant="outline"
+          :to="backTo"
+          :disabled="locked"
+          :label="t('app.cancel')"
+          data-testid="telephony-line-cancel"
+        />
+        <template v-else>
+          <UButton
+            type="button"
+            color="neutral"
+            variant="outline"
+            icon="i-lucide-arrow-left"
+            :ui="{ leadingIcon: 'rtl:rotate-180' }"
+            :disabled="locked"
+            :label="t('states.previous')"
+            data-testid="telephony-line-prev"
+            @click="emit('prev')"
+          />
+          <UButton
+            type="button"
+            color="neutral"
+            variant="ghost"
+            :to="backTo"
+            :disabled="locked"
+            :label="t('app.cancel')"
+            data-testid="telephony-line-cancel"
+          />
+        </template>
+      </div>
+      <div class="ms-auto flex flex-wrap items-center gap-2">
+        <UButton
+          v-if="props.activeStep !== 'outbound'"
+          type="submit"
+          color="primary"
+          trailing-icon="i-lucide-arrow-right"
+          :ui="{ trailingIcon: 'rtl:rotate-180' }"
+          :disabled="locked"
+          :label="t('states.next')"
+          data-testid="telephony-line-next"
+        />
+        <UButton
+          v-else
+          type="submit"
+          color="primary"
+          icon="i-lucide-check"
+          :disabled="!hydrated"
+          :loading="submitting"
+          :label="isEdit ? t('app.save') : t('telephony.settings.lineCreate')"
+          data-testid="telephony-line-submit"
+        />
+      </div>
+    </SharedFormActions>
+    <SharedFormActions v-else>
       <div class="ms-auto flex flex-wrap gap-2">
         <UButton
           type="button"

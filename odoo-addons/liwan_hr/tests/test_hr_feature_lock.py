@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Leave approval from HR is refused when the tenant does not hold HR or its leave module."""
+"""Leave approval from HR is refused when the tenant does not hold HR."""
 from odoo.tests import tagged
 
 from .common import set_hr_feature
@@ -38,7 +38,7 @@ class TestLeaveApprovalNeedsHr(LeaveApprovalCase):
     def test_every_route_is_refused_when_hr_is_closed(self):
         self.login_as(self.officer)
         for key in FEATURES:
-            set_hr_feature(self, 'hr.leave')
+            set_hr_feature(self, 'hr.enabled')
             set_hr_feature(self, key, False)
             for method, path in READ_ROUTES + WRITE_ROUTES:
                 with self.subTest(key=key, route=f'{method} {path}'):
@@ -47,7 +47,7 @@ class TestLeaveApprovalNeedsHr(LeaveApprovalCase):
     def test_a_retained_hr_keeps_the_read_routes_and_closes_the_write_routes(self):
         leave = self.file_leave()
         self.login_as(self.officer)
-        # The leave module alone is kept for reading, then the whole application with it.
+        # Retaining HR keeps the base leave reads.
         for key in reversed(FEATURES):
             set_hr_feature(self, key, False, retained=True)
             for method, path in READ_ROUTES:
@@ -63,7 +63,7 @@ class TestLeaveApprovalNeedsHr(LeaveApprovalCase):
         self.assertEqual(request.process_id.execution_kind, KIND)
         state = request.state
         for key in FEATURES:
-            set_hr_feature(self, 'hr.leave')
+            set_hr_feature(self, 'hr.enabled')
             set_hr_feature(self, key, False)
             with self.subTest(key=key), self.assertRaises(LiwanAccessRule) as caught:
                 request._operations_prepare_submission(request.process_id)
@@ -75,7 +75,7 @@ class TestLeaveApprovalNeedsHr(LeaveApprovalCase):
         request = self.approval_request(leave)
         state = request.state
         for key in FEATURES:
-            set_hr_feature(self, 'hr.leave')
+            set_hr_feature(self, 'hr.enabled')
             set_hr_feature(self, key, False)
             for name in ('_execute_approved', '_execute_rejected', '_hr_leave_for_decision'):
                 with self.subTest(key=key, name=name), self.assertRaises(LiwanAccessRule) as caught:

@@ -1,6 +1,7 @@
 {
   "items": [
     {
+      "company_id": 1,
       "connection": {
         "app_id": null,
         "external_id": "200000000001",
@@ -10,7 +11,6 @@
         "state": "connected",
         "status_message": ""
       },
-      "department": null,
       "health": {
         "account_restricted_until": null,
         "account_state": "active",
@@ -37,11 +37,14 @@
       "needs_reconnect": false,
       "phone_number_id": "100000000001",
       "state": "connected",
+      "team": null,
       "tiktok_prompts_enabled": false,
+      "tiktok_pauses": [],
       "tiktok_questions_enabled": false,
       "tiktok_welcome_audit": null
     },
     {
+      "company_id": 1,
       "connection": {
         "app_id": null,
         "external_id": "business-open-id-1",
@@ -51,7 +54,6 @@
         "state": "connected",
         "status_message": ""
       },
-      "department": null,
       "health": {
         "account_restricted_until": null,
         "account_state": "active",
@@ -78,11 +80,14 @@
       "needs_reconnect": false,
       "phone_number_id": null,
       "state": "connected",
+      "team": null,
       "tiktok_prompts_enabled": false,
+      "tiktok_pauses": [],
       "tiktok_questions_enabled": false,
       "tiktok_welcome_audit": null
     },
     {
+      "company_id": 1,
       "connection": {
         "app_id": null,
         "external_id": "ACbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -92,7 +97,6 @@
         "state": "connected",
         "status_message": ""
       },
-      "department": null,
       "health": {
         "account_restricted_until": null,
         "account_state": "active",
@@ -121,7 +125,9 @@
       "needs_reconnect": false,
       "phone_number_id": "+966501230000",
       "state": "draft",
+      "team": null,
       "tiktok_prompts_enabled": false,
+      "tiktok_pauses": [],
       "tiktok_questions_enabled": false,
       "tiktok_welcome_audit": null,
       "twilio_webhook_url": "https://liwan.test/api/v1/inbox/hooks/whatsapp"
