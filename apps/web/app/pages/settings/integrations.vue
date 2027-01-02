@@ -4,12 +4,13 @@ import IntegrationDeliveriesCard from '@/components/settings/IntegrationDeliveri
 import IntegrationEndpointsCard from '@/components/settings/IntegrationEndpointsCard.vue'
 import IntegrationKeysCard from '@/components/settings/IntegrationKeysCard.vue'
 import IntegrationProvidersCard from '@/components/settings/IntegrationProvidersCard.vue'
+import IntegrationSitesCard from '@/components/settings/IntegrationSitesCard.vue'
 import { oauthReasonKey } from '@/utils/integrationLabels'
 
-// The integrations & payments domain (integrations routes): connected accounts, API keys and providers sit on the
-// developers tab; webhook endpoints and delivery logs sit on the settings tab. A connection's own page and the create
+// The integrations & payments domain (integrations routes): websites, connected accounts, API keys and providers
+// sit on the developers tab; webhook endpoints and delivery logs sit on the settings tab. A connection's own page and the create
 // panels remain nested children; the create panel opens over the cards below.
-const DEVELOPERS_HASHES = new Set(['connections', 'keys', 'providers'])
+const DEVELOPERS_HASHES = new Set(['sites', 'connections', 'keys', 'providers'])
 const SETTINGS_HASHES = new Set(['endpoints', 'deliveries'])
 
 const route = useRoute()
@@ -20,9 +21,9 @@ const { can } = useAccess()
 const { parts, shows } = useSettingsPage('integrations')
 const { title, description, icon, hasPage, pageTarget, buildTabs } = useSettingsDomain('integrations')
 const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
-const isRecordPage = computed(() => /^\/settings\/integrations\/(?:connections|communications)(?:\/|$)|^\/settings\/integrations\/(?:keys|endpoints)\/(?!new(?:\/|$))/.test(normalizedPath.value))
+const isRecordPage = computed(() => /^\/settings\/integrations\/(?:connections|communications)(?:\/|$)|^\/settings\/integrations\/(?:sites|keys|endpoints)\/(?!new(?:\/|$))/.test(normalizedPath.value))
 
-const hasDevelopersTab = computed(() => shows('connections') || shows('keys') || shows('providers'))
+const hasDevelopersTab = computed(() => shows('sites') || shows('connections') || shows('keys') || shows('providers'))
 const hasSettingsTab = computed(() => shows('endpoints') || shows('deliveries'))
 const hashPart = computed(() => (hydrated.value ? (route.hash ?? '').replace(/^#/, '') : ''))
 const isSettingsTab = computed(() => {
@@ -82,6 +83,7 @@ onMounted(() => {
         <UAlert v-if="notice?.kind === 'connected'" role="status" color="success" variant="subtle" icon="i-lucide-circle-check" :title="t('integrations.oauth.connected')" data-testid="integration-oauth-connected" />
         <UAlert v-else-if="notice?.kind === 'error'" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('integrations.oauth.failedTitle')" :description="t(oauthReasonKey(notice.reason))" data-testid="integration-oauth-failed" />
         <div v-if="hasDevelopersTab" v-show="!isSettingsTab" class="grid gap-(--liwan-gap-section)" data-testid="integrations-tab-developers">
+          <IntegrationSitesCard v-if="shows('sites')" />
           <IntegrationConnectionsCard v-if="shows('connections')" />
           <IntegrationKeysCard v-if="shows('keys')" />
           <IntegrationProvidersCard v-if="shows('providers')" />

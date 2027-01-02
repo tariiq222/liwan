@@ -7,6 +7,7 @@ from odoo import Command, api, fields, models
 from odoo.exceptions import UserError, ValidationError
 
 from .constants import (
+    BUDGET_REQUESTS,
     INTEGRATION_USER,
     KEY_KINDS,
     KEY_ORIGINS_MAX,
@@ -15,11 +16,12 @@ from .constants import (
     KEY_RANDOM_BYTES,
     KEY_RATE_LIMIT_DEFAULT,
     KEY_RATE_LIMIT_MAX,
+    SITE_MODEL,
 )
 from .errors import IntegrationRefused
 from .integration_key_usage import (
     charge_key,
-    count_client,
+    count_visitor,
     counter_transaction,
     mark_used,
 )
@@ -28,7 +30,8 @@ from odoo.addons.liwan_api.models.client_address import client_bucket
 SECONDS_PER_MINUTE = 60
 # `IntegrationKeyOriginSchema`: `https://host[:port]`, lowercase host, no path, no wildcard, no trailing slash.
 ORIGIN = re.compile(r'https://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?')
-# Company, kind, scopes, binding and customer are fixed at create (spec section 8).
+# Company, kind, scopes, binding and customer are fixed at create (spec section 8). What a website's key may do changes with
+# the components of its site, never on the key.
 FIXED_FIELDS = frozenset({'company_id', 'kind', 'scopes', 'bound_model', 'bound_res_id', 'customer_id'})
 AUDIT_ACTIONS = [
     ('create', 'Created'), ('update', 'Updated'), ('rotate', 'Rotated'),
@@ -86,8 +89,9 @@ class LiwanIntegrationKey(models.Model):
     kind = fields.Selection(KEY_KINDS, required=True)
     value_hash = fields.Char(required=True, copy=False)
     prefix = fields.Char(required=True, copy=False)
-    # The registered scope keys the key holds, in the order given at create; checked against the registry.
-    scopes = fields.Json(required=True, copy=False)
+    # The registered scope keys a secret key holds, in the order given at create; checked against the registry. Null on the
+    # key of a website, whose enabled components say what it may do.
+    scopes = fields.Json(copy=False)
     bound_model = fields.Char()
     bound_res_id = fields.Many2oneReference(model_field='bound_model')
     customer_id = fields.Many2one('res.partner', ondelete='restrict', index='btree_not_null')
@@ -104,6 +108,11 @@ class LiwanIntegrationKey(models.Model):
         f'CHECK(rate_limit_per_minute BETWEEN 1 AND {KEY_RATE_LIMIT_MAX})',
         f'The rate limit is 1 to {KEY_RATE_LIMIT_MAX} requests a minute.',
     )
+    _scopes_null_for_a_site = models.Constraint(
+        f"CHECK((scopes IS NULL) = (COALESCE(bound_model, '') = '{SITE_MODEL}'))",
+        'A key holds scopes of its own exactly when it is not the key of a website.',
+    )
+    _site_unique = models.UniqueIndex(f"(bound_res_id) WHERE bound_model = '{SITE_MODEL}'", 'A website has one key.')
 
     @api.depends('usage_ids.last_used_at')
     def _compute_last_used_at(self):
@@ -116,8 +125,12 @@ class LiwanIntegrationKey(models.Model):
     def _check_key_rules(self):
         scope_map = self.env['liwan.integration.registry']._liwan_key_scope_map()
         for key in self:
+            if key.kind == 'publishable':
+                key._liwan_check_publishable()
+                continue
+            if key.allowed_origins:
+                raise ValidationError(self.env._('A secret key has no allowed origins.'))
             definitions = key._liwan_checked_scopes(scope_map)
-            key._liwan_check_kind(definitions)
             key._liwan_check_binding(definitions)
             key._liwan_check_customer(definitions)
 
@@ -130,14 +143,16 @@ class LiwanIntegrationKey(models.Model):
             raise ValidationError(self.env._('The scope %(scope)s is not registered.', scope=unknown[0]))
         return [scope_map[scope] for scope in scopes]
 
-    def _liwan_check_kind(self, definitions):
+    def _liwan_check_publishable(self):
+        """A publishable key is the key of one website: bound to it, with origins, and with no scopes and no customer."""
+        if self.scopes:
+            raise ValidationError(self.env._('A publishable key holds no scopes of its own: its website\'s components give them.'))
+        if self.bound_model != SITE_MODEL or not self.bound_res_id:
+            raise ValidationError(self.env._('A publishable key is bound to a website.'))
+        if self.customer_id:
+            raise ValidationError(self.env._('Only a key whose scopes need a customer names one.'))
+        self._liwan_check_bound_record(SITE_MODEL)
         origins = self.allowed_origins
-        if self.kind == 'secret':
-            if origins:
-                raise ValidationError(self.env._('A secret key has no allowed origins.'))
-            return
-        if not all(definition['browser_safe'] for definition in definitions):
-            raise ValidationError(self.env._('A publishable key holds browser-safe scopes only.'))
         valid = (
             isinstance(origins, list) and 1 <= len(origins) <= KEY_ORIGINS_MAX
             and all(isinstance(origin, str) and ORIGIN.fullmatch(origin) for origin in origins)
@@ -150,6 +165,8 @@ class LiwanIntegrationKey(models.Model):
 
     def _liwan_check_binding(self, definitions):
         models_needed = {definition['binding_model'] for definition in definitions if definition['binding_model']}
+        if SITE_MODEL in models_needed or self.bound_model == SITE_MODEL:
+            raise ValidationError(self.env._('Only a publishable key is bound to a website.'))
         if len(models_needed) > 1:
             raise ValidationError(self.env._('A key cannot hold scopes that need two different bindings.'))
         bound = bool(self.bound_model or self.bound_res_id)
@@ -160,9 +177,26 @@ class LiwanIntegrationKey(models.Model):
         model = next(iter(models_needed))
         if self.bound_model != model or not self.bound_res_id:
             raise ValidationError(self.env._('These scopes need a bound record of %(model)s.', model=model))
+        self._liwan_check_bound_record(model)
+
+    def _liwan_check_bound_record(self, model):
         record = self.env[model].browse(self.bound_res_id).exists()
         if not record or 'company_id' not in record._fields or record.company_id != self.company_id:
             raise ValidationError(self.env._('The bound record must be a record of the key\'s company.'))
+
+    def _liwan_check_binding_offered(self):
+        """The owner of every bound scope of a secret key offers the bound record.
+
+        Run on create in the caller's environment, as the binding options are listed: a constraint runs elevated, where the
+        owner's record rules would not narrow the options.
+        """
+        registry = self.env['liwan.integration.registry']
+        scope_map = registry._liwan_key_scope_map()
+        for scope in self.scopes or ():
+            if not scope_map[scope]['binding_model']:
+                continue
+            if self.bound_res_id not in {option['id'] for option in registry._liwan_key_binding_options(scope)}:
+                raise ValidationError(self.env._('The scope %(scope)s cannot be bound to this record.', scope=scope))
 
     def _liwan_check_customer(self, definitions):
         needs_customer = any(definition['needs_customer'] for definition in definitions)
@@ -191,6 +225,7 @@ class LiwanIntegrationKey(models.Model):
         key = self.create({
             **values, 'company_id': self.env.company.id, 'value_hash': hash_value(value), 'prefix': prefix,
         })
+        key._liwan_check_binding_offered()
         key._liwan_audit('create')
         return key, value
 
@@ -247,37 +282,40 @@ class LiwanIntegrationKey(models.Model):
 
     # --- usage and rate counters (models/integration_key_usage.py) ---
 
-    def _liwan_wait(self, count, now):
-        """The whole seconds to wait when ``count`` is over the key's limit, else 0."""
-        return 0 if count <= self.rate_limit_per_minute else SECONDS_PER_MINUTE - now.second
+    @staticmethod
+    def _liwan_wait(count, limit, now):
+        """The whole seconds to wait when ``count`` is over ``limit``, else 0."""
+        return 0 if count <= limit else SECONDS_PER_MINUTE - now.second
 
-    def _liwan_charge_request(self, now=None):
-        """Count one request against the key's own limit; return the whole seconds to wait, or 0 when it may run.
+    def _liwan_charge_request(self, budget_name=BUDGET_REQUESTS, limit=None, now=None):
+        """Count one request against the key's own ``limit`` of a budget (``rate_limit_per_minute`` when none is given);
+        return the whole seconds to wait, or 0 when it may run.
 
-        A publishable key is charged by its route, only after the route's human check has passed (spec section 12),
-        through ``charge_publishable_key`` of ``controllers/integration.py``.
+        A website's write is charged by the guard of its route, only after the human check has passed
+        (``site_write_guard`` of ``controllers/site_guard.py``).
         """
         self.ensure_one()
         now = now or fields.Datetime.now()
+        limit = self.rate_limit_per_minute if limit is None else limit
         with counter_transaction(self.env, self) as cr:
-            count = charge_key(cr, self, now)
-        return self._liwan_wait(count, now)
+            count = charge_key(cr, self, now, budget_name)
+        return self._liwan_wait(count, limit, now)
 
-    def _liwan_record_use(self, now, *, charge=False, client_ip=None):
+    def _liwan_record_use(self, now, *, budget, charge, client_ip=None):
         """Write what an accepted request leaves, in one transaction of its own, after every check that may fail.
 
-        A secret key's own limit is charged here (``charge``) and the wait in seconds returned; a publishable key's
-        client is counted instead and its count returned, this request included (0 when there is no client address,
-        None when the client was counted in the shared overflow row). The use is marked in the same transaction.
-        Returns ``(wait, client_requests)``.
+        Everything is counted in ``budget`` (a ``Budget``). With ``charge`` the key's own limit is charged, and the wait
+        in seconds is not 0 when it is spent. The visitor at ``client_ip`` is counted too, and its ``VisitorCount``
+        returned (None when there is no client address). The use is marked in the same transaction.
+        Returns ``(wait, visitor)``.
         """
         self.ensure_one()
         bucket = client_bucket(client_ip) if client_ip else None
         with counter_transaction(self.env, self) as cr:
-            wait = self._liwan_wait(charge_key(cr, self, now), now) if charge else 0
-            requests = count_client(cr, self, now, bucket) if bucket else 0
+            wait = self._liwan_wait(charge_key(cr, self, now, budget.name), budget.key_limit, now) if charge else 0
+            visitor = count_visitor(cr, self, now, bucket, budget) if bucket else None
             mark_used(cr, self, now)
-        return wait, requests
+        return wait, visitor
 
     # --- the technical user ---
 

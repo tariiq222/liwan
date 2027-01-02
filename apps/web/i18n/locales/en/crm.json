@@ -199,7 +199,7 @@
         },
         "modeHint": {
           "server": "Your system sends the request from its server with a secret key. Never use it in a page.",
-          "web_form": "A visitor fills in a form on your site. It needs a publishable key and a check that the visitor is human."
+          "web_form": "A visitor fills in a form on your site. Connect the form from the website page under Integrations."
         },
         "dedup": {
           "email_or_phone": "Email or phone",
@@ -209,7 +209,8 @@
         "errors": {
           "nameRequired": "Enter a name for the intake.",
           "sourceRequired": "Choose the source.",
-          "limitRange": "Enter a number within the allowed range."
+          "limitRange": "Enter a number within the allowed range.",
+          "purposeRequiresServerSales": "Choose a server intake and enable sales requests and identity review before restricting its purpose."
         },
         "form": {
           "details": "Intake details",
@@ -233,25 +234,20 @@
           "dedupHint": "A request that matches an open lead adds its details to it, and no new lead is made.",
           "businessEmail": "Business email only",
           "businessEmailHint": "A request is refused when the email is from a free service such as Gmail.",
-          "humanCheck": "Checking the visitor",
-          "humanCheckHint": "Every request from the form passes a Turnstile check before it is counted or saved.",
-          "turnstileMissing": "Turnstile is not connected yet",
-          "turnstileMissingHint": "Connect it in Integrations. Until then every request from this form is refused.",
-          "turnstileReady": "Turnstile is connected and working.",
-          "turnstileNeeded": "The form needs a Turnstile account connected in Integrations.",
-          "connectTurnstile": "Connect Turnstile",
           "limits": "Limits",
           "rateLimit": "Requests per minute for the intake",
           "rateLimitHint": "From 1 to 600. Above it a request is refused for a moment.",
-          "perClientLimit": "Requests per minute for one visitor",
-          "perClientLimitHint": "From 1 to 60. Protects the form from a visitor who keeps sending.",
-          "allowSalesRequests": "Receive sales requests",
-          "allowSalesRequestsHint": "Trusted server intake only. An explicit quote request raises priority and adds a follow-up and internal alert. Conflicting phone and email matches go to manual review without merging customers. Enabling this leaves existing opportunities unchanged."
+          "allowSalesRequests": "Sales requests and identity review",
+          "allowSalesRequestsHint": "Trusted server intake only. Conflicting phone and email matches go to manual review for registrations and quote requests. An explicit quote request raises priority and adds a follow-up and internal alert. Existing opportunities stay unchanged.",
+          "salesRequestsLocked": "Required for this purpose to keep identity conflicts under review. Select “Any submission” explicitly before switching this off.",
+          "submissionPurpose": "Submission purpose",
+          "submissionPurposeHint": "Applies to new submissions for this company only. Registration refuses quote requests; quote requests require an explicit sales request. Any submission preserves the current behavior. Existing opportunities stay unchanged.",
+          "submissionPurposeUnavailable": "A restricted purpose requires a server intake with sales requests and identity review enabled. The current purpose is retained when settings change.",
+          "purposeSummary": "Submission purpose: {purpose}"
         },
         "keys": {
           "title": "Keys",
           "hintSecret": "A secret key your server puts in its requests. Never put it in a page or an app.",
-          "hintPublishable": "A publishable key placed in your site's page. It works only from the origins you list.",
           "forbidden": "Seeing the keys needs permission to read Integrations.",
           "empty": "This intake has no key",
           "emptyHint": "Make a key so requests can start to arrive.",
@@ -259,12 +255,26 @@
           "create": "Create key",
           "noScope": "The scope that creates leads is not offered for keys. Check that CRM is on."
         },
+        "sites": {
+          "title": "Websites",
+          "hint": "The websites whose forms send to this intake. The key, the visitor check and the visitor limit are set on the website page.",
+          "empty": "No website sends to this intake",
+          "emptyHint": "Add a website or open one, switch on its lead form and choose this intake.",
+          "open": "Open website",
+          "create": "Add a website",
+          "forbidden": "Seeing the websites needs permission to read Integrations.",
+          "form": "Form: {name}",
+          "stopped": {
+            "site": "Not sending: website switched off",
+            "leadForm": "Not sending: lead form switched off"
+          }
+        },
         "snippet": {
           "title": "A form to paste into your site",
-          "hint": "Copy the code into your page and put the publishable key in place of YOUR_PUBLISHABLE_KEY.",
+          "hint": "Copy the code into your page and put the website key in place of YOUR_WEBSITE_KEY.",
           "endpoint": "Sends to:",
-          "noSiteKey": "There is no Turnstile site key",
-          "noSiteKeyHint": "Connect Turnstile in Integrations and reopen this page; the key then appears in the code.",
+          "noSiteKey": "This website has no Turnstile account",
+          "noSiteKeyHint": "Choose a Turnstile account on the website page; its key then appears in the code.",
           "copy": "Copy the code",
           "copied": "Code copied",
           "name": "Name",
@@ -273,7 +283,13 @@
           "message": "Your message",
           "submit": "Send",
           "sent": "We got your request and will be in touch soon.",
-          "failed": "The request could not be sent. Try again."
+          "failed": "The request could not be sent. Try again.",
+          "chooseForm": "Website form"
+        },
+        "purpose": {
+          "any": "Any submission (current behavior)",
+          "registration": "Registration only",
+          "quote": "Quote requests only"
         }
       }
     },

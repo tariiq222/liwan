@@ -112,6 +112,7 @@ describe('settings pages', () => {
 
     expect(page('integrations').to).toBe('/settings/integrations')
     expect(page('integrations').parts.map(p => [p.id, p.capability])).toEqual([
+      ['sites', 'integrations.read'],
       ['connections', 'integrations.read'],
       ['keys', 'integrations.read'],
       ['endpoints', 'integrations.read'],
@@ -304,7 +305,7 @@ describe('settings pages', () => {
     expect(settingsPartTarget(page('team'), page('team').parts[1]!)).toEqual({ path: '/settings/team', hash: '#roles' })
     expect(settingsPartTarget(page('billing'), page('billing').parts[1]!)).toBe('/subscription/change')
     expect(settingsPartPath(page('company'), page('company').parts[4]!)).toBe('/settings/company?tab=settings#branding')
-    expect(settingsPartPath(page('integrations'), page('integrations').parts[0]!)).toBe('/settings/integrations#connections')
+    expect(settingsPartPath(page('integrations'), page('integrations').parts[0]!)).toBe('/settings/integrations#sites')
     expect(settingsPartPath(page('system'), page('system').parts[1]!)).toBe('/settings/system?tab=settings#maintenance')
     expect(settingsPartPath(page('team'), page('team').parts[0]!)).toBe('/settings/team/users')
     expect(settingsPartPath(page('company'), { ...page('company').parts[0]!, within: '/settings/company/all' })).toBe('/settings/company/all')

@@ -15,8 +15,10 @@ from . import (  # isort: skip
     phone,
     registry,
     key_registry,
+    site_registry,
     integration_key,
     integration_key_usage,
+    integration_site,
     event_registry,
     webhook_sender,
     integration_endpoint,
@@ -27,5 +29,6 @@ from . import (  # isort: skip
     res_company,
     secret,
     sender,
+    tenant_export,
     voice,
 )

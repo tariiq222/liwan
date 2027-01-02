@@ -33,8 +33,8 @@ architecture rules R1-R10, authorization and Git workflow are in `AGENTS.md`.
   its own ACLs and no `sudo()` path, and a scoped key may be bound to one record. Every refusal is the same
   404, each route is listed in `tools/route_gate_allowlist.json`, and the browser never calls it with a
   session. A publishable key (decision G) is the only browser caller, from another origin, with the key as a
-  bearer token and no cookie, limited to browser-safe scopes, the intake's origin allowlist and its human
-  check.
+  bearer token and no cookie, limited to the browser-safe scopes of its website's enabled components and the
+  key's origin allowlist, with the site's human check on writes (reads have none).
 - An application registers its capabilities by extending `liwan.access.service`
   through `super()`: `_liwan_capability_definitions` (with `owner` set to the
   addon, and `feature` naming the sub-feature its routes need when the key does not begin with it), `_liwan_permission_dependencies`

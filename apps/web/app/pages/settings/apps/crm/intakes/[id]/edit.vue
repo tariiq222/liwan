@@ -2,12 +2,14 @@
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import CrmIntakeForm from '@/components/crm/settings/CrmIntakeForm.vue'
 import CrmIntakeKeysCard from '@/components/crm/settings/CrmIntakeKeysCard.vue'
+import CrmIntakeSitesCard from '@/components/crm/settings/CrmIntakeSitesCard.vue'
 import CrmIntakeSnippetCard from '@/components/crm/settings/CrmIntakeSnippetCard.vue'
 import { useCrmIntake } from '@/composables/crm/useCrmIntakes'
 import { queryPositiveInt } from '@/utils/routeQuery'
 
-// One lead intake as a page: its settings, the keys that post to it and, for a web form, the snippet to paste into the
-// company's site. Reading needs crm.settings.read; the form and the key actions need crm.settings.manage.
+// One lead intake as a page: its settings, then for a server intake the keys that post to it, or for a web form the
+// websites that send to it and the snippet to paste into one. Reading needs crm.settings.read; the form needs
+// crm.settings.manage.
 const DEFAULT_BACK_TO = '/settings/apps/crm#intakes'
 const route = useRoute()
 const router = useRouter()
@@ -34,9 +36,12 @@ function retry() {
     <SharedPageState v-else :loading="loading" :error="intake.data.value ? null : error" @retry="retry">
       <div v-if="intake.data.value" class="grid gap-(--liwan-gap-card)">
         <CrmIntakeForm v-if="canManage" :intake="intake.data.value" @reload="intake.refetch()" @cancel="router.push(backTo)" />
-        <UAlert v-else color="info" variant="subtle" icon="i-lucide-lock" :title="t('app.viewOnly')" />
-        <CrmIntakeKeysCard :intake="intake.data.value" />
-        <CrmIntakeSnippetCard v-if="intake.data.value.mode === 'web_form'" :intake="intake.data.value" />
+        <UAlert v-else color="info" variant="subtle" icon="i-lucide-lock" :title="t('app.viewOnly')" :description="t('crm.settings.intakes.form.purposeSummary', { purpose: t(`crm.settings.intakes.purpose.${intake.data.value.submission_purpose}`) })" />
+        <CrmIntakeKeysCard v-if="intake.data.value.mode === 'server'" :intake="intake.data.value" />
+        <template v-else>
+          <CrmIntakeSitesCard :intake="intake.data.value" />
+          <CrmIntakeSnippetCard :intake="intake.data.value" />
+        </template>
       </div>
     </SharedPageState>
   </SharedPageContainer>

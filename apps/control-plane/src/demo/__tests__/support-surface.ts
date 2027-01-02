@@ -5,6 +5,7 @@ import { demoSignedBody, type DemoAction } from '@liwan/commercial-contracts'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import type { MailAdapter, MailMessage } from '../../commercial/mail-adapter.js'
 import { CrmError, type CrmClient, type LeadForm } from '../crm-client.js'
+import { createDemoCrmReadiness } from '../crm-readiness.js'
 import { demoKeys, emailKey } from '../crypto.js'
 import type { DemoSettings } from '../settings.js'
 
@@ -26,6 +27,15 @@ export const domainSuffix = 'demo.example.com'
 export async function resetDemo(pool: Pool): Promise<void> {
   await pool.query('TRUNCATE demo_requests, demo_codes, demo_deliveries CASCADE')
   await pool.query("DELETE FROM commercial_outbox WHERE kind LIKE 'demo.%' OR (kind='vendor.alert' AND aggregate_id='demo')")
+  await seedDemoCrmReady(pool)
+}
+
+/** Test worker verification; no production path accepts synthetic evidence. */
+export async function seedDemoCrmReady(pool: Pool, configured: DemoSettings = settings): Promise<void> {
+  const readiness = createDemoCrmReadiness({ pool, settings: configured, crm: {
+    async readiness(key) { return { company_id: 1, intake_id: key === configured.crmKey ? 1 : 2, submission_purpose: key === configured.crmKey ? 'registration' : 'quote' } },
+  } })
+  if (!await readiness.verify(new AbortController().signal)) throw new Error('synthetic pair refused')
 }
 
 /** A mail adapter that records into `calls`; with `failing` set it refuses as a mail server would, quoting the recipient. */
@@ -47,12 +57,17 @@ export function fakeMail(calls: string[] = []) {
 }
 
 /** A CRM that records into `calls`; set `failure` to make every call fail with it. The same email is the same lead. */
-export function fakeCrm(calls: string[] = []) {
+export function fakeCrm(calls: string[] = [], configured: Pick<DemoSettings, 'crmKey'> = settings) {
   const byEmail = new Map<string, number>()
   const crm = {
     leads: [] as { key: string; form: LeadForm }[], references: [] as { key: string; leadId: number; reference: unknown }[],
     failure: undefined as CrmError | undefined,
+    readinessFailure: undefined as CrmError | undefined,
     client: {
+      async readiness(key: string) {
+        if (crm.readinessFailure) throw crm.readinessFailure
+        return { company_id: 1, intake_id: key === configured.crmKey ? 1 : 2, submission_purpose: key === configured.crmKey ? 'registration' as const : 'quote' as const }
+      },
       async submitLead(key: string, form: LeadForm): Promise<number> {
         calls.push('crm.lead')
         if (crm.failure) throw crm.failure

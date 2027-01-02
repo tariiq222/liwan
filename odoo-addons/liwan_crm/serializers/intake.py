@@ -10,19 +10,15 @@ from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_crm.models.crm_lead import EMAIL_MAX, NAME_MAX
 from odoo.addons.liwan_crm.models.crm_lead_intake import (
     DEDUPS,
-    HUMAN_CHECKS,
     MODES,
-    PER_CLIENT_LIMIT_RANGE,
     RATE_LIMIT_RANGE,
+    SUBMISSION_PURPOSES,
 )
 from odoo.addons.liwan_crm.serializers.opportunity import parse_id, parse_text
 
 BOOLEANS = ('active', 'business_email_only', 'allow_sales_requests')
-ENUMS = {'dedup': DEDUPS, 'human_check': HUMAN_CHECKS}
-RANGES = {
-    'rate_limit_per_minute': RATE_LIMIT_RANGE,
-    'per_client_limit_per_minute': PER_CLIENT_LIMIT_RANGE,
-}
+ENUMS = {'dedup': DEDUPS, 'submission_purpose': SUBMISSION_PURPOSES}
+RANGES = {'rate_limit_per_minute': RATE_LIMIT_RANGE}
 IDS = ('source_id', 'team_id', 'user_id')
 # Fields of the create body; the patch body takes the same without ``mode``, plus ``revision``.
 PATCH_FIELDS = ('name', *BOOLEANS, *ENUMS, *RANGES, *IDS, 'tag_ids')
@@ -41,14 +37,14 @@ KEY_ECHO_MAX = 64
 LEAD_FIELDS = ('name', 'email', 'phone', 'company', 'message', 'page_url', 'human_check_token', 'sales_request')
 
 
-def dump_intake(intake, turnstile):
-    """``turnstile`` is the usable Turnstile connection of the company, or an empty recordset."""
+def dump_intake(intake):
     source = intake.source_id
     return {
         'id': intake.id,
         'name': intake.name,
         'active': intake.active,
         'mode': intake.mode,
+        'submission_purpose': intake.submission_purpose,
         'source_id': source.id,
         'source_name': source.name,
         'source_code': source.code or None,
@@ -61,11 +57,7 @@ def dump_intake(intake, turnstile):
         'dedup': intake.dedup,
         'business_email_only': intake.business_email_only,
         'allow_sales_requests': intake.allow_sales_requests,
-        'human_check': intake.human_check,
-        'human_check_available': bool(turnstile),
-        'turnstile_site_key': turnstile.external_id or None,
         'rate_limit_per_minute': intake.rate_limit_per_minute,
-        'per_client_limit_per_minute': intake.per_client_limit_per_minute,
         'revision': intake.revision,
     }
 
@@ -160,7 +152,8 @@ def parse_lead_body(body):
     """Validate the body of a lead submission into the dict the intake stores, or 422 ``invalid`` naming the field.
 
     ``email`` is normalized to lower case or empty, ``phone`` is the raw text (the route normalizes it in the
-    tenant's phone country), and ``human_check_token`` is passed through for the human check.
+    tenant's phone country), and ``human_check_token`` is passed through for the human check. The form a website names is
+    the route's: it picks the intake before the body is read.
     """
     unknown = sorted(set(body) - set(LEAD_FIELDS))
     if unknown:

@@ -25,13 +25,14 @@ from .common import LiwanCrmCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models import secret_box
 from odoo.addons.liwan_crm.models import crm_lead_awaiting
-from odoo.addons.liwan_crm.models.crm_lead_intake_bucket import INTAKE, OVERFLOW
+from odoo.addons.liwan_crm.models.integration_registry import LEAD_FORM_COMPONENT
 from odoo.addons.liwan_crm.serializers import free_mail
-from odoo.addons.liwan_integrations_sa.controllers.integration import (
-    charge_publishable_key,
+from odoo.addons.liwan_integrations_sa.models.constants import (
+    INTEGRATION_USER,
+    SITE_MODEL,
+    SITE_VISITOR_LIMIT_DEFAULT,
+    SITE_VISITOR_LIMIT_MAX,
 )
-from odoo.addons.liwan_integrations_sa.models import integration_key_usage
-from odoo.addons.liwan_integrations_sa.models.constants import INTEGRATION_USER
 from odoo.addons.liwan_integrations_sa.providers import turnstile
 
 INTAKES = '/api/v1/crm/intakes'
@@ -41,7 +42,6 @@ SITE_KEY = '0x4AAAAAAA-site-key-0123'
 SECRET_KEY = 'turnstile-secret-key-0123456789'
 WRONG_VALUE = 'liwan_sk_' + 'A' * 43
 VERIFY = 'odoo.addons.liwan_integrations_sa.providers.turnstile.verify'
-CHARGE_KEY = 'odoo.addons.liwan_crm.controllers.lead_intake.charge_publishable_key'
 PASSED = {'success': True, 'hostname': 'forms.example.com', 'error_codes': ()}
 MODES = {'saas': 'control_plane', 'non_saas': 'local_policy'}
 PHONE = '+966 50 123 4567'
@@ -52,8 +52,8 @@ def lead_body(**values):
     return {'name': 'Visitor One', 'email': 'visitor@acme-corp.com', **values}
 
 
-@tagged('post_install', '-at_install', 'liwan')
-class TestCrmLeadIntake(LiwanCrmCase):
+class CrmIntakeCase(LiwanCrmCase):
+    """A server intake, a web form intake and a connected Turnstile connection, with the keys and calls of the lead route."""
 
     @classmethod
     def setUpClass(cls):
@@ -74,7 +74,7 @@ class TestCrmLeadIntake(LiwanCrmCase):
         self.commits = MagicMock(return_value=float('inf'))
         self.startPatcher(patch.object(type(self.env['ir.cron']), '_commit_progress', self.commits))
         self.server = self.make_intake(name='Server intake')
-        self.form = self.make_intake(name='Web form', mode='web_form', human_check='turnstile')
+        self.form = self.make_intake(name='Web form', mode='web_form')
         self.connection = self.connect_turnstile()
 
     # --- fixtures ---
@@ -84,10 +84,10 @@ class TestCrmLeadIntake(LiwanCrmCase):
         values = {'name': 'Intake', 'mode': 'server', 'source_id': self.source.id, **values}
         return self.env['crm.lead.intake'].with_company(company).create({'company_id': company.id, **values})
 
-    def connect_turnstile(self, company=None, state='connected'):
+    def connect_turnstile(self, company=None, external_id=SITE_KEY):
         company = company or self.company
         connection = self.env['liwan.integration.connection'].create({
-            'company_id': company.id, 'provider': 'turnstile', 'external_id': SITE_KEY, 'state': state,
+            'company_id': company.id, 'provider': 'turnstile', 'external_id': external_id, 'state': 'connected',
         })
         connection._liwan_store_secrets({'secret_key': SECRET_KEY})
         return connection
@@ -105,14 +105,29 @@ class TestCrmLeadIntake(LiwanCrmCase):
         return connection
 
     def make_key(self, intake, company=None, **values):
+        """``(key, value)`` of a secret key bound to ``intake``."""
         company = company or self.company
-        publishable = intake.mode == 'web_form'
         values = {
-            'name': 'Intake key', 'kind': 'publishable' if publishable else 'secret', 'scopes': ['crm.leads.create'],
-            'bound_model': 'crm.lead.intake', 'bound_res_id': intake.id,
-            **({'allowed_origins': [ORIGIN]} if publishable else {}), **values,
+            'name': 'Intake key', 'kind': 'secret', 'scopes': ['crm.leads.create'],
+            'bound_model': 'crm.lead.intake', 'bound_res_id': intake.id, **values,
         }
         return self.env['liwan.integration.key'].with_company(company)._liwan_create_key(values)
+
+    def make_site(self, company=None, *, forms, origins=(ORIGIN,), rate_limit_per_minute=60,
+                  visitor_limit_per_minute=SITE_VISITOR_LIMIT_DEFAULT):
+        """A website whose ``forms`` (``{name: intake}``) take leads; ``(site, value)`` with the value of its key. Its human
+        check is the Turnstile connection of its company, if there is one."""
+        company = company or self.company
+        connection = self.env['liwan.integration.connection'].search(
+            [('company_id', '=', company.id), ('provider', '=', 'turnstile')], limit=1,
+        )
+        site, value = self.env[SITE_MODEL].with_company(company)._liwan_create_site({
+            'name': 'Website', 'human_check_connection_id': connection.id, 'visitor_limit_per_minute': visitor_limit_per_minute,
+        }, allowed_origins=list(origins), rate_limit_per_minute=rate_limit_per_minute)
+        site._liwan_set_component(LEAD_FORM_COMPONENT, True, {
+            'crm_form_ids': [Command.create({'name': name, 'intake_id': intake.id}) for name, intake in forms.items()],
+        })
+        return site, value
 
     def call(self, value=None, body=None, *, origin=None, headers=None, method='POST'):
         sent = {'Content-Type': 'application/json', **(headers or {})}
@@ -132,8 +147,8 @@ class TestCrmLeadIntake(LiwanCrmCase):
             ('company_id', '=', (company or self.company).id),
         ])
 
-    def bucket_total(self, intake, kind=INTAKE):
-        buckets = self.env['liwan.crm.lead.intake.bucket'].search([('intake_id', '=', intake.id), ('kind', '=', kind)])
+    def bucket_total(self, intake):
+        buckets = self.env['liwan.crm.lead.intake.bucket'].search([('intake_id', '=', intake.id)])
         return sum(buckets.mapped('request_count'))
 
     def wait_for_a_fresh_minute(self):
@@ -152,6 +167,10 @@ class TestCrmLeadIntake(LiwanCrmCase):
 
     def intake_body(self, **values):
         return {'name': 'Landing page', 'mode': 'server', 'source_id': self.source.id, **values}
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestCrmLeadIntake(CrmIntakeCase):
 
     # --- the lead route: keys and bindings ---
 
@@ -468,14 +487,6 @@ class TestCrmLeadIntake(LiwanCrmCase):
         self.distribute()
         self.assertEqual(self.env['crm.lead'].search_count([('liwan_awaiting_distribution', '=', True)]), 0)
 
-    def test_a_publishable_key_gets_no_lead_id_and_the_cors_headers(self):
-        _key, value = self.make_key(self.form)
-        response = self.post_form(value)
-        self.assertEqual(response.status_code, 202, response.text)
-        self.assertEqual(response.json(), {'status': 'received'})
-        self.assertEqual(response.headers['Access-Control-Allow-Origin'], ORIGIN)
-        self.assertEqual(self.lead_count(), 1)
-
     def test_a_key_that_is_wrong_missing_or_lacks_the_scope_gets_the_single_404(self):
         _key, value = self.make_key(self.server)
         scope = {
@@ -518,8 +529,13 @@ class TestCrmLeadIntake(LiwanCrmCase):
         self.assertEqual(self.lead_count(), 2)
 
     def test_a_key_of_the_wrong_kind_for_the_intake_mode_answers_404(self):
-        _secret, secret_on_form = self.make_key(self.form, kind='secret', allowed_origins=None)
-        _pk, publishable_on_server = self.make_key(self.server, kind='publishable', allowed_origins=[ORIGIN])
+        # The models refuse a secret key on a web form and a form on a server intake; the route must not depend on that.
+        secret, secret_on_form = self.make_key(self.server)
+        site, publishable_on_server = self.make_site(forms={'default': self.form})
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE liwan_integration_key SET bound_res_id = %s WHERE id = %s', [self.form.id, secret.id])
+        self.env.cr.execute('UPDATE liwan_crm_site_form SET intake_id = %s WHERE site_id = %s', [self.server.id, site.id])
+        self.env.invalidate_all()
         self.assertEqual(self.call(secret_on_form).status_code, 404)
         self.assertEqual(self.post_form(publishable_on_server).status_code, 404)
         self.assertEqual(self.lead_count(), 0)
@@ -821,7 +837,7 @@ class TestCrmLeadIntake(LiwanCrmCase):
         matched = self.call(value)
         self.assertEqual((new.status_code, matched.status_code), (202, 202))
         self.assertEqual(set(new.json()), set(matched.json()))
-        _pk, publishable = self.make_key(self.form)
+        _site, publishable = self.make_site(forms={'default': self.form})
         first, repeat = self.post_form(publishable, lead_body(email='p@acme-corp.com')), self.post_form(
             publishable, lead_body(email='p@acme-corp.com'))
         self.assertEqual((first.status_code, first.json()), (repeat.status_code, repeat.json()))
@@ -865,80 +881,6 @@ class TestCrmLeadIntake(LiwanCrmCase):
         self.assertTrue(int(response.headers['Retry-After']) >= 1)
         self.assertEqual(self.lead_count(), 1)
 
-    def test_the_intake_limit_applies_to_every_kind_of_key(self):
-        self.wait_for_a_fresh_minute()
-        self.server.rate_limit_per_minute = 2
-        _key, value = self.make_key(self.server)
-        _second, other_value = self.make_key(self.server)
-        self.assertEqual(self.call(value, lead_body(email='1@acme-corp.com')).status_code, 202)
-        self.assertEqual(self.call(other_value, lead_body(email='2@acme-corp.com')).status_code, 202)
-        response = self.call(value, lead_body(email='3@acme-corp.com'))
-        self.assertEqual((response.status_code, response.json()['code']), (429, 'rate_limited'))
-        self.assertTrue(int(response.headers['Retry-After']) >= 1)
-        self.assertEqual(self.lead_count(), 2)
-        self.wait_for_a_fresh_minute()
-        self.form.rate_limit_per_minute = 1
-        _pk, publishable = self.make_key(self.form)
-        self.assertEqual(self.post_form(publishable, lead_body(email='p1@acme-corp.com')).status_code, 202)
-        refused = self.post_form(publishable, lead_body(email='p2@acme-corp.com'))
-        self.assertEqual((refused.status_code, refused.json()['code']), (429, 'rate_limited'))
-
-    def test_the_per_client_limit_applies_to_a_publishable_key_before_the_human_check(self):
-        self.wait_for_a_fresh_minute()
-        self.form.per_client_limit_per_minute = 2
-        _key, value = self.make_key(self.form)
-        for index in range(2):
-            self.assertEqual(self.post_form(value, lead_body(email=f'c{index}@acme-corp.com')).status_code, 202)
-        with patch(VERIFY, return_value=PASSED) as verify:
-            response = self.call(value, lead_body(email='c9@acme-corp.com'), origin=ORIGIN)
-        self.assertEqual((response.status_code, response.json()['code']), (429, 'rate_limited'))
-        self.assertTrue(int(response.headers['Retry-After']) >= 1)
-        verify.assert_not_called()
-        self.assertEqual(self.lead_count(), 2)
-
-    def overflow(self):
-        """Every client of the key counts as an overflow client, as when 50 other clients already filled the minute."""
-        return patch.object(integration_key_usage, 'KEY_CLIENT_ROWS_MAX', 0)
-
-    def test_an_overflow_client_still_passes_the_human_check_while_the_shared_budget_lasts(self):
-        self.wait_for_a_fresh_minute()
-        self.form.rate_limit_per_minute = 2
-        _key, value = self.make_key(self.form)
-        with self.overflow():
-            for index in range(2):
-                response = self.post_form(value, lead_body(email=f'o{index}@acme-corp.com'))
-                self.assertEqual(response.status_code, 202, response.text)
-        self.assertEqual((self.lead_count(), self.bucket_total(self.form, OVERFLOW)), (2, 2))
-
-    def test_an_overflow_client_is_refused_before_the_human_check_when_the_shared_budget_is_spent(self):
-        self.wait_for_a_fresh_minute()
-        self.form.rate_limit_per_minute = 1
-        _key, value = self.make_key(self.form)
-        with self.overflow():
-            self.assertEqual(self.post_form(value, lead_body(email='first@acme-corp.com')).status_code, 202)
-            with patch(VERIFY, return_value=PASSED) as verify:
-                response = self.call(value, lead_body(email='second@acme-corp.com', human_check_token='token'), origin=ORIGIN)
-        self.assertEqual((response.status_code, response.json()['code']), (429, 'rate_limited'))
-        self.assertTrue(int(response.headers['Retry-After']) >= 1)
-        verify.assert_not_called()
-        self.assertEqual(self.lead_count(), 1)
-
-    def test_the_overflow_budget_is_apart_from_the_intake_limit_and_the_per_client_limit(self):
-        self.wait_for_a_fresh_minute()
-        self.form.write({'rate_limit_per_minute': 3, 'per_client_limit_per_minute': 1})
-        _key, value = self.make_key(self.form)
-        with self.overflow():
-            self.assertEqual(self.post_form(value, lead_body(email='o1@acme-corp.com')).status_code, 202)
-        # The overflow request passed the human check, so it also spent the intake's own counter, once.
-        self.assertEqual((self.bucket_total(self.form, OVERFLOW), self.bucket_total(self.form, INTAKE)), (1, 1))
-        # Clients the key still tells apart keep their own limit, and spend no overflow budget.
-        self.assertEqual(self.post_form(value, lead_body(email='n1@acme-corp.com')).status_code, 202)
-        with patch(VERIFY, return_value=PASSED) as verify:
-            refused = self.call(value, lead_body(email='n2@acme-corp.com', human_check_token='token'), origin=ORIGIN)
-        self.assertEqual(refused.status_code, 429)
-        verify.assert_not_called()
-        self.assertEqual((self.bucket_total(self.form, OVERFLOW), self.bucket_total(self.form, INTAKE)), (1, 2))
-
     def replay_once(self):
         """Make the submission of the first attempt fail the way Odoo replays: after the checks and counters ran."""
         Intake = type(self.env['crm.lead.intake'])
@@ -960,7 +902,7 @@ class TestCrmLeadIntake(LiwanCrmCase):
 
     def test_a_replayed_request_asks_cloudflare_and_charges_the_intake_once(self):
         self.wait_for_a_fresh_minute()
-        _key, value = self.make_key(self.form)
+        _site, value = self.make_site(forms={'default': self.form})
         Key = type(self.env['liwan.integration.key'])
         with self.replay_once() as submit, patch(VERIFY, return_value=PASSED) as verify, patch.object(
             Key, '_liwan_charge_request', autospec=True, side_effect=Key._liwan_charge_request,
@@ -986,14 +928,15 @@ class TestCrmLeadIntake(LiwanCrmCase):
 
     def test_a_failed_human_check_reaches_no_counter_no_lead_and_no_dedup(self):
         existing = self.make_lead(self.agent, contact_name='Existing', email_from='visitor@acme-corp.com')
-        _key, value = self.make_key(self.form)
+        _site, value = self.make_site(forms={'default': self.form})
+        Key = type(self.env['liwan.integration.key'])
         failures = (
             ({'success': False, 'hostname': 'forms.example.com', 'error_codes': ('invalid-input-response',)}, 'token'),
             ({'success': True, 'hostname': 'evil.example.com', 'error_codes': ()}, 'token'),
             (PASSED, None),
         )
         for verify, token in failures:
-            with self.subTest(verify=verify, token=token), patch(CHARGE_KEY) as charge, \
+            with self.subTest(verify=verify, token=token), patch.object(Key, '_liwan_charge_request') as charge, \
                     patch(VERIFY, return_value=verify):
                 body = lead_body(message='SHOULD NOT LAND', **({'human_check_token': token} if token else {}))
                 response = self.call(value, body, origin=ORIGIN)
@@ -1006,8 +949,8 @@ class TestCrmLeadIntake(LiwanCrmCase):
         self.assertFalse(existing.message_ids.filtered(lambda message: 'SHOULD NOT LAND' in (message.body or '')))
 
     def test_the_turnstile_hostname_must_equal_an_allowed_origin_host(self):
-        self.form.per_client_limit_per_minute = 60
-        _key, value = self.make_key(self.form, allowed_origins=['https://example.com'])
+        _site, value = self.make_site(
+            forms={'default': self.form}, origins=['https://example.com'], visitor_limit_per_minute=SITE_VISITOR_LIMIT_MAX)
         body = lead_body(human_check_token='token')
         outcomes = (
             ('example.com', 202),
@@ -1026,7 +969,7 @@ class TestCrmLeadIntake(LiwanCrmCase):
         self.assertEqual(self.lead_count(), 1)
 
     def test_the_human_check_fails_closed(self):
-        _key, value = self.make_key(self.form)
+        _site, value = self.make_site(forms={'default': self.form})
         body = lead_body(human_check_token='token')
         with patch(VERIFY, side_effect=turnstile.ProviderError('down', retryable=True)):
             self.assertEqual(self.call(value, body, origin=ORIGIN).status_code, 422)
@@ -1042,14 +985,14 @@ class TestCrmLeadIntake(LiwanCrmCase):
         self.assertEqual(self.lead_count(), 0)
 
     def test_the_human_check_passes_the_secret_the_token_and_the_client_address(self):
-        _key, value = self.make_key(self.form)
+        _site, value = self.make_site(forms={'default': self.form})
         with patch(VERIFY, return_value=PASSED) as verify:
             response = self.call(value, lead_body(human_check_token='the-token'), origin=ORIGIN)
         self.assertEqual(response.status_code, 202, response.text)
         verify.assert_called_once_with(SECRET_KEY, 'the-token', '127.0.0.1')
 
     def test_on_the_shared_stack_the_human_check_gets_the_address_the_guard_relays(self):
-        _key, value = self.make_key(self.form)
+        _site, value = self.make_site(forms={'default': self.form})
         with patch.dict(os.environ, {'LIWAN_TENANCY_MODE': 'shared'}), patch(VERIFY, return_value=PASSED) as verify:
             response = self.call(value, lead_body(human_check_token='the-token'), origin=ORIGIN,
                                  headers={'X-Liwan-Client-Ip': '203.0.113.9'})
@@ -1057,8 +1000,9 @@ class TestCrmLeadIntake(LiwanCrmCase):
         verify.assert_called_once_with(SECRET_KEY, 'the-token', '203.0.113.9')
 
     def test_a_check_that_passes_charges_the_key_and_the_intake(self):
-        _key, value = self.make_key(self.form)
-        with patch(CHARGE_KEY, wraps=charge_publishable_key) as charge:
+        _site, value = self.make_site(forms={'default': self.form})
+        Key = type(self.env['liwan.integration.key'])
+        with patch.object(Key, '_liwan_charge_request', autospec=True, side_effect=Key._liwan_charge_request) as charge:
             self.assertEqual(self.post_form(value).status_code, 202)
         charge.assert_called_once()
         self.assertEqual(self.bucket_total(self.form), 1)
@@ -1186,12 +1130,11 @@ class TestCrmLeadIntake(LiwanCrmCase):
         self.assertEqual(listed['total'], 2)
         item = next(row for row in listed['items'] if row['id'] == self.server.id)
         self.assertEqual(item, {
-            'id': self.server.id, 'name': 'Server intake', 'active': True, 'mode': 'server',
+            'id': self.server.id, 'name': 'Server intake', 'active': True, 'mode': 'server', 'submission_purpose': 'any',
             'source_id': self.source.id, 'source_name': self.source.name, 'source_code': 'website',
             'team_id': team.id, 'team_name': 'Team', 'user_id': self.agent.id, 'user_name': self.agent.name,
             'tag_ids': [tag.id], 'tags': [{'id': tag.id, 'name': 'Tag'}], 'dedup': 'email_or_phone',
-            'business_email_only': False, 'allow_sales_requests': False, 'human_check': 'off', 'human_check_available': True,
-            'turnstile_site_key': SITE_KEY, 'rate_limit_per_minute': 60, 'per_client_limit_per_minute': 5, 'revision': 1,
+            'business_email_only': False, 'allow_sales_requests': False, 'rate_limit_per_minute': 60, 'revision': 1,
         })
         self.assertEqual(self.as_manager().api('GET', f'{INTAKES}/{self.server.id}').json(), item)
         self.server.active = False
@@ -1212,9 +1155,9 @@ class TestCrmLeadIntake(LiwanCrmCase):
         self.assertEqual(response.status_code, 201, response.text)
         body = response.json()
         self.assertEqual(
-            (body['mode'], body['dedup'], body['human_check'], body['rate_limit_per_minute'],
-             body['per_client_limit_per_minute'], body['revision'], body['active'], body['business_email_only']),
-            ('server', 'email_or_phone', 'off', 60, 5, 1, True, False),
+            (body['mode'], body['dedup'], body['rate_limit_per_minute'], body['revision'], body['active'],
+             body['business_email_only']),
+            ('server', 'email_or_phone', 60, 1, True, False),
         )
         self.assertEqual(self.env['crm.lead.intake'].browse(body['id']).company_id, self.company)
 
@@ -1237,10 +1180,13 @@ class TestCrmLeadIntake(LiwanCrmCase):
             ({'name': 'x', 'mode': 'server', 'source_id': self.source.id, 'dedup': 'any'}, 'dedup'),
             ({'name': 'x', 'mode': 'server', 'source_id': self.source.id, 'rate_limit_per_minute': 0}, 'rate_limit_per_minute'),
             ({'name': 'x', 'mode': 'server', 'source_id': self.source.id, 'rate_limit_per_minute': 601}, 'rate_limit_per_minute'),
-            ({'name': 'x', 'mode': 'server', 'source_id': self.source.id, 'per_client_limit_per_minute': 61}, 'per_client_limit_per_minute'),
+            ({'name': 'x', 'mode': 'server', 'source_id': self.source.id, 'allow_sales_requests': 1}, 'allow_sales_requests'),
             ({'name': 'x', 'mode': 'server', 'source_id': self.source.id, 'business_email_only': 1}, 'business_email_only'),
             ({'name': 'x', 'mode': 'server', 'source_id': self.source.id, 'revision': 1}, 'revision'),
             ({'name': 'x', 'mode': 'server', 'source_id': self.source.id, 'company_id': 1}, 'company_id'),
+            # The human check of a web form belongs to its website.
+            ({'name': 'x', 'mode': 'web_form', 'source_id': self.source.id, 'human_check': 'turnstile'}, 'human_check'),
+            ({'name': 'x', 'mode': 'web_form', 'source_id': self.source.id, 'allow_sales_requests': True}, 'allow_sales_requests'),
         )
         before = self.env['crm.lead.intake'].search_count([])
         for body, field in cases:
@@ -1250,43 +1196,17 @@ class TestCrmLeadIntake(LiwanCrmCase):
                 self.assertEqual((response.json()['code'], response.json()['field']), ('invalid', field))
         self.assertEqual(self.env['crm.lead.intake'].search_count([]), before)
 
-    def test_a_web_form_needs_the_turnstile_check_and_turnstile_needs_a_connection(self):
-        web = self.intake_body(mode='web_form')
-        for body in (web, {**web, 'human_check': 'off'}):
-            response = self.as_manager().api('POST', INTAKES, json=body)
-            self.assertEqual((response.status_code, response.json()['field']), (422, 'human_check'))
-        self.assertEqual(self.as_manager().api('POST', INTAKES, json={**web, 'human_check': 'turnstile'}).status_code, 201)
+    def test_a_web_form_needs_no_connection_of_its_own(self):
         self.connection.unlink()
-        for body in ({**web, 'human_check': 'turnstile'}, self.intake_body(human_check='turnstile')):
-            response = self.as_manager().api('POST', INTAKES, json=body)
-            self.assertEqual((response.status_code, response.json()['field']), (422, 'human_check'))
-        self.assertEqual(self.as_manager().api('POST', INTAKES, json=self.intake_body()).status_code, 201)
-        listed = self.as_manager().api('GET', INTAKES).json()['items']
-        self.assertTrue(all(not row['human_check_available'] and row['turnstile_site_key'] is None for row in listed))
-
-    def test_a_server_intake_refuses_the_human_check(self):
-        response = self.as_manager().api('POST', INTAKES, json=self.intake_body(human_check='turnstile'))
-        self.assertEqual((response.status_code, response.json()['field']), (422, 'human_check'))
-        response = self.as_manager().api(
-            'PATCH', f'{INTAKES}/{self.server.id}', json={'revision': 1, 'human_check': 'turnstile'})
-        self.assertEqual((response.status_code, response.json()['field']), (422, 'human_check'))
-        with self.assertRaises(Exception), self.cr.savepoint():
-            self.server.human_check = 'turnstile'
-            self.env.flush_all()
-        self.assertEqual((self.server.human_check, self.server.revision), ('off', 1))
-
-    def test_a_disabled_or_unprobed_connection_is_not_available(self):
-        self.connection.state = 'error'
-        response = self.as_manager().api('POST', INTAKES, json=self.intake_body(human_check='turnstile'))
-        self.assertEqual((response.status_code, response.json()['field']), (422, 'human_check'))
-        item = self.as_manager().api('GET', f'{INTAKES}/{self.server.id}').json()
-        self.assertEqual((item['human_check_available'], item['turnstile_site_key']), (False, None))
+        response = self.as_manager().api('POST', INTAKES, json=self.intake_body(mode='web_form'))
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['mode'], 'web_form')
 
     def test_patch_changes_fields_and_bumps_the_revision(self):
         url = f'{INTAKES}/{self.server.id}'
         response = self.as_manager().api('PATCH', url, json={
             'revision': 1, 'name': 'Renamed', 'business_email_only': True, 'dedup': 'phone', 'active': False,
-            'rate_limit_per_minute': 10, 'per_client_limit_per_minute': 2, 'user_id': self.agent.id,
+            'rate_limit_per_minute': 10, 'user_id': self.agent.id,
         })
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
@@ -1313,31 +1233,18 @@ class TestCrmLeadIntake(LiwanCrmCase):
             ({'name': 'x'}, 'revision'),
             ({'revision': 0, 'name': 'x'}, 'revision'),
             ({'revision': 1, 'name': ''}, 'name'),
+            ({'revision': 1, 'human_check': 'off'}, 'human_check'),
         ):
             with self.subTest(body=body):
                 response = self.as_manager().api('PATCH', url, json=body)
                 self.assertEqual((response.status_code, response.json()['field']), (422, field))
         self.assertEqual((self.server.revision, self.server.mode), (1, 'server'))
 
-    def test_patch_keeps_the_web_form_rule_and_renames_a_form_without_a_connection(self):
-        form_url = f'{INTAKES}/{self.form.id}'
-        response = self.as_manager().api('PATCH', form_url, json={'revision': 1, 'human_check': 'off'})
-        self.assertEqual((response.status_code, response.json()['field']), (422, 'human_check'))
-        self.connection.unlink()
-        # Without a connection the form can still be renamed: the check is only asked for when it is turned on.
-        self.assertEqual(self.as_manager().api('PATCH', form_url, json={'revision': 1, 'name': 'Renamed'}).status_code, 200)
-        response = self.as_manager().api(
-            'PATCH', f'{INTAKES}/{self.server.id}', json={'revision': 1, 'human_check': 'turnstile'})
-        self.assertEqual((response.status_code, response.json()['field']), (422, 'human_check'))
-
-    def test_the_model_refuses_a_mode_or_company_change_and_a_web_form_without_turnstile(self):
+    def test_the_model_refuses_a_mode_or_company_change_and_a_foreign_agent(self):
         with self.assertRaises(UserError):
             self.server.mode = 'web_form'
         with self.assertRaises(UserError):
             self.server.company_id = self.other_company
-        with self.assertRaises(Exception), self.cr.savepoint():
-            self.form.human_check = 'off'
-            self.env.flush_all()
         with self.assertRaises(ValidationError):
             self.server.user_id = self.env['res.users'].create({
                 'name': 'Foreign user', 'login': 'foreign_intake_user', 'company_id': self.other_company.id,
@@ -1353,13 +1260,37 @@ class TestCrmLeadIntake(LiwanCrmCase):
             (scope['owner'], scope['feature'], scope['browser_safe'], scope['binding_model'], scope['needs_customer']),
             ('liwan_crm', 'crm.enabled', True, 'crm.lead.intake', False),
         )
-        options = registry._liwan_key_binding_options('crm.leads.create')
-        self.assertEqual({option['id'] for option in options}, {self.server.id, self.form.id})
         self.make_intake(self.other_company, name='Foreign')
+        second = self.make_intake(name='Second server')
+        # A secret key is bound to a server intake; a web form is reached through a website.
+        for key in ('crm.leads.create', 'crm.leads.reference.write'):
+            options = registry._liwan_key_binding_options(key)
+            self.assertEqual({option['id'] for option in options}, {self.server.id, second.id})
         self.server.active = False
-        self.assertEqual({option['id'] for option in registry._liwan_key_binding_options('crm.leads.create')}, {self.form.id})
+        self.assertEqual([option['id'] for option in registry._liwan_key_binding_options('crm.leads.create')], [second.id])
+
+    def test_a_secret_key_is_bound_to_a_server_intake_only(self):
+        self.as_integrations_admin()
+        for scopes in (['crm.leads.create'], ['crm.leads.reference.write']):
+            with self.subTest(scopes=scopes):
+                refused = self.create_key(scopes, self.form)
+                self.assertEqual((refused.status_code, refused.json().get('code')), (422, 'invalid'), refused.text)
+                created = self.create_key(scopes, self.server)
+                self.assertEqual(created.status_code, 201, created.text)
 
     def test_a_manager_of_integrations_is_offered_the_lead_scope_and_its_intakes(self):
+        self.as_integrations_admin()
+        keys = self.api('GET', '/api/v1/integrations/key-scopes').json()['items']
+        self.assertIn('crm.leads.create', [scope['key'] for scope in keys])
+        options = self.api('GET', '/api/v1/integrations/key-scopes/crm.leads.create/binding-options').json()
+        self.assertEqual({option['id'] for option in options['items']}, {self.server.id})
+
+    def create_key(self, scopes, intake):
+        return self.api('POST', '/api/v1/integrations/keys', json={
+            'name': 'Server', 'scopes': scopes, 'bound_record': {'model': 'crm.lead.intake', 'id': intake.id},
+        })
+
+    def as_integrations_admin(self):
         admin = self.env['res.users'].create({
             'name': 'Integrations admin', 'login': 'crm_intake_integrations_admin', 'password': 'crm_intake_pass_123',
             'group_ids': [Command.link(self.env.ref('liwan_core.group_employee').id)],
@@ -1368,10 +1299,6 @@ class TestCrmLeadIntake(LiwanCrmCase):
             'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': self.company.id,
         }])
         self.authenticate(admin.login, 'crm_intake_pass_123')
-        keys = self.api('GET', '/api/v1/integrations/key-scopes').json()['items']
-        self.assertIn('crm.leads.create', [scope['key'] for scope in keys])
-        options = self.api('GET', '/api/v1/integrations/key-scopes/crm.leads.create/binding-options').json()
-        self.assertEqual({option['id'] for option in options['items']}, {self.server.id, self.form.id})
 
     # --- source codes ---
 
@@ -1409,5 +1336,3 @@ class TestCrmLeadIntake(LiwanCrmCase):
                 _key, value = self.make_key(intake)
                 response = self.call(value, lead_body(email=f'{mode}@acme-corp.com'))
                 self.assertEqual(response.status_code, 202, response.text)
-                _pk, publishable = self.make_key(self.form)
-                self.assertEqual(self.post_form(publishable, lead_body(email=f'{mode}-form@acme-corp.com')).status_code, 202)

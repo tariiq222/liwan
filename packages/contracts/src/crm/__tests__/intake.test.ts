@@ -22,12 +22,8 @@ const intake = {
   tag_ids: [1],
   tags: [{ id: 1, name: 'ساخن' }],
   dedup: 'email_or_phone',
-  business_email_only: true, allow_sales_requests: false,
-  human_check: 'turnstile',
-  human_check_available: true,
-  turnstile_site_key: '0x4AAAA',
+  business_email_only: true, allow_sales_requests: false, submission_purpose: 'any',
   rate_limit_per_minute: 60,
-  per_client_limit_per_minute: 5,
   revision: 2,
 }
 
@@ -37,11 +33,16 @@ describe('CrmIntakeSchema', () => {
     expect(CrmIntakeListSchema.parse({ items: [intake], total: 1 }).total).toBe(1)
   })
 
-  it('refuses a web form without the human check and unknown fields', () => {
-    expect(() => CrmIntakeSchema.parse({ ...intake, human_check: 'off' })).toThrow()
-    expect(CrmIntakeSchema.parse({ ...intake, mode: 'server', human_check: 'off', turnstile_site_key: null }).mode).toBe('server')
-    expect(() => CrmIntakeSchema.parse({ ...intake, mode: 'server' })).toThrow()
+  it('refuses unknown fields', () => {
     expect(() => CrmIntakeSchema.parse({ ...intake, extra: 1 })).toThrow()
+  })
+
+  it('an intake has no human_check and no per_client_limit_per_minute', () => {
+    for (const gone of [{ human_check: 'turnstile' }, { human_check_available: true }, { turnstile_site_key: null }, { per_client_limit_per_minute: 5 }]) {
+      expect(CrmIntakeSchema.safeParse({ ...intake, ...gone }).success).toBe(false)
+      expect(CrmIntakeCreateSchema.safeParse({ name: 'x', source_id: 2, ...gone }).success).toBe(false)
+      expect(CrmIntakePatchSchema.safeParse({ revision: 2, ...gone }).success).toBe(false)
+    }
   })
 
   it('keeps the revision positive', () => {
@@ -49,7 +50,6 @@ describe('CrmIntakeSchema', () => {
   })
 
   it('keeps the limits', () => {
-    expect(() => CrmIntakeSchema.parse({ ...intake, per_client_limit_per_minute: 61 })).toThrow()
     expect(() => CrmIntakeSchema.parse({ ...intake, rate_limit_per_minute: 0 })).toThrow()
   })
 })
@@ -65,24 +65,12 @@ describe('CrmIntakeCreateSchema', () => {
       user_id: null,
       tag_ids: [],
       dedup: 'email_or_phone',
-      business_email_only: false, allow_sales_requests: false,
-      human_check: 'off',
+      business_email_only: false, allow_sales_requests: false, submission_purpose: 'any',
       rate_limit_per_minute: 60,
-      per_client_limit_per_minute: 5,
     })
     expect(() => CrmIntakeCreateSchema.parse({ name: 'x' })).toThrow()
     expect(() => CrmIntakeCreateSchema.parse({ name: ' ', source_id: 2 })).toThrow()
     expect(() => CrmIntakeCreateSchema.parse({ name: 'x'.repeat(201), source_id: 2 })).toThrow()
-  })
-
-  it('needs the Turnstile check for a web form', () => {
-    expect(() => CrmIntakeCreateSchema.parse({ name: 'x', source_id: 2, mode: 'web_form' })).toThrow()
-    expect(CrmIntakeCreateSchema.parse({ name: 'x', source_id: 2, mode: 'web_form', human_check: 'turnstile' }).mode).toBe('web_form')
-  })
-
-  it('refuses the Turnstile check on a server intake', () => {
-    expect(() => CrmIntakeCreateSchema.parse({ name: 'x', source_id: 2, human_check: 'turnstile' })).toThrow()
-    expect(() => CrmIntakeCreateSchema.parse({ name: 'x', source_id: 2, mode: 'server', human_check: 'turnstile' })).toThrow()
   })
 })
 
@@ -119,10 +107,64 @@ describe('CrmLeadIntakeRequestSchema', () => {
   })
 })
 
+describe('CrmLeadIntakeRequestSchema form', () => {
+  it('a lead body takes form "pricing" and refuses "Pricing!"', () => {
+    const base = { name: 'منى', email: 'mona@example.com' }
+    expect(CrmLeadIntakeRequestSchema.parse({ ...base, form: 'pricing' }).form).toBe('pricing')
+    for (const form of ['Pricing!', '1pricing', '', 'a'.repeat(33)]) {
+      expect(CrmLeadIntakeRequestSchema.safeParse({ ...base, form }).success).toBe(false)
+    }
+  })
+})
+
+describe('sales requests and website forms', () => {
+  const request = {
+    name: 'Registered customer', email: 'customer@example.com', phone: '+966500000000', company: 'Company',
+    sales_request: { id: '92ead8b8-5736-49fd-87b2-305cf2b1356f', company: 'Company', activity: 'Services', contact: 'registered' },
+  }
+
+  it('accepts the registered server identity without a website form selector', () => {
+    expect(CrmLeadIntakeRequestSchema.safeParse(request).success).toBe(true)
+  })
+
+  it('rejects a website form selector on a sales request', () => {
+    expect(CrmLeadIntakeRequestSchema.safeParse({ ...request, form: 'default' }).success).toBe(false)
+  })
+})
+
 describe('CrmLeadIntakeResponseSchema', () => {
   it('is received, with the lead id for a secret key', () => {
     expect(CrmLeadIntakeResponseSchema.parse({ status: 'received' })).toEqual({ status: 'received' })
     expect(CrmLeadIntakeResponseSchema.parse({ status: 'received', lead_id: 7 })).toEqual({ status: 'received', lead_id: 7 })
     expect(() => CrmLeadIntakeResponseSchema.parse({ status: 'ok' })).toThrow()
+  })
+})
+
+describe('CRM intake submission purposes', () => {
+  const server = { ...intake, mode: 'server', allow_sales_requests: true }
+
+  it('requires a known purpose in reads and defaults new intakes to any', () => {
+    const { submission_purpose: _purpose, ...missing } = intake
+    expect(CrmIntakeSchema.safeParse(missing).success).toBe(false)
+    expect(CrmIntakeSchema.safeParse({ ...intake, submission_purpose: 'other' }).success).toBe(false)
+    expect(CrmIntakeCreateSchema.parse({ name: 'General', source_id: 2 }).submission_purpose).toBe('any')
+  })
+
+  it.each(['registration', 'quote'])('restricts %s to server intakes with identity review enabled', submission_purpose => {
+    expect(CrmIntakeSchema.safeParse({ ...server, submission_purpose }).success).toBe(true)
+    expect(CrmIntakeSchema.safeParse({ ...server, submission_purpose, allow_sales_requests: false }).success).toBe(false)
+    expect(CrmIntakeSchema.safeParse({ ...intake, submission_purpose }).success).toBe(false)
+    const create = { name: 'Restricted', source_id: 2, submission_purpose }
+    expect(CrmIntakeCreateSchema.safeParse({ ...create, allow_sales_requests: true }).success).toBe(true)
+    expect(CrmIntakeCreateSchema.safeParse(create).success).toBe(false)
+    expect(CrmIntakeCreateSchema.safeParse({ ...create, mode: 'web_form' }).success).toBe(false)
+    expect(CrmIntakePatchSchema.safeParse({ revision: 2, submission_purpose }).success).toBe(true)
+    expect(CrmIntakePatchSchema.safeParse({ revision: 2, submission_purpose, allow_sales_requests: false }).success).toBe(false)
+  })
+
+  it('keeps a patch partial and permits explicit return to general handling', () => {
+    expect(CrmIntakePatchSchema.parse({ revision: 2, name: 'Renamed' })).toEqual({ revision: 2, name: 'Renamed' })
+    expect(CrmIntakePatchSchema.parse({ revision: 2, submission_purpose: 'any', allow_sales_requests: false })).toEqual({ revision: 2, submission_purpose: 'any', allow_sales_requests: false })
+    expect(CrmIntakePatchSchema.safeParse({ revision: 2, submission_purpose: 'other' }).success).toBe(false)
   })
 })

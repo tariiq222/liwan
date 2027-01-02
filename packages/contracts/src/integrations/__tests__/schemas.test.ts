@@ -4,6 +4,8 @@ import {
   IntegrationConnectionListSchema,
   IntegrationConnectionSchema,
   IntegrationConnectionUpdateSchema,
+  IntegrationKeySchema,
+  IntegrationKeyWithValueSchema,
   IntegrationOAuthStartResponseSchema,
   IntegrationOAuthStartSchema,
   IntegrationProviderCapabilitySchema,
@@ -45,7 +47,7 @@ describe('IntegrationProviderSchema', () => {
 
   it('carries the declared capabilities from the registry and rejects an unknown one', () => {
     expect(IntegrationProviderCapabilitySchema.options).toEqual([
-      'messaging.send', 'messaging.templates', 'messaging.status', 'senders.list', 'voice.call', 'voice.status', 'lookup',
+      'messaging.send', 'messaging.templates', 'messaging.status', 'senders.list', 'voice.call', 'voice.status', 'lookup', 'human_check',
     ])
     const twilioCaps = ['senders.list', 'messaging.send', 'messaging.templates', 'messaging.status', 'voice.call', 'voice.status', 'lookup']
     expect(IntegrationProviderSchema.parse({ ...PROVIDER, code: 'twilio', capabilities: twilioCaps }).capabilities).toEqual(twilioCaps)
@@ -68,6 +70,21 @@ describe('IntegrationProviderSchema', () => {
     expect(() => IntegrationProviderSchema.parse({ ...PROVIDER, auth: 'basic' })).toThrow()
     expect(() => IntegrationProviderSchema.parse({ ...PROVIDER, settings_path: 'settings' })).toThrow()
     expect(() => IntegrationProviderListSchema.parse({ items: [PROVIDER], total: -1 })).toThrow()
+  })
+})
+
+describe('IntegrationKeySchema', () => {
+  const KEY = {
+    id: 8, company_id: 1, name: 'Control plane', prefix: 'AAAAAAAAAAAA', scopes: ['subscriptions.read'], bound_record: null,
+    customer: null, rate_limit_per_minute: 60, active: true, created_at: '2026-12-21T09:00:00Z', last_used_at: null, rotated_at: null,
+  }
+
+  it('a key has no kind and no origins; a liwan_pk_ value is refused', () => {
+    expect(IntegrationKeySchema.parse(KEY)).toEqual(KEY)
+    expect(IntegrationKeySchema.safeParse({ ...KEY, kind: 'secret' }).success).toBe(false)
+    expect(IntegrationKeySchema.safeParse({ ...KEY, allowed_origins: null }).success).toBe(false)
+    expect(IntegrationKeyWithValueSchema.safeParse({ key: KEY, value: `liwan_sk_${'A'.repeat(43)}` }).success).toBe(true)
+    expect(IntegrationKeyWithValueSchema.safeParse({ key: KEY, value: `liwan_pk_${'A'.repeat(43)}` }).success).toBe(false)
   })
 })
 

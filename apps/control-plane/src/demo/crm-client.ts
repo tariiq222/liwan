@@ -24,7 +24,10 @@ export class CrmError extends Error {
 export type RegistrationContact = { name: string; company: string; email: string; phone: string }
 export type LeadForm = RegistrationContact & { sales_request?: DemoQuote & { id: string } }
 
+export type CrmReadiness = { company_id: number; intake_id: number; submission_purpose: 'registration' | 'quote' }
+
 export type CrmClient = {
+  readiness(key: string, signal?: AbortSignal): Promise<CrmReadiness>
   /** Creates or matches the lead through the key-bound intake, or acknowledges explicit identity review. */
   submitLead(key: string, form: LeadForm, signal?: AbortSignal): Promise<number | 'review'>
 }
@@ -34,6 +37,7 @@ export function submitRegistrationLead(crm: CrmClient, key: string, contact: Reg
   return crm.submitLead(key, { name: contact.name, company: contact.company, email: contact.email, phone: contact.phone }, signal)
 }
 
+const readinessAnswer = z.strictObject({ company_id: z.number().int().positive(), intake_id: z.number().int().positive(), submission_purpose: z.enum(['registration', 'quote']) })
 const leadAnswer = z.union([z.object({ lead_id: z.number().int().positive() }), z.strictObject({ status: z.literal('review') })])
 // Construct the outbound object explicitly: extra fields (including getters on historical forms) are never read.
 const salesRequest = z.discriminatedUnion('contact', [
@@ -62,16 +66,16 @@ async function readJson(response: Response): Promise<unknown> {
 
 /** `url` is the workspace base URL the configuration has already validated. */
 export function createCrmClient({ url, fetch: send = fetch }: { url: string; fetch?: typeof fetch }): CrmClient {
-  async function request(key: string, body: LeadForm, signal?: AbortSignal): Promise<unknown> {
+  async function request(key: string, body: LeadForm | Record<string, never>, signal?: AbortSignal, readiness = false): Promise<unknown> {
     const deadline = AbortSignal.timeout(TIMEOUT_MS)
     try {
-      const response = await send(`${url}${API}`, {
+      const response = await send(`${url}${API}${readiness ? '/readiness' : '/demo'}`, {
         method: 'POST', redirect: 'manual', signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
         headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       })
-      if (response.status === 202) return await readJson(response)
-      if (response.status === 422) {
+      if (response.status === (readiness ? 200 : 202)) return await readJson(response)
+      if (!readiness && response.status === 422) {
         const refusal = refusalBody.safeParse(await readJson(response))
         throw new CrmError('http_422', refusal.success ? refusal.data.field : undefined)
       }
@@ -87,6 +91,7 @@ export function createCrmClient({ url, fetch: send = fetch }: { url: string; fet
     return parsed.data
   }
   return {
+    async readiness(key, signal) { return parse(readinessAnswer, await request(key, {}, signal, true)) },
     async submitLead(key, form, signal) {
       const outbound = leadForm.safeParse({ name: form.name, company: form.company, email: form.email, phone: form.phone, ...(form.sales_request ? { sales_request: form.sales_request } : {}) })
       if (!outbound.success) throw new CrmError('invalid_form')

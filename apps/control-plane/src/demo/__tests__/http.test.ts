@@ -93,6 +93,17 @@ describe('demo routes', () => {
     expect(db.statements).toEqual([])
   })
 
+  it('refuses a valid form without worker readiness before visitor persistence or CRM submission', async () => {
+    const crm = fakeCrm(), mail = fakeMail()
+    const h = demoHandler(db.pool, { service, settings, domainSuffix: () => domainSuffix, crm: crm.client, mail: mail.adapter,
+      humanCheck: async () => true, overLimit: () => false, bucket: address => address })
+    expect(await call(h, 'start')).toMatchObject({ status: 503, data: { code: 'unavailable' } })
+    expect(db.statements).toHaveLength(1)
+    expect(db.statements[0]).toContain('SELECT 1 FROM demo_crm_readiness')
+    expect(crm.leads).toEqual([])
+    expect(mail.sent).toEqual([])
+  })
+
   it('receives a structured sales request for the signed demo', async () => {
     db = fakePool(true)
     expect(await call(handler(), 'quote')).toEqual({ status: 202, data: { status: 'received' } })

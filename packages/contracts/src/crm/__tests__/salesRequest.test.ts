@@ -19,9 +19,13 @@ describe('server sales requests', () => {
     ]) expect(CrmLeadIntakeRequestSchema.safeParse({ ...identity, sales_request }).success).toBe(false)
   })
 
+  it('refuses a website form name together with a sales request', () => {
+    expect(CrmLeadIntakeRequestSchema.safeParse({ ...identity, form: 'pricing', sales_request: quote }).success).toBe(false)
+  })
+
   it('makes sales reception an explicit server-only setting, off by default', () => {
     expect(CrmIntakeCreateSchema.parse({ name: 'طلبات', source_id: 1 }).allow_sales_requests).toBe(false)
     expect(CrmIntakeCreateSchema.safeParse({ name: 'طلبات', source_id: 1, allow_sales_requests: true }).success).toBe(true)
-    expect(CrmIntakeCreateSchema.safeParse({ name: 'عام', source_id: 1, mode: 'web_form', human_check: 'turnstile', allow_sales_requests: true }).success).toBe(false)
+    expect(CrmIntakeCreateSchema.safeParse({ name: 'عام', source_id: 1, mode: 'web_form', allow_sales_requests: true }).success).toBe(false)
   })
 })

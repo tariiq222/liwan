@@ -627,12 +627,29 @@ Owner decision on 29 December 2026, limited to trial registration and an explici
 server keys scoped to their respective CRM intakes in the same Liwan company. Verify configuration, permissions
 and delivery with synthetic data before activation. A paid workspace starts clean.
 
-In CRM settings, create separate server intakes for registration (`LIWAN_DEMO_CRM_KEY`) and sales requests
-(`LIWAN_DEMO_CRM_QUOTE_KEY`). Bind each secret to its intake with `crm.leads.create`, set the source to the demo
-and select `email_or_phone` matching. Enable «استقبال طلبات المبيعات» on the two dedicated intakes to route
-conflicting contact identities to authorized staff. Existing intakes default to off. Verify a public key and
-a server intake without this setting cannot promote a lead. Confirm an eligible agent or sales manager can
-receive internal notifications before admitting visitors.
+In CRM settings, an authorized manager configures two active server intakes in the same company.
+Select the demo source and `email_or_phone` on both. Enable «طلبات المبيعات ومراجعة الهوية» on both
+so conflicting contact identities go to authorized staff. Bind each secret to its intake with only
+`crm.leads.create`. Use these exact purposes.
+
+| Setting | Intake purpose | Consumer |
+|---|---|---|
+| `LIWAN_DEMO_CRM_KEY` | `registration` | Control API and shared worker |
+| `LIWAN_DEMO_CRM_QUOTE_KEY` | `quote` | Shared worker alone |
+
+Upgrading preserves the previous policy as `any` on existing intakes. It never infers purpose from
+names or prior traffic. Select the restricted purpose explicitly on each dedicated intake before enabling
+new trials. Changes apply to future calls and leave existing opportunities untouched. Verify a public
+key and a server intake without the sales setting cannot promote a lead. Confirm an eligible agent
+or sales manager can receive internal notifications.
+
+The worker checks each binding at `POST /api/v1/integration/crm/leads/readiness` with an empty JSON
+object and that intake's bearer key. Check for two distinct intake IDs in the same company with the
+expected purposes. An unavailable receiver, a broad or reversed purpose, and a missing or expired
+worker check must keep new admissions closed. The API never needs the quote secret. Keep the worker
+running to expire existing trials and retain queued work under its normal retry and retention limits.
+The demo client submits to `POST /api/v1/integration/crm/leads/demo`, which rechecks the bound purpose
+before accepting each submission. Never test readiness by sending a live lead.
 
 Before upgrading the trial database, close new admissions and let the existing worker finish pending
 `demo.intake` and `demo.quote` jobs. Migration 113 stops if any such job or registration is pending.
@@ -779,7 +796,7 @@ Use this inventory to identify existing consumers before changing any route. Pre
 | `INTERNAL_EFFECT_KEY`, `INTERNAL_EFFECT_URL`, TLS trust, `LIWAN_EFFECT_NETWORK_SOCKET`, `LIWAN_BACKUP_SOCKET` | Per-service, restricted authority | Existing operator services | Control and worker env. Local sockets remain local and do not implement a remote executor. | A6.4b and E0 |
 | `ODOO_EGRESS_HOSTS` | hosts the Liwan Odoo may reach; must include the control plane's event host and the platform API host | Liwan Odoo egress proxy | `deploy/.env` of the new host (`docs/operations/odoo-egress.md:50-58`, `deploy/stack/compose.yml:464`) | main (P1b adds its section) |
 | `AI_EGRESS_HOSTS`, `AI_TENANT_EGRESS_DIR` | AI provider egress | AI egress proxy | `deploy/ai-egress/render.sh:15,30`; the new host needs its own copy of the same list; it holds no Liwan URL | main |
-| Lead intake: `liwan_pk_` publishable key, origin allowlist, URL `/api/v1/integration/crm/leads` | the website form's key and URL | the marketing site (website repository, outside this repository), browser to Liwan | key and origin rows in the Liwan DB (travel with the restore); the site's own env holds the key and the host in the URL. **The host in the URL changes if the workspace host name changes** | P5, DG3 ([CRM intake](../../odoo-addons/liwan_crm/README.md#the-lead-route)) |
+| Lead intake: the `liwan_pk_` key of a website record (Settings > Integrations, Websites), its origin allowlist, URL `/api/v1/integration/crm/leads` | the website form's key and URL | the marketing site (website repository, outside this repository), browser to Liwan | website, key, lead form and origin rows, and the Turnstile connection the website names, in the Liwan DB (travel with the restore); the site's own env holds the key and the host in the URL. **The host in the URL changes if the workspace host name changes** | P5, DG3 ([CRM intake](../../odoo-addons/liwan_crm/README.md#the-lead-route)) |
 | Ticket intake key (P6a) | `helpdesk.tickets.create` key bound to an intake | helpdesk intake callers | rows in the Liwan DB (settings page not located in the branch) | P6a (`origin/helpdesk-ticket-intake`) |
 | Feedback relay (P6c) | the vendor intake URL and the intake keys file the web server route uses | `apps/web` server and its `web-egress` proxy | `NUXT_FEEDBACK_INTAKE_URL` and `NUXT_FEEDBACK_INTAKE_KEYS_FILE` in the host's deploy env, and the key file's directory `LIWAN_FEEDBACK_KEYS_DIR` (`deploy/stack/compose.yml:232-233,265`). The hosts the proxy allows are derived from this URL and, with `NUXT_PLATFORM_CENTER_PROXY_URL` set, from `NUXT_PLATFORM_CENTER_CONTROL_URL` (`deploy/stack/render.py`), so a changed address needs a new render | `apps/web/server/utils/feedback-intake.ts`, `deploy/environments/README.md` |
 | Demo contact intake | `LIWAN_DEMO_CRM_URL` and a server-only key bound to the designated CRM intake | Standalone demo service | Keep the public website, demo and Saudi CRM credentials separate. Wider lifecycle and free-text paths are not an approved external transfer. | D8 |

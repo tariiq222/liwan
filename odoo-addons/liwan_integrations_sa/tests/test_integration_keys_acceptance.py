@@ -33,7 +33,7 @@ class TestIntegrationKeyAcceptance(IntegrationKeyCase):
             self.call(ECHO, value)
             self.call(ECHO, new_value)
             publishable, publishable_value = self.make_publishable()
-            self.call(f'{BOUND}/{self.intake.id}', publishable_value, headers={'Origin': 'https://evil.example.com'})
+            self.call(f'{BOUND}/{self.site.id}', publishable_value, headers={'Origin': 'https://evil.example.com'})
         finally:
             root.removeHandler(handler)
             root.setLevel(previous)
@@ -81,12 +81,10 @@ class TestIntegrationKeyAcceptance(IntegrationKeyCase):
         self.assertEqual(self.answer(self.call(ECHO, value)), baseline)
 
     def test_company_a_key_cannot_use_company_b_record(self):
-        key, value = self.make_key(
-            kind='publishable', scopes=['test_keys.bound'], bound_model='liwan.integration.connection',
-            bound_res_id=self.intake.id, allowed_origins=[ORIGIN],
-        )
+        foreign_site, _value = self.make_site(company=self.other)
+        key, value = self.make_publishable()
         self.assertEqual(key.company_id, self.env.company)
-        response = self.call(f'{BOUND}/{self.foreign_intake.id}', value, headers={'Origin': ORIGIN})
+        response = self.call(f'{BOUND}/{foreign_site.id}', value, headers={'Origin': ORIGIN})
         self.assertEqual(response.status_code, 404)
 
     def test_rotated_value_refused_with_same_answer(self):

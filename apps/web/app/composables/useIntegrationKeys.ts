@@ -91,7 +91,7 @@ export function useCreateIntegrationKey() {
   })
 }
 
-/** Change the name, the rate limit, the origins or the active switch. */
+/** Change the name, the rate limit or the active switch. */
 export function useUpdateIntegrationKey() {
   const { $api } = useApi()
   const store = useStoreKey()

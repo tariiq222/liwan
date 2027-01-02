@@ -4,6 +4,7 @@ import { claimOutbox, completeOutbox, deferOutbox, failOutbox, releaseOutbox, ty
 import { transaction } from '../db.js'
 import { raiseDemoAlert } from './alerts.js'
 import { CrmError, type CrmClient } from './crm-client.js'
+import { createDemoCrmReadiness, type DemoCrmReadiness } from './crm-readiness.js'
 import { submitIntake } from './intake.js'
 import type { LeadDelivery } from './scheduler.js'
 import { INTAKE_WINDOW_HOURS, type DemoSettings } from './settings.js'
@@ -18,11 +19,10 @@ type CallbackView = { sent_at: Date | null; delivered: boolean; name: string | n
   company: string | null; activity: string | null; contact: 'registered' | 'alternate' | null; contact_name: string | null; contact_mobile: string | null }
 const requestOf = (row: OutboxRow) => (row.payload as { request_id: string }).request_id
 
-/** The worker refuses to start with demo delivery enabled but no dedicated callback intake key. */
-export function createLeadDelivery({ pool, crm, settings }: { pool: Pool; crm: CrmClient; settings: DemoSettings }): LeadDelivery {
+/** Pair verification gates sends while leaving queued work untouched for retry and normal expiry. */
+export function createLeadDelivery({ pool, crm, settings, readiness = createDemoCrmReadiness({ pool, crm, settings }) }: { pool: Pool; crm: CrmClient; settings: DemoSettings; readiness?: DemoCrmReadiness }): LeadDelivery {
   const { crmKey, crmQuoteKey } = settings
-  if (!crmQuoteKey) throw new Error('LIWAN_DEMO_CRM_QUOTE_KEY is required for demo callback delivery')
-  const callbackKey = crmQuoteKey
+  const callbackKey = crmQuoteKey!
 
   /** Only a registration has a separate window; a callback lasts as long as its registration contact fields. */
   async function postpone(row: OutboxRow, error: string): Promise<void> {
@@ -120,6 +120,7 @@ export function createLeadDelivery({ pool, crm, settings }: { pool: Pool; crm: C
 
   return {
     async deliverDue(signal) {
+      if (!await readiness.verify(signal)) return
       const rows = await claimOutbox(pool, [DEMO_INTAKE_KIND, DEMO_REFERENCE_KIND, DEMO_QUOTE_KIND], BATCH)
       let reachable = true
       for (const row of rows) {
@@ -128,6 +129,7 @@ export function createLeadDelivery({ pool, crm, settings }: { pool: Pool; crm: C
       }
     },
     async lastQuotes(requestId, signal) {
+      if (!await readiness.verify(signal)) return
       const unsent = await pool.query<CallbackJob>(
         "SELECT id::text AS id, aggregate_id, dedupe_key FROM commercial_outbox WHERE kind=$1 AND aggregate_id=$2 AND status='pending' ORDER BY created_at,id", [DEMO_QUOTE_KIND, requestId])
       for (const row of unsent.rows) {

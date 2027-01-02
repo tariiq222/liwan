@@ -92,7 +92,10 @@ use `$t()`/`t()` in their owning locale namespace.
 ## Clean pre-release codebase: no accumulation — 2026-10-15
 
 LiwanOS is unreleased with no live tenants and no backward-compatibility obligation. Accumulation in code
-or schema is a defect. Every file has one owner and one reason to exist.
+or schema is a defect. Every file has one owner and one reason to exist. One exception (owner decision
+2027-01-01) covers website routes only: after the first external site is live, a field or route of their
+contract is removed only through a new route and an announced retirement period ([site connection
+design](docs/superpowers/specs/2027-01-01-site-connection-foundation-design.md), 5.4.7).
 
 - **Replace, do not layer.** Change behavior in place. No parallel `v2`/`_new`/`_old` copies, dead
   branches, compatibility wrappers, old-path-only flags or commented-out code. Removed code stays in Git
@@ -338,11 +341,13 @@ and English product background. Read it before changing addon boundaries, owners
   `sudo()` path. Keys carry scopes and optional single-record binding. Every refusal returns the same
   404, including wrong/rotated/disabled keys, missing scopes and disabled features/intakes. Browsers
   never use session auth for this namespace.
-- **Publishable keys**, owner decision G, 2026-12-21: the sole other-origin browser exception for
-  integration routes uses bearer key and no cookie. Restrict to browser-safe scopes (currently
-  `crm.leads.create`), intake origin allowlist and human-check setting. LiwanOS browser code never calls
-  the namespace and uses session cookies only. One server-side exception: the web feedback relay posts to
-  vendor intake with a server-kept integration key.
+- **Publishable keys**, owner decision G, 2026-12-21, bound to websites 2027-01-01: the sole other-origin
+  browser exception for integration routes uses bearer key and no cookie. A publishable key is the one key
+  of a website (`liwan.integration.site`): the site's enabled components are the only source of its
+  browser-safe scopes (currently `crm.leads.create`), and the key's origin allowlist limits it. Every write
+  passes the site's visitor limit and human check (`site_write_guard`). Reads have no human check. LiwanOS
+  browser code never calls the namespace and uses session cookies only. One server-side exception: the web
+  feedback relay posts to vendor intake with a server-kept integration key.
 - Current delivery has no time-logging product surface. Add neither `hr_timesheet` nor customer-UI
   timesheet fields/endpoints without a separate implementation request.
 - Saudi payroll is approved in the HR/finance plan (2026-10-19) as a section of `liwan_hr`: one addon per

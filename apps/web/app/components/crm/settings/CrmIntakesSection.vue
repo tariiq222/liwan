@@ -4,8 +4,8 @@ import { useCrmIntakes, usePatchCrmIntake } from '@/composables/crm/useCrmIntake
 import { saveErrorMessage } from '@/utils/formFeedback'
 
 // The lead intakes of the company: each is a way leads enter the CRM from outside, a server (secret key) or a web form
-// (publishable key and a human check). Creating opens the route-backed panel, editing opens the intake's page (which also
-// holds its keys); an intake is switched off, never deleted.
+// (reached through a website). Creating opens the route-backed panel, editing opens the intake's page (which holds its
+// keys or shows its websites); an intake is switched off, never deleted.
 const props = defineProps<{ canEdit: boolean }>()
 const route = useRoute()
 const { t } = useI18n()
@@ -49,6 +49,7 @@ async function setActive(id: number, revision: number, active: boolean) {
           <div class="min-w-0 text-start">
             <NuxtLink :to="{ path: `/settings/apps/crm/intakes/${row.id}/edit`, query: returnToQuery(route.fullPath) }" class="truncate text-sm font-medium text-highlighted hover:underline">{{ row.name }}</NuxtLink>
             <p class="truncate text-sm text-muted">{{ t(`crm.settings.intakes.mode.${row.mode}`) }} · {{ row.source_name }}<span v-if="row.user_name"> · {{ row.user_name }}</span></p>
+            <p class="text-sm text-muted" data-testid="crm-intake-purpose">{{ t('crm.settings.intakes.form.submissionPurpose') }}: {{ t(`crm.settings.intakes.purpose.${row.submission_purpose}`) }}</p>
           </div>
           <div class="flex items-center gap-2">
             <SharedStatusBadge size="sm" :tone="row.active ? 'success' : 'neutral'" :label="t(row.active ? 'crm.settings.intakes.active' : 'crm.settings.intakes.inactive')" />

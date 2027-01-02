@@ -32,6 +32,12 @@ KEY_SCOPE = {
     'browser_safe': False, 'binding_model': None, 'needs_customer': False,
 }
 CUSTOMER_SCOPE = {**KEY_SCOPE, 'key': 'test_demo.ticket', 'needs_customer': True}
+SITE_SCOPE = {**KEY_SCOPE, 'key': 'test_demo.items.read', 'browser_safe': True}
+SITE_COMPONENT = {
+    'key': 'test_demo.items', 'owner': 'liwan_integrations_sa', 'scopes': (SITE_SCOPE['key'],),
+    'manage_capability': 'integrations.manage', 'label': 'test_demo.items',
+    'fields': ({'name': 'active', 'type': 'boolean', 'label': 'test_demo.active', 'required': True},),
+}
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -60,7 +66,8 @@ class TestDemoReadOnly(LiwanIntegrationsCase):
         original = registry._liwan_key_scope_definitions
         extend_registry(self, method_overrides={
             '_liwan_event_type_definitions': lambda model: (EVENT_TYPE,),
-            '_liwan_key_scope_definitions': lambda model: (*original(model), KEY_SCOPE, CUSTOMER_SCOPE),
+            '_liwan_key_scope_definitions': lambda model: (*original(model), KEY_SCOPE, CUSTOMER_SCOPE, SITE_SCOPE),
+            '_liwan_site_component_definitions': lambda _model: (SITE_COMPONENT,),
         })
         # A fake DNS: the sample endpoint's host is public without asking the network.
         self.patch(
@@ -163,6 +170,9 @@ class TestDemoReadOnly(LiwanIntegrationsCase):
         key, _value = self.env['liwan.integration.key']._liwan_create_key(
             {'name': 'Website', 'kind': 'secret', 'scopes': [KEY_SCOPE['key']]},
         )
+        site, _value = self.env['liwan.integration.site']._liwan_create_site(
+            {'name': 'Website'}, allowed_origins=['https://www.example.com'], rate_limit_per_minute=60,
+        )
 
         def same(path, expected=None, query=''):
             """A route with no placeholder."""
@@ -182,6 +192,11 @@ class TestDemoReadOnly(LiwanIntegrationsCase):
              (f'{INTEGRATIONS}/key-scopes/{KEY_SCOPE["key"]}/binding-options', None)),
             (f'{INTEGRATIONS}/key-scopes/<string:scope>/customer-options',
              (f'{INTEGRATIONS}/key-scopes/{CUSTOMER_SCOPE["key"]}/customer-options', None)),
+            same(f'{INTEGRATIONS}/sites', site.id),
+            (f'{INTEGRATIONS}/sites/<int:site_id>', (f'{INTEGRATIONS}/sites/{site.id}', site.id)),
+            same(f'{INTEGRATIONS}/site-components'),
+            (f'{INTEGRATIONS}/site-components/<string:component>/options/<string:path>',
+             (f'{INTEGRATIONS}/site-components/{SITE_COMPONENT["key"]}/options/active', None)),
             same(f'{INTEGRATIONS}/messaging/templates', query=f'connection_id={twilio.id}'),
             (f'{INTEGRATIONS}/messaging/test/<int:message_id>', (f'{INTEGRATIONS}/messaging/test/{message.id}', None)),
             same(f'{INTEGRATIONS}/messaging/messages', message.id),

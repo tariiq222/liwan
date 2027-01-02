@@ -3,7 +3,7 @@ import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import CrmIntakeForm from '@/components/crm/settings/CrmIntakeForm.vue'
 import CrmIntakesSection from '@/components/crm/settings/CrmIntakesSection.vue'
 
-// The create panel over the CRM settings: make a lead intake, then open its page, where its keys are made.
+// The create panel over the CRM settings: make a lead intake, then open its page, where its keys are made or its websites shown.
 const DEFAULT_BACK_TO = '/settings/apps/crm#intakes'
 const route = useRoute()
 const router = useRouter()

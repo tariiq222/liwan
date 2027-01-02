@@ -4,6 +4,7 @@ import { failOutbox } from '../commercial/outbox.js'
 import { transaction } from '../db.js'
 import { logCode } from '../log-text.js'
 import type { SharedRuntimeConfig } from '../shared/runtime-config.js'
+import { demoCrmReady } from './crm-readiness.js'
 import { demoKeys } from './crypto.js'
 import { createDemoEffects, type DemoEffects } from './effect-runner.js'
 import { demoRegistryPath, findMissingDatabases, registryIsStale } from './registry.js'
@@ -30,7 +31,6 @@ export type DemoEngineDeps = {
  */
 export function createDemoEngine(deps: DemoEngineDeps): { tick(): Promise<void> } {
   const { pool, settings, signal, log, leadDelivery } = deps
-  if (settings && !settings.crmQuoteKey) throw new Error('LIWAN_DEMO_CRM_QUOTE_KEY is required by the shared worker when LIWAN_DEMO_ENABLED is true')
   const registryPath = demoRegistryPath(deps.config, deps.runtime)
   const pass: PassDeps = {
     pool, registryPath, signal, leadDelivery, raiseAlert: deps.raiseAlert,
@@ -61,6 +61,7 @@ export function createDemoEngine(deps: DemoEngineDeps): { tick(): Promise<void> 
       sweptAt = performance.now()
     } },
     { name: 'pass', run: async () => {
+      pass.allowClone = !!settings?.crmQuoteKey && await demoCrmReady(pool, settings)
       // Nothing is published before this process has looked for missing databases once.
       if (checkedAt === -Infinity || !(stale || await passDue(pass))) return
       await withLease(pool, log, async lease => {

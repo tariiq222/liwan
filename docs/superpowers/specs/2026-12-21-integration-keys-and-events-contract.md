@@ -14,7 +14,7 @@ re-exported from `packages/contracts/src/integrations/index.ts`. Fixtures: `pack
 | Id | Decision | Source |
 | --- | --- | --- |
 | F | Machine calls use a dedicated auth method `integration_key` with its own identity and ACLs and no `sudo()`, under the namespace `/api/v1/integration/*`. Every refusal is the same 404 | Owner decision, 2026-12-21 |
-| G | The website form posts from the browser directly to the CRM intake with a publishable key, an origin allowlist, and a human check that is a general per-intake setting | Owner decision, 2026-12-21 |
+| G | The website form posts from the browser directly to the CRM intake with a publishable key, an origin allowlist, and a human check. Amended 2027-01-01: the key belongs to a website record, which owns the human check (section 8, "Website keys") | Owner decision, 2026-12-21, amended 2027-01-01 |
 
 The details below (formats, windows, numbers, shapes) are the coordinator's choices for part 0.1 and are the contract.
 
@@ -192,6 +192,8 @@ Session routes of the settings page (`auth='user'`, `type='json2'`, feature `int
 | `POST /api/v1/integrations/keys/{id}/rotate` | `IntegrationKeyWithValueSchema` |
 | `DELETE /api/v1/integrations/keys/{id}` | 204 |
 
+The `keys` routes serve secret keys only; a website key's id answers like an unknown one (section 8, "Website keys").
+
 Endpoint secret rotation keeps the previous secret valid for signing a second `v1` for 24 hours, so receivers can
 switch without a refused delivery; after that only the new secret signs. A rotation inside a running 24-hour overlap
 drops the oldest secret at once, so an endpoint never has more than two secrets.
@@ -250,7 +252,8 @@ absent when no address was chosen; "or null" means present with `null`, never ab
 
 ### Value and storage
 
-- Two kinds: `secret` (server to server) and `publishable` (browser).
+- Two kinds: `secret` (server to server) and `publishable` (browser). A publishable key is always the key of one
+  website ("Website keys" below); the `/keys` routes and `IntegrationKey*Schema` cover secret keys only.
 - The value is `liwan_sk_` or `liwan_pk_` followed by 32 random bytes in base64url (43 characters).
 - The full value is shown once, in the answer of create and of rotate (`IntegrationKeyWithValueSchema`:
   `{ key, value }`). The server stores only the SHA-256 of the full value. `prefix` is the first 12 characters after
@@ -260,25 +263,22 @@ absent when no address was chosen; "or null" means present with `null`, never ab
 
 ### Read shape
 
-`IntegrationKeySchema`: `{ id, company_id, name, kind, prefix, scopes[], bound_record, customer,
-rate_limit_per_minute, allowed_origins, active, created_at, last_used_at, rotated_at }`.
+`IntegrationKeySchema`: `{ id, company_id, name, prefix, scopes[], bound_record, customer,
+rate_limit_per_minute, active, created_at, last_used_at, rotated_at }`.
 
 | Key | Rule |
 | --- | --- |
 | `company_id` | fixed at create to the creator's current company; never part of a create or update body |
 | `scopes` | at least one scope of the v1 list below |
 | `bound_record` | null or `{ model: string, id: integer }`, a record of the key's company |
-| `customer` | null or `{ id: integer, name: string or null }`: the customer (`res.partner`) whose tickets the key creates: an active registered customer of the key's company, or one shared by the companies. A key whose customer is archived, moved to another company or no longer registered is refused like an unknown key. `name` is given to a holder of `integrations.manage` whose own access reads that customer, and is null for anyone else, a holder of `integrations.read` only included. Set by `customer_id` at create: required for a key holding `helpdesk.tickets.create` and refused on any other key (so never on a publishable key) |
+| `customer` | null or `{ id: integer, name: string or null }`: the customer (`res.partner`) whose tickets the key creates: an active registered customer of the key's company, or one shared by the companies. A key whose customer is archived, moved to another company or no longer registered is refused like an unknown key. `name` is given to a holder of `integrations.manage` whose own access reads that customer, and is null for anyone else, a holder of `integrations.read` only included. Set by `customer_id` at create: required for a key holding `helpdesk.tickets.create` and refused on any other key |
 | `rate_limit_per_minute` | integer 1 to 600, default 60 |
-| `allowed_origins` | publishable: 1 to 20 exact origins `https://host[:port]`, lowercase host, no path, no trailing slash, no wildcard. Secret: null |
 | `last_used_at` | null until first use; computed from the key's usage rows (below), at most once a minute |
 | `rotated_at` | null until the first rotation |
 
-Create body `IntegrationKeyCreateSchema`: `{ name, kind, scopes, bound_record (default null), customer_id (default
-null), rate_limit_per_minute (default 60), allowed_origins (default null) }`. Company, kind, scopes, binding and
-customer are fixed at create; the update body
-`IntegrationKeyUpdateSchema` changes `name`, `rate_limit_per_minute`, `allowed_origins` (publishable keys only; the
-server answers 422 for a secret key) and `active`.
+Create body `IntegrationKeyCreateSchema`: `{ name, scopes, bound_record (default null), customer_id (default
+null), rate_limit_per_minute (default 60) }`. Company, kind, scopes, binding and customer are fixed at create; the
+update body `IntegrationKeyUpdateSchema` changes `name`, `rate_limit_per_minute` and `active`.
 
 ### Scopes v1
 
@@ -300,14 +300,14 @@ The owning applications register their scopes through the registry of
 
 Checked by the zod (create and read) and again by the server:
 
-- A publishable key holds browser-safe scopes only (`crm.leads.create`), has `allowed_origins`, has a
-  `bound_record`, and names no customer.
-- A secret key has `allowed_origins: null`.
+- A publishable key is bound to a website, stores no scopes of its own, has `allowed_origins`, and names no customer.
+- A secret key has no allowed origins and is never bound to a website.
 - A key holding `helpdesk.tickets.create` names a customer, and a key without that scope names none.
 
 Checked by the server on create (422 `invalid`):
 
-- A `bound_record` outside the creator's current company is refused.
+- A `bound_record` outside the creator's current company is refused, and so is one that is not among the binding options
+  of every scope of the key that needs a bound record.
 - For `helpdesk.tickets.create`, `customer_id` is an active customer of the customers service, of the creator's current
   company or shared by the companies: exactly the customers `customer-options` lists. Any other id is refused.
 
@@ -317,34 +317,59 @@ a holder of `integrations.manage` may search customers here without any customer
 is part of making the key. It returns the `id` and the `name` of a customer and no other field, and opens nothing else
 of the customers service. A holder of `integrations.read` only is refused (403).
 
-- A key that holds `crm.leads.create` is bound to one CRM intake record. The model name is P5's choice
-  (for example `crm.lead.intake`); the zod accepts any non-empty model string.
-- A key that holds `crm.leads.reference.write` is a secret key bound to one CRM intake record; it writes only on a lead
-  that intake created or matched.
+- A secret key that holds `crm.leads.create` is bound to one CRM intake record in `server` mode
+  (`crm.lead.intake`); the zod accepts any non-empty model string.
+- A key that holds `crm.leads.reference.write` is a secret key bound to one CRM intake record in `server` mode; it writes
+  only on a lead that intake created or matched.
 - A key that holds `helpdesk.tickets.create` is bound to one helpdesk intake record (model name P6a's).
 - A key cannot hold scopes that need two different bindings.
 - `subscriptions.*` and `finance.paid_invoices.read` keys are unbound (`bound_record: null`); their record checks are the
   company's records.
 
+### Website keys (owner decision 2027-01-01)
+
+Design: `2027-01-01-site-connection-foundation-design.md`. This subsection records what it changes here.
+
+- A website record (`liwan.integration.site`, per company) is the binding of every publishable key, and has exactly
+  one. It is created, edited, rotated and deleted only through `/api/v1/integrations/sites*`
+  (`packages/contracts/src/integrations/sites.ts`).
+- The exception to "scopes fixed at create", for site keys only: a site key stores no scopes. It holds a scope while
+  a component of its site that lists the scope is switched on, so components change without changing the key value.
+  Company, kind and binding stay fixed at create, and secret keys keep every rule above.
+- The site owns the human-check connection and the per-visitor write limit. `allowed_origins` (1 to 20 exact origins
+  `https://host[:port]`, lowercase host, no path, no trailing slash, no wildcard) and `rate_limit_per_minute` stay on
+  the key.
+- Sites and site keys need the feature `integrations.sites`.
+
 ### Who writes keys
 
-The session settings routes (section 5) are the only writers of keys. The technical user of section 9 has read-only
+The session settings routes (section 5, and the website routes for site keys) are the only writers of keys. The technical user of section 9 has read-only
 access to the key model (no create, write or unlink), and no `/api/v1/integration/*` route serializes key rows.
-Usage lives in separate usage models, on which the technical user has read, create and write, and never unlink:
+Usage lives in separate usage models, on which the technical user has read access only (no create, write or unlink). The
+counters and the last use are written in SQL on a cursor of their own, never through the ORM
+(`liwan_integrations_sa/models/integration_key_usage.py`):
 
 - one usage row per key holds `last_used_at`, written at most once a minute; the key read shape takes
   `last_used_at` from it;
-- rate counters are one bucket row per key per minute, and for publishable keys also one per key and client IP per
-  minute; a request increments its bucket, it never adds a row per request;
+- rate counters are one bucket row per key, budget (`requests`, `reads`) and minute, and for publishable keys also
+  one per key, budget, client IP and minute; a request increments its bucket, it never adds a row per request;
 - a cron, running as the cron's own user, deletes buckets older than 24 hours.
 
 This is what lets the auth method work with no `sudo()`.
 
 ### Rate limit
 
-Per key per minute, counted on every authenticated request. For a publishable key a request counts against the
-key's and the intake's limits only after its human check passes; before that only the per-client limit of the
-intake applies (section 12). Above a limit the answer is 429 `rate_limited`
+A secret key is counted per minute on every authenticated request. A website key has a write budget and a read budget,
+and reads never spend the writes:
+
+| | Per visitor a minute | Per key a minute | Visitor rows a minute |
+| --- | --- | --- | --- |
+| Write | the site's setting, 1 to 60, default 5 | the key's setting, 1 to 600, default 60 | 50 |
+| Read | 120 | 600 | 200 |
+
+Visitors past the row maximum share one count with the key's limit. The auth method counts and judges a read. For a
+write it only counts the visitor, and the route's `site_write_guard` then judges the visitor, runs the human check and
+charges the key, so a failed check spends nothing of the key's. Above a limit the answer is 429 `rate_limited`
 (`ApiErrorSchema` body) with a `Retry-After` header in whole seconds.
 
 ## 9. Machine auth: `integration_key` (decision F)
@@ -376,7 +401,8 @@ the same message text), the same headers, and no timing branch on which check fa
 - unknown value, rotated-out value, disabled or deleted key;
 - a scope the key does not hold;
 - a record outside the key's binding;
-- a publishable key whose request has no `Origin` or an `Origin` not in its allowlist;
+- a publishable key whose request has no `Origin` or an `Origin` not in its allowlist, whose site is archived, or
+  whose tenant does not include `integrations.sites` or the application's feature;
 - the owning application's feature disabled;
 - the intake disabled.
 
@@ -389,15 +415,18 @@ Only after a successful authentication:
 ### CORS
 
 Only routes that accept publishable keys (v1: `POST /api/v1/integration/crm/leads`) answer CORS, and only for an
-allowlisted origin of the key: `Access-Control-Allow-Origin` echoes that origin, `Vary: Origin`, allowed method
-`POST`, allowed headers `Authorization, Content-Type`, `Access-Control-Expose-Headers: Retry-After`, no credentials.
-Because a preflight carries no `Authorization` header, the preflight answer is chosen by the origin alone: it is
-answered only for an origin allowlisted on an active publishable key with that route's scope whose intake and owning
-feature are active. Any other preflight gets the same 404 as above. The real request then runs every check above.
+allowlisted origin of the key: `Access-Control-Allow-Origin` echoes that origin, `Vary: Origin`, the route's declared
+methods, allowed headers `Authorization, Content-Type`, `Access-Control-Expose-Headers: Retry-After`, no credentials.
+Because a preflight carries no `Authorization` header, it is answered only for an origin allowlisted on an active
+publishable key of an unarchived website with a component of the route's scope switched on, whose features are open.
+Any other preflight gets the same 404 as above. Whether a preflight is judged as a read or a write comes from the
+route's declared methods, and one CORS route declares only reads or only writes. A read's 200 answer carries
+`Cache-Control: private, max-age=60` and `Vary: Origin, Authorization` (a route may forbid caching); refusals and 429s
+carry `Cache-Control: no-store`. The real request then runs every check above.
 
 The origin allowlist only constrains browsers. A script can send any `Origin` header, so the allowlist is not an
-authentication of the caller; the per-client limit and the required human check of a web-form intake (section 12)
-are what limit abuse of a publishable key.
+authentication of the caller; the visitor limit and the required human check of a website's writes are what limit abuse
+of a publishable key.
 
 ### Logging
 
@@ -457,34 +486,34 @@ another one.
 
 ## 12. Lead intake (zod: P5, then DG3)
 
-- `POST /api/v1/integration/crm/leads`, scope `crm.leads.create`, key bound to one intake record.
+- `POST /api/v1/integration/crm/leads`, scope `crm.leads.create`. A secret key is bound to one `server` intake. A
+  website key reaches a `web_form` intake through a lead form of its site (`liwan.crm.site.form`: a name and an intake).
 - Body `{ name: string (1 to 200), email?: string (a valid address, at most 254), phone?: string (at most 32),
   company?: string (at most 200), message?: string (at most 5000), page_url?: string (https, at most 2048),
-  human_check_token?: string (at most 2048) }` with at least one of `email` or `phone`.
+  human_check_token?: string (at most 2048), form?: string }` with at least one of `email` or `phone`. `form` names the
+  site's lead form (`^[a-z][a-z0-9_-]{0,31}$`, `default` when omitted). An unknown form, and a secret key that sends
+  `form`, are the single 404.
 - The lead's source is the intake's configured stock `source_id`, never a body field.
 - A publishable key (browser) gets `202 { status: "received" }`: no lead id goes to an anonymous visitor. A secret key
   (server mode) gets `202 { status: "received", lead_id: integer }`.
 - Intake settings, per intake record: `{ name, active, mode: server or web_form, source_id, team_id?, user_id?,
-  tag_ids[], dedup: email or phone or email_or_phone, business_email_only: boolean, human_check: off or turnstile,
-  rate_limit_per_minute, per_client_limit_per_minute }`.
-  - `mode: web_form` accepts only publishable keys and requires `human_check: turnstile` (`off` is refused with 422
-    on the settings write). `mode: server` accepts only secret keys and may use `human_check: off`.
-  - `per_client_limit_per_minute` (integer 1 to 60, default 5) applies to publishable-key requests per client IP, on
-    top of the key's and the intake's limits. The client IP is the edge's forwarded address as the platform already
-    trusts it.
+  tag_ids[], dedup: email or phone or email_or_phone, business_email_only: boolean, rate_limit_per_minute }`, and
+  `allow_sales_requests` (`server` only).
+  - `mode: web_form` is reached only through a website's lead form; `mode: server` only by a secret key.
+  - The human check and the per-visitor limit belong to the website, not the intake ("Website keys", section 8). The
+    client IP is the edge's forwarded address as the platform already trusts it.
   - Dedup matches an open lead (not won, not lost, active) by the lowercased email, the normalized phone, or either.
     A match never overwrites a field that is set: it fills empty fields, appends the submission as a message on the
     lead and adds the intake's tags. The lead keeps every intake that created or matched it.
   - `business_email_only: true` refuses a free-mail address with 422 `invalid`, `field: "email"`. The free-mail list
     moves from `apps/control-plane/src/public-site/free-mail.ts` into `liwan_crm` (P5).
-  - `human_check: turnstile` verifies `human_check_token` with Cloudflare Turnstile on the server before the lead is
-    written; a missing or failed token is 422 `invalid`, `field: "human_check"`. The `hostname` that Turnstile returns
-    must be the host of one of the key's `allowed_origins`. The Turnstile site key and secret are
-    an ordinary connection of `liwan_integrations_sa` (secret write-only), so an intake cannot turn the check on
-    without one (422 on the settings write).
-  - The intake's `rate_limit_per_minute` applies on top of the key's limit; any limit exceeded answers 429. A
-    publishable-key request counts against the key and intake limits only after its human check passes; before that
-    only `per_client_limit_per_minute` applies, so failed checks cannot use up the form's limit.
+  - A website write verifies `human_check_token` with Cloudflare Turnstile on the server, on the site's connection,
+    before the lead is written; a missing or failed token, or a site without a usable connection, is 422 `invalid`,
+    `field: "human_check"`. The `hostname` that Turnstile returns must be the host of one of the key's
+    `allowed_origins`. The Turnstile site key and secret are an ordinary connection of `liwan_integrations_sa` (secret
+    write-only), and the lead form cannot be switched on for a site without one.
+  - The intake's `rate_limit_per_minute` applies on top of the key's limit; any limit exceeded answers 429. A website
+    request counts against the key and intake limits only after its human check passes.
 
 ### Lead reference
 

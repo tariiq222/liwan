@@ -29,6 +29,7 @@ import { telegramSenderFromEnv } from './commercial/telegram-adapter.js'
 import { createReleaseAdmission } from './shared/release-admission.js'
 import { createBillingSourceRunner } from './billing-source/runner.js'
 import { raiseDemoAlert } from './demo/alerts.js'
+import { createDemoCrmReadiness } from './demo/crm-readiness.js'
 import { createCrmClient } from './demo/crm-client.js'
 import { createLeadDelivery } from './demo/lead-delivery.js'
 import { createDemoEngine } from './demo/scheduler.js'
@@ -54,6 +55,9 @@ export async function runSharedWorkerMain(): Promise<void> {
   try {
     await admission.dispatch(() => requireServingDatabase(pool))
     if (!admission.check() || signal.aborted) return
+    const demoCrm = config.demo ? createCrmClient({ url: config.demo.crmUrl }) : undefined
+    const demoReadiness = createDemoCrmReadiness({ pool, crm: demoCrm, settings: config.demo })
+    await demoReadiness.clear()
     const startedAt = new Date()
     // The worker's own beat runs on a timer, not in the job loop: a long backup or restore holds the loop, not the timer.
     const heartbeatQuery = (text: string, values: unknown[]) => admission.dispatch(() => pool.query(text, values))
@@ -107,7 +111,7 @@ export async function runSharedWorkerMain(): Promise<void> {
     // The disposable demos, in shared mode also when switched off: a demo already running is still ended and dropped.
     const demo = createDemoEngine({
       pool, config, runtime: loadSharedRuntimeConfig(config.sharedRuntimeConfigPath!), settings: config.demo, signal: stopping, log,
-      leadDelivery: config.demo ? createLeadDelivery({ pool, crm: createCrmClient({ url: config.demo.crmUrl }), settings: config.demo }) : undefined,
+      leadDelivery: config.demo ? createLeadDelivery({ pool, crm: demoCrm!, settings: config.demo, readiness: demoReadiness }) : undefined,
       raiseAlert: (code, detail) => raiseDemoAlert(pool, code, detail),
     })
     const maintenance: MaintenanceStep[] = [
@@ -118,7 +122,10 @@ export async function runSharedWorkerMain(): Promise<void> {
       { name: 'job-abandonments', run: () => processJobAbandonments(pool, adapter, { log }) },
       { name: 'onboarding-reconcile', run: () => reconcileOdooOnboardings(pool, config, adapter, log) },
       { name: 'commercial-scheduler', run: () => commercial.tick() },
-      { name: 'demo', run: () => demo.tick() },
+      { name: 'demo', run: async () => {
+        try { await demoReadiness.verify(stopping) } catch (error) { log('demo CRM readiness failed', error) }
+        await demo.tick()
+      } },
       ...(billingSourceRunner ? [{ name: 'billing-source', run: async () => billingSourceRunner.tick() }] : []),
       { name: 'restore-publication', run: () => dispatchRestorePublication(pool, loadSharedRuntimeConfig(config.sharedRuntimeConfigPath!), adapter, { runner: adapter.observeRestoreSubscription }) },
     ]

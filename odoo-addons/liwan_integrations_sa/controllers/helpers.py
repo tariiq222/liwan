@@ -55,6 +55,20 @@ def positive_int(value, key):
     return value
 
 
+def parse_limit(payload, key, maximum):
+    """The requests a minute of ``key``: an integer of 1 to ``maximum``."""
+    value = payload[key]
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
+        reject(f'{key} must be an integer of 1 to {maximum}', key)
+    return value
+
+
+def parse_flag(payload, key):
+    if not isinstance(payload[key], bool):
+        reject(f'{key} must be true or false', key)
+    return payload[key]
+
+
 def query_int(args, key):
     """The positive-integer value of a query parameter, or None when absent."""
     raw = args.get(key)

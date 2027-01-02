@@ -38,11 +38,8 @@ describe('paid invoices pull', () => {
     }
   })
 
-  it('gives its scope to an unbound secret key and never to a publishable key', () => {
+  it('gives its scope to an unbound key', () => {
     const scopes = ['finance.paid_invoices.read']
-    expect(IntegrationKeyCreateSchema.safeParse({ name: 'CP', kind: 'secret', scopes }).success).toBe(true)
-    expect(IntegrationKeyCreateSchema.safeParse({
-      name: 'Site', kind: 'publishable', scopes, bound_record: { model: 'crm.lead.intake', id: 3 }, allowed_origins: ['https://www.example.com'],
-    }).success).toBe(false)
+    expect(IntegrationKeyCreateSchema.safeParse({ name: 'CP', scopes }).success).toBe(true)
   })
 })

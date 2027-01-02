@@ -31,9 +31,10 @@ which hides what the role cannot access): a table or column that is not declared
 exist or sits on another type, a schema version other than the registry's `SCHEMA_VERSION`, a table outside the archive with a foreign key into an
 archived one (customers and tenants are anchors and exempt), or a column the role cannot read aborts the run.
 
-The current registry targets schema **113**. Schema 110 adds the founding retry and execution ledgers below;
+The current registry targets schema **116**. Schema 110 adds the founding retry and execution ledgers below;
 111 and 112 change staff identity and capability tables, which remain `not_billing`. Schema 113 replaces disposable demo
-quote text with structured sales-request fields; all demo tables and their registration/contact details remain `not_billing`.
+quote text with structured sales-request fields. Schema 116 adds the worker-only demo CRM readiness row. All demo tables,
+including that worker state, and their registration/contact details remain `not_billing`.
 
 | Tier | Tables |
 | --- | --- |

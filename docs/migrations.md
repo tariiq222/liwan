@@ -339,6 +339,30 @@ addon محذوف من الشجرة يترك في قاعدة مثبّتة ساب�
 
   إن ظهر صف فاترك لكل موظف طلبًا واحدًا بانتظار القرار: طبّق البقية أو ارفضها أو اسحبها بالإصدار الحالي قبل الترقية.
 
+- `liwan_integrations_sa` 19.0.1.8.0 مع `liwan_crm` 19.0.1.17.0: كل مفتاح `publishable` يصير مفتاح موقع، وقيمته لا تتغير.
+  رقِّ الوحدتين في تشغيل واحد. قبل الإصدار شغّل الاستعلام على كل قاعدة:
+
+  ```sql
+  SELECT k.id, k.name, k.active, k.allowed_origins, k.bound_res_id, u.last_used_at
+  FROM liwan_integration_key k
+  LEFT JOIN liwan_integration_key_usage u ON u.key_id = k.id
+  WHERE k.kind = 'publishable'
+  ```
+
+  يجب أن يشير `bound_res_id` في كل صف إلى سجل في `crm_lead_intake` وضعه `web_form` وشركته شركة المفتاح. يوقف
+  `post-sites-from-web-forms.py` الترقية عند مفتاح استقباله مفقود أو من شركة أخرى أو ليس `web_form`، ويسمّي كل هذه المفاتيح
+  برقمها واسمها. ويوقف `end-publishable-keys-site-bound.py` الترقية عند أي مفتاح `publishable` بقي غير مربوط بموقع.
+
+  فحص `end-` في خدمة التكاملات يعمل في محاولة الترقية الأولى فقط، لأن Odoo يكون قد ثبّت إصدار تلك الوحدة، أما فحص CRM فيتكرر
+  في كل محاولة. وبعد ترقية توقفت لا يُزال المفتاح المخالف من `/keys` لأنه لم يعد يعرض إلا المفاتيح السرية: احذف بـSQL صف
+  `liwan_integration_key` الذي سمّته الرسالة ثم أعد الترقية. حذفه يوقف النموذج الذي يستعمله حتى يُعطى مفتاح موقع جديد.
+
+  الموقع المُرحَّل يأخذ أقل اتصال Turnstile متصل في شركته رقمًا. إن لم يوجد اتصال فلا يأخذ الموقع اتصالًا ويفشل نموذجه في
+  التحقق البشري حتى يُربط Turnstile ثم يُختار الاتصال في صفحة الموقع.
+
+  يضيف `post-grant-sites-feature.py` المفتاح `integrations.sites` إلى قوائم السياسة الثلاث المخزنة في ملف المستأجر حيث
+  توجد `integrations.enabled`. أي سياسة مخزنة خارجه لا تسمّي `integrations.sites` يجب منحها من جديد، وإلا رُفض كل طلب بمفتاح موقع.
+
 ## ما لا نفعله
 
 - لا downgrade migrations. التراجع = استرجاع DB + filestore (`python3 -B -m deploy.backup verify`).

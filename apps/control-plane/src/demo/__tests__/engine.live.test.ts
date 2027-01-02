@@ -248,7 +248,7 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
     })
 
     it('waits for a newer form that the CRM received before the older one', async () => {
-      const crm = { submitLead: async () => LEAD }
+      const crm = { submitLead: async () => LEAD, readiness: async () => ({ company_id: 1, intake_id: 1, submission_purpose: 'registration' as const }) }
       const submitted = (email: string) => createRequest(pool, emailKey(KEYS, email), { name: VISITOR.name, company: VISITOR.company, email, mobile: VISITOR.mobile, lang: 'ar', turnstile_token: 't' })
       const older = await submitted('older@visitor.example.test'), newer = await submitted('newer@visitor.example.test')
       await age(older.requestId, '23 hours')
@@ -470,8 +470,10 @@ describe.skipIf(!url)('demo engine', { timeout: 60_000 }, () => {
     })
   })
 
-  it('refuses to start without the quote key', () => {
-    expect(() => engineOf(pool, host, { settings: { ...SETTINGS, crmQuoteKey: undefined } })).toThrow('LIWAN_DEMO_CRM_QUOTE_KEY')
+  it('keeps cleanup running without the quote key and starts no clone', async () => {
+    await startDemo(pool)
+    await engineOf(pool, host, { settings: { ...SETTINGS, crmQuoteKey: undefined } }).tick()
+    expect(host.calls).toEqual([])
   })
 
   it('does nothing once the worker is stopping, and starts no second effect after the one that was stopped', async () => {

@@ -19,6 +19,7 @@ import { registryTenantIdSchema } from '../shared/registry-store.js'
 import { codeAnswerFloor, confirmEmail, sendCode, sendSmsCode, spendAttempt, type CodeOutcome } from './codes.js'
 import type { DemoSmsSender } from './sms.js'
 import type { CrmClient } from './crm-client.js'
+import { demoCrmReady } from './crm-readiness.js'
 import { addressKey, demoKeys, emailKey, mobileKey } from './crypto.js'
 import { createRequest, submitIntake } from './intake.js'
 import { allocate, demoStatus, redeem, requestQuote } from './service.js'
@@ -143,6 +144,7 @@ export function demoHandler(pool: Pool, o: DemoHandlerOptions) {
         if ('refusal' in body) return body.refusal
         if (!o.humanCheck) return refuse('unavailable')
         if (!await o.humanCheck(body.input.turnstile_token, address)) return refuse('turnstile_failed')
+        if (!await demoCrmReady(pool, o.settings)) return refuse('unavailable')
         const key = emailKey(keys, body.input.email)
         const job = await createRequest(pool, key, body.input)
         const refusal = await submitIntake(pool, o.crm, o.settings.crmKey, job)
@@ -183,7 +185,7 @@ export function demoHandler(pool: Pool, o: DemoHandlerOptions) {
         }
         const granted = await allocate(pool, { keys, settings: o.settings, domainSuffix: o.domainSuffix() },
           { requestId: body.input.challenge_id, email: request.email, mobile: request.mobile, emailKey: request.email_key, codeDigest: digest })
-        if (granted.outcome === 'invalid_code') return refuse('invalid_code')
+        if (granted.outcome === 'invalid_code' || granted.outcome === 'unavailable') return refuse(granted.outcome)
         return { status: 200, data: granted.outcome === 'preparing' ? { outcome: granted.outcome, session_id: granted.sessionId, status_secret: granted.statusSecret } : granted }
       })
     },

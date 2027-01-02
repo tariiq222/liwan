@@ -13,7 +13,7 @@ describe('demo CRM client', () => {
     const send = answering(202, { status: 'received', lead_id: 41 })
     expect(await createCrmClient({ url, fetch: send }).submitLead(key, form)).toBe(41)
     const [target, init] = send.mock.calls[0]!
-    expect(target).toBe(`${url}/api/v1/integration/crm/leads`)
+    expect(target).toBe(`${url}/api/v1/integration/crm/leads/demo`)
     expect(init).toMatchObject({ method: 'POST', redirect: 'manual', body: JSON.stringify(form), headers: { Authorization: `Bearer ${key}` } })
     expect(init!.signal).toBeInstanceOf(AbortSignal)
   })
@@ -68,6 +68,21 @@ describe('demo CRM client', () => {
       const error = await failureOf(send)
       expect(error.code).toBe(code)
       expect(`${error.message} ${JSON.stringify(error)} ${error.stack}`).not.toContain(key)
+    }
+  })
+
+  it('probes the key-bound intake with an empty body and accepts only the strict readiness shape', async () => {
+    const body = { company_id: 1, intake_id: 2, submission_purpose: 'registration' }
+    const send = answering(200, body)
+    expect(await createCrmClient({ url, fetch: send }).readiness(key)).toEqual(body)
+    expect(send.mock.calls[0]).toEqual([`${url}/api/v1/integration/crm/leads/readiness`, expect.objectContaining({
+      method: 'POST', redirect: 'manual', body: '{}', headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+    })])
+    for (const [status, value] of [[202, body], [404, { key }], [200, { ...body, company_id: 0 }], [200, { ...body, intake_id: 1.5 }],
+      [200, { ...body, submission_purpose: 'any' }], [200, { ...body, secret: key }], [200, {}], [200, 'bad'], [200, 'x'.repeat(70000)]] as const) {
+      const error = await createCrmClient({ url, fetch: answering(status, value) }).readiness(key).catch(error => error as CrmError)
+      expect(error).toBeInstanceOf(CrmError)
+      expect(JSON.stringify(error)).not.toContain(key)
     }
   })
 

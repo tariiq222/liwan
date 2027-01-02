@@ -5,6 +5,7 @@ import { newToken } from '../admin-auth/crypto.js'
 import { enqueueOutbox } from '../commercial/outbox.js'
 import { transaction } from '../db.js'
 import { enterTokenHash, exactEmailKey, proofKey, openCredentials, openEnterToken, statusDigest, type DemoKeys, type EntryCredentials } from './crypto.js'
+import { demoCrmReady } from './crm-readiness.js'
 import { INTAKE_WINDOW_HOURS, SESSION_HOURS, STATUS_TTL_MINUTES, type DemoSettings } from './settings.js'
 import { DEMO_QUOTE_KIND, endSession, lockAllocation, setReference } from './transitions.js'
 
@@ -12,7 +13,7 @@ import { DEMO_QUOTE_KIND, endSession, lockAllocation, setReference } from './tra
 
 const SLUG_ID_BYTES = 6
 
-export type VerifyOutcome = { outcome: 'preparing'; sessionId: string; statusSecret: string } | { outcome: 'cooldown' } | { outcome: 'busy' } | { outcome: 'invalid_code' }
+export type VerifyOutcome = { outcome: 'preparing'; sessionId: string; statusSecret: string } | { outcome: 'cooldown' } | { outcome: 'busy' } | { outcome: 'invalid_code' } | { outcome: 'unavailable' }
 type Granted = Exclude<VerifyOutcome, { outcome: 'invalid_code' }>
 type AllocationContext = { keys: DemoKeys; settings: DemoSettings; domainSuffix: string }
 /** The exact submitted email and normalized mobile, after email confirmation; `emailKey` is the person the demo counts for. */
@@ -20,6 +21,7 @@ type AllocationInput = { requestId: string; email: string; emailKey: Buffer; mob
 
 /** The request went away between the route's check and the allocation, or has had its demo; thrown so that nothing of the transaction stays. */
 class RequestUnusable extends Error {}
+class CrmUnavailable extends Error {}
 
 /** Turns a right SMS code paired with email proof into a demo, a re-entry, or the reason there is none. One transaction: a failed one leaves the code usable. */
 export async function allocate(pool: Pool, ctx: AllocationContext, input: AllocationInput): Promise<VerifyOutcome> {
@@ -39,6 +41,7 @@ export async function allocate(pool: Pool, ctx: AllocationContext, input: Alloca
       return granted
     })
   } catch (error) {
+    if (error instanceof CrmUnavailable) return { outcome: 'unavailable' }
     if (error instanceof RequestUnusable) return { outcome: 'invalid_code' }
     throw error
   }
@@ -54,6 +57,7 @@ async function grant(client: PoolClient, ctx: AllocationContext, input: Allocati
     if (session.mobile !== input.mobile || !exactEmailKey(ctx.keys, session.email).equals(exactEmailKey(ctx.keys, input.email))) return { outcome: 'cooldown' }
     return addHandoff(client, ctx.keys, { sessionId: session.id, requestId: input.requestId, purpose: 'reenter' })
   }
+  if (!await demoCrmReady(client, ctx.settings)) throw new CrmUnavailable()
   if (session) await endSession(client, session.id, { reason: 'expired', revokeClaim: false })
 
   await client.query('DELETE FROM demo_claims WHERE email_key=$1 AND cooldown_until <= now()', [input.emailKey])

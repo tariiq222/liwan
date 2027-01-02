@@ -8,7 +8,7 @@ import { demoHandler } from '../http.js'
 import { demoStatus, redeem } from '../service.js'
 import { runPass, withLease } from '../worker.js'
 import { KEYS, SETTINGS, pretendHost, type PretendHost } from './support-engine.js'
-import { fakeCrm, fakeMail, service, signed, url } from './support-surface.js'
+import { fakeCrm, fakeMail, service, signed, url, seedDemoCrmReady } from './support-surface.js'
 
 describe.skipIf(!url)('paired demo schema upgrade', () => {
   const dbName = `liwan_control_scratch_demoproofs${randomUUID().slice(0, 8)}`
@@ -94,6 +94,7 @@ describe.skipIf(!url)('paired demo schema upgrade', () => {
     } finally { await pool.query('RESET ROLE') }
   })
   it('allows a new email-and-SMS challenge to re-enter the preserved session', async () => {
+    await seedDemoCrmReady(pool, SETTINGS)
     const mail = fakeMail()
     let mobileCode = ''
     const handler = demoHandler(pool, { service, settings: SETTINGS, domainSuffix: () => 'demo.example.test', crm: fakeCrm().client,

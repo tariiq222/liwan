@@ -9,20 +9,38 @@ serialization error that the request retry replays (the documented failure, and 
 once, so the request holds no counter row lock through its handler.
 """
 import contextlib
+from dataclasses import dataclass
 
 from psycopg2.extensions import TRANSACTION_STATUS_IDLE
 
 from odoo import api, fields, models
 
 from .constants import (
+    BUDGET_REQUESTS,
     KEY_BUCKET_RETENTION,
-    KEY_CLIENT_COUNT_CAP,
-    KEY_CLIENT_ROWS_MAX,
+    KEY_BUDGETS,
     KEY_USAGE_INTERVAL,
 )
 
-# The per-client row that counts every client past ``KEY_CLIENT_ROWS_MAX`` distinct rows in a minute. Not an address.
+# The row that counts every visitor past a budget's ``rows_max`` distinct rows in a minute. Not an address.
 CLIENT_OVERFLOW = 'overflow'
+
+
+@dataclass(frozen=True)
+class Budget:
+    """The limits of one of a key's budgets (``KEY_BUDGETS``) for one minute."""
+    name: str
+    visitor_limit: int
+    key_limit: int
+    # The distinct visitors that get a row of their own; the visitors after them share one row of ``key_limit``.
+    rows_max: int
+
+
+@dataclass(frozen=True)
+class VisitorCount:
+    """A visitor's requests of this minute, this one included; ``shared`` when they are the shared row's instead."""
+    requests: int
+    shared: bool
 
 
 def minute_of(now):
@@ -33,7 +51,7 @@ def minute_of(now):
 def counter_transaction(env, key):
     """A cursor of its own at READ COMMITTED, committed on exit, with the counters of ``key`` locked for its writers.
 
-    The advisory lock takes the writers of one key in turn (so the per-client row cap below is exact) and makes no
+    The advisory lock takes the writers of one key in turn (so the visitor row cap below is exact) and makes no
     other key wait. Only a transaction that has not begun can choose its level: a test hands out a savepoint inside
     its own transaction here, which has no concurrent writer.
     """
@@ -44,48 +62,50 @@ def counter_transaction(env, key):
         yield cr
 
 
-def _bump_bucket(cr, key, minute, client_ip, cap=None):
+def _bump_bucket(cr, key, budget_name, minute, client_ip, cap=None):
     """Add one to the bucket and return its new count; at ``cap`` nothing is written and the cap is returned."""
     cr.execute(
         """
-        INSERT INTO liwan_integration_key_bucket AS b (key_id, company_id, minute, client_ip, request_count)
-        VALUES (%s, %s, %s, %s, 1)
-        ON CONFLICT (key_id, minute, COALESCE(client_ip, '')) DO UPDATE
+        INSERT INTO liwan_integration_key_bucket AS b (key_id, company_id, budget, minute, client_ip, request_count)
+        VALUES (%s, %s, %s, %s, %s, 1)
+        ON CONFLICT (key_id, budget, minute, COALESCE(client_ip, '')) DO UPDATE
         SET request_count = b.request_count + 1
         WHERE %s::integer IS NULL OR b.request_count < %s::integer
         RETURNING request_count
         """,
-        [key.id, key.company_id.id, minute, client_ip, cap, cap],
+        [key.id, key.company_id.id, budget_name, minute, client_ip, cap, cap],
     )
     row = cr.fetchone()
     return row[0] if row else cap
 
 
-def charge_key(cr, key, now):
-    """Count one request against the key's own limit; the count including this request."""
-    return _bump_bucket(cr, key, minute_of(now), None)
+def charge_key(cr, key, now, budget_name):
+    """Count one request against the key's own limit of a budget; the count including this request."""
+    return _bump_bucket(cr, key, budget_name, minute_of(now), None)
 
 
-def count_client(cr, key, now, bucket):
-    """Count one request of ``bucket`` (a ``client_bucket``) for this minute; the count including this request, or
-    None when the client was counted in the shared overflow row (that count is no client's own).
+def count_visitor(cr, key, now, bucket, budget):
+    """Count one request of ``bucket`` (a ``client_bucket``) in ``budget`` for this minute, as a ``VisitorCount``.
 
-    A client's count stops at ``KEY_CLIENT_COUNT_CAP``. Once the key has ``KEY_CLIENT_ROWS_MAX`` client rows in the
-    minute, a client with no row yet is counted in the shared overflow row instead, so no flood of addresses can grow
-    the table. The caller holds the key's advisory lock (``counter_transaction``), which makes the row count exact.
+    A visitor's count stops one above ``visitor_limit``: enough to read "over its limit", so a flood from one address
+    cannot keep writing to its row. Once the budget has ``rows_max`` visitor rows in the minute, a visitor with no row
+    yet is counted in the shared overflow row instead, so no flood of addresses can grow the table; that row stops one
+    above ``key_limit``. The caller holds the key's advisory lock (``counter_transaction``), which makes the row count
+    exact.
     """
     minute = minute_of(now)
     cr.execute(
         """
         SELECT COALESCE(bool_or(client_ip = %s), false), count(*) FILTER (WHERE client_ip <> %s)
-        FROM liwan_integration_key_bucket WHERE key_id = %s AND minute = %s AND client_ip IS NOT NULL
+        FROM liwan_integration_key_bucket
+        WHERE key_id = %s AND budget = %s AND minute = %s AND client_ip IS NOT NULL
         """,
-        [bucket, CLIENT_OVERFLOW, key.id, minute],
+        [bucket, CLIENT_OVERFLOW, key.id, budget.name, minute],
     )
     has_row, rows = cr.fetchone()
-    target = bucket if has_row or rows < KEY_CLIENT_ROWS_MAX else CLIENT_OVERFLOW
-    count = _bump_bucket(cr, key, minute, target, cap=KEY_CLIENT_COUNT_CAP)
-    return None if target == CLIENT_OVERFLOW else count
+    shared = not has_row and rows >= budget.rows_max
+    target, limit = (CLIENT_OVERFLOW, budget.key_limit) if shared else (bucket, budget.visitor_limit)
+    return VisitorCount(_bump_bucket(cr, key, budget.name, minute, target, cap=limit + 1), shared)
 
 
 def mark_used(cr, key, now):
@@ -115,9 +135,9 @@ class LiwanIntegrationKeyUsage(models.Model):
 
 
 class LiwanIntegrationKeyBucket(models.Model):
-    """The request counter of one key for one minute, and for a publishable key also of one client address.
+    """The request counter of one key and budget for one minute, and for a publishable key also of one client address.
 
-    A request increments its bucket in place (``charge_key``, ``count_client``); no row is ever added per request. The
+    A request increments its bucket in place (``charge_key``, ``count_visitor``); no row is ever added per request. The
     key's own bucket is what its rate limit reads. Refusals are not counted here: the audit log line of each one,
     with the key id, is their trail. The cron deletes buckets older than 24 hours.
     """
@@ -128,13 +148,14 @@ class LiwanIntegrationKeyBucket(models.Model):
 
     key_id = fields.Many2one('liwan.integration.key', required=True, ondelete='cascade', index=True)
     company_id = fields.Many2one(related='key_id.company_id', store=True, index=True)
+    budget = fields.Selection(KEY_BUDGETS, required=True, default=BUDGET_REQUESTS)
     minute = fields.Datetime(required=True, index=True)
     # Empty on the key's own bucket; the client bucket (``client_bucket``) or ``overflow`` on a publishable key's.
     client_ip = fields.Char()
     request_count = fields.Integer(required=True, default=0)
 
-    _key_minute_client_unique = models.UniqueIndex(
-        "(key_id, minute, COALESCE(client_ip, ''))", 'A key has one bucket per minute and client.',
+    _key_budget_minute_client_unique = models.UniqueIndex(
+        "(key_id, budget, minute, COALESCE(client_ip, ''))", 'A key has one bucket per budget, minute and client.',
     )
 
     @api.model
