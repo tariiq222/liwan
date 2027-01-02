@@ -286,4 +286,22 @@ describe('EmployeeGeneralForm employee number', () => {
     expect(state.fieldError('employee_number')).toBe('hr.employee.employeeNumberTaken')
     expect(state.errorMessage.value).toBe('hr.employee.employeeNumberTaken')
   })
+
+  it('drops the taken refusal once the number is edited, and keeps other server errors', async () => {
+    const refusedOn = async (field: string) => {
+      const state = open(null, async () => { throw new ApiError(422, 'invalid', 'refused', field) })
+      state.employeeNumber.value = 'E1001'
+      await Vue.nextTick()
+      await state.submit()
+      expect(state.formError.value).toBeInstanceOf(ApiError)
+      state.employeeNumber.value = 'E1002'
+      await Vue.nextTick()
+      return state
+    }
+    const taken = await refusedOn('employee_number')
+    expect(taken.fieldError('employee_number')).toBeUndefined()
+    expect(taken.errorMessage.value).toBeUndefined()
+    const other = await refusedOn('work_email')
+    expect(other.fieldError('work_email')).toBe('refused')
+  })
 })

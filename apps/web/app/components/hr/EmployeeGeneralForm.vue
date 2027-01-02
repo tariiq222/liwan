@@ -50,7 +50,7 @@ const canManage = computed(() => can('hr.employees.manage'))
 const emailLocked = computed(() => supportLocked.value && !!props.employee)
 const phoneLocked = computed(() => supportLocked.value && !!props.employee?.user_id)
 const name = ref(''); const email = ref(''); const originalEmail = ref(''); const phone = ref(''); const jobTitle = ref(''); const departmentId = ref<number | null>(null); const managerId = ref<number | null>(null); const nationalityId = ref<number | null>(null); const employeeNumber = ref('')
-watch(employeeNumber, () => { numberError.value = undefined })
+watch(employeeNumber, () => { numberError.value = undefined; if (numberTaken.value) formError.value = null })
 watch(name, () => { nameError.value = undefined })
 watch(email, () => { emailError.value = undefined })
 // The contract block exists on the detail shape of a managed employee; the form edits its dates and notice period.
