@@ -4,9 +4,12 @@ from odoo import fields
 
 from odoo.addons.liwan_api.controllers.common import ApiError, parse_positive_int
 from odoo.addons.liwan_api.serializers.common import ref
+from odoo.addons.liwan_hr.models.resource_calendar import SHIFT_COLORS
 from odoo.addons.liwan_hr.serializers.dates import parse_optional_date
 from odoo.addons.liwan_hr.serializers.hr_work_schedule import (
     _reject_unknown,
+    parse_schedule_create,
+    parse_schedule_patch,
 )
 from odoo.addons.liwan_hr.serializers.hr_work_schedule import (
     dump_schedule as dump_work_schedule,
@@ -17,7 +20,33 @@ ASSIGNMENT_PATCH_FIELDS = {'schedule_id', 'date_start', 'date_end'}
 
 
 def dump_schedule(calendar, attendances, default_schedule):
-    return {**dump_work_schedule(calendar, attendances), 'is_default': calendar == default_schedule}
+    return {
+        **dump_work_schedule(calendar, attendances),
+        'is_default': calendar == default_schedule,
+        'color': calendar.color,
+    }
+
+
+def _split_color(payload):
+    """The validated colour values of a schedule body and the rest, which the base parsers own."""
+    if 'color' not in payload:
+        return {}, payload
+    if payload['color'] not in SHIFT_COLORS:
+        raise ApiError(422, 'invalid', f"color must be one of {', '.join(SHIFT_COLORS)}", field='color')
+    return {'color': payload['color']}, {key: value for key, value in payload.items() if key != 'color'}
+
+
+def parse_shift_schedule_create(payload, timezones, company_id):
+    color, base = _split_color(payload)
+    return {**parse_schedule_create(base, timezones, company_id), **color}
+
+
+def parse_shift_schedule_patch(payload, timezones):
+    """The patch body; the base parser refuses an empty one, so a colour alone skips it."""
+    color, base = _split_color(payload)
+    if color and not base:
+        return color
+    return {**parse_schedule_patch(base, timezones), **color}
 
 
 def dump_assignment(row):

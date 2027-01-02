@@ -6,7 +6,8 @@ import { useArchiveHrShiftSchedule, useHrShiftSchedule } from '@/composables/use
 import ShiftScheduleForm from '@/components/hr/shifts/ShiftScheduleForm.vue'
 
 // One work schedule: its lines, its timezone and the hours it adds up to. Editing happens
-// in place (the /new panel is the only create route) and archiving asks inline first.
+// in place (the /new panel is the only create route) and archiving asks inline first. The
+// company default schedule is edited in the work-week settings; only its colour changes here.
 const route = useRoute()
 const { t, n } = useI18n()
 const { can } = useAccess()
@@ -20,6 +21,7 @@ const pageError = computed(() => query.error.value ?? (validId.value ? null : ne
 const sourcePaths = useRecordListPaths(['/hr/shifts/schedules'])
 const backTo = computed(() => owningListBack(route.query, sourcePaths.value, route.hash))
 const canManage = computed(() => can('hr.shifts.manage'))
+const editLabel = computed(() => schedule.value?.is_default ? t('hrShifts.editColor') : t('hrShifts.editSchedule'))
 
 const editing = ref(false)
 const archiving = ref(false)
@@ -58,14 +60,14 @@ async function onSaved() {
     :keep-content="!!schedule"
     @retry="query.refetch"
   >
-    <template v-if="schedule && canManage && !schedule.is_default" #actions>
+    <template v-if="schedule && canManage" #actions>
       <UButton
         v-if="!editing"
         color="neutral"
         variant="outline"
         icon="i-lucide-pencil"
         :disabled="!hydrated"
-        :label="t('hrShifts.editSchedule')"
+        :label="editLabel"
         data-testid="hr-shift-schedule-edit"
         @click="editing = true"
       />
@@ -79,7 +81,7 @@ async function onSaved() {
         @click="editing = false"
       />
       <UButton
-        v-if="schedule.active"
+        v-if="schedule.active && !schedule.is_default"
         color="error"
         variant="outline"
         icon="i-lucide-archive"
@@ -107,7 +109,7 @@ async function onSaved() {
     />
 
     <template v-if="schedule && editing">
-      <SharedRecordSection variant="panel" :title="t('hrShifts.editSchedule')">
+      <SharedRecordSection variant="panel" :title="editLabel">
         <ShiftScheduleForm :schedule="schedule" :back-to="backTo" @saved="onSaved" />
       </SharedRecordSection>
     </template>

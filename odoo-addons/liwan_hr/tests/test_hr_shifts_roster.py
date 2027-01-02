@@ -8,6 +8,9 @@ from .common import LiwanHrCase, set_hr_feature
 MONDAY = date(2026, 11, 2)
 MONDAY_ONLY = {'dayofweek': '0', 'day_period': 'morning', 'hour_from': 8, 'hour_to': 12, 'week_type': False}
 TUESDAY_ONLY = {'dayofweek': '1', 'day_period': 'afternoon', 'hour_from': 13, 'hour_to': 17, 'week_type': False}
+SUNDAY_TO_THURSDAY = ('6', '0', '1', '2', '3')
+MONDAY_TO_FRIDAY = ('0', '1', '2', '3', '4')
+ROW_KEYS = {'employee', 'job_title', 'week_hours', 'days'}
 DAY_KEYS = {'date', 'schedule', 'shifts'}
 SHIFT_KEYS = {'hour_from', 'hour_to', 'day_period'}
 
@@ -40,10 +43,25 @@ class TestHrShiftsRoster(LiwanHrCase):
         })
 
     @classmethod
-    def _schedule(cls, name, line):
+    def _schedule(cls, name, *lines, **values):
         return cls.env['resource.calendar'].create({
             'name': name, 'company_id': cls.company.id, 'tz': 'UTC',
-            'attendance_ids': [(0, 0, {'name': name, **line})],
+            'attendance_ids': [(0, 0, {'name': name, **line}) for line in lines],
+            **values,
+        })
+
+    @staticmethod
+    def _lines(weekdays, *periods):
+        return [
+            {'dayofweek': weekday, 'day_period': period, 'hour_from': hour_from, 'hour_to': hour_to}
+            for weekday in weekdays
+            for period, hour_from, hour_to in periods
+        ]
+
+    def _plan(self, schedule, date_start, date_end):
+        self.env['hr.employee.calendar'].create({
+            'employee_id': self.worker.id, 'calendar_id': schedule.id,
+            'date_start': date_start, 'date_end': date_end,
         })
 
     def _as_manager(self):
@@ -77,6 +95,80 @@ class TestHrShiftsRoster(LiwanHrCase):
         self.assertEqual(set(monday['shifts'][0]), SHIFT_KEYS)
         self.assertEqual((monday['shifts'][0]['hour_from'], monday['shifts'][0]['hour_to']), (8, 12))
         self.assertEqual(tuesday['shifts'], [])
+
+    def test_roster_row_carries_job_title_and_week_hours(self):
+        schedule = self._schedule('Office Week', *self._lines(
+            SUNDAY_TO_THURSDAY, ('morning', 8, 12), ('lunch', 12, 13), ('afternoon', 13, 17),
+        ))
+        self.worker.job_title = 'Nurse'
+        self._as_manager()
+        self.assertEqual(self._set_week(schedule).status_code, 200)
+        body, row = self._row()
+        self.assertEqual(set(row), ROW_KEYS)
+        self.assertEqual((row['job_title'], row['week_hours']), ('Nurse', 40.0))
+        untitled = next(item for item in body['items'] if item['employee']['id'] == self.manager_employee.id)
+        self.assertEqual(untitled['job_title'], '')
+
+    def test_week_hours_of_a_lunch_only_or_empty_week_is_zero(self):
+        self.env['hr.employee.calendar'].search([('employee_id', '=', self.worker.id)]).unlink()
+        self._as_manager()
+        _, unplanned = self._row()
+        self.assertEqual({day['schedule'] for day in unplanned['days']}, {None})
+        self.assertEqual(unplanned['week_hours'], 0.0)
+        self._plan(self._schedule('Lunch Only', *self._lines(MONDAY_TO_FRIDAY, ('lunch', 12, 13))), MONDAY, date(2026, 11, 8))
+        _, lunch_only = self._row()
+        self.assertEqual(len(lunch_only['days'][0]['shifts']), 1)
+        self.assertEqual(lunch_only['week_hours'], 0.0)
+
+    def test_week_hours_leave_out_a_lunch_line_inside_full_days(self):
+        # The engine refuses overlapping lines, so the break splits the day.
+        schedule = self._schedule('Full Days', *self._lines(
+            MONDAY_TO_FRIDAY, ('full_day', 8, 12), ('lunch', 12, 13), ('full_day', 13, 17),
+        ))
+        self._as_manager()
+        self.assertEqual(self._set_week(schedule).status_code, 200)
+        _, row = self._row()
+        self.assertEqual([shift['day_period'] for shift in row['days'][0]['shifts']], ['full_day', 'lunch', 'full_day'])
+        self.assertEqual(row['week_hours'], 5 * 8)
+
+    def test_week_hours_follow_each_days_own_schedule(self):
+        long_day = self._schedule('Eight Hours', *self._lines(MONDAY_TO_FRIDAY, ('full_day', 8, 16)), color='teal')
+        short_day = self._schedule('Six Hours', *self._lines(MONDAY_TO_FRIDAY, ('full_day', 8, 14)), color='amber')
+        self.env['hr.employee.calendar'].search([('employee_id', '=', self.worker.id)]).unlink()
+        self._plan(long_day, MONDAY, date(2026, 11, 4))
+        self._plan(short_day, date(2026, 11, 5), date(2026, 11, 8))
+        self._as_manager()
+        _, row = self._row()
+        self.assertEqual(row['week_hours'], 3 * 8 + 2 * 6)
+        self.assertEqual([day['schedule']['color'] for day in row['days']], ['teal'] * 3 + ['amber'] * 4)
+
+    def test_two_week_calendar_counts_the_current_week_type_only(self):
+        alternating = self._schedule('Alternating', two_weeks_calendar=True)
+        alternating.write({'attendance_ids': [
+            (0, 0, {'name': 'Alternating', 'week_type': week_type, **line})
+            for week_type, sunday_end, monday_end in (('0', 12, 10), ('1', 14, 11))
+            for line in self._lines('6', ('morning', 8, sunday_end)) + self._lines('0', ('morning', 8, monday_end))
+        ]})
+        self.env['hr.employee.calendar'].search([('employee_id', '=', self.worker.id)]).unlink()
+        self._plan(alternating, date(2026, 10, 1), False)
+        self._as_manager()
+        # The week type turns on Monday: 2026-11-02 opens a '1' week, 2026-11-09 a '0' week, and a
+        # roster week that starts on Sunday 2026-11-01 takes its Sunday from '0' and the rest from '1'.
+        for week_start, hours in (('2026-11-02', 3 + 6), ('2026-11-09', 2 + 4), ('2026-11-01', 4 + 3)):
+            with self.subTest(week_start=week_start):
+                _, row = self._row(week_start)
+                self.assertEqual(row['week_hours'], hours)
+
+    def test_roster_day_schedule_carries_the_colour(self):
+        schedule = self._schedule('Teal Shift', MONDAY_ONLY, color='teal')
+        self._as_manager()
+        assignment = self._set_week(schedule)
+        self.assertEqual(assignment.json()['schedule'], {'id': schedule.id, 'name': 'Teal Shift'})
+        _, row = self._row()
+        self.assertEqual(
+            [day['schedule'] for day in row['days']],
+            [{'id': schedule.id, 'name': 'Teal Shift', 'color': 'teal'}] * 7,
+        )
 
     def test_the_week_outside_the_planned_one_keeps_the_default_schedule(self):
         self._as_manager()
@@ -147,7 +239,9 @@ class TestHrShiftsRoster(LiwanHrCase):
         })
         self._as_manager()
         body = self.api('GET', '/api/v1/hr/shifts/me/week?week_start=2026-11-02').json()
+        self.assertEqual(set(body), ROW_KEYS | {'week_start'})
         self.assertEqual(body['employee']['id'], self.manager_employee.id)
+        self.assertEqual((body['job_title'], body['week_hours']), ('', 4.0))
         self.assertEqual(body['week_start'], '2026-11-02')
         self.assertEqual(len(body['days']), 7)
         self.assertEqual(body['days'][0]['schedule']['id'], self.monday_schedule.id)
@@ -174,14 +268,18 @@ class TestHrShiftsRoster(LiwanHrCase):
         body = self.api('GET', '/api/v1/hr/shifts/roster?limit=200').json()
         self.assertNotIn(self.other_employee.id, {item['employee']['id'] for item in body['items']})
 
-    def test_reading_needs_the_shifts_capability_and_the_feature(self):
+    def test_roster_without_shifts_read_is_403(self):
         new_test_user(
             self.env, login='hr_roster_plain', password='hr_roster_plain_pass_123',
             name='Plain', groups='liwan_core.group_employee',
         )
         self.authenticate('hr_roster_plain', 'hr_roster_plain_pass_123')
-        self.assertEqual(self.api('GET', '/api/v1/hr/shifts/roster').status_code, 403)
+        denied = self.api('GET', '/api/v1/hr/shifts/roster')
+        self.assertEqual((denied.status_code, denied.json()['code']), (403, 'forbidden'))
+        self.assertNotIn('items', denied.json())
         self.assertEqual(self._set_week(self.monday_schedule).status_code, 403)
+
+    def test_feature_off_closes_the_roster_reads(self):
         self._as_manager()
         set_hr_feature(self, 'hr.shifts', False)
         for method, path in (

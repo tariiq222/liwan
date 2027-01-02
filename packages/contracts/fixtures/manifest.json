@@ -1281,6 +1281,14 @@
       "schema": "HrShiftAssignmentListSchema"
     },
     {
+      "name": "hr/shift-roster",
+      "addon": "liwan_hr",
+      "method": "GET",
+      "route": "/api/v1/hr/shifts/roster",
+      "status": 200,
+      "schema": "HrShiftRosterSchema"
+    },
+    {
       "name": "hr/shift-settings",
       "addon": "liwan_hr",
       "method": "GET",

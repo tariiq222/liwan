@@ -27,6 +27,11 @@ import {
   HrEmployeeSchema,
   HrEmployeeListSchema,
   HrRefSchema,
+  HrShiftScheduleCreateSchema,
+  HrShiftSchedulePatchSchema,
+  HrShiftScheduleSchema,
+  HrShiftWeekSchema,
+  HrWorkCalendarSchema,
 } from '..'
 
 const DEPARTMENT = {
@@ -360,5 +365,34 @@ describe('leave write inputs', () => {
     expect(HrLeaveRefuseSchema.parse({ expected_state: 'confirm', reason: 'No cover' }).reason).toBe('No cover')
     expect(() => HrLeaveApproveSchema.parse({})).toThrow()
     expect(() => HrLeaveRefuseSchema.parse({ expected_state: 'cancel' })).toThrow()
+  })
+})
+
+describe('shift schedule colour and week hours', () => {
+  const calendar = { id: 2, name: 'Morning', tz: 'Asia/Riyadh', two_weeks: false, hours_per_week: 0, active: true, attendances: [] }
+  const day = { date: '2026-11-01', schedule: { id: 2, name: 'Morning', color: 'teal' }, shifts: [] }
+  const row = { employee: { id: 10, name: 'Sara' }, job_title: '', week_hours: 40, days: Array.from({ length: 7 }, () => day) }
+
+  it('requires job_title, week_hours and the colour of each scheduled day', () => {
+    expect(HrShiftWeekSchema.parse(row)).toEqual(row)
+    const { job_title: _title, ...noTitle } = row
+    const { week_hours: _hours, ...noHours } = row
+    const noColor = { ...row, days: Array.from({ length: 7 }, () => ({ ...day, schedule: { id: 2, name: 'Morning' } })) }
+    for (const body of [noTitle, noHours, noColor, { ...row, week_hours: -1 }]) expect(() => HrShiftWeekSchema.parse(body)).toThrow()
+  })
+
+  it('accepts only the known colour keys, alone in a patch too', () => {
+    expect(HrShiftSchedulePatchSchema.parse({ color: 'blue' })).toEqual({ color: 'blue' })
+    expect(() => HrShiftSchedulePatchSchema.parse({ color: 'fuchsia' })).toThrow()
+    const create = { name: 'Night', tz: 'Asia/Riyadh', attendances: [{ dayofweek: '0', hour_from: 8, hour_to: 16, day_period: 'morning', week_type: null }] }
+    expect(HrShiftScheduleCreateSchema.parse({ ...create, color: 'ink' }).color).toBe('ink')
+    expect(() => HrShiftScheduleCreateSchema.parse({ ...create, color: 'fuchsia' })).toThrow()
+    expect(() => HrShiftScheduleSchema.parse({ ...calendar, is_default: false })).toThrow()
+    expect(HrShiftScheduleSchema.parse({ ...calendar, is_default: false, color: 'none' }).color).toBe('none')
+  })
+
+  it('keeps the shared work calendar colour-free', () => {
+    expect(HrWorkCalendarSchema.parse(calendar)).toEqual(calendar)
+    expect(() => HrWorkCalendarSchema.parse({ ...calendar, color: 'none' })).toThrow()
   })
 })

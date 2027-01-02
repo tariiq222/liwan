@@ -6,6 +6,7 @@
     "schedulesTitle": "Work schedules",
     "newSchedule": "New work schedule",
     "editSchedule": "Edit schedule",
+    "editColor": "Edit colour",
     "archive": "Archive",
     "archiveConfirm": "Archive {name}? A schedule still assigned to an employee cannot be archived.",
     "remove": "Remove assignment",
@@ -77,6 +78,8 @@
       "tz": "Timezone",
       "tzHint": "An IANA timezone, such as Asia/Riyadh.",
       "scheduleSection": "Schedule",
+      "color": "Color",
+      "colorHint": "Shown as a stripe on the days of this schedule in the weekly table.",
       "attendances": "Work lines",
       "attendancesHint": "Each line is one day and its hours; hours on the same day must not overlap.",
       "day": "Day",
@@ -123,6 +126,15 @@
     "weekSaved": "Week updated",
     "myWeek": "My week",
     "myAssignments": "Shift assignments",
+    "weekHours": "Hours per week: {hours}",
+    "colors": {
+      "none": "None",
+      "ink": "Ink",
+      "teal": "Teal",
+      "amber": "Amber",
+      "olive": "Olive",
+      "blue": "Blue"
+    },
     "weekEmpty": "No employees to plan yet",
     "requests": {
       "title": "Schedule change requests",

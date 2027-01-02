@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import { parseMoneyInput } from '../../../utils/moneyInput'
 import { formatPayrollAmount } from '../../../utils/payrollFormat'
+import { shiftColorVar } from '../../../utils/hrShiftColor'
 
 const HR_COMPONENTS = resolve(import.meta.dirname, '..')
 
@@ -176,6 +177,7 @@ describe('HR UX polish regressions', () => {
       _defineComponent: Vue.defineComponent,
       computed: Vue.computed,
       useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('ar') }),
+      shiftColorVar,
     })
     const props = Vue.reactive({
       weeks: [],

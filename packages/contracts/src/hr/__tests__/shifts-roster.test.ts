@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { HrShiftMyWeekSchema, HrShiftRosterSchema, HrShiftWeekSetSchema } from '..'
 
-const day = (date: string, shifts: object[] = []) => ({ date, schedule: { id: 3, name: 'Day' }, shifts })
+const day = (date: string, shifts: object[] = []) => ({ date, schedule: { id: 3, name: 'Day', color: 'none' }, shifts })
 const DAYS = ['2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07']
 const WEEK = {
   employee: { id: 9, name: 'Sara' },
+  job_title: '',
+  week_hours: 4,
   days: DAYS.map((date, index) => day(date, index === 1 ? [{ hour_from: 8, hour_to: 12, day_period: 'morning' }] : [])),
 }
 

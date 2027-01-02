@@ -10,6 +10,7 @@ from odoo import fields
 
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import ref
+from odoo.addons.liwan_hr.models.hr_employee_calendar import BREAK_PERIOD
 
 WEEK_DAYS = 7
 WEEK_PATCH_FIELDS = {'employee_id', 'schedule_id', 'week_start'}
@@ -45,14 +46,33 @@ def parse_week_set(payload):
     return values
 
 
+def week_hours(days):
+    """The planned working hours of the week's shifts, breaks left out."""
+    return round(sum(
+        (
+            shift['hour_to'] - shift['hour_from']
+            for entry in days.values()
+            for shift in entry['shifts']
+            if shift['day_period'] != BREAK_PERIOD
+        ),
+        0.0,
+    ), 2)
+
+
+def _dump_day_schedule(row):
+    return {**ref(row.calendar_id), 'color': row.calendar_id.color} if row else None
+
+
 def dump_roster_employee(employee, days):
     """One employee's week; ``days`` is the employee's entry of ``_liwan_day_shifts``."""
     return {
         'employee': ref(employee),
+        'job_title': employee.job_title or '',
+        'week_hours': week_hours(days),
         'days': [
             {
                 'date': fields.Date.to_string(day),
-                'schedule': ref(entry['row'].calendar_id) if entry['row'] else None,
+                'schedule': _dump_day_schedule(entry['row']),
                 'shifts': entry['shifts'],
             }
             for day, entry in days.items()
