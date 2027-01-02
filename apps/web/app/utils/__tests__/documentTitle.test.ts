@@ -81,6 +81,7 @@ describe('default layout document title integration', () => {
       useHydrated: () => Vue.ref(true),
       provideShellModel: () => ({ rail: Vue.ref({ all: [{ id: 'projects', labelKey: 'nav.projects', to: '/projects' }] }), activeModule: Vue.ref('projects') }),
       provideApplicationNavigation: () => undefined,
+      useAssistantSheet: () => ({ shown: Vue.ref(false) }),
       useCallChipHost: () => undefined,
       AppDrawer: {}, AppSidebar: {}, AppTabBar: {}, AppTopBar: {}, SettingsMobileNav: {}, SetupWizardModal: {}, SlideOverHost: {}, ShellNoticeBar: {},
       useSetupWizard: () => ({ openWizard: () => undefined }),

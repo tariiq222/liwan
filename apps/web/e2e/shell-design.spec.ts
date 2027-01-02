@@ -322,6 +322,8 @@ test.describe('top bar tools and slide-over panels', () => {
     await expect(panel).toBeVisible()
     // Navigating to another app page keeps the docked panel open.
     await menu.getByTestId('context-link-project-dashboard').click()
+    await expect(page).toHaveURL(/\/projects\/dashboard/)
+    await expect(page.getByTestId('shell-main')).toBeFocused()
     await expect(panel).toBeVisible()
     // Pressing Escape closes it, returns focus to its button, keeps it mounted and restores full sidebar width.
     await page.keyboard.press('Escape')
