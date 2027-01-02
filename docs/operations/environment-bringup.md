@@ -627,12 +627,29 @@ Owner decision on 29 December 2026, limited to trial registration and an explici
 server keys scoped to their respective CRM intakes in the same Liwan company. Verify configuration, permissions
 and delivery with synthetic data before activation. A paid workspace starts clean.
 
-In CRM settings, create separate server intakes for registration (`LIWAN_DEMO_CRM_KEY`) and sales requests
-(`LIWAN_DEMO_CRM_QUOTE_KEY`). Bind each secret to its intake with `crm.leads.create`, set the source to the demo
-and select `email_or_phone` matching. Enable «استقبال طلبات المبيعات» on the two dedicated intakes to route
-conflicting contact identities to authorized staff. Existing intakes default to off. Verify a public key and
-a server intake without this setting cannot promote a lead. Confirm an eligible agent or sales manager can
-receive internal notifications before admitting visitors.
+In CRM settings, an authorized manager configures two active server intakes in the same company.
+Select the demo source and `email_or_phone` on both. Enable «طلبات المبيعات ومراجعة الهوية» on both
+so conflicting contact identities go to authorized staff. Bind each secret to its intake with only
+`crm.leads.create`. Use these exact purposes.
+
+| Setting | Intake purpose | Consumer |
+|---|---|---|
+| `LIWAN_DEMO_CRM_KEY` | `registration` | Control API and shared worker |
+| `LIWAN_DEMO_CRM_QUOTE_KEY` | `quote` | Shared worker alone |
+
+Upgrading preserves the previous policy as `any` on existing intakes. It never infers purpose from
+names or prior traffic. Select the restricted purpose explicitly on each dedicated intake before enabling
+new trials. Changes apply to future calls and leave existing opportunities untouched. Verify a public
+key and a server intake without the sales setting cannot promote a lead. Confirm an eligible agent
+or sales manager can receive internal notifications.
+
+The worker checks each binding at `POST /api/v1/integration/crm/leads/readiness` with an empty JSON
+object and that intake's bearer key. Check for two distinct intake IDs in the same company with the
+expected purposes. An unavailable receiver, a broad or reversed purpose, and a missing or expired
+worker check must keep new admissions closed. The API never needs the quote secret. Keep the worker
+running to expire existing trials and retain queued work under its normal retry and retention limits.
+The demo client submits to `POST /api/v1/integration/crm/leads/demo`, which rechecks the bound purpose
+before accepting each submission. Never test readiness by sending a live lead.
 
 Before upgrading the trial database, close new admissions and let the existing worker finish pending
 `demo.intake` and `demo.quote` jobs. Migration 113 stops if any such job or registration is pending.

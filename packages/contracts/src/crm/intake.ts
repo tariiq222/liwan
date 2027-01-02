@@ -5,6 +5,7 @@ import { z } from 'zod'
 // publishable key, whose site owns the human check and the visitor limit). The settings routes manage the intake; the lead route is what the outside caller posts to. Spec:
 // docs/superpowers/specs/2026-12-21-integration-keys-and-events-contract.md sections 8, 9 and 12.
 
+export const CrmIntakeSubmissionPurposeSchema = z.enum(['any', 'registration', 'quote'])
 export const CrmIntakeModeSchema = z.enum(['server', 'web_form'])
 export const CrmIntakeDedupSchema = z.enum(['email', 'phone', 'email_or_phone'])
 
@@ -16,10 +17,17 @@ const ID = z.number().int().positive()
 
 const CrmIntakeTagSchema = z.strictObject({ id: ID, name: z.string() })
 
-/** A sales request carries a registration identity, which only a server may vouch for. */
-function checkSalesRequestsNeedServer(value: { mode?: z.infer<typeof CrmIntakeModeSchema>; allow_sales_requests?: boolean }, ctx: z.RefinementCtx) {
+/** A restricted purpose needs a trusted server intake with sales identity review enabled. */
+function checkIntakeConfiguration(value: {
+  mode: z.infer<typeof CrmIntakeModeSchema>
+  allow_sales_requests: boolean
+  submission_purpose: z.infer<typeof CrmIntakeSubmissionPurposeSchema>
+}, ctx: z.RefinementCtx) {
   if (value.mode === 'web_form' && value.allow_sales_requests) {
     ctx.addIssue({ code: 'custom', path: ['allow_sales_requests'], message: 'sales requests require a server intake' })
+  }
+  if (value.submission_purpose !== 'any' && (value.mode !== 'server' || !value.allow_sales_requests)) {
+    ctx.addIssue({ code: 'custom', path: ['submission_purpose'], message: 'a restricted purpose requires a server intake with sales requests enabled' })
   }
 }
 
@@ -42,10 +50,11 @@ export const CrmIntakeSchema = z.strictObject({
   dedup: CrmIntakeDedupSchema,
   business_email_only: z.boolean(),
   allow_sales_requests: z.boolean(),
+  submission_purpose: CrmIntakeSubmissionPurposeSchema,
   rate_limit_per_minute: RATE_LIMIT,
   /** Optimistic concurrency: a patch carries the revision it was made from; a stale one answers 409. */
   revision: z.number().int().min(1),
-}).superRefine(checkSalesRequestsNeedServer)
+}).superRefine(checkIntakeConfiguration)
 
 export const CrmIntakeListSchema = z.strictObject({
   items: z.array(CrmIntakeSchema),
@@ -63,6 +72,7 @@ const writableFields = {
   dedup: CrmIntakeDedupSchema,
   business_email_only: z.boolean(),
   allow_sales_requests: z.boolean(),
+  submission_purpose: CrmIntakeSubmissionPurposeSchema,
   rate_limit_per_minute: RATE_LIMIT,
 }
 
@@ -77,13 +87,19 @@ export const CrmIntakeCreateSchema = z.strictObject({
   dedup: writableFields.dedup.default('email_or_phone'),
   business_email_only: writableFields.business_email_only.default(false),
   allow_sales_requests: writableFields.allow_sales_requests.default(false),
+  submission_purpose: writableFields.submission_purpose.default('any'),
   rate_limit_per_minute: writableFields.rate_limit_per_minute.default(CRM_INTAKE_RATE_LIMIT_DEFAULT),
-}).superRefine(checkSalesRequestsNeedServer)
+}).superRefine(checkIntakeConfiguration)
 
 /** Any subset of the writable fields, with the revision the draft was made from; `mode` is not patchable. */
 export const CrmIntakePatchSchema = z.strictObject({
   ...Object.fromEntries(Object.entries(writableFields).map(([key, field]) => [key, field.optional()])) as { [K in keyof typeof writableFields]: z.ZodOptional<(typeof writableFields)[K]> },
   revision: z.number().int().min(1),
+}).superRefine((value, ctx) => {
+  // Other prerequisites depend on the stored intake; the server validates the merged state.
+  if (value.submission_purpose && value.submission_purpose !== 'any' && value.allow_sales_requests === false) {
+    ctx.addIssue({ code: 'custom', path: ['submission_purpose'], message: 'a restricted purpose requires sales requests enabled' })
+  }
 })
 
 // ----- The lead route: what the outside caller posts to `POST /api/v1/integration/crm/leads` -----
@@ -125,6 +141,7 @@ export const CrmLeadIntakeResponseSchema = z.union([
   z.strictObject({ status: z.literal('review') }),
 ])
 
+export type CrmIntakeSubmissionPurpose = z.infer<typeof CrmIntakeSubmissionPurposeSchema>
 export type CrmIntakeMode = z.infer<typeof CrmIntakeModeSchema>
 export type CrmIntakeDedup = z.infer<typeof CrmIntakeDedupSchema>
 export type CrmIntake = z.infer<typeof CrmIntakeSchema>

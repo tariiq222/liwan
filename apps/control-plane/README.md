@@ -35,3 +35,14 @@ Open points and limits, stated on purpose:
 - The cap is on lifetime purchases: a delivered AI value never exceeds 1,000,000,000 units (about 10,000 USD of top-ups per customer). A quote that would pass it is refused, a payment that would pass it is credited back, and a ledger already over it is delivered clamped. Whether the cap should apply to the current balance instead is an open product decision.
 - `units_used` at refund time is supplied by the operator, because the control plane cannot read tenant usage (R5). There is no automatic check. The generic invoice refund request (`POST commercial/invoices/:id/refund-request`) requires it too when the invoice's order carries an unrefunded top-up: 422 `units_used_required` without it, 409 `ai_topup_used` when it is above zero.
 - Under a VAT-inclusive pricing policy the units are computed on the gross amount of the line. The active policy today charges no tax.
+
+The disposable demo requires two different server-bound CRM intakes in the same company: registration purpose for
+`LIWAN_DEMO_CRM_KEY`, quote purpose for worker-only `LIWAN_DEMO_CRM_QUOTE_KEY`. The API receives only the first
+key. The shared worker probes both with `POST /api/v1/integration/crm/leads/readiness` and `{}`; only strict 200
+answers naming the company, intake and exact purpose count. A singleton worker-generation proof in schema 116
+binds the CRM URL and registration key with SHA-256, expires after 60 seconds by the database clock, and is
+renewed at most every 15 seconds. Worker startup clears the previous proof before probing; an invalid or
+unreachable pair clears it while cleanup and other worker duties continue. Evidence must match the current table OID and PostgreSQL start; a copied proof from a restored table is unusable. New form admission, new session allocation and clones require this proof. Active
+sessions retain their access, and queued deliveries wait for recovery or their existing expiry. Submissions use
+`POST /api/v1/integration/crm/leads/demo`, which rechecks explicit intake purpose before writing, including when
+a purpose changes between probes. Neither the proof nor public refusal responses contain either key.

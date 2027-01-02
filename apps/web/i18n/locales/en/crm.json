@@ -209,7 +209,8 @@
         "errors": {
           "nameRequired": "Enter a name for the intake.",
           "sourceRequired": "Choose the source.",
-          "limitRange": "Enter a number within the allowed range."
+          "limitRange": "Enter a number within the allowed range.",
+          "purposeRequiresServerSales": "Choose a server intake and enable sales requests and identity review before restricting its purpose."
         },
         "form": {
           "details": "Intake details",
@@ -236,8 +237,13 @@
           "limits": "Limits",
           "rateLimit": "Requests per minute for the intake",
           "rateLimitHint": "From 1 to 600. Above it a request is refused for a moment.",
-          "allowSalesRequests": "Receive sales requests",
-          "allowSalesRequestsHint": "Trusted server intake only. An explicit quote request raises priority and adds a follow-up and internal alert. Conflicting phone and email matches go to manual review without merging customers. Enabling this leaves existing opportunities unchanged."
+          "allowSalesRequests": "Sales requests and identity review",
+          "allowSalesRequestsHint": "Trusted server intake only. Conflicting phone and email matches go to manual review for registrations and quote requests. An explicit quote request raises priority and adds a follow-up and internal alert. Existing opportunities stay unchanged.",
+          "salesRequestsLocked": "Required for this purpose to keep identity conflicts under review. Select “Any submission” explicitly before switching this off.",
+          "submissionPurpose": "Submission purpose",
+          "submissionPurposeHint": "Applies to new submissions for this company only. Registration refuses quote requests; quote requests require an explicit sales request. Any submission preserves the current behavior. Existing opportunities stay unchanged.",
+          "submissionPurposeUnavailable": "A restricted purpose requires a server intake with sales requests and identity review enabled. The current purpose is retained when settings change.",
+          "purposeSummary": "Submission purpose: {purpose}"
         },
         "keys": {
           "title": "Keys",
@@ -279,6 +285,11 @@
           "sent": "We got your request and will be in touch soon.",
           "failed": "The request could not be sent. Try again.",
           "chooseForm": "Website form"
+        },
+        "purpose": {
+          "any": "Any submission (current behavior)",
+          "registration": "Registration only",
+          "quote": "Quote requests only"
         }
       }
     },

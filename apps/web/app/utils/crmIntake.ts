@@ -7,6 +7,7 @@ import {
   type CrmIntakeMode,
   type CrmIntakePatch,
   type IntegrationSite,
+  type CrmIntakeSubmissionPurpose,
 } from '@liwan/contracts'
 import type { ZodError } from 'zod'
 
@@ -31,6 +32,7 @@ export interface CrmIntakeDraft {
   userId: number | null
   dedup: CrmIntakeDedup
   allowSalesRequests: boolean
+  submissionPurpose: CrmIntakeSubmissionPurpose
   businessEmailOnly: boolean
   rateLimit: string
 }
@@ -45,6 +47,7 @@ export function crmIntakeDraftOf(intake?: CrmIntake): CrmIntakeDraft {
     dedup: intake?.dedup ?? 'email_or_phone',
     businessEmailOnly: intake?.business_email_only ?? false,
     allowSalesRequests: intake?.allow_sales_requests ?? false,
+    submissionPurpose: intake?.submission_purpose ?? 'any',
     rateLimit: String(intake?.rate_limit_per_minute ?? 60),
   }
 }
@@ -56,7 +59,7 @@ export function crmIntakeFieldErrors(error: ZodError): Record<string, string> {
   const errors: Record<string, string> = {}
   for (const issue of error.issues) {
     const field = String(issue.path[0] ?? 'name')
-    errors[field] ??= field === 'rate_limit_per_minute' ? 'limitRange' : field === 'source_id' ? 'sourceRequired' : 'nameRequired'
+    errors[field] ??= field === 'submission_purpose' ? 'purposeRequiresServerSales' : field === 'rate_limit_per_minute' ? 'limitRange' : field === 'source_id' ? 'sourceRequired' : 'nameRequired'
   }
   return errors
 }
@@ -72,6 +75,7 @@ export function crmIntakeCreateBody(draft: CrmIntakeDraft): { body: CrmIntakeCre
     dedup: draft.dedup,
     business_email_only: draft.businessEmailOnly,
     allow_sales_requests: draft.mode === 'server' && draft.allowSalesRequests,
+    submission_purpose: draft.submissionPurpose,
     rate_limit_per_minute: number(draft.rateLimit),
   })
   return parsed.success ? { body: parsed.data } : { errors: crmIntakeFieldErrors(parsed.error) }
@@ -79,6 +83,8 @@ export function crmIntakeCreateBody(draft: CrmIntakeDraft): { body: CrmIntakeCre
 
 /** The patch of a draft against the intake it was made from: only what changed, with the revision. `null` when nothing did. */
 export function crmIntakePatchBody(intake: CrmIntake, draft: CrmIntakeDraft): { body: CrmIntakePatch | null } | { errors: Record<string, string> } {
+  const checked = crmIntakeCreateBody(draft)
+  if ('errors' in checked) return checked
   const changes: Record<string, unknown> = {}
   if (draft.name.trim() !== intake.name) changes.name = draft.name
   if (draft.active !== intake.active) changes.active = draft.active
@@ -86,6 +92,7 @@ export function crmIntakePatchBody(intake: CrmIntake, draft: CrmIntakeDraft): { 
   if (draft.userId !== intake.user_id) changes.user_id = draft.userId
   if (draft.dedup !== intake.dedup) changes.dedup = draft.dedup
   if (draft.mode === 'server' && draft.allowSalesRequests !== intake.allow_sales_requests) changes.allow_sales_requests = draft.allowSalesRequests
+  if (draft.submissionPurpose !== intake.submission_purpose) changes.submission_purpose = draft.submissionPurpose
   if (draft.businessEmailOnly !== intake.business_email_only) changes.business_email_only = draft.businessEmailOnly
   if (number(draft.rateLimit) !== intake.rate_limit_per_minute) changes.rate_limit_per_minute = number(draft.rateLimit)
   if (Object.keys(changes).length === 0) return { body: null }

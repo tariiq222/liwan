@@ -1130,7 +1130,7 @@ class TestCrmLeadIntake(CrmIntakeCase):
         self.assertEqual(listed['total'], 2)
         item = next(row for row in listed['items'] if row['id'] == self.server.id)
         self.assertEqual(item, {
-            'id': self.server.id, 'name': 'Server intake', 'active': True, 'mode': 'server',
+            'id': self.server.id, 'name': 'Server intake', 'active': True, 'mode': 'server', 'submission_purpose': 'any',
             'source_id': self.source.id, 'source_name': self.source.name, 'source_code': 'website',
             'team_id': team.id, 'team_name': 'Team', 'user_id': self.agent.id, 'user_name': self.agent.name,
             'tag_ids': [tag.id], 'tags': [{'id': tag.id, 'name': 'Tag'}], 'dedup': 'email_or_phone',

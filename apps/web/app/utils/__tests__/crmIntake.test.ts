@@ -17,7 +17,7 @@ const intake: CrmIntake = {
   tag_ids: [],
   tags: [],
   dedup: 'email_or_phone',
-  business_email_only: false, allow_sales_requests: false,
+  business_email_only: false, allow_sales_requests: false, submission_purpose: 'any',
   rate_limit_per_minute: 60,
   revision: 3,
 }
@@ -151,5 +151,28 @@ describe('crmIntakeSiteForms', () => {
       site(3, { active: false, components: [leadForm([row(3, 'default', 4)], false)] }),
     ]
     expect(crmIntakeSiteForms(list, 4).map(form => [form.siteId, form.stopped])).toEqual([[1, 'site'], [2, 'leadForm'], [3, 'site']])
+  })
+})
+
+describe('intake purpose drafts', () => {
+  const server: CrmIntake = { ...intake, mode: 'server', allow_sales_requests: true, submission_purpose: 'registration' }
+
+  it('defaults general intakes to any and preserves the saved purpose', () => {
+    expect(crmIntakeDraftOf().submissionPurpose).toBe('any')
+    expect(crmIntakeDraftOf(server).submissionPurpose).toBe('registration')
+    expect(crmIntakePatchBody(server, crmIntakeDraftOf(server))).toEqual({ body: null })
+  })
+
+  it.each(['registration', 'quote'] as const)('creates %s only with server identity review enabled', submissionPurpose => {
+    const draft = { ...crmIntakeDraftOf(), name: 'Purpose', sourceId: 2, submissionPurpose, allowSalesRequests: true }
+    expect(crmIntakeCreateBody(draft)).toMatchObject({ body: { submission_purpose: submissionPurpose, allow_sales_requests: true } })
+    expect(crmIntakeCreateBody({ ...draft, allowSalesRequests: false })).toEqual({ errors: { submission_purpose: 'purposeRequiresServerSales' } })
+    expect(crmIntakeCreateBody({ ...draft, mode: 'web_form' })).toEqual({ errors: { submission_purpose: 'purposeRequiresServerSales' } })
+  })
+
+  it('changes purpose with a revision and rejects disabling identity review without explicit widening', () => {
+    expect(crmIntakePatchBody(server, { ...crmIntakeDraftOf(server), submissionPurpose: 'quote' })).toEqual({ body: { revision: 3, submission_purpose: 'quote' } })
+    expect(crmIntakePatchBody(server, { ...crmIntakeDraftOf(server), allowSalesRequests: false })).toEqual({ errors: { submission_purpose: 'purposeRequiresServerSales' } })
+    expect(crmIntakePatchBody(server, { ...crmIntakeDraftOf(server), submissionPurpose: 'any', allowSalesRequests: false })).toEqual({ body: { revision: 3, submission_purpose: 'any', allow_sales_requests: false } })
   })
 })

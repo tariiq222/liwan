@@ -22,6 +22,8 @@ export type PassDeps = {
   /** Undefined while the demo is switched off: then nothing is cloned and no credentials are made. */
   keys: DemoKeys | undefined
   signal: AbortSignal
+  /** A fresh matching CRM pair proof is required to start a new database; cleanup and reentry remain available. */
+  allowClone?: boolean
   leadDelivery?: LeadDelivery
   raiseAlert?: (code: 'drop_failing', detail: string) => Promise<void>
 }
@@ -76,7 +78,7 @@ type DueEffect = {
 }
 
 /** The one effect to run now. Free slots bound the clones, so the drops behind them are never starved. */
-async function nextEffect({ pool, keys }: Pick<PassDeps, 'pool' | 'keys'>): Promise<DueEffect | undefined> {
+async function nextEffect({ pool, keys, allowClone }: Pick<PassDeps, 'pool' | 'keys' | 'allowClone'>): Promise<DueEffect | undefined> {
   const { rows } = await pool.query<DueEffect>(
     `SELECT due.kind, s.id, s.slug, s.host, s.database_name, s.request_id, s.state, r.email, r.name, r.company,
             to_char(s.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS expires_at
@@ -86,11 +88,11 @@ async function nextEffect({ pool, keys }: Pick<PassDeps, 'pool' | 'keys'>): Prom
          WHEN s.expires_at <= now() THEN NULL
          WHEN s.state = 'active' AND (s.applied_expires_at <> s.expires_at OR s.database_verified_at IS NULL) THEN 'extend'
          WHEN NOT $1 THEN NULL
-         WHEN s.state = 'provisioning' AND r.purged_at IS NULL THEN 'clone'
+         WHEN s.state = 'provisioning' AND r.purged_at IS NULL AND $2 THEN 'clone'
          WHEN s.registry_published AND EXISTS (SELECT 1 FROM demo_handoffs h WHERE h.session_id = s.id AND h.state = 'pending') THEN 'rotate'
        END AS kind) due
       WHERE s.dropped_at IS NULL AND s.next_attempt_at <= now() AND due.kind IS NOT NULL
-      ORDER BY array_position(ARRAY['extend', 'clone', 'rotate', 'drop'], due.kind), s.next_attempt_at, s.created_at LIMIT 1`, [keys !== undefined])
+      ORDER BY array_position(ARRAY['extend', 'clone', 'rotate', 'drop'], due.kind), s.next_attempt_at, s.created_at LIMIT 1`, [keys !== undefined, allowClone === true])
   return rows[0]
 }
 

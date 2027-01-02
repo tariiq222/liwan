@@ -17649,6 +17649,26 @@
       "handler": "create_lead",
       "no_capability_reason": "The tenant's lead intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `crm.leads.create`, the key's company and the feature before the handler runs, the handler requires the intake the key leads to (the bound one of a secret key, the one behind the named lead form of its website for a publishable key), and the machine identity is limited by its own ACL rows and record rules; no user capability applies. A wrong key, scope or intake is the same 404."
     },
+    "POST /api/v1/integration/crm/leads/demo": {
+      "addon": "liwan_crm",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [],
+      "handler": "create_demo_lead",
+      "no_capability_reason": "The CRM demo receiver and readiness probe use auth='integration_key' with the sole crm.leads.create scope, whose registered feature crm.enabled is checked by authentication. The machine identity uses existing ACLs and company record rules, without sudo. Both handlers require an active same-company bound secret server intake with sales requests enabled, email_or_phone dedup and an explicit registration/quote purpose; the demo receiver also checks the submitted purpose before CRM writes. Readiness accepts only an empty JSON object and discloses only company_id, intake_id and submission_purpose. Every authorization or eligibility refusal is the existing single 404; no session capability applies."
+    },
+    "POST /api/v1/integration/crm/leads/readiness": {
+      "addon": "liwan_crm",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [],
+      "handler": "readiness",
+      "no_capability_reason": "The CRM demo receiver and readiness probe use auth='integration_key' with the sole crm.leads.create scope, whose registered feature crm.enabled is checked by authentication. The machine identity uses existing ACLs and company record rules, without sudo. Both handlers require an active same-company bound secret server intake with sales requests enabled, email_or_phone dedup and an explicit registration/quote purpose; the demo receiver also checks the submitted purpose before CRM writes. Readiness accepts only an empty JSON object and discloses only company_id, intake_id and submission_purpose. Every authorization or eligibility refusal is the existing single 404; no session capability applies."
+    },
     "POST /api/v1/integration/helpdesk/tickets": {
       "addon": "liwan_helpdesk",
       "auth": "integration_key",

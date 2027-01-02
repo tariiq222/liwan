@@ -17136,6 +17136,15 @@
             "maximum": 9007199254740991,
             "type": "integer"
           },
+          "submission_purpose": {
+            "default": "any",
+            "enum": [
+              "any",
+              "registration",
+              "quote"
+            ],
+            "type": "string"
+          },
           "tag_ids": {
             "default": [],
             "items": {
@@ -17183,6 +17192,7 @@
           "dedup",
           "business_email_only",
           "allow_sales_requests",
+          "submission_purpose",
           "rate_limit_per_minute"
         ],
         "type": "object"
@@ -17260,6 +17270,14 @@
                   "type": "integer"
                 },
                 "source_name": {
+                  "type": "string"
+                },
+                "submission_purpose": {
+                  "enum": [
+                    "any",
+                    "registration",
+                    "quote"
+                  ],
                   "type": "string"
                 },
                 "tag_ids": {
@@ -17345,6 +17363,7 @@
                 "dedup",
                 "business_email_only",
                 "allow_sales_requests",
+                "submission_purpose",
                 "rate_limit_per_minute",
                 "revision"
               ],
@@ -17412,6 +17431,14 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "submission_purpose": {
+            "enum": [
+              "any",
+              "registration",
+              "quote"
+            ],
+            "type": "string"
           },
           "tag_ids": {
             "items": {
@@ -17513,6 +17540,14 @@
           "source_name": {
             "type": "string"
           },
+          "submission_purpose": {
+            "enum": [
+              "any",
+              "registration",
+              "quote"
+            ],
+            "type": "string"
+          },
           "tag_ids": {
             "items": {
               "exclusiveMinimum": 0,
@@ -17596,10 +17631,20 @@
           "dedup",
           "business_email_only",
           "allow_sales_requests",
+          "submission_purpose",
           "rate_limit_per_minute",
           "revision"
         ],
         "type": "object"
+      },
+      "CrmIntakeSubmissionPurposeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "any",
+          "registration",
+          "quote"
+        ],
+        "type": "string"
       },
       "CrmLeadIntakeRequestSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -232098,6 +232143,84 @@
           "feature_keys": [],
           "feature_operation": null,
           "handler": "create_lead",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/crm/leads/demo": {
+      "post": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_crm.CrmLeadIntakeController.create_demo_lead.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "create_demo_lead",
+        "tags": [
+          "liwan_crm"
+        ],
+        "x-liwan": {
+          "addon": "liwan_crm",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "CrmLeadIntakeController",
+          "feature_keys": [],
+          "feature_operation": null,
+          "handler": "create_demo_lead",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/crm/leads/readiness": {
+      "post": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_crm.CrmLeadIntakeController.readiness.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "readiness",
+        "tags": [
+          "liwan_crm"
+        ],
+        "x-liwan": {
+          "addon": "liwan_crm",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "CrmLeadIntakeController",
+          "feature_keys": [],
+          "feature_operation": null,
+          "handler": "readiness",
           "readonly": false,
           "route_type": "json2"
         }

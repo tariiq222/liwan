@@ -32,7 +32,7 @@ const allowedControl = new Set([
   'commercial/outbox.ts', 'commercial/customer-http.ts', 'commercial/mail-layout.ts',
   'public-site/contact-requests.ts',
 ])
-const allowedDemo = new Set(['http.ts', 'scheduler.ts', 'worker.ts', 'intake.ts', 'service.ts', 'codes.ts', 'lead-delivery.ts', 'registry.ts', 'settings.ts', 'crypto.ts', 'mail.ts', 'alerts.ts', 'transitions.ts', 'crm-client.ts'])
+const allowedDemo = new Set(['http.ts', 'scheduler.ts', 'worker.ts', 'intake.ts', 'service.ts', 'codes.ts', 'lead-delivery.ts', 'registry.ts', 'settings.ts', 'crypto.ts', 'mail.ts', 'alerts.ts', 'transitions.ts', 'crm-client.ts', 'crm-readiness.ts'])
 const allowedContracts = new Set(['demo.ts', 'one-line.ts', 'server.ts', 'commercial/schemas.ts', 'commercial/catalog.ts', 'commercial/ai-topup.ts', 'commercial/entitlements.ts', 'commercial/plan-entitlements.ts', 'commercial/quotes.ts'])
 const allowedPackages = new Set(['pg', 'pg-types', 'pg-int8', 'pg-connection-string', 'pg-protocol', 'pg-cloudflare', 'pgpass', 'pg-pool', 'postgres-array', 'postgres-date', 'postgres-interval', 'postgres-bytea', 'xtend', 'split2', 'zod'])
 const [bundle] = Object.values(result.metafile.outputs)
@@ -49,7 +49,7 @@ for (const path of contributing) {
 }
 const builtins = new Set(builtinModules.map(name => name.replace(/^node:/, '')))
 for (const imported of bundle.imports) if (imported.external && (!builtins.has(imported.path.replace(/^node:/, '')) || imported.path.replace(/^node:/, '') === 'child_process')) throw new Error(`lab_bundle_external_refused: ${imported.path}`)
-for (const required of ['http.ts', 'scheduler.ts', 'worker.ts', 'intake.ts', 'service.ts', 'codes.ts', 'lead-delivery.ts', 'registry.ts']) {
+for (const required of ['http.ts', 'scheduler.ts', 'worker.ts', 'intake.ts', 'service.ts', 'codes.ts', 'lead-delivery.ts', 'registry.ts', 'crm-readiness.ts']) {
   if (!contributing.includes(`apps/control-plane/src/demo/${required}`)) throw new Error(`lab_real_demo_module_missing: ${required}`)
 }
 const provenance = { schemaVersion: 1, labOnly: true, sha256: createHash('sha256').update(result.outputFiles[0].contents).digest('hex'),

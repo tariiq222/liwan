@@ -8,6 +8,8 @@ import { demoSignedBody, type DemoAction } from '@liwan/commercial-contracts'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { demoHandler } from '../../../apps/control-plane/src/demo/http.js'
 import { createDemoEngine } from '../../../apps/control-plane/src/demo/scheduler.js'
+import { createDemoCrmReadiness } from '../../../apps/control-plane/src/demo/crm-readiness.js'
+import type { CrmReadiness } from '../../../apps/control-plane/src/demo/crm-client.js'
 import { createLeadDelivery } from '../../../apps/control-plane/src/demo/lead-delivery.js'
 import type { DemoSettings } from '../../../apps/control-plane/src/demo/settings.js'
 import type { Config } from '../../../apps/control-plane/src/config.js'
@@ -34,29 +36,41 @@ const counts = { registrations: 0, quotes: 0, email: 0, sms: 0, verified: 0, ent
 const channel = { email: '', sms: '' }
 const leads = new Map<string, number>()
 const syntheticEmail = (email: string) => /^[a-z0-9-]+@company\.example\.test$/.test(email)
-const crm = { async submitLead(key: string, form: { email: string; sales_request?: unknown }): Promise<number> {
-  if (!syntheticEmail(form.email)) throw new Error('lab_visitor_refused')
-  if (form.sales_request) { assert.equal(key, settings.crmQuoteKey); counts.quotes++ }
-  else { assert.equal(key, settings.crmKey); counts.registrations++ }
-  if (!leads.has(form.email)) leads.set(form.email, leads.size + 1)
-  return leads.get(form.email)!
-} }
+const crm = {
+  async readiness(key: string): Promise<CrmReadiness> {
+    assert.ok(key === settings.crmKey || key === settings.crmQuoteKey, 'lab_crm_key_refused')
+    return { company_id: 1, intake_id: key === settings.crmKey ? 1 : 2, submission_purpose: key === settings.crmKey ? 'registration' : 'quote' }
+  },
+  async submitLead(key: string, form: { email: string; sales_request?: unknown }): Promise<number> {
+    if (!syntheticEmail(form.email)) throw new Error('lab_visitor_refused')
+    if (form.sales_request) { assert.equal(key, settings.crmQuoteKey); counts.quotes++ }
+    else { assert.equal(key, settings.crmKey); counts.registrations++ }
+    if (!leads.has(form.email)) leads.set(form.email, leads.size + 1)
+    return leads.get(form.email)!
+  },
+}
+const abort = new AbortController()
+const readiness = createDemoCrmReadiness({ pool, crm, settings })
+await readiness.clear()
+assert.equal(await readiness.verify(abort.signal), true, 'lab_crm_pair_refused')
 const handler = demoHandler(pool, { service, settings, domainSuffix: () => 'demo.example.test', crm,
   mail: { async send(message) { if (!syntheticEmail(message.to)) throw new Error('lab_visitor_refused'); channel.email = message.subject.slice(0, 6); counts.email++; return { accepted: true, provider_message_id: 'synthetic-only' } } },
   sms: async (recipient, code) => { if (!/^\+96650000\d{4}$/.test(recipient)) throw new Error('lab_visitor_refused'); channel.sms = code; counts.sms++; return true },
   humanCheck: async token => token === 'synthetic-lab-only', overLimit: () => false, bucket: address => address,
 })
 const host = simulatedEffects(stateDir)
-const abort = new AbortController()
 const engine = () => createDemoEngine({ pool, config: {} as Config, runtime: {
   schemaVersion: 1, projectName: 'liwan-isolated-demo-lab', composeFile: join(stateDir, 'unused-compose'), envFile: join(stateDir, 'unused-env'), stateDir, domainSuffix: 'demo.example.test',
 }, settings, signal: abort.signal, effects: host.effects,
-  leadDelivery: createLeadDelivery({ pool, crm, settings }), log: () => { console.error('lab_worker_failed') },
+  leadDelivery: createLeadDelivery({ pool, crm, settings, readiness }), log: () => { console.error('lab_worker_failed') },
 })
 let worker = engine()
 let busy = false
 let healthy = true
-const tick = async () => { for (let n = 0; n < 6; n++) await worker.tick() }
+const tick = async () => {
+  assert.equal(await readiness.verify(abort.signal), true, 'lab_crm_pair_refused')
+  for (let n = 0; n < 6; n++) await worker.tick()
+}
 const call = async (action: DemoAction, body: unknown, tenant = '', address = '192.0.2.1') => {
   const raw = JSON.stringify(body)
   const headers = signServiceRequest({ method: 'POST', path: `/v1/customer/demo/${action}`, body: demoSignedBody(action, address, tenant, raw),
@@ -70,6 +84,7 @@ async function snapshot() {
     verification: counts.verified, entry: counts.entry, registration: counts.registrations, quote: counts.quotes, cleanup: sessions.find(row => row.state === 'dropped')?.n ?? 0, purged_visitors: Number((await pool.query('SELECT count(*)::int AS n FROM demo_requests WHERE purged_at IS NOT NULL')).rows[0].n), simulated_effects: { ...host.counts } }
 }
 async function trial(hold: boolean) {
+  assert.equal(await readiness.verify(abort.signal), true, 'lab_crm_pair_refused')
   const before = await snapshot()
   if (before.visitors >= MAX_VISITORS) return { status: 429, data: { code: 'lab_volume_limit' } }
   if (hold && (await pool.query("SELECT count(*)::int AS n FROM demo_sessions WHERE dropped_at IS NULL")).rows[0].n >= MAX_HELD) return { status: 429, data: { code: 'lab_hold_limit' } }

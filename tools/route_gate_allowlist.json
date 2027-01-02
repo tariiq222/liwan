@@ -36,6 +36,13 @@
       "routes": [
         "liwan_crm/controllers/lead_intake.py:create_lead"
       ]
+    },
+    {
+      "reason": "The CRM demo receiver and readiness probe use auth='integration_key' with the sole crm.leads.create scope, whose registered feature crm.enabled is checked by authentication. The machine identity uses existing ACLs and company record rules, without sudo. Both handlers require an active same-company bound secret server intake with sales requests enabled, email_or_phone dedup and an explicit registration/quote purpose; the demo receiver also checks the submitted purpose before CRM writes. Readiness accepts only an empty JSON object and discloses only company_id, intake_id and submission_purpose. Every authorization or eligibility refusal is the existing single 404; no session capability applies.",
+      "routes": [
+        "liwan_crm/controllers/lead_intake.py:create_demo_lead",
+        "liwan_crm/controllers/lead_intake.py:readiness"
+      ]
     }
   ],
   "no_capability": [
@@ -362,6 +369,13 @@
       "reason": "The tenant's ticket intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `helpdesk.tickets.create`, the key's company, the bound intake and the feature before the handler runs, and the machine identity holds a create-only ACL on tickets; no user capability applies. Every refusal is the same 404.",
       "routes": [
         "liwan_helpdesk/controllers/intake.py:create_ticket"
+      ]
+    },
+    {
+      "reason": "The CRM demo receiver and readiness probe use auth='integration_key' with the sole crm.leads.create scope, whose registered feature crm.enabled is checked by authentication. The machine identity uses existing ACLs and company record rules, without sudo. Both handlers require an active same-company bound secret server intake with sales requests enabled, email_or_phone dedup and an explicit registration/quote purpose; the demo receiver also checks the submitted purpose before CRM writes. Readiness accepts only an empty JSON object and discloses only company_id, intake_id and submission_purpose. Every authorization or eligibility refusal is the existing single 404; no session capability applies.",
+      "routes": [
+        "liwan_crm/controllers/lead_intake.py:create_demo_lead",
+        "liwan_crm/controllers/lead_intake.py:readiness"
       ]
     }
   ]

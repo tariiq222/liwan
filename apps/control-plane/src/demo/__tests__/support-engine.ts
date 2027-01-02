@@ -10,6 +10,7 @@ import { codeDigest, demoKeys, emailKey, proofKey } from '../crypto.js'
 import { createDemoEngine, DemoEffectFailure, type DemoEffects, type LeadDelivery } from '../scheduler.js'
 import { allocate, type VerifyOutcome } from '../service.js'
 import type { DemoSettings } from '../settings.js'
+import { seedDemoCrmReady } from './support-surface.js'
 import { endSession, type EndReason } from '../transitions.js'
 
 // A demo engine on a scratch database: real rows, a real registry file, and a pretend host whose databases live in a set.
@@ -31,6 +32,7 @@ export async function resetDemo(pool: Pool): Promise<void> {
   await pool.query('TRUNCATE demo_codes, demo_deliveries')
   await pool.query('UPDATE demo_registry_state SET revision=0, lease_holder=NULL, lease_until=NULL')
   await pool.query("DELETE FROM commercial_outbox WHERE kind LIKE 'demo.%'")
+  await seedDemoCrmReady(pool, SETTINGS)
 }
 
 export async function openDemoDatabase(): Promise<Pool> {

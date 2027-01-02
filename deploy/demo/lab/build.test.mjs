@@ -15,7 +15,7 @@ test('bundles actual demo lifecycle with bundled pg, only builtin externals, and
   const provenance = JSON.parse(await readFile(new URL('./dist/provenance.json', import.meta.url), 'utf8'))
   assert.equal(provenance.sha256, createHash('sha256').update(bundle).digest('hex'))
   for (const forbidden of ['function customerHttp(', 'function createPaymentAttempt(', 'function openEffectChannel(', 'function runDemoEffect(', 'function createCrmClient(', 'function loadConfig(']) assert.ok(!bundle.toString().includes(forbidden), forbidden)
-  for (const name of ['http', 'scheduler', 'worker', 'intake', 'lead-delivery', 'service', 'registry', 'codes']) assert.ok(provenance.sources.some(source => source.path === `apps/control-plane/src/demo/${name}.ts`))
+  for (const name of ['http', 'scheduler', 'worker', 'intake', 'lead-delivery', 'service', 'registry', 'codes', 'crm-readiness']) assert.ok(provenance.sources.some(source => source.path === `apps/control-plane/src/demo/${name}.ts`))
   assert.ok(provenance.sources.some(source => source.path.startsWith('node_modules/pg/')))
   assert.ok(provenance.sources.every(source => !source.path.includes('__tests__') && !source.path.includes('pg-native') && !source.path.endsWith('/config.ts') && !source.path.includes('vendor-alerts')))
   const meta = JSON.parse(await readFile(new URL('./dist/bundle-inputs.json', import.meta.url), 'utf8'))

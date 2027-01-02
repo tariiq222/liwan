@@ -3,7 +3,7 @@ import type { Pool } from 'pg'
 export const LAB_DATABASE = 'liwan_control_scratch_ovh_only'
 export const LAB_ROLE = 'trial_only'
 export const LAB_TABLES = [
-  'commercial_outbox', 'demo_claims', 'demo_codes', 'demo_deliveries', 'demo_handoffs',
+  'commercial_outbox', 'demo_claims', 'demo_codes', 'demo_crm_readiness', 'demo_deliveries', 'demo_handoffs',
   'demo_quotes', 'demo_registry_state', 'demo_requests', 'demo_sessions', 'service_nonces',
 ] as const
 export const MAX_VISITORS = 10

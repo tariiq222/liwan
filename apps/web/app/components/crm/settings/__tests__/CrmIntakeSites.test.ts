@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderGated, type GatedCase } from '../../../../utils/__tests__/renderGated'
-import { intakeSites, pausedIntakeSites, webFormIntake } from '../../../../../stories/crm/settings/crmIntakeFixtures'
+import { intakeSites, pausedIntakeSites, serverIntake, webFormIntake } from '../../../../../stories/crm/settings/crmIntakeFixtures'
 
 // The websites of an intake as its page draws them, for the identities and site states that decide what is offered.
 const CAPABILITIES = ['crm.settings.read', 'integrations.read', 'integrations.manage']
@@ -39,5 +39,30 @@ describe('the snippet card of an intake', () => {
   it('leaves out the forms that send nothing', async () => {
     expect((await draw('CrmIntakeSnippetCard', pausedIntakeSites)).child('SharedRecordSection')).toEqual([])
     expect((await draw('CrmIntakeSnippetCard', intakeSites)).control('crm-intake-snippet')).toHaveLength(1)
+  })
+})
+
+
+describe('the intake edit page', () => {
+  const page = (record: typeof webFormIntake) => renderGated({
+    file: 'pages/settings/apps/crm/intakes/[id]/edit.vue', params: { id: String(record.id) },
+    data: { useCrmIntake: record }, capabilities: ['crm.settings.read'],
+  }, true)
+
+  it('keeps website forms and snippets together without offering intake-bound keys', async () => {
+    const view = await page(webFormIntake)
+    expect(view.child('CrmIntakeSitesCard')).toHaveLength(1)
+    expect(view.child('CrmIntakeSnippetCard')).toHaveLength(1)
+    expect(view.child('CrmIntakeKeysCard')).toEqual([])
+    expect(view.child('CrmIntakeForm')).toEqual([])
+    expect(view.child('UAlert')[0]?.attrs.description).toBe('crm.settings.intakes.form.purposeSummary')
+  })
+
+  it('keeps restricted server purposes visible with the server keys', async () => {
+    const view = await page({ ...serverIntake, allow_sales_requests: true, submission_purpose: 'registration' })
+    expect(view.child('CrmIntakeKeysCard')).toHaveLength(1)
+    expect(view.child('CrmIntakeSitesCard')).toEqual([])
+    expect(view.child('CrmIntakeSnippetCard')).toEqual([])
+    expect(view.child('UAlert')[0]?.attrs.description).toBe('crm.settings.intakes.form.purposeSummary')
   })
 })
