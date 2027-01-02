@@ -36,8 +36,7 @@ def _identity(info):
 
 
 def _tenant(value):
-    _require(type(value) is dict and set(value) == web_staging.TENANT_FIELDS
-             and value['enabled'] is True and web_staging._integer(value['registryRevision'], 1))
+    _require(web_staging._tenant_shape(value) and value['enabled'] is True)
     for field in ('tenantId', 'database', 'filestore'):
         _require(type(value[field]) is str and re.fullmatch(
             '[a-z][a-z0-9_-]{0,62}' if field == 'tenantId' else '[a-z][a-z0-9_]{0,62}', value[field]))

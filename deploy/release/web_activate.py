@@ -23,7 +23,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from deploy.release import web_delivery, web_slot, web_staging, web_switch  # noqa: E402 - isolated entry
 from deploy.release.common import ReleaseError  # noqa: E402 - isolated entry
-from deploy.release.web_registry import Registry  # noqa: E402 - isolated entry
+from deploy.release.web_registry import MANIFEST_TYPES, Registry  # noqa: E402 - isolated entry
 from deploy.release.web_route_probe import RouteProbe, proof_directory  # noqa: E402 - isolated entry
 from deploy.shared.assets import _asset_kind  # noqa: E402 - isolated entry
 
@@ -35,7 +35,7 @@ PROOF_ENVIRONMENT = {'proxy': {'DOMAIN', 'LIWAN_TRUSTED_PROXIES'},
                      'recovery': {'DOMAIN', 'LIWAN_TRUSTED_PROXIES'}}
 # Selected fields only: never inspect environments, credentials or logs.
 TEMPLATE = ('{"id":{{json .Id}},"state":{{json .State.Status}},'
-            '"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},'
+            + web_staging.HEALTH_FIELD + ','
             '"service":{{json (index .Config.Labels "com.docker.compose.service")}},'
             '"project":{{json (index .Config.Labels "com.docker.compose.project")}},'
             '"oneoff":{{json (index .Config.Labels "com.docker.compose.oneoff")}},'
@@ -45,6 +45,9 @@ TEMPLATE = ('{"id":{{json .Id}},"state":{{json .State.Status}},'
             '"networkMode":{{json .HostConfig.NetworkMode}},'
             '"networks":{{json .NetworkSettings.Networks}}}')
 
+IMAGE_TEMPLATE = ('{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}},'
+                  '"descriptor":{{json (index . "Descriptor")}}}')
+
 
 def _require(condition):
     if not condition:
@@ -53,6 +56,34 @@ def _require(condition):
 
 def _digest(value):
     return type(value) is str and re.fullmatch('sha256:[a-f0-9]{64}', value) is not None
+
+
+def local_image_identity(run, reference, *, immutable=None, identity=None):
+    """Bind a local Docker image to its exact independently pinned manifest.
+
+    Classic Docker IDs are config digests; the containerd image store exposes
+    manifest IDs and a Descriptor. Never fall back to a config match when a
+    Descriptor is present but mismatches. Candidate config digests come only
+    from independently validated registry metadata, never the proof bundle.
+    """
+    immutable = reference if immutable is None else immutable
+    _require(type(immutable) is str and re.fullmatch(
+        r'ghcr\.io/tariiq222/liwan-(?:web|guard|caddy)@sha256:[a-f0-9]{64}', immutable))
+    if identity is not None:
+        _require(type(identity) is dict and set(identity) == {'platform', 'imageId'}
+                 and identity['platform'] == 'linux/amd64' and _digest(identity['imageId']))
+    value = web_staging._json(run(['/usr/bin/docker', 'image', 'inspect', '--format', IMAGE_TEMPLATE, reference]))
+    _require(type(value) is dict and set(value) == {'id', 'os', 'architecture', 'descriptor'}
+             and _digest(value['id']) and value['os'] == 'linux' and value['architecture'] == 'amd64')
+    descriptor = value['descriptor']
+    if descriptor is None:
+        _require(identity is None or value['id'] == identity['imageId'])
+    else:
+        manifest = immutable.split('@')[1]
+        _require(type(descriptor) is dict and type(descriptor.get('mediaType')) is str
+                 and descriptor['mediaType'] in MANIFEST_TYPES
+                 and descriptor.get('digest') == manifest and value['id'] == manifest)
+    return value['id']
 
 
 def _sha(raw):
@@ -175,6 +206,7 @@ class Authority:
                  and identity['platform'] == 'linux/amd64' and _digest(identity['imageId']))
         self.identity = identity
         self.run = run or web_staging._HostProbes(self.layout).run
+        self.image_id = local_image_identity(self.run, reference, identity=identity)
         self.snapshot = None
 
     def _read(self):
@@ -196,7 +228,7 @@ class Authority:
                  and attestation['host'] == self.tenant['host']
                  and attestation['image'] == self.delivery['images']['linux/amd64']
                  and _digest(attestation['imageId'])
-                 and (self.identity is None or attestation['imageId'] == self.identity['imageId'])
+                 and (self.identity is None or attestation['imageId'] == self.image_id)
                  and attestation['routeProofSha256'] == _sha(route)
                  and attestation['assetsProofSha256'] == _sha(assets)
                  and attestation['slotPlanSha256'] == _sha(plan_raw)
@@ -301,19 +333,18 @@ class Authority:
             if service == 'recovery':
                 from deploy.release.web_slot_runtime import verify_recovery_guard
                 expected_guard = baseline['guard']
-                guard_id = web_staging._json(self.run(['/usr/bin/docker', 'image', 'inspect', '--format',
-                                                     '{{json .Id}}', expected_guard['digest']]))
-                _require(_digest(guard_id))
+                guard_id = local_image_identity(self.run, expected_guard['digest'])
                 verify_recovery_guard(lambda args: self.run(['/usr/bin/docker', *args]),
                     _recovery_baseline(self.layout, self.project), self.project, guard_id,
                     configured_images={expected_guard['reference'], expected_guard['digest']})
 
             if service == 'web':
-                _require(row['configuredImage'] == attestation['image'] and row['image'] == self.identity['imageId'])
+                pinned = local_image_identity(self.run, attestation['image'], identity=self.identity)
+                _require(row['configuredImage'] == attestation['image']
+                         and row['image'] == pinned == attestation['imageId'])
             else:
                 wanted = baseline['proxy' if service == 'recovery' else service]
-                pinned = web_staging._json(self.run(['/usr/bin/docker', 'image', 'inspect', '--format',
-                                                    '{{json .Id}}', wanted['digest']]))
+                pinned = local_image_identity(self.run, wanted['digest'])
                 _require(_digest(pinned) and row['image'] == pinned and row['configuredImage'] == wanted['digest'])
             ports = row['ports']
             _require(type(ports) is dict)
@@ -321,8 +352,7 @@ class Authority:
             _require(published == ({'80/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '18182' if service == 'recovery' else '18181'}]}
                                    if service in {'proxy', 'recovery'} else {}))
             observations[service] = row
-        original_id = web_staging._json(self.run(['/usr/bin/docker', 'image', 'inspect', '--format',
-                                                  '{{json .Id}}', baseline['web']['digest']]))
+        original_id = local_image_identity(self.run, baseline['web']['digest'])
         _require(original_id == report['originalImageId'])
         return observations
 
@@ -428,7 +458,7 @@ def _original_runtime(layout):
         _require(len(ids) == 1 and web_staging._hex(ids[0]))
         row = web_staging._json(run(['/usr/bin/docker', 'inspect', '--format', TEMPLATE, ids[0]]))
         expected = baseline['serviceImages'][service]
-        pinned = web_staging._json(run(['/usr/bin/docker', 'image', 'inspect', '--format', '{{json .Id}}', expected['digest']]))
+        pinned = local_image_identity(run, expected['digest'])
         _require(row['id'] == ids[0] and row['project'] == project and row['service'] == service
                  and row['oneoff'] in ('False', 'false', '') and row['state'] == 'running' and row['health'] == 'healthy'
                  and row['configuredImage'] == expected['reference'] and _digest(pinned) and row['image'] == pinned)

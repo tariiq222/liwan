@@ -25,7 +25,6 @@ from .web_registry import Registry
 REFUSED = 'web_slot_runtime_refused'
 CLEANUP_INCOMPLETE = 'web_slot_cleanup_incomplete'
 ATTEMPT = 'com.liwan.staging-web.attempt'
-IMAGE = '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}}}'
 NETWORK = ('{"id":{{json .Id}},"name":{{json .Name}},"internal":{{json .Internal}},'
            '"labels":{{json .Labels}},"containers":{{json .Containers}},"ipam":{{json .IPAM}}}')
 ROW = web_activate.TEMPLATE[:-1] + ',"attempt":{{json (index .Config.Labels "' + ATTEMPT + '")}}}'
@@ -242,11 +241,9 @@ class SlotRuntime:
             _require(not self._docker(['network', 'ls', '-q', '--no-trunc', '--filter',
                                       'name=^' + web_slot.PROJECT + '_' + name + '$']).strip())
 
-    def _image(self, reference):
-        value = web_staging._json(self._docker(['image', 'inspect', '--format', IMAGE, reference]))
-        _require(type(value) is dict and set(value) == {'id', 'os', 'architecture'}
-                 and web_activate._digest(value['id']) and value['os'] == 'linux' and value['architecture'] == 'amd64')
-        return value['id']
+    def _image(self, reference, *, immutable=None, identity=None):
+        return web_activate.local_image_identity(lambda args: self._docker(args[1:]), reference,
+                                                 immutable=immutable, identity=identity)
 
     def images(self):
         _require(self.identities is None and not self.finished)
@@ -260,7 +257,7 @@ class SlotRuntime:
             _require(baseline['services'][role]['image'] in {pin['reference'], pin['digest']}
                      and re.fullmatch(r'ghcr\.io/tariiq222/liwan-(?:web|guard|caddy)@sha256:[a-f0-9]{64}', pin['digest']))
             identities[role] = self._image(pin['digest'])
-            _require(self._image(baseline['services'][role]['image']) == identities[role])
+            _require(self._image(baseline['services'][role]['image'], immutable=pin['digest']) == identities[role])
             baseline['services'][role]['image'] = pin['digest']
         # Qualify all renderer safety invariants before even pulling an image.
         # These unused placeholders authorize neither a network nor a mount.
@@ -269,10 +266,10 @@ class SlotRuntime:
                       'caddyFile': str(self.root / 'Caddyfile'), 'retainedAssets': str(self.root / 'retained')})
         reference = self.delivery['images']['linux/amd64']
         remote = Registry(self.layout.docker_config).image_identity(reference)
-        _require(type(remote) is dict and remote.get('platform') == 'linux/amd64' and web_activate._digest(remote.get('imageId')))
+        _require(type(remote) is dict and set(remote) == {'platform', 'imageId'}
+                 and remote['platform'] == 'linux/amd64' and web_activate._digest(remote['imageId']))
         self._docker(['pull', '--platform', 'linux/amd64', reference])
-        candidate = self._image(reference)
-        _require(candidate == remote['imageId'])
+        candidate = self._image(reference, identity=remote)
         self.sources, self.baseline = sources, baseline
         self.identities = {**identities, 'candidate': candidate}
         self._load()

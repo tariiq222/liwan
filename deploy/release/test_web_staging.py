@@ -47,6 +47,10 @@ class FakeProbes:
         staging._require(not self.busy)
         return {'services': {'web': 'synthetic-running-healthy'}, 'memoryBytes': 1024 ** 3, 'imageBytes': 1024 ** 3}
 
+    def verify_disabled_restore(self, project, source):
+        self.calls.append(('disabled-restore', project, str(source)))
+        return {'syntheticDisabledRestore': True}
+
     def capacity(self, disk):
         self.calls.append('capacity')
         return self.resources
@@ -78,7 +82,7 @@ class PreflightTests(unittest.TestCase):
                                                'LIWAN_CONTROL_STATE_DIR': str(root / 'control')})
         self.tenant = {'host': 'stage.stg.liwanos.com', 'tenantId': 'synthetic_canary',
                        'database': 'synthetic_canary_db', 'filestore': 'synthetic_canary_db',
-                       'enabled': True, 'registryRevision': 1}
+                       'enabled': True, 'registryRevision': 1, 'retired': False}
         self.registry = {'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [self.tenant]}
         self.write_json(self.registry_path, self.registry)
         self.write(self.demo, demo_state.EMPTY_SNAPSHOT.encode('ascii'))
@@ -196,6 +200,54 @@ class PreflightTests(unittest.TestCase):
                 self.refuses()
                 self.permit = old
         (self.layout.operator / 'permit.json').unlink()
+        self.refuses()
+
+    def publish_registry(self):
+        self.write_json(self.registry_path, self.registry)
+        self.permit['registrySha256'] = hashlib.sha256(self.registry_path.read_bytes()).hexdigest()
+        self.update_permit()
+
+    def test_canonical_and_absent_retired_preserve_full_tenant_and_raw_registry_pin(self):
+        for present in (True, False):
+            with self.subTest(present=present):
+                if present:
+                    self.tenant['retired'] = False
+                else:
+                    self.tenant.pop('retired', None)
+                self.publish_registry()
+                raw = self.registry_path.read_bytes()
+                with self.guard() as guard:
+                    self.assertEqual(guard.tenant, self.tenant)
+                    self.assertEqual('retired' in guard.tenant, present)
+                    self.assertEqual(guard._snapshot['permit']['registrySha256'], hashlib.sha256(raw).hexdigest())
+                self.assertEqual(self.registry_path.read_bytes(), raw)
+
+    def test_retired_true_malformed_and_extra_fields_refuse_in_every_registry_row(self):
+        for selected in (True, False):
+            for mutation in ({'retired': True}, {'retired': None}, {'retired': 0}, {'retired': 1},
+                             {'retired': 'false'}, {'retired': []}, {'retired': {}}, {'unexpected': False}):
+                with self.subTest(selected=selected, mutation=mutation):
+                    row = {**self.tenant, **mutation}
+                    if not selected:
+                        row.update(host='disabled.stg.liwanos.com', tenantId='disabled',
+                                   database='disabled_db', filestore='disabled_db', enabled=False)
+                    self.registry['targets'] = [row] if selected else [self.tenant, row]
+                    self.publish_registry()
+                    self.refuses()
+        self.registry['targets'] = [self.tenant]
+
+    def test_retired_field_is_not_projected_away_for_tenant_equality_or_digest(self):
+        # Registry and permit must have the same row, including an explicit false.
+        self.permit['tenant'] = {key: value for key, value in self.tenant.items() if key != 'retired'}
+        self.update_permit()
+        self.refuses()
+        self.permit['tenant'] = self.tenant
+        original_digest = self.permit['registrySha256']
+        self.registry['targets'] = [{key: value for key, value in self.tenant.items() if key != 'retired'}]
+        self.write_json(self.registry_path, self.registry)
+        self.permit['tenant'] = self.registry['targets'][0]
+        self.update_permit()
+        self.assertEqual(self.permit['registrySha256'], original_digest)
         self.refuses()
 
     def test_registry_pin_or_publication_drift_refuses(self):
@@ -444,6 +496,141 @@ class PreflightTests(unittest.TestCase):
         self.write(self.layout.operator / 'public.pem', self.key.read_bytes() + b'\n')
         self.refuses()
 
+    def disabled_restore_layout(self):
+        control = self.demo.parent.parent / 'restore-registry'
+        (control / 'registry.json').unlink()
+        control.chmod(0o775)
+        mounted = self.layout.path('/opt/liwan/releases') / self.base / 'deploy/data/restore-registry'
+        mounted.mkdir(parents=True, mode=0o755)
+        mounted.chmod(0o755)
+        shared_path = Path(self.config['LIWAN_SHARED_ENV_FILE'])
+        shared = staging._env(shared_path.read_bytes())
+        shared['LIWAN_RESTORE_ALLOW'] = ''
+        self.write_env(shared_path, shared)
+        # Model the real effect-owned registry directories without requiring chown.
+        effect = os.geteuid() + 1234
+        effect_inodes = {control.stat().st_ino, self.demo.parent.stat().st_ino}
+        original = os.fstat
+        def fstat(descriptor):
+            info = original(descriptor)
+            if info.st_ino not in effect_inodes:
+                return info
+            class EffectStat:
+                st_uid = effect
+                def __getattr__(self, name): return getattr(info, name)
+            return EffectStat()
+        owner_patch = patch.object(staging.os, 'fstat', side_effect=fstat)
+        ids_patch = patch.object(self.probes, 'writer_ids', return_value=(os.geteuid(), os.getegid(), effect))
+        owner_patch.start()
+        self.addCleanup(owner_patch.stop)
+        ids_patch.start()
+        self.addCleanup(ids_patch.stop)
+        return control, mounted
+
+    def test_disabled_never_published_restore_is_read_only_and_rechecked(self):
+        control, mounted = self.disabled_restore_layout()
+        with self.guard() as guard:
+            guard.recheck()
+        checks = [call for call in self.probes.calls if isinstance(call, tuple)]
+        self.assertEqual(len(checks), 4)
+        self.assertTrue(all(call == ('disabled-restore', self.config['LIWAN_RELEASE_PROJECT'], str(mounted)) for call in checks))
+        self.assertEqual(list(control.iterdir()), [])
+        self.assertEqual(list(mounted.iterdir()), [])
+
+    def test_missing_restore_registry_requires_explicit_empty_allow_and_unset_registry_dir(self):
+        self.disabled_restore_layout()
+        shared_path = Path(self.config['LIWAN_SHARED_ENV_FILE'])
+        baseline = staging._env(shared_path.read_bytes())
+        for mutation in ('missing-allow', 'nonempty-allow', 'empty-registry-dir', 'explicit-registry-dir'):
+            shared = dict(baseline)
+            if mutation == 'missing-allow': shared.pop('LIWAN_RESTORE_ALLOW')
+            if mutation == 'nonempty-allow': shared['LIWAN_RESTORE_ALLOW'] = '127.0.0.1'
+            if mutation == 'empty-registry-dir': shared['LIWAN_RESTORE_REGISTRY_DIR'] = ''
+            if mutation == 'explicit-registry-dir': shared['LIWAN_RESTORE_REGISTRY_DIR'] = '/unexpected'
+            self.write_env(shared_path, shared)
+            with self.subTest(mutation=mutation): self.refuses()
+
+    def test_disabled_restore_requires_both_trusted_empty_directories(self):
+        control, mounted = self.disabled_restore_layout()
+        for directory in (control, mounted):
+            for name in ('registry.json.pending', 'unexpected', 'registry.json'):
+                self.write(directory / name, b'{}')
+                with self.subTest(directory=directory.name, name=name): self.refuses()
+                (directory / name).unlink()
+        for directory in (control, mounted):
+            mode = directory.stat().st_mode & 0o777
+            directory.chmod(0o777)
+            with self.subTest(directory=directory.name): self.refuses()
+            directory.chmod(mode)
+
+    def test_disabled_restore_missing_linked_and_noncanonical_directories_refuse(self):
+        control, mounted = self.disabled_restore_layout()
+        for directory in (control, mounted):
+            original_mode = directory.stat().st_mode & 0o777
+            directory.chmod(0o700)
+            with self.subTest(directory=str(directory), change='mode'): self.refuses()
+            directory.chmod(original_mode)
+            moved = directory.with_name('moved-restore')
+            directory.rename(moved)
+            with self.subTest(directory=str(directory), change='missing'): self.refuses()
+            directory.symlink_to(moved)
+            with self.subTest(directory=str(directory), change='symlink'): self.refuses()
+            directory.unlink()
+            moved.rename(directory)
+
+    def test_disabled_restore_entry_added_during_descriptor_scan_refuses(self):
+        _, mounted = self.disabled_restore_layout()
+        original = os.listdir
+        inode = mounted.stat().st_ino
+        def listdir(descriptor):
+            entries = original(descriptor)
+            if type(descriptor) is int and os.fstat(descriptor).st_ino == inode:
+                self.write(mounted / 'registry.json.pending', b'pending')
+            return entries
+        with patch.object(staging.os, 'listdir', side_effect=listdir):
+            self.refuses()
+        self.assertTrue((mounted / 'registry.json.pending').exists())
+
+    def test_disabled_restore_directory_replaced_between_descriptors_refuses(self):
+        _, mounted = self.disabled_restore_layout()
+        original = staging._Layout.open
+        scans = 0
+        def open_path(layout, path, **kwargs):
+            nonlocal scans
+            if path == mounted:
+                scans += 1
+                if scans == 2:
+                    mounted.rename(mounted.with_name('old-restore'))
+                    mounted.mkdir(mode=0o755)
+            return original(layout, path, **kwargs)
+        with patch.object(staging._Layout, 'open', autospec=True, side_effect=open_path):
+            self.refuses()
+        self.assertEqual(scans, 2)
+
+    def test_disabled_restore_publication_during_inventory_refuses_without_deleting_it(self):
+        _, mounted = self.disabled_restore_layout()
+        original = self.probes.inventory
+        def inventory(*args):
+            result = original(*args)
+            self.write(mounted / 'registry.json.pending', b'pending')
+            return result
+        self.probes.inventory = inventory
+        self.refuses()
+        self.assertTrue((mounted / 'registry.json.pending').exists())
+
+    def test_disabled_restore_directory_and_live_state_change_block_recheck(self):
+        control, mounted = self.disabled_restore_layout()
+        with self.guard() as guard:
+            original = self.probes.verify_disabled_restore
+            self.probes.verify_disabled_restore = lambda *args: {'syntheticDisabledRestore': False}
+            with self.assertRaises(ReleaseError): guard.recheck()
+            self.probes.verify_disabled_restore = original
+            moved = mounted.with_name('old-restore-registry')
+            mounted.rename(moved)
+            mounted.mkdir(mode=0o755)
+            with self.assertRaises(ReleaseError): guard.recheck()
+        self.assertEqual(list(control.iterdir()), [])
+
     def test_nonempty_restore_registry_blocks_readiness(self):
         path = self.demo.parent.parent / 'restore-registry/registry.json'
         self.write_json(path, {'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [{'active': True}]})
@@ -525,6 +712,83 @@ class InventoryTests(unittest.TestCase):
             return self.counts if 'demo_sessions' in stdin else self.databases
         self.fail('unexpected command')
 
+    def disabled_restore_probe(self):
+        source = '/opt/liwan/releases/' + self.base + '/deploy/data/restore-registry'
+        self.restore_allow = 'empty\n'
+        self.restore_counts = '0|0\n'
+        self.restore_mounts = {service: {'id': row['id'], 'type': 'bind', 'source': source,
+                                      'destination': '/etc/liwan-restore', 'rw': False}
+                               for row in self.services.values() if (service := row['service']) in ('guard', 'web')}
+        def run(argv, *, stdin=None):
+            self.calls.append((argv, stdin))
+            if argv[1] == 'ps':
+                project = argv[-3].split('=', 2)[-1]
+                service = argv[-1].split('=', 2)[-1]
+                return '\n'.join(identifier for identifier, row in self.services.items()
+                                 if row['project'] == project and row['service'] == service) + '\n'
+            if argv[1] == 'inspect':
+                self.assertNotIn('json .Config.Env', argv[3])
+                self.assertNotIn('json .Mounts', argv[3])
+                if '.Config.Env' in argv[3]:
+                    return self.restore_allow
+                return json.dumps(self.restore_mounts[self.services[argv[-1]]['service']])
+            if argv[1] == 'exec':
+                self.assertEqual(stdin, staging.RESTORE_INVENTORY_SQL)
+                self.assertIn('BEGIN READ ONLY;', stdin)
+                self.assertIn('lock_timeout', stdin)
+                self.assertNotIn('sh', argv)
+                return self.restore_counts
+            self.fail('unexpected disabled restore command')
+        self.probes.run = run
+        return source
+
+    def test_disabled_restore_probe_selects_only_allow_marker_mounts_and_bounded_zero_counts(self):
+        source = self.disabled_restore_probe()
+        result = self.probes.verify_disabled_restore('synthetic', Path(source))
+        self.assertEqual(result['mounts'], self.restore_mounts)
+        self.assertEqual(set(result['containers']), {'proxy', 'guard', 'web', 'control-db'})
+        for argv, _ in self.calls:
+            self.assertNotIn(argv[1], ('pull', 'create', 'start', 'stop', 'run', 'rm', 'login'))
+
+    def test_disabled_restore_probe_refuses_missing_nonempty_duplicate_and_malformed_allow(self):
+        source = self.disabled_restore_probe()
+        for value in ('', '\n', 'nonempty\n', 'emptyempty\n', ' empt y\n', 'empty\nunknown\n'):
+            self.restore_allow = value
+            with self.subTest(value=value), self.assertRaises(ReleaseError):
+                self.probes.verify_disabled_restore('synthetic', Path(source))
+
+    def test_disabled_restore_probe_refuses_active_historical_or_unknown_restore_counts(self):
+        source = self.disabled_restore_probe()
+        for value in ('1|0\n', '0|1\n', '1|1\n', '0\n', 'unknown', '0|0|0\n', '-1|0\n'):
+            self.restore_counts = value
+            with self.subTest(value=value), self.assertRaises(ReleaseError):
+                self.probes.verify_disabled_restore('synthetic', Path(source))
+
+    def test_disabled_restore_probe_requires_one_fixed_container_per_service(self):
+        source = self.disabled_restore_probe()
+        for service in ('proxy', 'guard', 'web', 'control-db'):
+            row = next(row for row in self.services.values() if row['service'] == service)
+            duplicate = {**row, 'id': 'e' * 64}
+            self.services[duplicate['id']] = duplicate
+            with self.subTest(service=service, change='duplicate'), self.assertRaises(ReleaseError):
+                self.probes.verify_disabled_restore('synthetic', Path(source))
+            del self.services[duplicate['id']]
+            del self.services[row['id']]
+            with self.subTest(service=service, change='missing'), self.assertRaises(ReleaseError):
+                self.probes.verify_disabled_restore('synthetic', Path(source))
+            self.services[row['id']] = row
+
+    def test_disabled_restore_probe_refuses_wrong_writable_nonbind_and_malformed_mounts(self):
+        source = self.disabled_restore_probe()
+        for service in ('guard', 'web'):
+            for key, value in (('source', '/other'), ('destination', '/other'), ('rw', True), ('rw', 0),
+                               ('type', 'volume'), ('id', '0' * 64), ('extra', False)):
+                original = dict(self.restore_mounts[service])
+                self.restore_mounts[service][key] = value
+                with self.subTest(service=service, key=key, value=value), self.assertRaises(ReleaseError):
+                    self.probes.verify_disabled_restore('synthetic', Path(source))
+                self.restore_mounts[service] = original
+
     def test_inventory_queries_only_fixed_read_only_commands_and_never_runs_a_container(self):
         result = self.probes.inventory('synthetic', self.pins, [])
         self.assertEqual(result['memoryBytes'], 1024 ** 3)
@@ -537,6 +801,21 @@ class InventoryTests(unittest.TestCase):
         self.assertIn('FROM demo_codes WHERE expires_at>now()', queries)
         self.assertIn('status_expires_at>now()', queries)
         self.assertIn("state IN ('queued','running','needs_intervention')", queries)
+
+    def test_inventory_uses_shared_optional_health_projection(self):
+        self.probes.inventory('synthetic', self.pins, [])
+        templates = [argv[3] for argv, _ in self.calls if argv[1] == 'inspect']
+        self.assertTrue(templates)
+        for template in templates:
+            self.assertIn(staging.HEALTH_FIELD, template)
+            self.assertNotIn('.State.Health', template)
+
+    def test_malformed_projected_health_is_never_absent_health(self):
+        egress = self.add_main_service('tenant-storage-egress')
+        for health in (False, True, 0, 1, '', [], {}, ['healthy'], {'Status': 'healthy'}):
+            egress['health'] = health
+            with self.subTest(health=health), self.assertRaises(ReleaseError):
+                self.probes.inventory('synthetic', self.pins, [])
 
     def test_every_active_aggregate_and_unknown_response_blocks(self):
         for index in range(7):

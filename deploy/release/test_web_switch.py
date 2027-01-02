@@ -60,7 +60,7 @@ class SwitchTests(unittest.TestCase):
             self.addCleanup(os.close, descriptor)
         self.now = 1800000000
         self.tenant = {'host': 'internal.stg.liwanos.com', 'tenantId': 'internal', 'database': 'internal_db',
-                       'filestore': 'internal_db', 'enabled': True, 'registryRevision': 1}
+                       'filestore': 'internal_db', 'enabled': True, 'registryRevision': 1, 'retired': False}
         evidence = {'source': {**load_source(), 'mainCommit': 'c' * 40}, 'checkoutCommit': 'd' * 40,
                     'mainCi': {'runId': 12, 'attempt': 1, 'jobsSha256': '1' * 64},
                     'webCi': {'runId': 11, 'attempt': 1, 'jobsSha256': '2' * 64}}
@@ -110,6 +110,36 @@ class SwitchTests(unittest.TestCase):
         self.subject.restore(self.layout, self.probe)
         self.assertEqual(fresh_request('candidate-only.js'), b'candidate chunk')
         self.assertEqual(fresh_request('page'), b'old page')
+
+    def test_canonical_retired_false_is_preserved_in_persisted_activation(self):
+        self.switch()
+        journal = json.loads((self.layout.state / 'web-activation.json').read_text())
+        self.assertEqual(journal['tenant'], self.tenant)
+        self.assertIs(journal['tenant']['retired'], False)
+        self.assertEqual(self.subject.restore(self.layout, self.probe)['status'], 'restored')
+
+    def test_absent_retired_is_accepted_without_normalizing_persisted_tenant(self):
+        self.tenant.pop('retired')
+        self.guard._snapshot['permit']['tenant'] = copy.deepcopy(self.tenant)
+        self.switch()
+        journal = json.loads((self.layout.state / 'web-activation.json').read_text())
+        self.assertEqual(journal['tenant'], self.tenant)
+        self.assertNotIn('retired', journal['tenant'])
+        self.assertEqual(self.subject.restore(self.layout, self.probe)['status'], 'restored')
+
+    def test_persisted_tenant_rejects_retired_true_malformed_and_extra_fields(self):
+        self.switch()
+        path = self.layout.state / 'web-activation.json'
+        original = json.loads(path.read_text())
+        for mutation in ({'retired': True}, {'retired': None}, {'retired': 0}, {'retired': 1},
+                         {'retired': 'false'}, {'retired': []}, {'retired': {}}, {'unexpected': False}):
+            journal = copy.deepcopy(original)
+            journal['tenant'].update(mutation)
+            self.write('web-activation.json', journal)
+            with self.subTest(mutation=mutation), self.assertRaises(ReleaseError):
+                self.subject.restore(self.layout, self.probe)
+            self.assertEqual(json.loads(path.read_text()), journal)
+            self.assertEqual(self.selector.readlink(), self.runtime / 'candidate.sock')
 
     def test_failed_recovery_never_reports_success_and_preserves_intent(self):
         self.switch()
