@@ -893,10 +893,15 @@ class LiwanEntitlementService(models.AbstractModel):
         return roles.filtered(lambda role: not offered(role))
 
     @api.model
+    def _liwan_hidden_permission_keys(self):
+        """Keys no client is told about in this commercial mode: the workspace subscription is commercial, so SaaS only."""
+        return frozenset() if self._liwan_profile().commercial_mode == 'saas' else frozenset({SUBSCRIPTION_PERMISSION})
+
+    @api.model
     def _liwan_listed_permissions(self):
         """The permissions that can still grant something: those whose gates are all readable.
 
-        The workspace subscription is commercial, so outside SaaS its permission is not listed at all.
+        A key hidden in this commercial mode is not listed at all.
 
         A closed application kept for reading still serves its reads to whoever holds the permission, so an administrator
         must see it and be able to take it away.
@@ -904,10 +909,8 @@ class LiwanEntitlementService(models.AbstractModel):
         readable = set(self._liwan_readable_features())
         permissions = self.env['liwan.access.permission'].search([], order='key')
         gates = self._liwan_permission_gates(permissions)
-        commercial = self._liwan_profile().commercial_mode == 'saas'
-        return permissions.filtered(
-            lambda permission: gates[permission] <= readable and (commercial or permission.key != SUBSCRIPTION_PERMISSION),
-        )
+        hidden = self._liwan_hidden_permission_keys()
+        return permissions.filtered(lambda permission: gates[permission] <= readable and permission.key not in hidden)
 
     @api.model
     def _liwan_legacy_features_for(self, selected_modules):

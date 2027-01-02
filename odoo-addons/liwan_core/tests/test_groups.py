@@ -44,9 +44,17 @@ class TestLiwanGroups(TransactionCase):
 
     def test_only_the_system_administrator_group_and_support_imply_the_subscription_group(self):
         subscription = self.env.ref('liwan_core.group_cap_settings_subscription_manage')
-        self.assertIn(subscription, self.env.ref('liwan_core.group_access_admin').all_implied_ids)
-        self.assertNotIn(subscription, self.env.ref('liwan_core.group_cap_settings_branding_manage').all_implied_ids)
-        self.assertNotIn(subscription, self.env.ref('liwan_core.group_employee').all_implied_ids)
+        core_ids = self.env['ir.model.data'].search([
+            ('module', '=', 'liwan_core'), ('model', '=', 'res.groups'),
+        ]).mapped('res_id')
+        implying = self.env['res.groups'].browse(core_ids).filtered(
+            lambda group: group != subscription and subscription in group.all_implied_ids,
+        )
+        self.assertEqual(
+            implying,
+            self.env.ref('liwan_core.group_access_admin') | self.env.ref('liwan_core.group_customer_admin')
+            | self.env.ref('liwan_core.group_vendor_support'),
+        )
 
     def test_core_depends_on_base_only(self):
         module = self.env['ir.module.module']._get('liwan_core')

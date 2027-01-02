@@ -347,9 +347,11 @@ class AccessAdminRolesController(http.Controller):
         require_exact(payload, {'name'}, {'name'})
         self._require_manage()
         source = self._role(role_id)
+        hidden = request.env['liwan.entitlement.service']._liwan_hidden_permission_keys()
+        cloned = source.permission_ids.filtered(lambda item: item.custom_role_allowed and item.key not in hidden)
         role = request.env['liwan.access.role']._liwan_access_create({
             **self._name_vals(payload['name']), 'description': source.description,
-            'permission_ids': [(6, 0, source.permission_ids.filtered('custom_role_allowed').ids)],
+            'permission_ids': [(6, 0, cloned.ids)],
         })
         request.env['liwan.access.audit']._liwan_log('role.created', role, after={'permissions': sorted(role.permission_ids.mapped('key'))})
         return request.make_json_response(dump_role(role, detail=True), status=201)
@@ -437,7 +439,8 @@ class AccessAdminRolesController(http.Controller):
             ):
                 raise ApiError(422, 'invalid', 'permissions must be unique', field='permissions')
             records = request.env['liwan.access.permission'].search([('key', 'in', permissions)])
-            if len(records) != len(permissions):
+            hidden = request.env['liwan.entitlement.service']._liwan_hidden_permission_keys()
+            if len(records) != len(permissions) or not hidden.isdisjoint(permissions):
                 raise ApiError(422, 'invalid', 'unknown permission', field='permissions')
             forbidden = records.filtered(lambda item: not item.custom_role_allowed)
             if forbidden:

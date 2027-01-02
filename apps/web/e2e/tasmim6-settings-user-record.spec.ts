@@ -82,7 +82,7 @@ test.describe('Plan 6d: the user record', () => {
         const response = await route.fetch()
         const me = await response.json()
         await route.fulfill({ json: {
-          ...me, capabilities: [...new Set([...me.capabilities, 'documents.items.read', 'settings.company.manage', 'settings.branding.manage'])],
+          ...me, capabilities: [...new Set([...me.capabilities, 'documents.items.read', 'settings.company.manage', 'settings.subscription.manage'])],
           commercial: { schema_version: 1, mode: 'saas', self_service_available: false },
         } })
       })
@@ -110,6 +110,21 @@ test.describe('Plan 6d: the user record', () => {
         await page.setViewportSize({ width, height: 844 })
         await expect.poll(() => fitsWidth(page), { message: `storage layout at ${width}px` }).toBe(true)
       }
+    })
+
+    test('branding alone offers no storage purchase', async ({ page }) => {
+      await page.route('**/api/v1/me', async route => {
+        const response = await route.fetch()
+        const me = await response.json()
+        await route.fulfill({ json: {
+          ...me, capabilities: [...new Set([...me.capabilities.filter((key: string) => key !== 'settings.subscription.manage'), 'settings.company.manage', 'settings.branding.manage'])],
+          commercial: { schema_version: 1, mode: 'saas', self_service_available: false },
+        } })
+      })
+      await page.route(/\/api\/v1\/settings\/storage(?:\?|$)/, route => route.fulfill({ json: { items: [], total: 0, summary: { limit_mb: 4, used_bytes: 0, over_limit_bytes: 0 } } }))
+      await openClientSide(page, '/settings/system/storage')
+      await expect(page.getByTestId('storage-summary')).toBeVisible()
+      await expect(page.getByRole('link', { name: 'اشترِ مساحة تخزين' })).toHaveCount(0)
     })
 
     test('the back link returns to the list with its filters', async ({ page }) => {
