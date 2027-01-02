@@ -333,8 +333,10 @@ class WebCheckoutTests(unittest.TestCase):
         self.assertEqual(pin["paths"], ["apps/web/i18n/locales/ar/findWorkspace.json"])
 
 
-class TestCopyCheckoutTests(unittest.TestCase):
+class _DateHistoryFixture:
     """Real disposable histories include an unrelated HR test only on main."""
+
+    BASE_FILES = {}
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -345,6 +347,8 @@ class TestCopyCheckoutTests(unittest.TestCase):
         self.after = {path: text.replace("original date", "correct date")
                       for path, text in self.before.items()}
         for path, text in self.before.items():
+            self.h.write(path, text)
+        for path, text in self.BASE_FILES.items():
             self.h.write(path, text)
         self.h.base = self.h.commit()
         self.h.git("tag", "-a", "release/19.0.1.0.30", "-m", "accepted", self.h.base)
@@ -388,6 +392,7 @@ class TestCopyCheckoutTests(unittest.TestCase):
                     "GITHUB_SHA": self.main, "GITHUB_WORKSPACE": str(self.h.repo),
                     "RUNNER_ENVIRONMENT": "github-hosted"}
 
+class TestCopyCheckoutTests(_DateHistoryFixture, unittest.TestCase):
     def checkout(self):
         # Override the trusted policy only for the synthetic history, never via CLI/env.
         with patch.multiple(checkout, **self.pins):
@@ -756,6 +761,172 @@ class TestCardsCheckoutTests(unittest.TestCase):
                            "99eddb74a41556d03c1537b44c5b927019d3d5c5",
                            "b3c737d256b7127084bfd11cb36306070409af31",
                            "99eddb74a41556d03c1537b44c5b927019d3d5c5"),))
+
+
+class TestBrowserCheckoutTests(_DateHistoryFixture, unittest.TestCase):
+    PATH = "apps/web/e2e/finance-cheques-mocked.spec.ts"
+    CARD = TestCardsCheckoutTests.PATH
+    BASE_FILES = {PATH: "header\nreal clock\n" + "expectations\n" * 8,
+                  CARD: "original card test\n"}
+
+    def setUp(self):
+        super().setUp()
+        self.cheque_after = self.BASE_FILES[self.PATH].replace("real clock", "fixed clock")
+        self.h.git("switch", "-q", "expected-validation")
+        self.h.write(self.PATH, self.cheque_after)
+        validation = self.h.commit()
+        self.browser_tree = self.h.git("rev-parse", validation + "^{tree}").decode()
+        self.h.git("switch", "-q", "main")
+        self.h.write(self.CARD, "later main card changes\n")
+        self.h.commit()
+        self.h.git("branch", "-D", "reviewed")
+        self.h.merge({self.PATH: self.cheque_after})
+        self.browser_parent = self.h.parent
+        self.browser_correction = self.h.change
+        self.main = self.h.change
+        self.env["GITHUB_SHA"] = self.main
+        patch_bytes = self.h.git("diff", "--no-ext-diff", "--no-textconv", "--binary", "--full-index",
+                                 "--no-renames", "--src-prefix=a/", "--dst-prefix=b/",
+                                 self.browser_parent, self.browser_correction, "--") + b"\n"
+        before = self.h.git("rev-parse", self.browser_parent + ":" + self.PATH).decode()
+        after = self.h.git("rev-parse", self.browser_correction + ":" + self.PATH).decode()
+        self.pins.update({"BROWSER_CORRECTION": self.browser_correction,
+                          "BROWSER_PARENT": self.browser_parent,
+                          "BROWSER_PATCH_SHA256": hashlib.sha256(patch_bytes).hexdigest(),
+                          "BROWSER_BLOBS": ((self.PATH, before, after, before, after),),
+                          "BROWSER_TREE": self.browser_tree})
+
+    def checkout(self):
+        with patch.multiple(checkout, **self.pins):
+            return checkout.checkout_test_browser(self.h.repo, expected=self.receipt, environ=self.env)
+
+    def refused(self):
+        before = (self.h.repo / ".git/HEAD").read_bytes(), (self.h.repo / ".git/index").read_bytes()
+        with self.assertRaises(ValueError):
+            self.checkout()
+        self.assertEqual(((self.h.repo / ".git/HEAD").read_bytes(),
+                          (self.h.repo / ".git/index").read_bytes()), before)
+
+    def test_exact_browser_cli_receipt_identifies_both_reviewed_corrections(self):
+        pin = self.root / "pin.json"
+        pin.write_text(json.dumps(self.receipt))
+        output = io.StringIO()
+        with patch.multiple(checkout, create=True, **self.pins), patch.object(checkout, "PIN", pin), \
+                patch("sys.argv", ["web_checkout", "--test-browser"]), \
+                patch.dict(os.environ, self.env, clear=True), \
+                patch("pathlib.Path.cwd", return_value=self.h.repo), redirect_stdout(output), \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(checkout.main(), 0)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["source"], {**self.receipt, "mainCommit": self.main})
+        self.assertEqual(result["testCopy"], {
+            "corrections": [{"correctionCommit": self.correction, "parentCommit": self.parent},
+                            {"correctionCommit": self.browser_correction,
+                             "parentCommit": self.browser_parent}],
+            "tree": self.browser_tree, "checkoutCommit": self.h.git("rev-parse", "HEAD").decode()})
+
+    def test_browser_adds_only_cheque_over_dates_with_one_commit_and_no_cards(self):
+        with patch.multiple(checkout, **self.pins):
+            dates = checkout.checkout_test_copy(self.h.repo, expected=self.receipt, environ=self.env)
+        self.h.git("switch", "-q", "main")
+        result = self.checkout()
+        self.assertEqual(self.h.git("rev-list", "--parents", "-n", "1", "HEAD").decode().split(),
+                         [result["testCopy"]["checkoutCommit"], result["checkoutCommit"]])
+        self.assertEqual(self.h.git("diff-tree", "--no-commit-id", "--name-status", "-r",
+                                    dates["testCopy"]["tree"], "HEAD").decode(), "M\t" + self.PATH)
+        self.assertEqual(self.h.git("rev-parse", "HEAD^{tree}").decode(), self.browser_tree)
+        self.assertEqual((self.h.repo / self.PATH).read_text(), self.cheque_after)
+        self.assertEqual((self.h.repo / self.CARD).read_text(), self.BASE_FILES[self.CARD])
+        for path, text in self.after.items():
+            self.assertEqual((self.h.repo / path).read_text(), text)
+        self.assertEqual((self.h.repo / LOCALE).read_bytes(), EDITED.encode())
+        self.assertEqual((self.h.repo / "README.md").read_bytes(), b"base\n")
+        self.assertTrue((self.h.repo / "bin/tool").stat().st_mode & 0o111)
+        self.assertEqual(self.h.git("status", "--porcelain=v1", "--ignored"), b"")
+        self.assertEqual(self.h.git("rev-parse", "refs/heads/main").decode(), self.main)
+
+    def test_browser_is_deterministic_and_leaves_canonical_and_date_receipts_unchanged(self):
+        canonical = checkout.checkout_source(self.h.repo, expected=self.receipt, environ=self.env)
+        self.assertEqual((self.h.repo / self.PATH).read_text(), self.BASE_FILES[self.PATH])
+        self.h.git("switch", "-q", "main")
+        with patch.multiple(checkout, **self.pins):
+            dates = checkout.checkout_test_copy(self.h.repo, expected=self.receipt, environ=self.env)
+        self.assertEqual(set(dates["testCopy"]), {"correctionCommit", "parentCommit", "tree", "checkoutCommit"})
+        self.h.git("switch", "-q", "main")
+        first = self.checkout()
+        self.h.git("switch", "-q", "main")
+        self.assertEqual(self.checkout(), first)
+        self.assertEqual(first["checkoutCommit"], canonical["checkoutCommit"])
+        self.h.git("switch", "-q", "main")
+        with patch.multiple(checkout, **self.pins):
+            self.assertEqual(checkout.checkout_test_copy(self.h.repo, expected=self.receipt,
+                                                         environ=self.env), dates)
+
+    def test_browser_mixed_duplicate_or_arbitrary_flags_refuse_before_loading_source(self):
+        for args in (["--test-browser", "--test-copy"], ["--test-copy", "--test-browser"],
+                     ["--test-browser", "--test-cards"], ["--test-cards", "--test-browser"],
+                     ["--test-browser", "--test-browser"], ["--test-browser=true"],
+                     ["--test-browser", "private-input"], ["--test-browse"],
+                     ["--test-browser", "--correction", self.browser_correction]):
+            with self.subTest(args=args), patch("sys.argv", ["web_checkout", *args]), \
+                    patch.object(checkout, "load_source") as load, \
+                    redirect_stderr(io.StringIO()) as errors, redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(checkout.main(), 2)
+                load.assert_not_called()
+                self.assertEqual(output.getvalue(), "")
+                self.assertNotIn("private-input", errors.getvalue())
+                self.assertLess(len(errors.getvalue()), 100)
+
+    def test_both_corrections_require_pinned_history_complete_diffs_and_output_trees(self):
+        for key in ("TEST_CORRECTION", "TEST_PARENT", "TEST_PATCH_SHA256", "TEST_TREE",
+                    "BROWSER_CORRECTION", "BROWSER_PARENT", "BROWSER_PATCH_SHA256", "BROWSER_TREE"):
+            original = self.pins[key]
+            self.pins[key] = "0" * len(original)
+            with self.subTest(key=key):
+                self.refused()
+            self.pins[key] = original
+
+    def test_browser_authenticates_every_cheque_blob_and_path(self):
+        original = self.pins["BROWSER_BLOBS"]
+        for column in range(5):
+            row = list(original[0])
+            row[column] = self.CARD if column == 0 else "0" * 40
+            self.pins["BROWSER_BLOBS"] = (tuple(row),)
+            with self.subTest(column=column):
+                self.refused()
+        self.pins["BROWSER_BLOBS"] = original
+
+    def test_browser_refuses_missing_correction_history_and_current_cheque_drift_or_modes(self):
+        self.h.git("checkout", "--detach", self.browser_parent)
+        self.env["GITHUB_SHA"] = self.browser_parent
+        self.refused()
+        self.h.git("switch", "-q", "main")
+        target = self.h.repo / self.PATH
+        for scenario in ("drift", "missing", "mode"):
+            if scenario == "missing":
+                target.unlink()
+            else:
+                self.h.write(self.PATH, "unreviewed test\n" if scenario == "drift" else self.cheque_after)
+                if scenario == "mode":
+                    target.chmod(0o755)
+            self.env["GITHUB_SHA"] = self.h.commit()
+            with self.subTest(scenario=scenario):
+                self.refused()
+            self.h.write(self.PATH, self.cheque_after)
+            target.chmod(0o644)
+            self.env["GITHUB_SHA"] = self.h.commit()
+
+    def test_real_browser_policy_pins_reviewed_cheque_and_combined_tree(self):
+        self.assertEqual(checkout.BROWSER_CORRECTION, "d6d67e44aff521c7e579f81d65f22c937e0cf98c")
+        self.assertEqual(checkout.BROWSER_PARENT, "9c31e2df5b81c26fa34131d763a391cc10257712")
+        self.assertEqual(checkout.BROWSER_PATCH_SHA256,
+                         "6464fb6c177d6bc5511f59d7ef6cece0eeb61ff273d6822bb70337c9a9ac3951")
+        self.assertEqual(checkout.BROWSER_TREE, "1b575084a213caae20193c99729231d3f2f2299a")
+        self.assertEqual(checkout.BROWSER_BLOBS,
+                         ((self.PATH, "27dfb97ef156a8faefb972d55ee121582377b911",
+                           "1464a86e91190cb42a4a7a6e61dc84dd9f379d08",
+                           "27dfb97ef156a8faefb972d55ee121582377b911",
+                           "1464a86e91190cb42a4a7a6e61dc84dd9f379d08"),))
 
 
 if __name__ == "__main__":

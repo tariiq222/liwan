@@ -153,7 +153,7 @@ test('employee preselection invites an account through the complete routed form'
   if (!MAIL_OUTBOX) return
   // Opening the emailed link sets the invitee's password. Its sign-in then stops at the code step: the session behind
   // it needs a remembered device, which only the fixture's own accounts are seeded with
-  // (apps/web/e2e/fixtures/real-odoo-acceptance.py:133-143). The `/tasks` landing needs that session, so it is the one
+  // (apps/web/e2e/fixtures/real-odoo-acceptance.py:136-146). The `/tasks` landing needs that session, so it is the one
   // part of this journey this stack cannot reach.
   await acceptInvitation(page.request, loginName, TEST_PASSWORD)
   const context = await invitedContext(browser)

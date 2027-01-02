@@ -19,7 +19,8 @@ SOURCE_JOBS = (
 FULL_DEPTH_JOBS = {'scope', 'static', 'upgrade'}
 CHECKOUT = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
 PREPARE = 'python3 -B -m deploy.ci.lib.web_checkout'
-TEST_COPY_JOBS = {'odoo', 'odoo-app-standalone', 'contract-fixtures-record', 'e2e-mock'}
+TEST_COPY_JOBS = {'odoo', 'odoo-app-standalone', 'contract-fixtures-record'}
+TEST_FLAGS = ('--test-copy', '--test-cards', '--test-browser')
 STATIC_PARTS = ('policies', 'deploy', 'deploy-restore', 'deploy-restore-upgrade', 'deploy-slow', 'tests')
 STATIC_SOURCE_GUARD = "inputs.staging_web && matrix.part != 'tests'"
 STATIC_CARDS_GUARD = "inputs.staging_web && matrix.part == 'tests'"
@@ -133,9 +134,11 @@ class StagingWebWorkflowTest(unittest.TestCase):
                 self.assertEqual(expression(field(checkout, 'ref', 10), values), 'a' * 40 if staging else '')
                 self.assertEqual(expression(field(checkout, 'persist-credentials', 10), values), not staging)
                 self.assertEqual(expression(field(checkout, 'fetch-tags', 10), values), staging)
+            default_command = PREPARE + (' --test-copy' if name in TEST_COPY_JOBS
+                                         else ' --test-browser' if name == 'e2e-mock' else '')
             expected = [(STATIC_SOURCE_GUARD, PREPARE),
                         (STATIC_CARDS_GUARD, PREPARE + ' --test-cards')] if name == 'static' else [
-                            ('inputs.staging_web', PREPARE + (' --test-copy' if name in TEST_COPY_JOBS else ''))]
+                            ('inputs.staging_web', default_command)]
             self.assertEqual(sum(PREPARE in step for step in selected), len(expected))
             for step, (guard, command) in zip(selected[1:], expected):
                 self.assertEqual(field(step, 'if', 8), guard)
@@ -145,10 +148,9 @@ class StagingWebWorkflowTest(unittest.TestCase):
                 values = context(staging=staging, full=True, event=event) | {'matrix.part': part}
                 active = [field(step, 'run', 8) for step in selected[1:1 + len(expected)]
                           if expression(field(step, 'if', 8), values)]
-                command = PREPARE + (' --test-cards' if name == 'static' and part == 'tests'
-                                     else ' --test-copy' if name in TEST_COPY_JOBS else '')
+                active_command = PREPARE + ' --test-cards' if name == 'static' and part == 'tests' else default_command
                 with self.subTest(job=name, staging=staging, part=part, event=event):
-                    self.assertEqual(active, [command] if staging else [])
+                    self.assertEqual(active, [active_command] if staging else [])
 
     def test_every_source_job_checks_out_trusted_main_then_switches_before_any_other_command(self):
         self.assert_source_switch(self.workflow)
@@ -156,12 +158,16 @@ class StagingWebWorkflowTest(unittest.TestCase):
                          if CHECKOUT in job(self.workflow, name)}
         self.assertEqual(all_checkouts, set(SOURCE_JOBS) | {'main-alert'})
 
-    def test_test_copy_is_limited_to_the_four_opted_in_test_jobs(self):
+    def test_each_test_checkout_is_limited_to_its_opted_in_jobs(self):
         opted_in = {name for name in SOURCE_JOBS
                     if field(steps(job(self.workflow, name))[1], 'run', 8) == PREPARE + ' --test-copy'}
         self.assertEqual(opted_in, TEST_COPY_JOBS)
         self.assertEqual(self.workflow.count('--test-copy'), len(TEST_COPY_JOBS))
         self.assertEqual(self.workflow.count('--test-cards'), 1)
+        browser = {name for name in SOURCE_JOBS
+                   if field(steps(job(self.workflow, name))[1], 'run', 8) == PREPARE + ' --test-browser'}
+        self.assertEqual(browser, {'e2e-mock'})
+        self.assertEqual(self.workflow.count('--test-browser'), 1)
         self.assert_source_switch(self.workflow)
 
     def test_wrong_partition_and_malformed_or_extra_checkout_options_are_detected(self):
@@ -170,12 +176,11 @@ class StagingWebWorkflowTest(unittest.TestCase):
             preparations = steps(body)[1:3] if name == 'static' else steps(body)[1:2]
             for prepare in preparations:
                 correct = field(prepare, 'run', 8)
-                alternatives = {PREPARE, PREPARE + ' --test-copy', PREPARE + ' --test-cards'} - {correct}
-                alternatives.update({PREPARE + ' --test-cards=true', PREPARE + ' --test-copy=true',
-                                     PREPARE + ' --test-cards --test-cards',
-                                     PREPARE + ' --test-copy --test-cards',
-                                     PREPARE + ' --test-copy --test-copy', correct + ' --extra',
-                                     correct + ' && echo untrusted'})
+                alternatives = {PREPARE, *(PREPARE + ' ' + flag for flag in TEST_FLAGS)} - {correct}
+                alternatives.update(PREPARE + ' ' + flag + '=true' for flag in TEST_FLAGS)
+                alternatives.update(PREPARE + ' ' + left + ' ' + right
+                                    for left, right in itertools.product(TEST_FLAGS, repeat=2))
+                alternatives.update({correct + ' --extra', correct + ' && echo untrusted'})
                 for command in alternatives:
                     changed = prepare.replace('run: ' + correct, 'run: ' + command, 1)
                     mutated = self.workflow.replace(body, body.replace(prepare, changed, 1), 1)

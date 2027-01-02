@@ -4,6 +4,8 @@ from datetime import timedelta
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
+import requests
+
 from odoo import fields
 from odoo.exceptions import UserError
 from odoo.tests import tagged
@@ -11,6 +13,7 @@ from odoo.tests.common import BaseCase
 
 from . import whatsapp_payloads as wa
 from .common import PHONE_ID, LiwanInboxCase
+from .test_media_fetch import fetch_when_due, files_of
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.adapters import (
     errors,
@@ -142,7 +145,7 @@ class TestTwilioTransportPayloads(BaseCase):
         response = Mock(status_code=200, headers={}, **{'iter_content.return_value': [b'%PDF-1.4\n']})
         access = {'external_id': ACCOUNT, 'auth_token': TOKEN}
         with patch.object(media_download.requests, 'get', side_effect=[redirect, response]) as get:
-            self.assertEqual(twilio.fetch_media(access, item).mimetype, 'application/pdf')
+            self.assertEqual(twilio.fetch_media(access, item.media_id, item.kind, item.media_mimetype).mimetype, 'application/pdf')
             self.assertTrue(get.call_args_list[0].kwargs['headers']['Authorization'].startswith('Basic '))
             self.assertEqual(get.call_args.args[0], cdn)
             self.assertEqual(get.call_args.kwargs['headers'], {})
@@ -154,8 +157,9 @@ class TestTwilioTransportPayloads(BaseCase):
         ):
             with self.subTest(url=untrusted):
                 redirect.headers['Location'] = untrusted
-                with patch.object(media_download.requests, 'get', return_value=redirect) as get, self.assertRaises(errors.ProviderError):
-                    twilio.fetch_media(access, item)
+                with patch.object(media_download.requests, 'get', return_value=redirect) as get, \
+                        patch.object(client, 'probe', return_value='Liwan'), self.assertRaises(errors.ProviderError):
+                    twilio.fetch_media(access, item.media_id, item.kind, item.media_mimetype)
                 self.assertEqual(get.call_count, 1)
 
     def test_typing_uses_the_twilio_v3_json_endpoint(self):
@@ -341,6 +345,40 @@ class TestTwilioTransportWebhook(LiwanInboxCase):
         event._liwan_process()
         message = self.env['liwan.inbox.message'].search([('provider_message_id', '=', MESSAGE)])
         self.assertEqual((message.body, message.conversation_id.channel_id), ('مرحبا', self.twilio_channel))
+
+    def test_a_received_file_is_fetched_from_its_kept_url_and_declared_type(self):
+        url = f'{client.API_BASE}/Accounts/{ACCOUNT}/Messages/{MESSAGE}/Media/{MEDIA}'
+        # Plain text has no signature, so only the type Twilio declared tells the file apart.
+        self.assertEqual(self.post({
+            **INBOUND, 'NumMedia': '1', 'MediaUrl0': url, 'MediaContentType0': 'text/plain', 'SmsStatus': 'received',
+        }).status_code, 200)
+        self.events()._liwan_process()
+        message = self.env['liwan.inbox.message'].search([('provider_message_id', '=', MESSAGE)])
+        self.assertEqual((message.kind, message.media_id, message.media_mimetype), ('document', url, 'text/plain'))
+        down = requests.ReadTimeout('too late')
+        answer = Mock(status_code=200, headers={}, **{'iter_content.return_value': [b'hello there']})
+        with patch.object(media_download.requests, 'get', side_effect=[down, answer]) as get:
+            fetch_when_due(self.env, message)
+            self.assertEqual((message.media_fetch_attempts, message.error), (1, False))
+            fetch_when_due(self.env, message)
+        self.assertEqual(get.call_args.args[0], url)
+        self.assertEqual((files_of(message).raw, files_of(message).mimetype), (b'hello there', 'text/plain'))
+
+    def test_a_refused_file_waits_only_when_twilio_refuses_the_account_itself(self):
+        url = f'{client.API_BASE}/Accounts/{ACCOUNT}/Messages/{MESSAGE}/Media/{MEDIA}'
+        self.post({**INBOUND, 'NumMedia': '1', 'MediaUrl0': url, 'MediaContentType0': 'text/plain', 'SmsStatus': 'received'})
+        self.events()._liwan_process()
+        message = self.env['liwan.inbox.message'].search([('provider_message_id', '=', MESSAGE)])
+        outage = integration_errors.ProviderError('down', False, unconfirmed=True)
+        revoked = integration_errors.ProviderError('Authenticate', False, 20003)
+        for probe, attempts, waits, error in (
+            ({'side_effect': revoked}, 0, True, False), ({'side_effect': outage}, 1, True, False),
+            ({'return_value': 'Liwan'}, 0, False, 'media download refused: HTTP 404'),
+        ):
+            with patch.object(media_download.requests, 'get', return_value=Mock(status_code=404, headers={})), \
+                    patch.object(client, 'probe', **probe):
+                fetch_when_due(self.env, message)
+            self.assertEqual((message.media_fetch_attempts, bool(message.media_fetch_next_at), message.error), (attempts, waits, error))
 
     def test_status_is_scoped_to_the_authenticated_channel_and_monotonic(self):
         Message = self.env['liwan.inbox.message']

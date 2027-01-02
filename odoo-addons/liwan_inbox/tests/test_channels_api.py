@@ -15,6 +15,7 @@ from .common import (
     PASSWORD,
     LiwanInboxCase,
 )
+from .test_event_retry import run_when_due
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models.secret_box import KEY_ID_ENV, KEYS_ENV
 from odoo.addons.liwan_inbox.adapters import errors, whatsapp
@@ -283,7 +284,7 @@ class TestChannelsApi(LiwanInboxCase):
     def test_a_failed_delivery_is_listed_and_reprocessed_from_the_channel(self):
         event = self.store_event(self.channel, '{"entry": "x"')
         for _ in range(5):
-            self.env['liwan.inbox.event']._liwan_run_events()
+            run_when_due(self.env, event)
         self.assertEqual((event.state, event.attempts), ('failed', 5))
         self.login(self.manager)
         listing = self.api('GET', f'/api/v1/inbox/channels/{self.channel.id}/events')
