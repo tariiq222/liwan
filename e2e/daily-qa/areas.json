@@ -10,7 +10,11 @@
       "tests": "(^|/)(login|totp|auth-|account-invitations|tasmim6-invite|tasmim6-login|find-?[Ww]orkspace|setup|invit|commercial|onboard|signup)|^apps/(control-plane|vendor-admin)/|^vendor/web-layer/",
       "titles": "login form|two-step",
       "sources": ["control-plane", "vendor-admin", "team-console", "workspace-effects"],
-      "pages": ["/login", "/forgot-password", "/setup"],
+      "pages": {
+        "/login": {"anonymous": "open", "admin": "/"},
+        "/forgot-password": {"anonymous": "open", "admin": "open"},
+        "/setup": {"anonymous": "/login", "admin": "open"}
+      },
       "locales": ["setup", "common"],
       "accounts": ["anonymous", "admin"],
       "blocked": [
@@ -29,7 +33,13 @@
       "tests": "(^|/)(access[-./A-Z]|Access|account[-.]|Account[A-Z.]|appearance|tenan|[Bb]ranch|[Rr]oles?[-.A-Z])",
       "titles": "permissions reject|invite, disable",
       "sources": [],
-      "pages": ["/settings/team/users", "/settings/team/roles", "/settings/team/branches", "/settings/company", "/account"],
+      "pages": {
+        "/settings/team/users": {"admin": "open", "it_admin": "open", "reader": "deny", "no_roles": "deny"},
+        "/settings/team/roles": {"admin": "open", "it_admin": "open", "reader": "deny", "no_roles": "deny"},
+        "/settings/team/branches": {"admin": "open", "it_admin": "open", "reader": "deny", "no_roles": "deny"},
+        "/settings/company": {"admin": "open", "it_admin": "open", "reader": "deny", "no_roles": "deny"},
+        "/account": {"admin": "open", "it_admin": "open", "reader": "open", "no_roles": "open"}
+      },
       "locales": ["access", "settings", "common"],
       "accounts": ["admin", "it_admin", "reader", "no_roles"],
       "blocked": ["حسابات الفروع (جدة والدمام) لا تملك جهازًا موثوقًا في هذه البيئة، فلا يستكشف المتصفح عزل الفروع"]
@@ -43,7 +53,12 @@
       "tests": "(^|/)(notif|search|activity|command-menu|shell|realtime|hydration|navigation)",
       "titles": "",
       "sources": [],
-      "pages": ["/work", "/search", "/notifications", "/apps"],
+      "pages": {
+        "/work": {"admin": "open", "reader": "open", "no_roles": "deny"},
+        "/search": {"admin": "open", "reader": "open", "no_roles": "open"},
+        "/notifications": {"admin": "open", "reader": "open", "no_roles": "locked"},
+        "/apps": {"admin": "open", "reader": "open", "no_roles": "open"}
+      },
       "locales": ["notifications", "common"],
       "accounts": ["admin", "reader", "no_roles"],
       "blocked": []
@@ -57,7 +72,10 @@
       "tests": "(?i)my-?task",
       "titles": "",
       "sources": [],
-      "pages": ["/my-tasks", "/my-tasks/new"],
+      "pages": {
+        "/my-tasks": {"reader": "/work", "admin": "/work", "no_roles": "deny"},
+        "/my-tasks/new": {"reader": "open", "admin": "open", "no_roles": "deny"}
+      },
       "locales": ["my-tasks", "tasks", "common"],
       "accounts": ["reader", "admin", "no_roles"],
       "blocked": []
@@ -71,7 +89,11 @@
       "tests": "(^|/)[^/]*[Cc]hat",
       "titles": "chat",
       "sources": [],
-      "pages": ["/chat", "/chat/new", "/settings/apps/chat"],
+      "pages": {
+        "/chat": {"admin": "open", "reader": "open", "no_roles": "open"},
+        "/chat/new": {"admin": "open", "reader": "open", "no_roles": "open"},
+        "/settings/apps/chat": {"admin": "open", "reader": "deny", "no_roles": "deny"}
+      },
       "locales": ["chat", "common"],
       "accounts": ["admin", "reader", "no_roles"],
       "blocked": []
@@ -85,7 +107,14 @@
       "tests": "(^|/)[^/]*[Mm]eetings?",
       "titles": "meeting",
       "sources": [],
-      "pages": ["/meetings", "/meetings/new", "/meetings/calendar", "/meetings/series", "/meetings/follow-up", "/settings/apps/meetings"],
+      "pages": {
+        "/meetings": {"admin": "open", "reader": "open", "no_roles": "deny"},
+        "/meetings/new": {"admin": "open", "reader": "deny", "no_roles": "deny"},
+        "/meetings/calendar": {"admin": "open", "reader": "open", "no_roles": "deny"},
+        "/meetings/series": {"admin": "open", "reader": "open", "no_roles": "deny"},
+        "/meetings/follow-up": {"admin": "open", "reader": "open", "no_roles": "deny"},
+        "/settings/apps/meetings": {"admin": "open", "reader": "deny", "no_roles": "deny"}
+      },
       "locales": ["meetings", "common"],
       "accounts": ["admin", "reader", "no_roles"],
       "blocked": []
@@ -99,7 +128,11 @@
       "tests": "(^|/)[^/]*[Dd]ocuments?",
       "titles": "",
       "sources": [],
-      "pages": ["/documents", "/documents/new", "/documents/self"],
+      "pages": {
+        "/documents": {"admin": "open", "reader": "open", "no_roles": "deny"},
+        "/documents/new": {"admin": "open", "reader": "deny", "no_roles": "deny"},
+        "/documents/self": {"admin": "open", "reader": "open", "no_roles": "deny"}
+      },
       "locales": ["documents", "common"],
       "accounts": ["admin", "reader", "no_roles"],
       "blocked": []
@@ -113,10 +146,16 @@
       "tests": "(^|/)[^/]*[Oo]perations?",
       "titles": "",
       "sources": [],
-      "pages": ["/operations", "/operations/new", "/operations/self", "/operations/pending", "/settings/apps/operations/processes"],
+      "pages": {
+        "/operations": {"admin": "open", "reader": "open", "no_roles": "deny"},
+        "/operations/new": {"admin": "open", "reader": "open", "no_roles": "deny"},
+        "/operations/self": {"admin": "open", "reader": "open", "no_roles": "deny"},
+        "/operations/pending": {"admin": "open", "reader": "open", "no_roles": "deny"},
+        "/settings/apps/operations/processes": {"admin": "deny", "reader": "deny", "no_roles": "deny"}
+      },
       "locales": ["operations", "common"],
       "accounts": ["admin", "reader", "no_roles"],
-      "blocked": []
+      "blocked": ["صفحة مسارات العمليات (/settings/apps/operations/processes) لا يملك صلاحيتها أي حساب يعرضه إعداد الاختبار، فيُفحص رفضها فقط"]
     },
     {
       "id": "ai",
@@ -127,9 +166,13 @@
       "tests": "(^|/)[^/]*(ai-|[Aa]ssistant|ai/)|^apps/ai-service/",
       "titles": "",
       "sources": ["ai-service"],
-      "pages": ["/ai", "/ai/memory", "/settings/apps/ai"],
+      "pages": {
+        "/ai": {"admin": "open", "it_admin": "open", "reader": "open", "no_roles": "deny"},
+        "/ai/memory": {"admin": "open", "it_admin": "open", "reader": "open", "no_roles": "deny"},
+        "/settings/apps/ai": {"admin": "deny", "it_admin": "open", "reader": "deny", "no_roles": "deny"}
+      },
       "locales": ["ai", "common"],
-      "accounts": ["admin", "reader", "no_roles"],
+      "accounts": ["admin", "it_admin", "reader", "no_roles"],
       "blocked": ["محادثة حقيقية مع نموذج داخل المنتج: تحتاج مفتاح مزوّد مدفوعًا، فلا تُنفّذ؛ اختبارات الخدمة تستخدم نموذجًا وهميًا"]
     },
     {
@@ -141,7 +184,10 @@
       "tests": "(^|/)[^/]*[Ii]ntegrations?",
       "titles": "",
       "sources": [],
-      "pages": ["/settings/integrations", "/settings/integrations/communications"],
+      "pages": {
+        "/settings/integrations": {"admin": "open", "reader": "deny", "no_roles": "deny"},
+        "/settings/integrations/communications": {"admin": "open", "reader": "deny", "no_roles": "deny"}
+      },
       "locales": ["integrations", "common"],
       "accounts": ["admin", "reader", "no_roles"],
       "blocked": ["الاتصال بأي مزوّد خارجي: لا توجد بيانات اعتماد ولا يُستدعى مزوّد حقيقي"]
@@ -155,7 +201,9 @@
       "tests": "^(?!.*[Ff]inance)(.*/)?(payments[-./]|Payments[A-Z.]|BuyLink|PayDocument|PayableDocument|usePayable)",
       "titles": "",
       "sources": [],
-      "pages": ["/settings/apps/payments"],
+      "pages": {
+        "/settings/apps/payments": {"admin": "open", "reader": "deny", "no_roles": "deny"}
+      },
       "locales": ["payments", "common"],
       "accounts": ["admin", "reader", "no_roles"],
       "blocked": ["دفع حقيقي أو Webhook موقّع من بوابة دفع: لا توجد بوابة حية"]
@@ -173,9 +221,12 @@
       "tests": "(^|/)[^/]*([Ii]nbox[-_]?opportunit|crm[-_]inbox|inbox[-_]crm)",
       "titles": "",
       "sources": [],
-      "pages": ["/inbox", "/crm"],
+      "pages": {
+        "/inbox": {"inbox_crm_agent": "open", "inbox_manager": "open", "crm_manager": "deny"},
+        "/crm": {"inbox_crm_agent": "open", "inbox_manager": "deny", "crm_manager": "open"}
+      },
       "locales": ["inbox", "crm", "common"],
-      "accounts": ["inbox_manager", "inbox_crm_agent", "crm_manager"],
+      "accounts": ["inbox_crm_agent", "inbox_manager", "crm_manager"],
       "blocked": ["استقبال رسالة من المزوّد نفسه لا يُختبر: رحلة المحادثة والفرصة تبدأ من محادثة مزروعة في قاعدة الاختبار"]
     },
     {
@@ -187,7 +238,16 @@
       "tests": "(^|/)[^/]*[Ii]nbox",
       "titles": "",
       "sources": [],
-      "pages": ["/inbox", "/inbox/canned-replies", "/inbox/templates", "/inbox/rules", "/inbox/reports", "/inbox/flows", "/inbox/campaigns", "/settings/apps/inbox"],
+      "pages": {
+        "/inbox": {"inbox_manager": "open", "reader": "deny", "no_roles": "deny"},
+        "/inbox/canned-replies": {"inbox_manager": "open", "reader": "deny", "no_roles": "deny"},
+        "/inbox/templates": {"inbox_manager": "open", "reader": "deny", "no_roles": "deny"},
+        "/inbox/rules": {"inbox_manager": "open", "reader": "deny", "no_roles": "deny"},
+        "/inbox/reports": {"inbox_manager": "open", "reader": "deny", "no_roles": "deny"},
+        "/inbox/flows": {"inbox_manager": "open", "reader": "deny", "no_roles": "deny"},
+        "/inbox/campaigns": {"inbox_manager": "open", "reader": "deny", "no_roles": "deny"},
+        "/settings/apps/inbox": {"inbox_manager": "open", "reader": "deny", "no_roles": "deny"}
+      },
       "locales": ["inbox", "inbox-board", "common"],
       "accounts": ["inbox_manager", "reader", "no_roles"],
       "blocked": ["إرسال واستقبال عبر WhatsApp أو TikTok الحقيقيين: لا توجد قنوات ولا بيانات مزوّد"]
@@ -201,7 +261,12 @@
       "tests": "(^|/)[^/]*(crm|Crm|CRM)",
       "titles": "",
       "sources": [],
-      "pages": ["/crm", "/crm/opportunities/new", "/crm/imports", "/settings/apps/crm"],
+      "pages": {
+        "/crm": {"crm_manager": "open", "reader": "deny", "no_roles": "deny"},
+        "/crm/opportunities/new": {"crm_manager": "open", "reader": "deny", "no_roles": "deny"},
+        "/crm/imports": {"crm_manager": "open", "reader": "deny", "no_roles": "deny"},
+        "/settings/apps/crm": {"crm_manager": "open", "reader": "deny", "no_roles": "deny"}
+      },
       "locales": ["crm", "common"],
       "accounts": ["crm_manager", "reader", "no_roles"],
       "blocked": []

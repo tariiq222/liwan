@@ -45,12 +45,17 @@ are chosen by kind, and the browser reaches localhost only.
 The job summary is in Arabic; the `daily-qa-report` artifact adds `coverage.md` with every in-scope register row.
 
 - Register coverage and today's executions are separate tables. «له دليل آلي اليوم» means a test the row names ran and
-  passed; it may not cover the whole row. Rows with no evidence are listed as not run, blocked, awaiting a decision, a
-  product gap or explored only. Exploration is never counted as a passing scenario.
-- A source that produced no result makes its areas incomplete, never passed.
-- A confirmed failure is a failed deterministic test (browser tests after one retry), a suite that failed without naming
-  a test, or an exploratory case that hit a server or page error twice (a checked-in case: any failure twice). A model's
-  unmet expectation is only listed for review.
+  passed; it may not cover the whole row. A cited file is matched by its repository path: a name several files share
+  proves nothing. Rows with no evidence are listed as not run, blocked, awaiting a decision, a product gap or explored
+  only. Exploration is never counted as a passing scenario.
+- A run is incomplete and red when a source reported nothing, was skipped or cancelled, executed no test (an empty report
+  or everything skipped), left any exploratory case blocked or without a result, or when discovery failed (token, usage
+  limit or any other reason). None of these opens an issue. A stage that only has a pass or fail outcome (story, vendor
+  console, workspace effect and assistant tests) counts that outcome as its evidence.
+- A confirmed failure is a failed deterministic test (browser tests after one retry), a stage that ran and failed without
+  naming a test, or an exploratory case that hit a server or page error twice (a checked-in case: any failure twice; a
+  model's case also when it contradicts the checked-in access expectations twice). A model's other unmet expectation is
+  only listed for review.
 - Each confirmed public failure gets one issue with Arabic reproduction steps, under the existing labels `bug`,
   `priority:P2`, `area:quality` and `state:triage`; the run creates no label. At most ten new issues open per run. The
   rest are listed as not yet filed and kept in the history backlog, so a later run files them even if they do not recur.
@@ -60,10 +65,23 @@ The job summary is in Arabic; the `daily-qa-report` artifact adds `coverage.md` 
 ## Public repository
 
 Issue bodies and the summary's failure lines are a fixed template over validated code identifiers (test file, Odoo test
-method, register ID, page path): no browser or unit test title, exception, message or model text. A failure that looks
-like access, sign-in or isolation (a keyword match, so not a guarantee) opens no issue, stays out of the backlog and is
-only counted: check the run and open a private security advisory. Job logs and the one-day result artifacts are public, as for ordinary CI. Screenshots are
-kept only for confirmed exploratory failures outside sign-in, access and limited-account cases, on synthetic data.
+method, register ID, page path): no browser or unit test title, exception, message or model text.
+
+Each result is screened in the job that produced it, on its whole original strings (module, file, class, test, suite and
+test titles, cited scenario titles; for exploration the reason, path and requirement title), in English and Arabic.
+The uploaded results keep no free-text title, and for a sensitive result no file, test, account or path: only status,
+area and opaque marks. The policy is deliberately broad and fails closed, so ordinary failures can be withheld too:
+
+- everything in the onboarding and access areas, including faults that have nothing to do with security, such as paging;
+- any result whose strings contain a security, permission, membership, visibility, ownership or download term;
+- a `no_roles`, `reader` or `anonymous` exploratory case, except on the area's first listed account (`reader` on tasks).
+  When an unrestricted account hits the same server error, its evidence is published whatever the order of the cases.
+
+A withheld failure opens no issue, stays out of the backlog and is only counted: check the run and open a private security
+advisory. A register row that reads as sensitive shows the same label whether its test passed or failed. Queued issues
+are screened again, and those queued under an older screening rule are dropped and counted. The screening is a keyword
+match, not a guarantee, and the marks of a public repository's identifiers can be recomputed. Job logs and the one-day
+result artifacts are public, as for ordinary CI. Exploratory runs do not capture or upload screenshots.
 
 ## Limits
 

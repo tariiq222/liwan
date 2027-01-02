@@ -158,7 +158,7 @@ policies() {
   NODE_OPTIONS=--max-old-space-size=12288 npm -w apps/web run lint
 }
 
-# `npm test` and the contracts type check: the tools tests and every workspace's unit tests. Two web tests drive Chromium, so only this part installs it.
+# `npm test` and the contracts type check: the tools tests and every workspace's unit tests. Web browser tests drive Chromium, so only this part installs it.
 tests() {
   install_dependencies
   npm -w apps/web run postinstall

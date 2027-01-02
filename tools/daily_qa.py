@@ -15,6 +15,7 @@ import argparse
 import ast
 import collections
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -60,6 +61,12 @@ VALUE_KINDS = ('arabic', 'long', 'empty', 'spaces', 'negative', 'huge', 'past_da
 
 REGISTER_ID = re.compile(r'^[A-Z][A-Z0-9-]*-\d+[a-z]?$')
 ARABIC = re.compile(r'[\u0621-\u064A]')
+# How the Arabic buttons of the product start; the prompt has room for NAMES_PER_AREA names, so these go first.
+CREATE_WORDS = ('إنشاء', 'أنشئ')
+ACTION_WORDS = ('إضافة', 'أضف', 'حفظ', 'احفظ', 'تعديل', 'حذف', 'إزالة', 'إرسال', 'أرسل', 'تأكيد', 'إلغاء', 'ربط', 'اربط',
+                'فك', 'فتح', 'تحويل', 'نقل', 'انقل', 'إسناد', 'تعيين', 'تغيير', 'أرشفة', 'استعادة', 'استيراد', 'تصدير',
+                'اعتماد', 'رفض', 'تسجيل', 'تفعيل', 'إيقاف', 'إغلاق', 'إنهاء', 'بدء', 'ابدأ', 'نشر', 'رفع', 'نسخ', 'دعوة')
+NEW_WORDS = ('جديد', 'جديدة')
 # Model prose may reach the public job summary: no links, markup, mentions, issue numbers or anything token-like.
 UNSAFE_PROSE = re.compile(r'https?:|www\.|[<>`@#\[\]{}|\\]|sk-ant|[A-Za-z0-9_+/=-]{24,}')
 SAFE_WORD = re.compile(r'^[A-Za-z0-9_.\[\]-]{1,60}$')
@@ -153,8 +160,7 @@ def register_rows(root: Path = ROOT) -> tuple[list[dict], int]:
     return rows, outside
 
 
-def allowed_names(area: dict, root: Path = ROOT) -> list[str]:
-    """The interface strings an action may name: short, literal values of the area's Arabic locale files."""
+def locale_names(namespace: str, root: Path) -> set[str]:
     found: set[str] = set()
 
     def walk(value):
@@ -164,9 +170,33 @@ def allowed_names(area: dict, root: Path = ROOT) -> list[str]:
         elif isinstance(value, str) and 1 < len(value) <= NAME_CHARS and not set(value) & set('{}|@') and ARABIC.search(value):
             found.add(value)
 
+    walk(json.loads((root / LOCALES / f'{namespace}.json').read_text(encoding='utf-8')))
+    return found
+
+
+def name_rank(name: str) -> tuple[int, int, str]:
+    """Buttons that create a record, then other actions, then every other label; shorter first within each."""
+    words = name.split()
+    if words[0] in CREATE_WORDS or words[-1] in NEW_WORDS:
+        group = 0
+    else:
+        group = 1 if words[0] in ACTION_WORDS else 2
+    return group, len(name), name
+
+
+def allowed_names(area: dict, root: Path = ROOT) -> list[str]:
+    """The interface strings an action may name: short, literal values of the area's Arabic locale files. The order
+    takes turns between the area's own actions, the shared strings and the area's own labels, so the head of the list
+    that reaches the prompt holds all three."""
+    own: set[str] = set()
+    shared: set[str] = set()
     for namespace in area['locales']:
-        walk(json.loads((root / LOCALES / f'{namespace}.json').read_text(encoding='utf-8')))
-    return sorted(found, key=lambda name: (len(name), name))
+        (shared if namespace == 'common' else own).update(locale_names(namespace, root))
+    ranked = sorted(own, key=name_rank)
+    turns = itertools.zip_longest([name for name in ranked if name_rank(name)[0] < 2],
+                                  sorted(shared - own, key=name_rank),
+                                  [name for name in ranked if name_rank(name)[0] == 2])
+    return [name for turn in turns for name in turn if name is not None]
 
 
 def load_history(path: Path | None) -> dict:
@@ -196,7 +226,7 @@ def build_prompt(run: int, history: dict, root: Path = ROOT) -> tuple[str, list[
         offered += [row['key'] for row in chosen]
         blocks.append(json.dumps({
             'area': area['id'], 'name': area['name'], 'today_dimension': dimension_of(run, index),
-            'pages': area['pages'], 'accounts': area['accounts'], 'names': allowed_names(area, root)[:NAMES_PER_AREA],
+            'pages': list(area['pages']), 'accounts': area['accounts'], 'names': allowed_names(area, root)[:NAMES_PER_AREA],
             'requirements': [{'requirement': row['key'], 'title': row['title'][:EXPECTED_CHARS],
                               'expected': row['expected'][:EXPECTED_CHARS]} for row in chosen],
         }, ensure_ascii=False))
@@ -312,8 +342,9 @@ def validate(raw, offered: list[str], history: dict, root: Path = ROOT) -> dict:
 
 
 def smoke_cases(root: Path = ROOT) -> list[dict]:
-    """The checked-in browser cases that run with or without the model: every page of every area renders with no server
-    error, one of them on a phone and one for the area's least privileged account."""
+    """The checked-in browser cases that run with or without the model: every page of every area opens, with no server
+    error, for an account expected to see it, one of them on a phone and one for the area's last listed
+    account, whatever it is expected to get there."""
     cases = []
 
     def add(area, account, steps):
@@ -322,14 +353,14 @@ def smoke_cases(root: Path = ROOT) -> list[dict]:
                       'account': account, 'steps': steps, 'fingerprint': mark})
 
     for area in load_manifest(root)['areas']:
-        first = area['accounts'][0]
-        for page in area['pages']:
-            # /setup belongs to a signed-in administrator; the other anonymous pages are the way in.
-            account = 'admin' if first == 'anonymous' and page == '/setup' else first
+        first, home = area['accounts'][0], next(iter(area['pages']))
+        for page, verdicts in area['pages'].items():
+            # The account that sees the page itself, else one that is sent on, else the refusal of the first account.
+            account = min(area['accounts'], key=lambda name: (verdicts[name] != 'open', verdicts[name] == 'deny'))
             add(area, account, [{'do': 'goto', 'path': page}, {'do': 'rendered'}])
-        add(area, first, [{'do': 'phone'}, {'do': 'goto', 'path': area['pages'][0]}, {'do': 'fits'}])
+        add(area, first, [{'do': 'phone'}, {'do': 'goto', 'path': home}, {'do': 'fits'}])
         if area['accounts'][-1] != first:
-            add(area, area['accounts'][-1], [{'do': 'goto', 'path': area['pages'][0]}, {'do': 'rendered'}])
+            add(area, area['accounts'][-1], [{'do': 'goto', 'path': home}, {'do': 'rendered'}])
     return cases
 
 
@@ -453,6 +484,9 @@ def plan(args) -> int:
         raw = {'cases': [{key: case.get(key) for key in ('area', 'requirement', 'account', 'steps')}
                          for case in found.get('cases', [])]}
         cases += validate(raw, found.get('offered', []), load_history(None))['cases']
+    pages = {area['id']: area['pages'] for area in load_manifest()['areas']}
+    for case in cases:
+        case['access'] = {page: verdicts[case['account']] for page, verdicts in pages[case['area']].items()}
     write_json(args.out, {'cases': cases})
     print(f'plan: {len(cases)} cases')
     return 0

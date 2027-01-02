@@ -5,15 +5,17 @@
     python3 -B tools/daily_qa_report.py report --results DIR --expect a,b --discovery FILE --history FILE --out DIR
     python3 -B tools/daily_qa_report.py issues --findings FILE --run-url URL [--history FILE]
 
-The repository is public: results keep test identifiers and outcomes only (no messages, logs or traces), a failure that
-touches access or isolation never becomes an issue, and what is published is a fixed template over validated code
-identifiers: never a test title, exception or model text. Failures over the per-run limit stay in the history backlog.
+The repository is public. `collect` screens every result on its full original strings and writes no free-text title: a
+failure that looks like access or isolation is reduced to counts and opaque marks, never becomes an issue, and what is
+published is a fixed template over validated code identifiers. A source with no executed evidence, a blocked case or a
+failed discovery makes the run incomplete and red, never a product issue. Failures over the per-run limit stay queued.
 """
 # ruff: noqa: T201 -- command-line evidence
 from __future__ import annotations
 
 import argparse
 import collections
+import functools
 import json
 import os
 import re
@@ -46,7 +48,7 @@ except ModuleNotFoundError:  # imported as tools.daily_qa_report
 LABELS = ('bug', 'priority:P2', 'area:quality', 'state:triage')
 # Only the workflow's own issues may mark a failure as filed: anyone can paste a marker into a public issue.
 ISSUE_AUTHORS = ('app/github-actions', 'github-actions')
-KINDS = ('odoo', 'playwright', 'vitest', 'explore', 'stage', 'discovery')
+KINDS = ('odoo', 'playwright', 'vitest', 'explore', 'stage')
 TEST_PATH = r'(?:apps|packages|odoo-addons|vendor/web-layer|vendor/odoo-addons)/[A-Za-z0-9_./\[\]-]+\.(?:py|ts|mjs|js)'
 EVIDENCE = {
     'file': re.compile(TEST_PATH),
@@ -61,14 +63,30 @@ MARKER = re.compile(r'<!-- qa-daily:([0-9a-f]{16}) -->')
 MAX_NEW_ISSUES = 10
 HISTORY_LIMIT = 3000
 OTHER = 'other'
-# A failure matching this may be a security finding: the register keeps those out of public issues.
-SENSITIVE = re.compile(r'(?i)perm|access|capabilit|role|auth|token|secret|password|passwd|login|sign.?in|otp|mfa|totp|csrf|'
-                       r'xss|inject|isolat|tenant|branch|company|sudo|forbid|privat|leak|expos|invit|signature|session|'
-                       r'scope|other.?user|cross|escalat|bypass|unauth|403|401|صلاح|عزل|دخول|دعوة|رمز|فرع')
+# A failure matching this may be a security finding: it is counted and never described. Deliberately broad, so a benign
+# failure may be withheld too. Arabic is matched without diacritics, with alef, alef maqsura and ta marbuta unified.
+SENSITIVE = re.compile(
+    r'(?i)secur|vuln|attack|malicious|abuse|protect|perm|access|capabilit|role|acl|record.?rule|ir\.rule|rules?_|auth|'
+    r'token|secret|password|passwd|credential|api.?key|login|sign.?in|signature|signed|signing|otp|mfa|totp|csrf|cors|'
+    r'ssrf|xss|inject|travers|sanitiz|escap|redirect|spoof|forg|tamper|replay|hmac|encrypt|decrypt|cipher|isolat|tenant|'
+    r'branch|company|sudo|forbid|deny|denied|denies|denial|refus|reject|disallow|not.?allowed|cannot|never|restrict|'
+    r'revok|revoc|foreign|another|other.?user|cross|member|outsider|stranger|guest|anonym|portal|public|owner|admin|'
+    r'identity|verif|hook|idor|visib|hidden|hide|privat|leak|expos|disclos|redact|sensitive|download|attachment|invit|'
+    r'session|scope|escalat|bypass|unauth|403|401|'
+    r'صلاح|عزل|دخول|دعوه|رمز|فرع|امان|امني|الامن|خصوص|سريه|اسرار|رفض|مرفوض|منع|حظر|محظور|اجنبي|عضو|اعضاء|سحب|وصول|'
+    r'مصادق|تخويل|مخول|اختراق|ثغر|تسريب|تسرب|تشفير|مشفر|مرور|توقيع|جلسه|شركه اخري|مستخدم اخر|مالك|مخفي|اخفاء|حساس')
+ARABIC_MARKS = re.compile(r'[\u0640\u064b-\u065f\u0670]')
+ARABIC_FORMS = str.maketrans('أإآٱىة', 'اااايه')
 SENSITIVE_AREAS = ('access', 'onboarding')
+# A limited account's failure is withheld, unless it is the account its area is used with first (reader on tasks).
 LOW_PRIVILEGE = ('anonymous', 'no_roles', 'reader')
-SAFE_IDENT = re.compile(r'[^\w ./:\-\u0600-\u06FF]')
-SOURCE_ROOTS = {'control-plane': '', 'vitest': '', 'playwright-web': 'apps/web/e2e/'}
+# A queued finding screened by an older rule is dropped: its title is gone, so it cannot be checked again.
+SCREEN = fingerprint('screen', SENSITIVE.pattern, SENSITIVE_AREAS, LOW_PRIVILEGE)
+SCREENED_EVIDENCE = ('file', 'test', 'path', 'reason')
+SCENARIO_ID = re.compile(r'\b[A-Z]{2,}-\d+[a-z]?\b')
+CITED_PATH = re.compile(r'[\w./\[\]-]+\.(?:py|ts|mjs|js)\b')
+CITED_METHOD = re.compile(r'\btest_\w+')
+EXECUTED = ('pass', 'fail', 'flaky')
 
 ODOO_LOG = r'odoo\.addons\.(liwan_\w+)\.tests\.(\w+): '
 ODOO_STARTED = re.compile(ODOO_LOG + r'Starting (\w+)\.(test\w*) \.\.\.')
@@ -76,7 +94,6 @@ ODOO_SKIPPED = re.compile(ODOO_LOG + r'skipped (\w+)\.(test\w*)')
 ODOO_FAILED = re.compile(r' ERROR \S+ ' + ODOO_LOG + r'(?:FAIL|ERROR): (.*)$')
 PLAYWRIGHT_STATUS = {'expected': 'pass', 'unexpected': 'fail', 'flaky': 'flaky', 'skipped': 'skip'}
 VITEST_STATUS = {'passed': 'pass', 'failed': 'fail'}
-OUTCOME_ERRORS = ('fail', 'error')
 
 
 def odoo_tests(logs: list[str]) -> list[dict]:
@@ -100,16 +117,17 @@ def odoo_tests(logs: list[str]) -> list[dict]:
 def playwright_tests(report: dict, prefix: str) -> list[dict]:
     tests = []
 
-    def walk(suite):
+    def walk(suite, titles):
+        titles = [*titles, suite.get('title', '')]
         for spec in suite.get('specs', []):
             for test in spec.get('tests', []):
                 tests.append({'file': prefix + spec.get('file', ''), 'name': spec.get('title', ''),
-                              'status': PLAYWRIGHT_STATUS.get(test.get('status'), 'skip')})
+                              'context': ' '.join(titles), 'status': PLAYWRIGHT_STATUS.get(test.get('status'), 'skip')})
         for child in suite.get('suites', []):
-            walk(child)
+            walk(child, titles)
 
     for suite in report.get('suites', []):
-        walk(suite)
+        walk(suite, [])
     return tests
 
 
@@ -141,7 +159,8 @@ def collect(source: str, kind: str, outcome: str, path: Path | None) -> dict:
                 tests += vitest_tests(json.loads(report.read_text(encoding='utf-8')))
         elif kind == 'explore':
             tests = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line.strip()]
-    return {'source': source, 'kind': kind, 'outcome': outcome, 'tests': tests}
+    result = {'source': source, 'kind': kind, 'outcome': outcome, 'tests': tests}
+    return screened(result, load_manifest()['areas'], module_areas())
 
 
 def area_of(result: dict, test: dict, areas: list[dict], modules: dict[str, str]) -> str:
@@ -160,8 +179,66 @@ def area_of(result: dict, test: dict, areas: list[dict], modules: dict[str, str]
     return next((area['id'] for area in areas if re.search(area['tests'], test['file'])), OTHER)
 
 
-def identifier(value: str) -> str:
-    return ' '.join(SAFE_IDENT.sub(' ', value).split())[:160]
+def looks_sensitive(*texts: str) -> bool:
+    return any(SENSITIVE.search(ARABIC_MARKS.sub('', text).translate(ARABIC_FORMS)) for text in texts)
+
+
+def cite(key: str) -> str:
+    """The opaque form under which a result and a register row name the same test, file or scenario."""
+    return fingerprint('cite', key)
+
+
+@functools.cache
+def requirement_titles(root: Path) -> dict[str, str]:
+    return {row['key']: row['title'] for row in register_rows(root)[0]}
+
+
+def screen_case(case: dict, areas: list[dict], root: Path) -> dict:
+    area = next((item for item in areas if item['id'] == case['area']), None)
+    limited = case['account'] in LOW_PRIVILEGE and (area is None or case['account'] != area['accounts'][0])
+    title = requirement_titles(root).get(case.get('requirement'), '')
+    sensitive = (limited or case['area'] in SENSITIVE_AREAS
+                 or looks_sensitive(case['reason'], case['path'], title))
+    record = {**case, 'sensitive': sensitive, 'ident': fingerprint('explore', f'{case["reason"]} {case["path"]}')}
+    if sensitive and case['status'] != 'pass':
+        for key in ('id', 'requirement', 'account', 'path'):
+            record.pop(key, None)
+    return record
+
+
+def screen_test(result: dict, test: dict, areas: list[dict], modules: dict[str, str], root: Path) -> dict:
+    """What of one test result may leave its job: the title is read here, whole, and never written."""
+    module, name, file = test.get('module', ''), test['name'], test['file']
+    if result['kind'] == 'odoo':
+        base = 'vendor/odoo-addons' if (root / 'vendor/odoo-addons' / module).is_dir() else 'odoo-addons'
+        file = f'{base}/{module}/tests/{file}'
+    area = area_of(result, test, areas, modules)
+    scenarios = sorted(set(SCENARIO_ID.findall(name)))
+    cited_titles = [title for key, title in requirement_titles(root).items() if key.split('#')[1] in scenarios]
+    sensitive = area in SENSITIVE_AREAS or looks_sensitive(module, file, name, test.get('context', ''), *cited_titles)
+    method = [name.split('.')[-1]] if result['kind'] == 'odoo' else []
+    record = {'status': test['status'], 'area': area, 'sensitive': sensitive,
+              'ident': fingerprint(result['kind'], f'{module} {test["file"]}::{name}'),
+              'cites': sorted(map(cite, {file, *scenarios, *method}))}
+    if module:
+        record['module'] = module
+    if not sensitive:
+        record |= {'file': file, 'scenarios': scenarios}
+        if result['kind'] == 'odoo':
+            record['name'] = name
+    return record
+
+
+def screened(result: dict, areas: list[dict], modules: dict[str, str], root: Path = ROOT) -> dict:
+    """The result with every test screened; a collected result is already in this form."""
+    def one(test):
+        if 'ident' in test:
+            return test
+        if result['kind'] == 'explore':
+            return screen_case(test, areas, root)
+        return screen_test(result, test, areas, modules, root)
+
+    return {**result, 'tests': [one(test) for test in result['tests']]}
 
 
 def valid(field: str, value) -> bool:
@@ -169,55 +246,84 @@ def valid(field: str, value) -> bool:
 
 
 def test_evidence(result: dict, test: dict, scenarios: set[str], root: Path) -> dict:
-    """The publishable part of a failed test. Titles are free text, so only code identifiers and repository paths pass."""
-    if result['kind'] == 'odoo':
-        module = test.get('module')
-        base = 'vendor/odoo-addons' if (root / 'vendor/odoo-addons' / str(module)).is_dir() else 'odoo-addons'
-        file = f'{base}/{module}/tests/{test["file"]}'
-        found = {'file': file, 'test': test['name']}
-    else:
-        found = {'file': test['file']} if (root / test['file']).is_file() else {}
+    """The publishable part of a failed test: code identifiers and repository paths only, nothing when sensitive."""
+    found = {'source': result['source']}
+    if not test['sensitive']:
+        if result['kind'] == 'odoo':
+            found |= {'file': test['file'], 'test': test['name']}
+        elif (root / test['file']).is_file():
+            found['file'] = test['file']
     found = {key: value for key, value in found.items() if valid(key, value)}
-    if valid('source', result['source']):
-        found['source'] = result['source']
-    if cited := sorted(scenarios & set(re.findall(r'\b[A-Z]{2,}-\d+[a-z]?\b', test['name']))):
+    if cited := sorted(scenarios & set(test.get('scenarios', []))):
         found['scenarios'] = cited
     return found
+
+
+def executed(result: dict) -> list[dict]:
+    return [test for test in result['tests'] if test['status'] in (*EXECUTED, 'review')]
 
 
 def findings_of(results: list[dict], areas: list[dict], modules: dict[str, str], scenarios: set[str],
                 root: Path = ROOT) -> list[dict]:
     """One finding per confirmed failure: a deterministic test that failed (browser tests after a retry), an explored
-    case that failed twice on a server or page error, or a stage that failed with no test to name."""
+    case that failed twice on a server or page error, or a stage that ran and failed with no test to name. A stage
+    that was skipped, cancelled or produced no evidence is incomplete, not a finding."""
     found: dict[str, dict] = {}
     pages = {area['id']: area['pages'] for area in areas}
 
-    def add(area, kind, ident, evidence, sensitive=False):
-        ident = identifier(ident)
-        mark = fingerprint(kind, ident)
-        found[mark] = {'fingerprint': mark, 'area': area, 'kind': kind, 'evidence': evidence,
-                       # A stage finding names the suite only, so it says nothing about what failed.
-                       'sensitive': kind != 'stage' and (sensitive or area in SENSITIVE_AREAS or bool(SENSITIVE.search(ident)))}
+    def add(area, kind, mark, evidence, sensitive=False):
+        # Several accounts can hit one page: what is published comes from an unrestricted case, whatever the order.
+        if mark in found and not found[mark]['sensitive']:
+            return
+        found[mark] = {'fingerprint': mark, 'area': area, 'kind': kind, 'evidence': evidence, 'sensitive': sensitive,
+                       'screen': SCREEN}
 
-    for result in results:
-        if result['kind'] == 'explore':
-            for case in result['tests']:
-                if case['status'] != 'fail':
-                    continue
-                evidence = {key: case[key] for key in ('reason', 'account') if valid(key, case.get(key))}
-                if case['path'] in pages.get(case['area'], ()):
-                    evidence['path'] = case['path']
-                add(case['area'], 'explore', f'{case["reason"]} {case["path"]}', evidence, case['account'] in LOW_PRIVILEGE)
-            continue
+    for result in (screened(result, areas, modules, root) for result in results):
         failed = [test for test in result['tests'] if test['status'] == 'fail']
+        if result['kind'] == 'explore':
+            for case in failed:
+                evidence = {}
+                if not case['sensitive']:
+                    evidence = {key: case[key] for key in ('reason', 'account') if valid(key, case.get(key))}
+                    if case['path'] in pages.get(case['area'], ()):
+                        evidence['path'] = case['path']
+                add(case['area'], 'explore', case['ident'], evidence, case['sensitive'])
+            continue
         for test in failed:
-            add(area_of(result, test, areas, modules), result['kind'],
-                f'{test.get("module", "")} {test["file"]}::{test["name"]}', test_evidence(result, test, scenarios, root))
-        if result['outcome'] != 'success' and not failed:
+            add(test['area'], result['kind'], test['ident'], test_evidence(result, test, scenarios, root),
+                test['sensitive'])
+        if result['outcome'] == 'failure' and not failed and (result['kind'] == 'stage' or executed(result)):
             owner = next((area['id'] for area in areas if result['source'] in area['sources']), OTHER)
-            add(owner, 'stage', result['source'],
+            # A stage finding names the suite only, so it says nothing about what failed.
+            add(owner, 'stage', fingerprint('stage', result['source']),
                 {'source': result['source']} if valid('source', result['source']) else {})
     return list(found.values())
+
+
+def incomplete_sources(results: list[dict], expected: list[str], discovery: dict) -> dict[str, str]:
+    """Every source whose evidence cannot count, with the reason in Arabic. Any entry makes the run red."""
+    reported = {result['source'] for result in results}
+    reasons = {source: 'لم تُنتج نتائج' for source in expected if source not in reported}
+    for result in results:
+        blocked = collections.Counter(test['reason'] for test in result['tests']
+                                      if result['kind'] == 'explore' and test['status'] == 'blocked')
+        if result['outcome'] not in ('success', 'failure'):
+            reason = 'المرحلة تُخطيت أو أُلغيت'
+        elif blocked:
+            counts = '، '.join(f'`{key}`: {count}' for key, count in sorted(blocked.items()) if valid('reason', key))
+            reason = f'حالات استكشاف محجوبة لم تُنفَّذ: {sum(blocked.values())} من {len(result["tests"])} ({counts})'
+        elif result['kind'] != 'stage' and not executed(result):
+            reason = 'لم يُنفَّذ أي اختبار (تعذّر التجهيز أو تُخطي كل شيء)'
+        elif result['kind'] == 'explore' and result['outcome'] == 'failure':
+            reason = 'لم تكتمل كل حالات خطة الاستكشاف'
+        else:
+            continue
+        reasons[result['source']] = reason
+    evidence = discovery.get('evidence') or {'reason': 'job_did_not_report', 'success': False}
+    if not evidence.get('success'):
+        code = evidence.get('reason')
+        reasons['discover'] = f'تعذّر اكتشاف الحالات (`{code if valid("reason", code) else "unknown"}`)'
+    return reasons
 
 
 def describe(finding: dict) -> str:
@@ -227,7 +333,7 @@ def describe(finding: dict) -> str:
 
 
 def executed_index(results: list[dict]) -> dict[str, set]:
-    """What ran today, by every name a register row may cite: a test method, a test file, a scenario ID."""
+    """What ran today, under every name a register row may cite. `private` marks a name a sensitive test ran under."""
     index: dict[str, set] = collections.defaultdict(set)
     for result in results:
         if result['kind'] == 'explore':
@@ -235,22 +341,45 @@ def executed_index(results: list[dict]) -> dict[str, set]:
         for test in result['tests']:
             if test['status'] == 'skip':
                 continue
-            keys = {Path(test['file']).name, *re.findall(r'\b[A-Z]{2,}-\d+[a-z]?\b', test['name'])}
-            if result['kind'] == 'odoo':
-                keys.add(test['name'].split('.')[-1])
-            for key in keys:
+            for key in test['cites']:
                 index[key].add('fail' if test['status'] == 'fail' else 'pass')
+                if test['sensitive']:
+                    index[key].add('private')
     return index
 
 
-def row_state(row: dict, index: dict[str, set], explored: set[str]) -> str:
+@functools.cache
+def repository_files(root: Path) -> frozenset[str]:
+    listed = subprocess.run(['git', '-C', str(root), 'ls-files'], capture_output=True, text=True, check=True).stdout
+    return frozenset(listed.splitlines())
+
+
+@functools.cache
+def repository_path(cited: str, root: Path) -> str | None:
+    """The one repository file a row's citation names. A bare or partial name several files share names none."""
+    files = repository_files(root)
+    if cited in files:
+        return cited
+    matches = [file for file in files if file.endswith(f'/{cited}')]
+    return matches[0] if len(matches) == 1 else None
+
+
+def row_cites(row: dict, root: Path) -> set[str]:
+    paths = {repository_path(found, root) for found in CITED_PATH.findall(row['text'])}
+    methods = CITED_METHOD.findall(CITED_PATH.sub(' ', row['text']))
+    return set(map(cite, {row['id'], *methods, *(path for path in paths if path)}))
+
+
+def row_state(row: dict, index: dict[str, set], explored: set[str], root: Path = ROOT) -> str:
     if row['status'] in ('decision', 'gap', 'dropped'):
         return row['status']
-    cited = {row['id'], *re.findall(r'\btest_\w+(?:\.py)?\b', row['text']),
-             *(Path(name).name for name in re.findall(r'[\w./-]+\.(?:spec|test)\.ts\b', row['text']))}
-    seen = set().union(*(index.get(key, set()) for key in cited))
+    seen = set().union(*(index.get(key, set()) for key in row_cites(row, root)))
+    # A private row reads the same passed or failed, so its label never points at a failure. Another row that failed is
+    # still checked on its whole text before it is named.
+    if seen and ('private' in seen or row['area'] in SENSITIVE_AREAS or looks_sensitive(row['title'])):
+        return 'withheld'
     if 'fail' in seen:
-        return 'failed'
+        return 'withheld' if looks_sensitive(row['text']) else 'failed'
     if seen:
         return 'evidence'
     if row['key'] in explored:
@@ -259,16 +388,10 @@ def row_state(row: dict, index: dict[str, set], explored: set[str]) -> str:
                                   r'AI model key', row['text']) else 'not_run'
 
 
-ROW_STATES = (('evidence', 'له دليل آلي اليوم'), ('failed', 'فشل دليله'), ('explored', 'استكشاف فقط'),
-              ('not_run', 'لم يُنفّذ'), ('blocked', 'محجوب'), ('decision', 'ينتظر قرارًا'), ('gap', 'فجوة في المنتج'),
-              ('dropped', 'ملغى'))
-WITHHELD = 'غير محسوم (لا تُنشر تفاصيله)'
+ROW_STATES = (('evidence', 'له دليل آلي اليوم'), ('failed', 'فشل دليله'), ('withheld', 'نُفّذ ولا تُنشر نتيجته'),
+              ('explored', 'استكشاف فقط'), ('not_run', 'لم يُنفّذ'), ('blocked', 'محجوب'), ('decision', 'ينتظر قرارًا'),
+              ('gap', 'فجوة في المنتج'), ('dropped', 'ملغى'))
 KIND_NAMES = {'platform': 'أساس المنصة', 'free': 'مضمّن مجانًا', 'separate': 'تطبيق يُفعَّل منفصلًا'}
-
-
-def withheld(row: dict) -> bool:
-    """A failed row that reads like access or isolation is not named as failed in anything published."""
-    return row['state'] == 'failed' and (row['area'] in SENSITIVE_AREAS or bool(SENSITIVE.search(row['text'])))
 
 
 def relevant_sources(area: dict, expected: list[str]) -> set[str]:
@@ -299,21 +422,18 @@ def build_report(results: list[dict], expected: list[str], discovery: dict, hist
     areas = load_manifest(root)['areas']
     modules = module_areas(root)
     rows, outside = register_rows(root)
+    results = [screened(result, areas, modules, root) for result in results]
     by_source = {result['source']: result for result in results}
-    missing = [source for source in expected if source not in by_source]
-    broken = {result['source'] for result in results if result['outcome'] != 'success'}
+    broken = {result['source'] for result in results if result['outcome'] == 'failure'}
     evidence = discovery.get('evidence') or {'reason': 'job_did_not_report', 'success': False}
+    incomplete = incomplete_sources(results, expected, discovery)
     findings = findings_of(results, areas, modules, {row['id'] for row in rows}, root)
-    if not evidence.get('success'):
-        reason = identifier(str(evidence.get('reason')))
-        findings.append({'fingerprint': fingerprint('discovery', reason), 'area': OTHER, 'kind': 'discovery',
-                         'evidence': {'reason': reason} if valid('reason', reason) else {}, 'sensitive': False})
 
     explored_cases = [case for result in results if result['kind'] == 'explore' for case in result['tests']]
     explored = {case['requirement'] for case in explored_cases if case['status'] == 'pass' and case.get('requirement')}
     index = executed_index(results)
     for row in rows:
-        row['state'] = row_state(row, index, explored)
+        row['state'] = row_state(row, index, explored, root)
 
     tallies: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
     ran_modules = set()
@@ -323,7 +443,7 @@ def build_report(results: list[dict], expected: list[str], discovery: dict, hist
                 tallies[case['area']]['x_' + case['status']] += 1
             continue
         for test in result['tests']:
-            tallies[area_of(result, test, areas, modules)][test['status']] += 1
+            tallies[test['area']][test['status']] += 1
             if result['kind'] == 'odoo' and test['status'] != 'skip':
                 ran_modules.add(test['module'])
 
@@ -331,6 +451,7 @@ def build_report(results: list[dict], expected: list[str], discovery: dict, hist
     summary = [
         f'# فحص ليوان اليومي (التشغيل {run})',
         'النتيجة تخص ما نُفّذ فعلًا على بيانات تجريبية. وجود السيناريو في السجل لا يعني أنه نُفّذ اليوم.',
+        *(['**التشغيل غير مكتمل ولا يُعد نجاحًا.** راجع «مصادر لم تكتمل».'] if incomplete else []),
         '## استخدام اشتراك Claude',
         table(['البند', 'القيمة'], [[key, evidence[key]] for key in sorted(evidence) if evidence[key] is not None]),
         '## نتائج المجالات',
@@ -339,15 +460,15 @@ def build_report(results: list[dict], expected: list[str], discovery: dict, hist
     for area in areas:
         tally = tallies[area['id']]
         sources = relevant_sources(area, expected)
-        absent = (sources & set(missing)) | {s for s in sources & broken if not by_source[s]['tests']}
+        absent = sources & set(incomplete)
         owned = sorted(module for module, owner in modules.items() if owner == area['id'] and module in area['modules'])
         silent = [module for module in owned if module not in ran_modules and (root / 'odoo-addons' / module / 'tests').is_dir()]
         stage_passes = [s for s in area['sources'] if s in by_source and by_source[s]['outcome'] == 'success']
         open_rows = sum(row['area'] == area['id'] and row['state'] not in ('evidence', 'dropped') for row in rows)
-        failures = sum(finding['area'] == area['id'] for finding in findings)
-        executed = tally['pass'] + tally['fail'] + tally['flaky'] + tally['x_pass'] + len(stage_passes)
+        failures = sum(finding['area'] == area['id'] for finding in findings) + tally['fail'] + tally['x_fail']
+        ran = tally['pass'] + tally['fail'] + tally['flaky'] + tally['x_pass'] + len(stage_passes)
         area_rows.append([
-            area['name'], KIND_NAMES[area['kind']], area_status(failures, absent, executed, silent, open_rows),
+            area['name'], KIND_NAMES[area['kind']], area_status(failures, absent, ran, silent, open_rows),
             f'{tally["pass"]} / {tally["fail"]} / {tally["flaky"]} / {tally["skip"]}',
             f'{tally["x_pass"]} / {tally["x_fail"]} / {tally["x_review"]} / {tally["x_blocked"] + tally["x_flaky"]}',
         ])
@@ -377,11 +498,9 @@ def build_report(results: list[dict], expected: list[str], discovery: dict, hist
             if state in ('evidence', 'dropped'):
                 continue
             mine = [row for row in rows if row['area'] == area['id'] and row['state'] == state]
-            ids = [row['key'].split('#')[1] for row in mine if not withheld(row)]
-            if ids:
-                lines.append(f'- {label} ({len(ids)}): {"، ".join(ids)}')
-            if hidden_rows := len(mine) - len(ids):
-                lines.append(f'- {WITHHELD}: {hidden_rows}')
+            if mine:
+                names_of = '' if state == 'withheld' else ': ' + '، '.join(row['key'].split('#')[1] for row in mine)
+                lines.append(f'- {label} ({len(mine)}){names_of}')
         lines += [f'- محجوب في هذه البيئة: {reason}' for reason in area['blocked']]
         summary.append('\n'.join(lines))
 
@@ -393,50 +512,63 @@ def build_report(results: list[dict], expected: list[str], discovery: dict, hist
     if hidden:
         summary.append(f'- {hidden} إخفاق قد يمس الأمان. لا يُنشر له تفصيل ولا Issue؛ '
                        'راجع التشغيل وافتح Security Advisory خاصًا.')
-    if missing or broken:
+    if incomplete or broken:
         summary.append('## مصادر لم تكتمل\n' + '\n'.join(
-            f'- `{source}`: {"لم تُنتج نتائج" if source in missing else "انتهت بفشل"}' for source in sorted({*missing, *broken})))
+            f'- `{source}`: {incomplete.get(source, "انتهت بفشل")}' for source in sorted({*incomplete, *broken})))
     proposals = discovery.get('proposals') or []
     if proposals:
         summary.append('## مقترحات سيناريوهات جديدة (لم تُضف إلى السجل)\n' + table(
             ['المجال', 'المتطلب', 'البعد', 'المقترح', 'السبب'],
             [[names[p['area']], p['requirement'], p['dimension'], p['title_ar'], p['why_ar']] for p in proposals]))
-    review = [case for case in explored_cases if case['status'] in ('review', 'blocked', 'flaky')]
-    if review:
-        summary.append('## حالات استكشاف غير محسومة (ليست نجاحًا ولا خللًا مؤكدًا)\n' + table(
-            ['الحالة', 'المجال', 'المتطلب', 'النتيجة'],
-            [[c['id'], names.get(c['area'], c['area']), c.get('requirement') or '-', c['status']] for c in review]))
+    unsettled = [case for case in explored_cases if case['status'] in ('review', 'blocked', 'flaky')]
+    if unsettled:
+        shown = [[c['id'], names.get(c['area'], c['area']), c.get('requirement') or '-', c['status']]
+                 for c in unsettled if not c['sensitive']]
+        block = ['## حالات استكشاف غير محسومة (ليست نجاحًا ولا خللًا مؤكدًا)']
+        if shown:
+            block.append(table(['الحالة', 'المجال', 'المتطلب', 'النتيجة'], shown))
+        if withheld_cases := len(unsettled) - len(shown):
+            block.append(f'حالات لا تُنشر تفاصيلها: {withheld_cases}')
+        summary.append('\n'.join(block))
 
     coverage = ['# سجل السيناريوهات داخل النطاق', table(
         ['المجال', 'الملف', 'المعرف', 'العنوان', 'حالة اليوم', 'حالة السجل'],
         [[names[row['area']], row['file'], row['id'], row['title'],
-          WITHHELD if withheld(row) else dict(ROW_STATES)[row['state']], row['status']] for row in rows])]
+          dict(ROW_STATES)[row['state']], row['status']] for row in rows])]
 
     marks = history['cases'] + [case['fingerprint'] for case in explored_cases if case.get('source') == 'ai']
     marks_proposals = history['proposals'] + [mark for p in proposals for mark in p['fingerprints']]
     # Every row the model was shown moves to the back of the queue, so the next run asks about the following ones.
     offered = discovery.get('offered', []) if evidence.get('success') else []
     asked = {**history['asked'], **dict.fromkeys(offered, run)}
-    # Failures waiting for an issue go first, so a later run never starves them.
-    waiting = {f['fingerprint']: {**f, 'carried': True} for f in backlog}
+    # Failures waiting for an issue go first, so a later run never starves them. The queue is screened again.
+    private = {f['fingerprint'] for f in findings if f['sensitive']}
+    waiting = {f['fingerprint']: {**f, 'carried': True} for f in backlog
+               if publishable(f) and f['fingerprint'] not in private}
+    if dropped := len(backlog) - len(waiting):
+        summary.append(f'أُسقط من قائمة انتظار الـ Issues بعد إعادة الفحص: {dropped}. لا تُنشر تفاصيله.')
     waiting.update({f['fingerprint']: f for f in public})
     return {
         'publish': list(waiting.values()),
         'summary': '\n\n'.join(summary) + '\n', 'coverage': '\n\n'.join(coverage) + '\n', 'findings': findings,
         'history': {'cases': marks[-HISTORY_LIMIT:], 'proposals': marks_proposals[-HISTORY_LIMIT:], 'asked': asked,
                     'backlog': list(waiting.values())},
-        'failed': bool(findings or missing or broken),
+        'failed': bool(findings or incomplete),
     }
 
 
 def publishable(finding: dict) -> bool:
     """The findings file and the cached backlog are checked again right before anything becomes public."""
     evidence = finding.get('evidence')
-    if finding.get('sensitive') is not False or finding.get('kind') not in KINDS or not isinstance(evidence, dict) \
-            or not re.fullmatch(r'[0-9a-f]{16}', str(finding.get('fingerprint'))):
+    if finding.get('sensitive') is not False or finding.get('screen') != SCREEN or finding.get('kind') not in KINDS \
+            or not isinstance(evidence, dict) or not re.fullmatch(r'[0-9a-f]{16}', str(finding.get('fingerprint'))):
         return False
-    return all(all(valid('scenario', item) for item in value) if key == 'scenarios'
-               else key in EVIDENCE and valid(key, value) for key, value in evidence.items())
+    if not all(all(valid('scenario', item) for item in value) if key == 'scenarios'
+               else key in EVIDENCE and valid(key, value) for key, value in evidence.items()):
+        return False
+    return finding['kind'] == 'stage' or not (
+        finding.get('area') in SENSITIVE_AREAS
+        or looks_sensitive(*(evidence.get(key, '') for key in SCREENED_EVIDENCE)))
 
 
 def reproduction(finding: dict) -> list[str]:
@@ -452,8 +584,6 @@ def reproduction(finding: dict) -> list[str]:
     if kind == 'explore' and evidence.get('path'):
         return [f'جهّز بيئة Odoo التجريبية وادخل بالحساب التجريبي من نوع `{evidence.get("account")}`.',
                 f'افتح `{evidence["path"]}` وراقب استجابات الخادم وأخطاء الصفحة (`{evidence.get("reason")}`).']
-    if kind == 'discovery':
-        return ['شغّل `daily-qa` يدويًا وراجع مهمة `discover`.']
     return ['افتح رابط التشغيل أدناه.', f'راجع المرحلة `{source or finding["fingerprint"]}` التي انتهت بفشل.']
 
 
