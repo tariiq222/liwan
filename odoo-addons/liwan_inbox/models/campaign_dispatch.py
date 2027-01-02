@@ -222,17 +222,20 @@ class LiwanInboxCampaignDispatch(models.Model):
 
         A refusal always names a code. An answer that did not arrive or could not be read names none and says nothing about
         the file: it is raised, so the step is tried again and counted like any other (`_liwan_prepare_failed`).
+
+        Only a refusal of the file itself logs the provider's text, which the pause does not keep; the text of a refused
+        account or token may repeat the secret.
         """
-        _logger.warning('campaign %s could not upload its header file: %s', self.id, error)
         handling = ERROR_HANDLING.get(error.code)
-        if handling and handling.pause:
-            self._liwan_pause(handling.pause, str(error))
-        elif error.unauthorized:
-            self._liwan_pause('token', str(error))
-        elif error.code is None:
-            raise error
-        else:
+        reason = (handling and handling.pause) or ('token' if error.unauthorized else None)
+        if not reason and error.code is not None:
+            _logger.warning('campaign %s had its header file refused by Meta (%s): %s', self.id, error.code, error)
             self._liwan_pause('header_media')  # no detail: the page then tells the manager to upload another file
+            return
+        _logger.warning('campaign %s could not upload its header file: %s (%s)', self.id, type(error).__name__, error.code)
+        if not reason:
+            raise error
+        self._liwan_pause(reason, str(error))
 
     def _liwan_within_tier(self, pending, run):
         """The pending recipients that fit the messaging limit's remaining budget (shared by the channels of one business account)."""

@@ -838,7 +838,10 @@ class TestCampaignMedia(CampaignCase):
         ):
             with self.subTest(status=status, code=code):
                 refusal = meta({'error': {'message': 'Meta said no', **({'code': code} if code else {})}}, status)
-                campaign, recipients, _uploads = self.started(media=[refusal])
+                with self.assertLogs('odoo.addons.liwan_inbox', 'WARNING') as logs:
+                    campaign, recipients, _uploads = self.started(media=[refusal])
+                self.assertIn(f'campaign {campaign.id} could not upload its header file: ProviderError ({code})', '\n'.join(logs.output))
+                self.assertNotIn('Meta said no', '\n'.join(logs.output))
                 self.assertEqual((campaign.state, campaign.pause_reason, campaign.pause_detail), ('paused', reason, 'Meta said no'))
                 self.assertEqual((set(recipients.mapped('state')), campaign.message_ids.ids), ({'pending'}, []))
 
@@ -848,7 +851,10 @@ class TestCampaignMedia(CampaignCase):
             ('an error without a code', meta_error('Bad request')),
         ):
             with self.subTest(label):
-                campaign, _recipients, uploads = self.started(media=[failure])
+                with self.assertLogs('odoo.addons.liwan_inbox', 'WARNING') as logs:
+                    campaign, _recipients, uploads = self.started(media=[failure])
+                self.assertIn(f'campaign {campaign.id} could not upload its header file: ProviderError (None)', '\n'.join(logs.output))
+                self.assertNotIn('Bad request', '\n'.join(logs.output))
                 self.assertEqual((campaign.state, campaign.prepare_failures, campaign.header_failures), ('running', 1, 0))
                 self.assertFalse(campaign.message_ids)
                 self.send_round()
