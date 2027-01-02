@@ -11,7 +11,7 @@ import * as routeQuery from '../../utils/routeQuery'
 const box = Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', Object.values(slots).flatMap(slot => slot?.({}) ?? [])) })
 
 function render(role: string, mode: 'saas' | 'non_saas') {
-  const me = { id: 7, role, tz: 'Asia/Riyadh', company: { id: 1 }, capabilities: ['settings.branding.manage', 'settings.company.manage'], is_root_company: true, read_only: false, commercial: { mode } }
+  const me = { id: 7, role, tz: 'Asia/Riyadh', company: { id: 1 }, capabilities: ['settings.subscription.manage', 'settings.company.manage'], is_root_company: true, read_only: false, commercial: { mode } }
   return renderShared(resolve(import.meta.dirname, '../settings/system/storage.vue'), {}, {}, {
     globals: {
       useMe: () => ({ me: Vue.ref(me) }), useAccess: () => ({ can: () => true }), useApi: () => ({}), useRecordLink: () => () => null,

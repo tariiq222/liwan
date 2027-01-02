@@ -106,6 +106,7 @@ const adminIdentity: AccessIdentity = {
   capabilities: [
     'settings.company.read',
     'settings.branding.manage',
+    'settings.subscription.manage',
     'access.users.read',
     'settings.maintenance.manage',
     'integrations.read',
@@ -181,7 +182,7 @@ describe('SettingsMobileNav', () => {
 
   it('shows billing in Platform group only in SaaS builds and hides empty groups', async () => {
     const coreOnlyHtml = await renderMobileNav({
-      identity: { role: 'manager', capabilities: ['settings.branding.manage'] },
+      identity: { role: 'manager', capabilities: ['settings.branding.manage', 'settings.subscription.manage'] },
       path: '/settings/company',
     })
     expect(coreOnlyHtml).toContain('data-testid="settings-mobile-nav-company"')
@@ -189,7 +190,7 @@ describe('SettingsMobileNav', () => {
     expect(coreOnlyHtml).not.toContain('settings-mobile-nav-billing')
 
     const saasHtml = await renderMobileNav({
-      identity: { customerCommercialEnabled: true, role: 'admin', is_root_company: true, capabilities: ['settings.branding.manage'] },
+      identity: { customerCommercialEnabled: true, role: 'admin', is_root_company: true, capabilities: ['settings.subscription.manage'] },
       path: '/subscription/invoices',
     })
     expect(saasHtml).toContain('data-testid="settings-mobile-nav-billing"')

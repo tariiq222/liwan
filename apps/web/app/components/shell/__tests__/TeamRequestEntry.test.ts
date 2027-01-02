@@ -49,7 +49,7 @@ function mountEntry(options: Options = {}) {
   const submit = vi.fn(async () => undefined)
   const answer = Vue.ref<unknown>(null)
   const reset = vi.fn(() => { answer.value = null })
-  const capabilities = options.manages === false ? [] : ['settings.branding.manage']
+  const capabilities = options.manages === false ? [] : ['settings.subscription.manage']
   const user = options.user === undefined ? { read_only: false, is_root_company: true, capabilities, platform: { is_demo: false } } : options.user
   const me = Vue.ref(user)
   const matchedRouteKey = Symbol('matched-route')
@@ -123,7 +123,7 @@ function mountEntry(options: Options = {}) {
 }
 
 const subscription = ['subscription_change', 'subscription_cancel']
-const support = { role: 'vendor', read_only: false, is_root_company: true, capabilities: ['settings.branding.manage', 'access.roles.manage'] }
+const support = { role: 'vendor', read_only: false, is_root_company: true, capabilities: ['settings.subscription.manage'] }
 
 describe('TeamRequestEntry', () => {
   afterEach(() => { vi.unstubAllGlobals() })

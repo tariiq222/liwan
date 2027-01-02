@@ -108,6 +108,7 @@ export const moduleUiCapabilities = [
   'tasks.tasks.write',
   'tasks.tasks.approve',
   'settings.branding.manage',
+  'settings.subscription.manage',
   'settings.company.read',
   'settings.company.manage',
   'settings.company.vat.manage',

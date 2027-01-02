@@ -46,8 +46,9 @@ describe('access policy navigation', () => {
     expect(hasCapability({ capabilities: ['documents.items.read'] }, 'liwan.notifications')).toBe(false)
   })
   it('opens the bell for tenant administrators (platform storage warning) and AI settings managers only', () => {
-    expect(hasCapability({ capabilities: ['settings.branding.manage'] }, 'liwan.notifications')).toBe(true)
-    expect(hasCapability({ capabilities: ['access.roles.manage'] }, 'liwan.notifications')).toBe(true)
+    expect(hasCapability({ capabilities: ['settings.subscription.manage'] }, 'liwan.notifications')).toBe(true)
+    expect(hasCapability({ capabilities: ['settings.branding.manage'] }, 'liwan.notifications')).toBe(false)
+    expect(hasCapability({ capabilities: ['access.roles.manage'] }, 'liwan.notifications')).toBe(false)
     expect(hasCapability({ capabilities: ['ai.settings.manage'] }, 'liwan.notifications')).toBe(true)
     expect(hasCapability({ capabilities: ['access.users.read'] }, 'liwan.notifications')).toBe(false)
   })
@@ -288,7 +289,7 @@ describe('why a closed page is closed', () => {
     expect(planDenialCode(readOnly, '/account/leave/new')).toBe('tenant_read_only')
   })
   it('keeps the subscription pages open to the manager of a tenant suspended for an unpaid invoice', () => {
-    const unpaid = { capabilities: ['settings.branding.manage'], platform: { state: 'payment_suspended', readable_features: ['hr.enabled'], writable_features: [], read_only: true } }
+    const unpaid = { capabilities: ['settings.subscription.manage'], platform: { state: 'payment_suspended', readable_features: ['hr.enabled'], writable_features: [], read_only: true } }
     for (const path of ['/subscription', '/subscription/invoices', '/subscription/status', '/subscription/change']) {
       expect(canReachPath(unpaid, path), path).toBe(true)
     }

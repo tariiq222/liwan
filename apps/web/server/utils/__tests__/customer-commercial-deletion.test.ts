@@ -15,7 +15,7 @@ const KEY = 'k'.repeat(48)
 const CSRF = 'c'.repeat(40)
 const config = { customerCommercialEnabled: true, customerCommercialControlUrl: 'https://control.example', customerCommercialServiceKey: KEY, customerCommercialIssuer: 'customer-web', customerCommercialPublicOrigin: 'https://acme.example', customerCommercialTenantId: 'tenant-acme', odooUrl: 'https://odoo.example' }
 const me = (capabilities: string[], isRootCompany = true) => ({ id: 7, name: 'U', login: 'u', email: '', lang: 'ar_001', tz: 'UTC', role: 'employee', capabilities, home_capabilities: capabilities, company: { id: 1, name: 'C' }, companies: [{ id: 1, name: 'C' }], home_company_id: 1, is_root_company: isRootCompany })
-const MANAGER = ['settings.branding.manage', 'access.roles.manage']
+const MANAGER = ['settings.subscription.manage']
 const ADMIN = [...MANAGER, 'settings.company.vat.manage']
 
 function setup(opts: { method: string; rest: string; body?: string; caps: string[]; ip?: string }) {
@@ -43,7 +43,7 @@ describe('tenant.delete in the customer BFF', () => {
     const derive = (capabilities: string[] | undefined) => deriveCustomerCapabilities({ role: 'employee', capabilities })
     expect(derive(ADMIN)).toContain('tenant.delete')
     expect(derive(MANAGER)).not.toContain('tenant.delete')
-    expect(derive(['settings.branding.manage'])).not.toContain('tenant.delete')
+    expect(derive(['settings.branding.manage', 'settings.company.vat.manage'])).toEqual([])
     expect(derive(['access.roles.manage', 'access.users.read'])).not.toContain('tenant.delete')
     // The VAT capability alone is not a manager: the deletion screen also needs the subscription capabilities.
     expect(derive(['settings.company.vat.manage'])).toEqual([])

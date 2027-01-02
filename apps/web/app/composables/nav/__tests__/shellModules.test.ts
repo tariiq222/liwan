@@ -9,7 +9,7 @@ import { canReachPath } from '../../../utils/accessPolicy'
 import { isContextLinkActive } from '../../useShellNavigation'
 
 const employee = { role: 'employee', capabilities: ['pmo.tasks.read', 'pmo.projects.read', 'meetings.read', 'hr.employees.read', 'hr.departments.read', 'documents.items.read'] }
-const admin = { role: 'admin', capabilities: [...employee.capabilities, 'access.users.read', 'access.roles.read', 'access.audit.read', 'settings.branding.manage'] }
+const admin = { role: 'admin', capabilities: [...employee.capabilities, 'access.users.read', 'access.roles.read', 'access.audit.read', 'settings.branding.manage', 'settings.subscription.manage'] }
 const full = { role: 'admin', capabilities: ['liwan.internal', 'pmo.projects.read', 'pmo.projects.create', 'pmo.tasks.read', 'meetings.read', 'meetings.create', 'hr.employees.read', 'hr.departments.read', 'documents.items.read', 'pmo.settings.manage', 'access.users.read', 'access.roles.read', 'access.audit.read'] }
 
 describe('capability-based navigation', () => {
@@ -22,7 +22,7 @@ describe('capability-based navigation', () => {
   })
 
   it('keeps opposing commercial flags and capabilities isolated in interleaved navigation', async () => {
-    const saas = { role: 'admin', is_root_company: true, capabilities: ['settings.branding.manage', 'mail.domain.manage'], customerCommercialEnabled: true, commercial: { mode: 'saas' as const } }
+    const saas = { role: 'admin', is_root_company: true, capabilities: ['settings.subscription.manage', 'mail.domain.manage'], customerCommercialEnabled: true, commercial: { mode: 'saas' as const } }
     const dedicated = { ...saas, customerCommercialEnabled: false }
     const employee = { ...saas, capabilities: ['pmo.tasks.read'] }
     const check = async (identity: typeof saas, commercial: boolean) => {
@@ -125,7 +125,7 @@ describe('capability-based navigation', () => {
 })
 
 describe('subscription navigation', () => {
-  const settingsAdmin = { role: 'admin', capabilities: ['settings.branding.manage', 'access.users.read'] }
+  const settingsAdmin = { role: 'admin', capabilities: ['settings.subscription.manage', 'access.users.read'] }
   it('is shown to settings readers only when the customer commercial flag is on', () => {
     expect(useNav(settingsAdmin).map(i => i.to)).not.toContain('/subscription')
     const nav = useNav({ ...settingsAdmin, customerCommercialEnabled: true })
@@ -281,6 +281,7 @@ describe('contextual module links', () => {
         'settings.company.read', 'access.users.read', 'settings.maintenance.manage',
         'integrations.read', 'mail.domain.manage', 'pmo.settings.manage', 'hr.leave.config',
         'settings.branding.manage',
+        'settings.subscription.manage',
       ],
     }
     // non_saas: billing domain and mail part are both hidden.
@@ -409,7 +410,7 @@ describe('contextual module links', () => {
   })
 
   it('lists the billing domain in the settings sidebar only where the commercial flag is on', () => {
-    const settingsAdmin = { role: 'admin', capabilities: ['settings.branding.manage'], is_root_company: true }
+    const settingsAdmin = { role: 'admin', capabilities: ['settings.branding.manage', 'settings.subscription.manage'], is_root_company: true }
     expect(contextLinksForModule('settings', settingsAdmin, '/subscription').map(link => link.id)).not.toContain('settings-billing')
     const links = contextLinksForModule('settings', { ...settingsAdmin, customerCommercialEnabled: true }, '/subscription/status')
     expect(links.map(link => link.id)).toEqual(['settings-company', 'settings-billing'])

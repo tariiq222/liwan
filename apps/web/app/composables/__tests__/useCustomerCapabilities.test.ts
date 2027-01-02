@@ -13,7 +13,7 @@ const withMe = (me: Record<string, unknown>) => {
   vi.stubGlobal('useMe', () => ({ me: ref(me) }))
   return useCustomerCapabilities()
 }
-const admin = { capabilities: ['settings.branding.manage', 'settings.company.vat.manage'] }
+const admin = { capabilities: ['settings.subscription.manage', 'settings.company.vat.manage'] }
 afterEach(() => vi.unstubAllGlobals())
 
 describe('useCustomerCapabilities and workspace deletion', () => {

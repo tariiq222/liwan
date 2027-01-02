@@ -32,7 +32,7 @@ const subscription = {
 }
 const transfer = { invoice_id: 'inv-1', reference: 'INV-0001', amount_minor: 34_500, currency: 'SAR', exponent: 2, bank: { account_name: 'Liwan', account_number: '1', iban: 'SA1' }, claim: null, transfer_under_review: false }
 
-const EVERYTHING = ['settings.branding.manage', 'access.roles.manage', 'access.users.read', 'settings.company.vat.manage']
+const EVERYTHING = ['settings.branding.manage', 'access.roles.manage', 'access.users.read', 'settings.company.vat.manage', 'settings.subscription.manage']
 type Session = { role: string; capabilities: string[]; is_root_company: boolean; read_only: boolean }
 const support: Session = { role: 'vendor', capabilities: EVERYTHING, is_root_company: true, read_only: false }
 const administrator: Session = { ...support, role: 'admin' }

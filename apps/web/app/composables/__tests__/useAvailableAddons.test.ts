@@ -252,7 +252,7 @@ async function mountComposable(options: {
   const meRef = ref(options.me === null ? null : {
     id: 1,
     company: { id: 2 },
-    capabilities: ['settings.branding.manage'],
+    capabilities: ['settings.subscription.manage'],
     read_only: false,
     is_root_company: true,
     entitlements: { 'tasks.enabled': true, 'crm.enabled': true },

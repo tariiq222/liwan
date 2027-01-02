@@ -41,19 +41,19 @@ it('still tells a member about the tenant payment lock, without asking for billi
 })
 
 it('returns nothing and requests nothing in non_saas', async () => {
-  const run = await mount({ capabilities: ['settings.branding.manage'], commercial: { mode: 'non_saas' }, platform: { state: 'payment_suspended' } })
+  const run = await mount({ capabilities: ['settings.subscription.manage'], commercial: { mode: 'non_saas' }, platform: { state: 'payment_suspended' } })
   expect(run.subscription).not.toHaveBeenCalled()
   expect(run.notice.value).toBeNull()
 })
 
 it('reads the subscription once for a manager and shows the trial notice', async () => {
-  const run = await mount({ capabilities: ['settings.branding.manage'] })
+  const run = await mount({ capabilities: ['settings.subscription.manage'] })
   expect(run.subscription).toHaveBeenCalledTimes(1)
   expect(run.notice.value).toMatchObject({ key: 'trial_ending', action: { to: '/subscription/change' } })
 })
 
 it('treats a missing subscription (404) as no notice', async () => {
-  const run = await mount({ capabilities: ['settings.branding.manage'] }, vi.fn(async () => { throw { statusCode: 404 } }))
+  const run = await mount({ capabilities: ['settings.subscription.manage'] }, vi.fn(async () => { throw { statusCode: 404 } }))
   expect(run.notice.value).toBeNull()
 })
 
@@ -61,7 +61,7 @@ it('re-reads the subscription when a page reports a change, so a confirmed and a
   const due = new Date(Date.now() + 90 * 86_400_000).toISOString()
   const states = [view({ state: 'active' }), view({ state: 'active', deletion: { state: 'confirmed', due_at: due, hold_until: null } }), view({ state: 'active' })]
   const subscription = vi.fn(async () => states[Math.min(subscription.mock.calls.length - 1, states.length - 1)]!)
-  const run = await mount({ capabilities: ['settings.branding.manage'] }, subscription)
+  const run = await mount({ capabilities: ['settings.subscription.manage'] }, subscription)
   expect(run.notice.value).toBeNull()
   await run.refresh()
   expect(run.notice.value).toMatchObject({ key: 'workspace_deletion', level: 'scheduled' })
@@ -71,7 +71,7 @@ it('re-reads the subscription when a page reports a change, so a confirmed and a
 })
 
 it.each([true, false])('tells vendor support about the trial with no step to buy (root company: %s)', async (is_root_company) => {
-  const run = await mount({ role: 'vendor', capabilities: ['settings.branding.manage', 'access.roles.manage'], is_root_company })
+  const run = await mount({ role: 'vendor', capabilities: ['settings.subscription.manage'], is_root_company })
   expect(run.subscription).toHaveBeenCalledTimes(1)
   expect(run.notice.value).toMatchObject({ key: 'trial_ending', messageKey: 'subscription.notice.support.trialEnding', action: { to: '/subscription' } })
 })
@@ -86,7 +86,7 @@ describe('the demo countdown', () => {
 
   it('shows the time left, redraws it on the tick and asks for no subscription', async () => {
     fakeClock()
-    const run = await mount({ capabilities: ['settings.branding.manage'], platform: platform(3 * 60) })
+    const run = await mount({ capabilities: ['settings.subscription.manage'], platform: platform(3 * 60) })
     expect(run.notice.value).toMatchObject({ key: 'demo_active', severity: 'info', params: { time: '03:00' } })
     await vi.advanceTimersByTimeAsync(2 * MINUTE)
     expect(run.notice.value).toMatchObject({ params: { time: '02:58' } })
@@ -95,7 +95,7 @@ describe('the demo countdown', () => {
   })
 
   it('shows vendor support the same countdown with no quote to request, and asks for no subscription', async () => {
-    const run = await mount({ role: 'vendor', capabilities: ['settings.branding.manage', 'access.roles.manage'], platform: platform(60) })
+    const run = await mount({ role: 'vendor', capabilities: ['settings.subscription.manage'], platform: platform(60) })
     expect(run.notice.value).toMatchObject({ key: 'demo_active', messageKey: 'demo.notice.active' })
     expect(run.notice.value?.action).toBeUndefined()
     expect(run.subscription).not.toHaveBeenCalled()

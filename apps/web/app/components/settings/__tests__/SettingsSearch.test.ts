@@ -75,6 +75,7 @@ const adminIdentity: AccessIdentity = {
   capabilities: [
     'settings.company.read',
     'settings.branding.manage',
+    'settings.subscription.manage',
     'access.users.read',
     'integrations.read',
     'mail.domain.manage',

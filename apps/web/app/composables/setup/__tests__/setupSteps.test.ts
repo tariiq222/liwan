@@ -8,7 +8,7 @@ vi.mock('../../inbox/inboxChannelKind', async (importOriginal) => {
   return { ...real, CHANNEL_KIND_FEATURE: { ...real.CHANNEL_KIND_FEATURE, sms: 'inbox.sms' } }
 })
 
-const everything = ['settings.company.manage', 'settings.company.read', 'settings.branding.manage', 'access.users.read', 'access.roles.read', 'inbox.channels.manage', 'customers.read']
+const everything = ['settings.company.manage', 'settings.company.read', 'settings.branding.manage', 'settings.subscription.manage', 'access.users.read', 'access.roles.read', 'inbox.channels.manage', 'customers.read']
 const platform = (features: string[]) => ({ readable_features: features, writable_features: features, state: 'active', read_only: false })
 const admin = { capabilities: everything, is_root_company: true, platform: platform(['inbox.enabled', 'inbox.whatsapp', 'customers.enabled']) }
 const progress = (outcomes: Array<'done' | 'skipped' | null>, closed_at: string | null = null) => SetupProgressSchema.parse({

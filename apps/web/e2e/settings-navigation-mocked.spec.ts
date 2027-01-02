@@ -20,6 +20,7 @@ const CAPABILITIES = [
   'pmo.projects.read', 'pmo.projects.create', 'pmo.projects.manage', 'pmo.settings.manage',
   'pmo.tasks.read', 'pmo.tasks.create', 'pmo.tasks.write', 'pmo.tasks.approve',
   'settings.branding.manage',
+  'settings.subscription.manage',
 ] as const
 
 const ME = {
